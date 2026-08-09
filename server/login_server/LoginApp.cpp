@@ -1,6 +1,7 @@
 #include "LoginApp.h"
 #include "app/types.h"
 #include "base/res_path.h"
+#include "network/http/register_http.h"
 
 // HTTP 连接 io_context 池大小（每个 io_context 一个线程，连接轮询分布）
 static constexpr size_t HTTP_IO_THREADS = 4;
@@ -48,6 +49,10 @@ int LoginApp::OnServerInit()
     http_server_.io_context_selector = [this]() -> gb::IoService& {
         return http_io_pool_->GetIoService().second;
     };
+
+    // Lua 路由桥：挂载 default_resource 兜底 handler（须在 accept 之前）
+    // main.lua 里 http.Get/Post 注册的 Lua 路由经此分发（Router 路由，set_async 支持异步）
+    gb::http::HttpLuaBridge<gb::http::HTTP>::Instance().BindServer(&http_server_);
 
     try
     {

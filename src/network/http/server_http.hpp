@@ -9,6 +9,7 @@
 //   - ssl::rfc2818_verification   -> ssl::host_name_verification
 
 #include "utility.hpp"
+#include <atomic>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -64,6 +65,13 @@ namespace gb::http {
       std::shared_ptr<Session> session;
       long timeout_content;
 
+      /// 响应是否已发送（手动 send 或自动 send 均置位）。
+      /// 防止 handler 手动 send() 后，Response 析构时被框架重复发送。
+      std::atomic<bool> sent_{false};
+      /// 异步 handler 模式标记（set_async 置位）。
+      /// 语义：handler 返回时不自动发送，由调用方持有 Response 稍后手动 send()。
+      std::atomic<bool> async_mode_{false};
+
       Response(std::shared_ptr<Session> session, long timeout_content) noexcept : std::ostream(&streambuf), session(std::move(session)), timeout_content(timeout_content) {}
 
       template <typename size_type>
@@ -89,8 +97,16 @@ namespace gb::http {
         return streambuf.size();
       }
 
+      /// 标记为异步 handler：handler 返回时不自动发送响应，
+      /// 由调用方持有 shared_ptr<Response>，在异步逻辑完成后手动 send()。
+      /// 注意：忘调 send() 时 Response 析构仍会兜底发送当前内容（不挂死连接）。
+      void set_async() noexcept {
+        async_mode_.store(true, std::memory_order_release);
+      }
+
       /// 如果需要递归发送长消息的各个部分，请使用此函数
       void send(const std::function<void(const error_code &)> &callback = nullptr) noexcept {
+        sent_.store(true, std::memory_order_release);
         session->connection->set_timeout(timeout_content);
         auto self = this->shared_from_this(); // 保持 Response 实例在后续 async_write 期间存活
         asio::async_write(*session->connection->socket, streambuf, [self, callback](const error_code &ec, std::size_t /*bytes_transferred*/) {
@@ -689,6 +705,10 @@ namespace gb::http {
       session->connection->set_timeout(config.timeout_content);
       auto response = std::shared_ptr<Response>(new Response(session, config.timeout_content), [this](Response *response_ptr) {
         auto response = std::shared_ptr<Response>(response_ptr);
+        // 已发送过（handler 手动 send / 异步 handler 手动 send）→ 不重复发送；
+        // 未发送（同步 handler 依赖自动发送 / 异步 handler 忘 send 的兜底）→ 自动发送。
+        if(response->sent_.load(std::memory_order_acquire))
+          return;
         response->send([this, response](const error_code &ec) {
           if(!ec) {
             if(response->close_connection_after_response)

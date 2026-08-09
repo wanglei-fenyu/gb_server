@@ -22,6 +22,9 @@ enum MessageType : uint32_t
 	MT_AStar				= 20000,
 	MT_LineFindPath			= 20001,
 
+	// HTTP 模块（Lua 路由，30000 % 10000 = 0 → Normal worker）
+	MT_Http					= 30000,
+
 	MT_End,
 
 };
