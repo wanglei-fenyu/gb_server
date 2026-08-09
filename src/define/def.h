@@ -85,3 +85,19 @@ typedef unsigned __int32	uint32;
 #define NON_COPYABLE(TypeName)    \
     TypeName(const TypeName&)                  = delete; \
     const TypeName& operator=(const TypeName&) = delete;
+
+// ---------------------------------------------------------------------------
+// OnTick(elapsed) 的 elapsed 语义选择（切换 tick 时间推进方式，二选一）
+//
+//   TICK_FIXED_STEP     固定步长（默认）：elapsed 恒定 = 帧时长（frame_duration_）
+//                       → 确定性、物理稳定、可回放/观战/反作弊
+//                         逻辑时间最多落后真实时间一帧（卡顿走慢，客户端插值掩盖）
+//   TICK_REAL_INTERVAL  真实间隔：elapsed = 距上次 tick 调用的真实时间差
+//                       → 位移精确等于真实时间（卡顿首 tick 大 delta，补帧 ≈0）
+//                         大步长有穿透风险、破坏确定性
+//
+// 切换方式：注释/取消注释下面的宏即可；两者都不定义时默认 TICK_FIXED_STEP
+// ---------------------------------------------------------------------------
+#if !defined(TICK_FIXED_STEP) && !defined(TICK_REAL_INTERVAL)
+#define TICK_FIXED_STEP
+#endif

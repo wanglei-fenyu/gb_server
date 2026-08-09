@@ -8,7 +8,7 @@ struct NormalWorkerLogic : public gb::IWorkerLogic
 {
 	virtual int OnStartup();
 	virtual int OnUpdate(float elapsed);
-	virtual int OnTick();
+	virtual int OnTick(float elapsed);
 	virtual int OnCleanup();
 
 };
@@ -22,7 +22,7 @@ protected:
 	virtual int OnInit();
 	virtual int OnStartup();
 	virtual int OnUpdate(float);
-	virtual int OnTick();
+	virtual int OnTick(float);
 	virtual int OnCleanup();
     virtual int OnUnInit();
 

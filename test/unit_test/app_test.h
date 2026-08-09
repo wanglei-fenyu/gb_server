@@ -13,7 +13,7 @@ class TestWorkerLogic : public gb::IWorkerLogic
 public:
     int OnStartup() override { LOG_INFO("TestWorkerLogic::OnStartup"); return 0; }
     int OnUpdate(float) override { return 0; }
-    int OnTick() override { return 0; }
+    int OnTick(float) override { return 0; }
     int OnCleanup() override { LOG_INFO("TestWorkerLogic::OnCleanup"); return 0; }
 };
 
@@ -31,7 +31,7 @@ public:
     int OnInit() override;
     int OnStartup() override;
     int OnUpdate(float) override;
-    int OnTick() override;
+    int OnTick(float) override;
     int OnCleanup() override;
     int OnUnInit() override { return 0; }
 

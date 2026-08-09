@@ -1,4 +1,5 @@
 #include "app.h"
+#include "define/def.h"
 #include "worker/worker_manager.h"
 #include "ctrl/signal_handler.h"
 #include "ctrl/shutdown.h"
@@ -14,8 +15,47 @@
 #include <windows.h>
 #endif
 
+// ---------------------------------------------------------------------------
+// MainWorkerLogic — 主线程管理逻辑适配器
+//
+// 把 App 的生命周期虚函数（OnUpdate/OnTick）挂到 main_worker 的 IWorkerLogic 上，
+// 使主线程与其他 Worker 走完全相同的驱动路径：
+//   Worker::ProcessFrame → timer 更新 → 系统消息排干 → worker_logic_->OnUpdate → OnTick(accumulator)
+//
+// 返回非 0（原 App::Run 的 break 语义）→ 调用 App::Stop() 退出主循环
+// ---------------------------------------------------------------------------
+class App::MainWorkerLogic : public gb::IWorkerLogic
+{
+public:
+    explicit MainWorkerLogic(App* app)
+        : app_(app)
+    {
+    }
 
-App::App(int argc, char* argv[])  : runding_(false), frame_duration_(std::chrono::milliseconds(16))
+    int OnStartup() override { return 0; }   // App::OnStartup 由 App::Run 直接驱动，不在此重复
+
+    int OnUpdate(float elapsed) override
+    {
+        if (app_->OnUpdate(elapsed) != 0)
+            app_->Stop();
+        return 0;
+    }
+
+    int OnTick(float elapsed) override
+    {
+        if (app_->OnTick(elapsed) != 0)
+            app_->Stop();
+        return 0;
+    }
+
+    int OnCleanup() override { return 0; }   // App::OnCleanup 由关闭流程直接驱动
+
+private:
+    App* app_;
+};
+
+
+App::App(int argc, char* argv[])  : runding_(false), frame_duration_(std::chrono::milliseconds(33))
 {
 }
 
@@ -44,6 +84,11 @@ int App::Init()
 
     gb::WorkerManager::Instance()->InitMainWorker();
 
+    // 主线程管理逻辑挂到 main_worker：App::OnUpdate/OnTick 由 Worker::ProcessFrame 统一驱动
+    auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
+    if (main_worker)
+        main_worker->SetWorkerLogic(std::make_shared<App::MainWorkerLogic>(this));
+
     shutdown_manager_ = std::make_shared<gb::ShutdownManager>();
     shutdown_manager_->Initialize(
         [this](gb::ShutdownManager::ShutdownPhase phase) { OnPhaseStoppingIO(phase); },
@@ -69,6 +114,10 @@ int App::Init()
 void App::Stop()
 {
     runding_ = false;
+    // 立即唤醒睡眠中的主线程帧循环，加速退出（否则最多等满一帧时长）
+    auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
+    if (main_worker)
+        main_worker->WakeUp();
 }
 
 void App::OnPhaseStoppingIO(gb::ShutdownManager::ShutdownPhase phase)
@@ -233,21 +282,18 @@ void App::Run()
         // ── 1. 冻结实体路由表 ──
         gb::NetworkManager::Instance()->GetRouter().FreezeEntityRoutes();
 
-        // ── 2. 主线程管理帧（OnUpdate/OnTick 由子类实现）──
-        if (OnUpdate(elapsed.count()) != 0)
-            break;
-        if (OnTick() != 0)
-            break;
-
-        // ── 3. 主线程 Worker 帧循环（处理 entity_id=0 的系统消息 + 定时器）──
+        // ── 2. 主线程 Worker 帧循环（唯一逻辑入口）──
+        //    内部顺序：TimerManager 更新 → 系统消息排干 → OnUpdate(真实 delta)
+        //             → OnTick(accumulator 恒定节拍，由 MainWorkerLogic 转发到 App::OnUpdate/OnTick)
         if (main_worker)
             main_worker->ProcessFrame(elapsed.count());
 
-        // ── 4. 帧率控制 ──
+        // ── 3. 帧率控制：等待剩余帧时间；系统消息入队时 notify 立即唤醒 ──
         auto frame_end_time = std::chrono::steady_clock::now();
         auto frame_time     = frame_end_time - current_time;
         if (frame_time < frame_duration_)
-            std::this_thread::sleep_for(frame_duration_ - frame_time);
+            main_worker->WaitForFrame(
+                std::chrono::duration_cast<std::chrono::milliseconds>(frame_duration_ - frame_time));
     }
 
     LOG_INFO("Main loop exited, starting graceful shutdown");

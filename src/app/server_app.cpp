@@ -12,7 +12,7 @@ int DefaultWorkerLogic::OnStartup()
     return 0;
 }
 int DefaultWorkerLogic::OnUpdate(float /*elapsed*/) { return 0; }
-int DefaultWorkerLogic::OnTick() { return 0; }
+int DefaultWorkerLogic::OnTick(float /*elapsed*/) { return 0; }
 int DefaultWorkerLogic::OnCleanup()
 {
     LOG_INFO("{} (worker)", __FUNCTION__);
@@ -91,7 +91,7 @@ int ServerApp::OnStartup()
 }
 
 int ServerApp::OnUpdate(float /*elapsed*/) { return 0; }
-int ServerApp::OnTick()                     { return 0; }
+int ServerApp::OnTick(float /*elapsed*/)    { return 0; }
 
 int ServerApp::OnCleanup()
 {

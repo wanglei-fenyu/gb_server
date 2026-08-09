@@ -48,6 +48,7 @@ void Worker::OnStart()
 void Worker::Run()
 {
     auto last_frame_time = std::chrono::steady_clock::now();
+    last_tick_time_      = last_frame_time; // 重置 tick 间隔基准，避免首帧 delta 包含线程启动时间
     while (true)
     {
         if (!runing_.load())
@@ -87,7 +88,29 @@ void Worker::Run()
 void Worker::ProcessFrame(float elapsed)
 {
     OnUpdate(elapsed);
-    OnTick();
+
+    // tick：恒定帧时长节拍（accumulator 按真实流逝时间触发，不受事件唤醒影响）
+    tick_accum_ms_ += elapsed * 1000.0f;
+    const float frame_ms = static_cast<float>(frame_duration_.count());
+    int         ticks    = 0;
+    while (tick_accum_ms_ >= frame_ms && ticks < kMaxTicksPerFrame)
+    {
+#ifdef TICK_FIXED_STEP
+        // 固定步长：elapsed = 恒定帧时长（逻辑时钟，确定性/可回放/反作弊）
+        OnTick(frame_ms / 1000.0f);
+#else // TICK_REAL_INTERVAL
+        // 真实间隔：elapsed = 距上次 tick 调用的真实时间差
+        // （卡顿首 tick 传大 delta，同帧补的 tick 传 ≈0ms）
+        auto                        tick_now    = std::chrono::steady_clock::now();
+        std::chrono::duration<float> tick_delta = tick_now - last_tick_time_;
+        last_tick_time_                           = tick_now;
+        OnTick(tick_delta.count());
+#endif
+        tick_accum_ms_ -= frame_ms;
+        ticks++;
+    }
+    if (ticks >= kMaxTicksPerFrame)
+        tick_accum_ms_ = 0.0f; // spiral 保护：丢弃积压，防死亡螺旋
 }
 
 void Worker::SetFrameRate(int fps)
@@ -151,8 +174,6 @@ int Worker::OnStartup()
 
 int Worker::OnUpdate(float elapsed)
 {
-    if (timer_manager_)
-        timer_manager_->Update();
 
     std::function<void()> func;
     while (events_.try_dequeue(func))
@@ -166,10 +187,13 @@ int Worker::OnUpdate(float elapsed)
     return 0;
 }
 
-int Worker::OnTick()
+int Worker::OnTick(float elapsed)
 {
+    if (timer_manager_)
+        timer_manager_->Update();
+
     if (worker_logic_)
-		worker_logic_->OnTick();
+		worker_logic_->OnTick(elapsed);
     return 0;
 }
 
@@ -292,6 +316,19 @@ bool Worker::EnqueueTask(std::function<void(void)>&& handler, bool force)
     events_.enqueue(std::move(handler));
     event_cv_.notify_one();
     return true;
+}
+
+bool Worker::WaitForFrame(std::chrono::milliseconds duration)
+{
+    std::unique_lock<std::mutex> lk(event_mutex_);
+    // 无谓词：EnqueueTask 的 notify_one 负责提前唤醒；伪唤醒返回后由调用方排干队列兜底
+    event_cv_.wait_for(lk, duration);
+    return events_.size_approx() > 0;
+}
+
+void Worker::WakeUp()
+{
+    event_cv_.notify_all();
 }
 
 }

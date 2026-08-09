@@ -150,7 +150,7 @@ int MyApp::OnUpdate(float elapsed)
     return 0;
 }
 
-int MyApp::OnTick()
+int MyApp::OnTick(float /*elapsed*/)
 {
     return 0;
 
@@ -204,7 +204,7 @@ int NormalWorkerLogic::OnUpdate(float elapsed)
     return 0;
 }
 
-int NormalWorkerLogic::OnTick()
+int NormalWorkerLogic::OnTick(float /*elapsed*/)
 {
     return 0;
 }

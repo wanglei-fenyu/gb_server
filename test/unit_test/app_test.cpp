@@ -772,7 +772,7 @@ int TestApp::OnUpdate(float)
     return 0;
 }
 
-int TestApp::OnTick()
+int TestApp::OnTick(float /*elapsed*/)
 {
     ++frame_count_;
     return menu_quit_ ? -1 : 0;

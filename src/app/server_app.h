@@ -10,7 +10,7 @@ struct DefaultWorkerLogic : public gb::IWorkerLogic
 {
     virtual int OnStartup() override;
     virtual int OnUpdate(float elapsed) override;
-    virtual int OnTick() override;
+    virtual int OnTick(float elapsed) override;
     virtual int OnCleanup() override;
 };
 
@@ -34,7 +34,7 @@ protected:
     virtual int OnInit() override;
     virtual int OnStartup() override;
     virtual int OnUpdate(float elapsed) override;
-    virtual int OnTick() override;
+    virtual int OnTick(float elapsed) override;
     virtual int OnCleanup() override;
     virtual int OnUnInit() override;
 

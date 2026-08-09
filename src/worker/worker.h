@@ -59,7 +59,7 @@ public:
 public:
     virtual int OnStartup();
     virtual int OnUpdate(float elapsed);
-    virtual int OnTick();
+    virtual int OnTick(float elapsed);
     virtual int OnCleanup();
 public:
 	void Post(const std::function<void(void)>& handler);
@@ -94,6 +94,14 @@ public:
     /// 尝试从事件队列取一个任务（被 App::ProcessMainThreadEvents / WaitForMainWorker 用来 drain main_worker 的事件）
     bool TryDequeueEvent(std::function<void(void)>& task) { return events_.try_dequeue(task); }
 
+    /// 主线程专用：等待到帧结束或被事件唤醒（配合 EnqueueTask 的 notify_one）
+    /// @param duration 最长等待时长；有事件入队时立即返回
+    /// @return true 表示被事件唤醒（队列非空）
+    bool WaitForFrame(std::chrono::milliseconds duration);
+
+    /// 唤醒等待中的帧循环（用于 App::Stop 加速退出）
+    void WakeUp();
+
 public:
     /// 每个worker的RPC序列计数器——无锁，线程本地所有权
     uint32_t AllocRpcSeq();
@@ -122,12 +130,19 @@ private:
     std::shared_ptr<GbAsyncExecutor> async_executor_;
     std::atomic<uint32_t> rpc_seq_counter_{1};
 
-    /// 帧时长（默认 16ms ≈ 60fps）
-    std::chrono::milliseconds frame_duration_{16};
+    /// 帧时长（默认 33ms ≈ 30fps）
+    std::chrono::milliseconds frame_duration_{33};
 
     /// 当前 Worker 的待处理 RPC 调用映射
     /// 从 thread_local 迁移为成员变量，为线程池做准备
     std::unordered_map<uint32_t, std::shared_ptr<RpcCall>> pending_rpcs_;
+
+    /// tick 累计器（毫秒，浮点避免整数截断误差）：恒定帧时长节拍，不受事件唤醒影响
+    float tick_accum_ms_ = 0.0f;
+    /// 上次 tick 触发时刻：OnTick 的 elapsed = 两次 tick 调用的真实间隔
+    std::chrono::steady_clock::time_point last_tick_time_{std::chrono::steady_clock::now()};
+    /// spiral 保护：单圈最多补多少次 tick，超限丢弃积压，防止死亡螺旋
+    static constexpr int kMaxTicksPerFrame = 4;
 };
 
 using WorkerPtr = std::shared_ptr<Worker>;
