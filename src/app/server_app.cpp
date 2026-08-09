@@ -1,7 +1,7 @@
 #include "server_app.h"
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
-#include "cxxopts.hpp"
+#include <cxxopts.hpp>
 
 // ---------------------------------------------------------------------------
 // DefaultWorkerLogic — 默认工作线程逻辑

@@ -1,6 +1,6 @@
 #include "types.h"
 #include "misc/res_path.h"
-#include "pugixml.hpp"
+#include <pugixml.hpp>
 #include "define/def.h"
 AppTypeMgr::AppTypeMgr()
 {

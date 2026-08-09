@@ -1,6 +1,6 @@
 #pragma once
 #include "misc/singleton.h"
-#include "concurrentqueue.h"
+#include <concurrentqueue.h>
 #include "log/log.h"
 #include <atomic>
 #include <condition_variable>

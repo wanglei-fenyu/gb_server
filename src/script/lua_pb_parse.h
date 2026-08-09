@@ -1,5 +1,5 @@
 #pragma once
-#include "lua.hpp"
+#include <lua.hpp>
 #include <google/protobuf/message.h>
 
 void protobuf_new_table(lua_State* L, const google::protobuf::Message* msg);

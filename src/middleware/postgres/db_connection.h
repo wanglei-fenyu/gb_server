@@ -2,7 +2,7 @@
 #include "db_config.h"
 #include "db_result.h"
 #include "db_value.h"
-#include "async_simple/coro/Lazy.h"
+#include <async_simple/coro/Lazy.h>
 #include <memory>
 #include <string_view>
 

@@ -4,7 +4,7 @@
 #include <functional>
 #include "script/script.h"
 #include "misc/singleton.h"
-#include "concurrentqueue.h"
+#include <concurrentqueue.h>
 #include "timer/timer_manager.h"
 #include <atomic>
 #include <condition_variable>

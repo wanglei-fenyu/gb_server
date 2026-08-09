@@ -1,7 +1,7 @@
 #pragma once
 #include "buffer/buffer.h"
 #include "msgpack/msgpack.hpp"
-#include "google/protobuf/message.h"
+#include <google/protobuf/message.h>
 namespace gb
 {
 
