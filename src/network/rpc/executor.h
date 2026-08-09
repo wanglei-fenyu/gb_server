@@ -111,6 +111,10 @@ public:
                 fn();
                 return true;
             }
+            // 背压 L1：目标 Worker 队列过载，拒绝投递
+            // 调用方（NetworkManager::Dispatch）据此联动来源连接停读，把负载传导回客户端
+            if (worker->IsOverloaded())
+                return false;
             worker->Post(std::move(fn));
             return true;
         }

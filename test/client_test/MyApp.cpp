@@ -50,7 +50,10 @@ async_simple::coro::Lazy<> test_coro_2(gb::SessionPtr session)
 	cxxopts::Options options("client", "clien start");
     options.add_options()
         ("t,type", "process type",cxxopts::value<std::string>())
-        ("r,res", "resource path", cxxopts::value<std::string>());
+        ("r,res", "resource path", cxxopts::value<std::string>())
+        ("bench", "full-stack echo benchmark duration in seconds (0 = off)", cxxopts::value<int>()->default_value("0"))
+        ("bench-conn", "benchmark connection count (default 4)", cxxopts::value<int>()->default_value("4"))
+        ("bench-batch", "benchmark in-flight messages per connection (default 200)", cxxopts::value<int>()->default_value("200"));
 
     auto result = options.parse(argc, argv);
 
@@ -66,6 +69,11 @@ async_simple::coro::Lazy<> test_coro_2(gb::SessionPtr session)
         std::string res_path = result["res"].as<std::string>();
         ResPath::Instance()->SetResRootPath(res_path);
     }
+
+    bench_config_.enabled = result["bench"].as<int>() > 0;
+    bench_config_.seconds = result["bench"].as<int>();
+    bench_config_.conn    = result["bench-conn"].as<int>();
+    bench_config_.batch   = result["bench-batch"].as<int>();
 }
 
 int MyApp::OnInit()
@@ -75,6 +83,13 @@ int MyApp::OnInit()
     
     auto narmal_worker = work_mng->CreateWorker(std::make_shared<NormalWorkerLogic>(), gb::SWT_Normal);
     gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, narmal_worker);
+
+    // 全链路 echo 压测模式：N 连接恒定在飞，不跑现有业务
+    if (bench_config_.enabled)
+    {
+        gb_echobench::StartEchoBench(bench_config_, [this]() { Stop(); });
+        return 0;
+    }
 
     gb::ClientOptions options;
     options.transport_type  = gb::TRANSPORT_TYPE::SSL;
@@ -170,7 +185,8 @@ int MyApp::OnCleanup()
 
 int MyApp::OnUnInit()
 {
-    client_->Shutdown();
+    if (client_)
+        client_->Shutdown();
     return 0;
 }
 

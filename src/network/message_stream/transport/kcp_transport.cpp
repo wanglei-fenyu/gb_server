@@ -63,6 +63,14 @@ void KcpTransport::DoConnect(const Endpoint& remote_endpoint)
             _host->close("kcp open udp socket failed: " + ec.message());
             return;
         }
+        // Windows: 未 bind 的 UDP socket recvfrom 同步返回 WSAEINVAL(与 Linux 不同,不会自动绑定),
+        // 导致 StartReceive 立即错误回调死循环。bind 通配地址 + 随机端口,由 send_to 复用该端口。
+        _socket->bind(Asio::ip::udp::endpoint(Asio::ip::udp::v4(), 0), ec);
+        if (ec)
+        {
+            _host->close("kcp bind udp socket failed: " + ec.message());
+            return;
+        }
         _socket->set_option(Asio::ip::udp::socket::reuse_address(true), ec);
         _socket->non_blocking(true);
     }

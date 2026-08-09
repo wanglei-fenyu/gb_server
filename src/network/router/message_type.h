@@ -13,6 +13,7 @@ enum MessageType : uint32_t
 	// 普通消息
     MT_Login				 = 0,
     MT_EnterScene			 = 1,
+    MT_EchoBench			 = 2, // 全链路 echo 压测（%10000 → Normal worker）
 
 	// AI模块
     MT_AI_Run				 = 10000,

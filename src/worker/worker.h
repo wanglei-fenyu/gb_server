@@ -91,6 +91,18 @@ public:
     /// 获取待处理任务数
     size_t GetPendingTaskCount() const { return events_.size_approx(); }
 
+    /// 背压：队列是否处于高水位过载状态
+    /// 过载 = 队列任务数 >= high_watermark_；恢复 = 排干后 < low_watermark_
+    /// 投递端（如 NetworkManager::Dispatch）据此拒绝新任务，并联动连接层停读
+    bool IsOverloaded() const { return overloaded_.load(); }
+
+    /// 设置背压阈值（默认为 4096/2048，硬上限固定为阈值的 4 倍）
+    void SetBackpressureThresholds(size_t high_watermark, size_t low_watermark);
+
+    /// 设置过载恢复回调：队列从过载恢复健康时触发（用于恢复被背压暂停的连接）
+    /// 回调在 Worker 帧循环（排干后）执行，须快速返回
+    void SetRecoveredCallback(std::function<void()> cb) { recovered_callback_ = std::move(cb); }
+
     /// 尝试从事件队列取一个任务（被 App::ProcessMainThreadEvents / WaitForMainWorker 用来 drain main_worker 的事件）
     bool TryDequeueEvent(std::function<void(void)>& task) { return events_.try_dequeue(task); }
 
@@ -124,6 +136,11 @@ private:
     std::atomic<bool> shutting_down_ = false;
     std::mutex event_mutex_;
     std::condition_variable event_cv_;
+    /// 入队标志：EnqueueTask 在 enqueue 后置位（release），
+    /// 帧循环 wait 谓词消费（exchange + acquire）。
+    /// 作用：消除 notify 丢失——即使 notify_one 落在目标 worker 未等待的窗口，
+    /// 谓词也能在下一轮 wait 前发现队列非空，避免睡满一帧。
+    std::atomic<bool> event_pending_{false};
 
     std::shared_ptr<IWorkerLogic> worker_logic_;
     std::shared_ptr<WorkerExecutor> executor_;
@@ -143,6 +160,18 @@ private:
     std::chrono::steady_clock::time_point last_tick_time_{std::chrono::steady_clock::now()};
     /// spiral 保护：单圈最多补多少次 tick，超限丢弃积压，防止死亡螺旋
     static constexpr int kMaxTicksPerFrame = 4;
+
+    /// ── 背压（Backpressure）──
+    /// 队列过载标志：投递端检查后拒绝新任务，避免队列无界增长
+    std::atomic<bool> overloaded_{false};
+    /// 高水位：入队后队列长度 >= 此值标记过载
+    size_t high_watermark_ = 4096;
+    /// 低水位：过载后排干到 < 此值才恢复健康（滞回，防止抖动）
+    size_t low_watermark_ = 2048;
+    /// 硬上限：队列绝对上限，超过直接拒绝入队（L4 兜底，防内存爆炸）
+    static constexpr size_t kHardQueueLimit = 16384;
+    /// 过载恢复回调（在 Worker 帧循环排干后调用）
+    std::function<void()> recovered_callback_;
 };
 
 using WorkerPtr = std::shared_ptr<Worker>;

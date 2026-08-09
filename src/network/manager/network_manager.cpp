@@ -199,9 +199,13 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             net_listen_fun listen_func = FindListenFunction(meta.type);
             if (!listen_func)
                 return;
-            executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, listen_func = std::move(listen_func)]() mutable {
-                listen_func(session, buffer, meta, meta_size, data_size);
-            });
+            // 背压：目标 Worker 过载时 Dispatch 返回 false，暂停来源连接接收
+            if (!executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, listen_func = std::move(listen_func)]() mutable {
+                    listen_func(session, buffer, meta, meta_size, data_size);
+                }))
+            {
+                PauseSession(session);
+            }
             break;
         }
         case MsgMode::Request:
@@ -210,9 +214,13 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             rpc_listen_fun rpc_func = FindRpcFunction(meta.method);
             if (!rpc_func)
                 return;
-            executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, rpc_func = std::move(rpc_func)]() mutable {
-                rpc_func(session, buffer, meta, meta_size, data_size);
-            });
+            // 背压：目标 Worker 过载时 Dispatch 返回 false，暂停来源连接接收
+            if (!executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, rpc_func = std::move(rpc_func)]() mutable {
+                    rpc_func(session, buffer, meta, meta_size, data_size);
+                }))
+            {
+                PauseSession(session);
+            }
             break;
         }
         case MsgMode::Response:
@@ -231,6 +239,13 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
                 return;
             }
 
+            // 背压：目标 Worker 过载时暂停来源连接接收（RPC 响应由调用方超时兜底）
+            if (worker->IsOverloaded())
+            {
+                PauseSession(session);
+                return;
+            }
+
             worker->Post([session, buffer, meta, meta_size, data_size, local_seq, worker]() mutable {
                 auto call = worker->TakePendingRpc(local_seq);
                 if (call)
@@ -241,6 +256,32 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
         default:
             break;
     }
+}
+
+void NetworkManager::PauseSession(const SessionPtr& session)
+{
+    if (!session)
+        return;
+    // 暂停接收：读配额归零，TCP 层背压传导回客户端（客户端感知延迟后主动降速）
+    session->PauseReceive();
+    {
+        std::lock_guard<std::mutex> lock(bp_mutex_);
+        if (paused_sessions_.insert(session).second)
+            LOG_WARN("Backpressure: session paused, paused count: {}", paused_sessions_.size());
+    }
+}
+
+void NetworkManager::ResumeBackpressuredSessions()
+{
+    std::unordered_set<SessionPtr> to_resume;
+    {
+        std::lock_guard<std::mutex> lock(bp_mutex_);
+        to_resume.swap(paused_sessions_);
+    }
+    for (auto& session : to_resume)
+        session->ResumeReceive();
+    if (!to_resume.empty())
+        LOG_INFO("Backpressure released: {} session(s) resumed", to_resume.size());
 }
 
 void NetworkManager::Freeze()

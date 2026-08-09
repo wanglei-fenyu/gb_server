@@ -37,6 +37,14 @@ public:
 
     void set_flow_controller(const FlowControllerPtr& flow_controller);
 
+    /// 背压：暂停接收。读配额归零，当前在途读完成后不再发起新读
+    /// （try_start_receive 的 acquire 失败 → TCP 内核缓冲满 → 对端感知延迟 → 主动降速）
+    void PauseReceive();
+
+    /// 背压：恢复接收。重置为无限制读配额并重新拉起读链
+    /// （若读链已停，直接触发 try_start_receive；若仍在读，在途读完成后续读）
+    void ResumeReceive();
+
     void set_max_pending_buffer_size(int64_t max_pending_buffer_size);
     int64_t max_pending_buffer_size() const;
     int64_t pending_message_count() const;

@@ -62,9 +62,36 @@ void MessageStream::async_send_message(const ReadBufferPtr& message)
 
 void MessageStream::set_flow_controller(const FlowControllerPtr& flow_controller)
 {
-    _flow_controller = flow_controller;
+	_flow_controller = flow_controller;
 }
 
+void MessageStream::PauseReceive()
+{
+    // 暂停读（原子：保存原配额配置 + 置 no_limit=false + 配额归零）：
+    // 在途读完成后 try_start_receive 的 acquire 返回 <= 0 → 停读。
+    // 不打断在途读，由读链自然停止，避免与 IO 线程竞争接收令牌。
+    // 注意：不能仅 reset_read_quota(false, 0)——
+    //   1. 默认配置（max_throughput_in == -1 → no_limit=true）下 acquire 恒成功，停读不生效；
+    //   2. 限流配置（no_limit=false, quota=N）下周期 recharge 会把配额充正复活。
+    // 因此暂停/恢复由 FlowController::pause_read/resume_read 成对处理。
+    _flow_controller->pause_read();
+}
+
+void MessageStream::ResumeReceive()
+{
+    // 恢复 pause_read 保存的原读配额配置（原子）
+    _flow_controller->resume_read();
+    // 死链场景（acquire 失败时 _read_quota_token 已被置负且无在途读）：
+    // 置正令牌并重新拉起读链。活链场景不写令牌，由 IO 线程在途读完成后自然续读。
+    // 并发说明：死链时 IO 线程不再触碰令牌，此处写入无竞争；
+    // 活链时不写令牌，仅 reset 配额（原子），无数据竞争。
+    if (_read_quota_token <= 0)
+    {
+        _read_quota_token = 1;
+        try_start_receive();
+    }
+}
+    
 void MessageStream::set_max_pending_buffer_size(int64_t max_pending_buffer_size)
 {
     _max_pending_buffer_size = max_pending_buffer_size;

@@ -17,6 +17,7 @@
 #include "network/router/router.h"
 #include <atomic>
 #include <mutex>
+#include <unordered_set>
 
 NAMESPACE_BEGIN(gb)
 
@@ -143,6 +144,14 @@ public:
     net_listen_fun FindListenFunction(uint32_t type);
     rpc_listen_fun FindRpcFunction(uint64_t method);
 
+    /// 背压：暂停来源连接的接收（读配额归零，背压传导回 TCP 层）
+    /// 由 Dispatch 投递失败时调用（IO 线程），线程安全
+    void PauseSession(const SessionPtr& session);
+
+    /// 背压：恢复所有被暂停的连接接收（读配额复位 + 重新拉起读链）
+    /// 由 Worker 过载恢复回调调用（Worker 帧循环），线程安全
+    void ResumeBackpressuredSessions();
+
 private:
 	Router router_;
     ListenMap listen_function_map_{};
@@ -154,6 +163,11 @@ private:
     /// 生命周期：在Freeze()期间分配一次，永不释放（有意为之——进程生命周期）
     std::atomic<const ListenMap*>    frozen_listen_map_{nullptr};
     std::atomic<const RpcInterfaceMap*> frozen_rpc_interface_map_{nullptr};
+
+    /// 背压：因目标 Worker 过载而被暂停接收的连接集合
+    /// 写侧：IO 线程（PauseSession）；读侧：Worker 帧循环（ResumeBackpressuredSessions）
+    std::mutex bp_mutex_;
+    std::unordered_set<SessionPtr> paused_sessions_;
 
 };
 

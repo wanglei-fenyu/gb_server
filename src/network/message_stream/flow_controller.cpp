@@ -23,10 +23,36 @@ void FlowController::reset_read_quota(bool read_no_limit, int quota)
     _read_quota.store(quota);
 }
 
+void FlowController::pause_read()
+{
+    if (_read_paused)
+        return;
+    // 保存原配额配置，暂停期间 recharge 无效、acquire 恒失败
+    _saved_read_no_limit = _read_no_limit;
+    _saved_read_quota    = _read_quota.load();
+    _read_paused         = true;
+    _read_no_limit       = false;
+    _read_quota.store(0);
+}
+
+void FlowController::resume_read()
+{
+    if (!_read_paused)
+        return;
+    _read_paused      = false;
+    _read_no_limit    = _saved_read_no_limit;
+    _read_quota.store(_saved_read_quota);
+}
+
+bool FlowController::is_read_paused() const
+{
+    return _read_paused;
+}
+
 
 void FlowController::recharge_read_quota(int quota)
 {
-    if (_read_no_limit)
+    if (_read_no_limit || _read_paused)
         return;
 
     int old_quota = _read_quota.load();
@@ -76,6 +102,8 @@ int FlowController::acquire_read_quota(int quota)
 {
     if (_read_no_limit)
             return 1;
+    if (_read_paused)
+        return 0;
     int old_quota = _read_quota.load();
     int new_quota = old_quota > 0 ? old_quota - quota : old_quota - 1;
 

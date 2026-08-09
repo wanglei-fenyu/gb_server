@@ -1,5 +1,6 @@
 ﻿#include "worker_manager.h"
 #include "log/log.h"
+#include "network/manager/network_manager.h"
 
 namespace gb
 {
@@ -7,6 +8,13 @@ namespace gb
 namespace
 {
 thread_local WorkerPtr tl_current_worker;
+
+/// 背压恢复回调：Worker 队列从过载恢复健康时，恢复所有被暂停接收的连接
+/// 在 Worker 帧循环（排干后）执行
+void OnWorkerRecovered()
+{
+    NetworkManager::Instance()->ResumeBackpressuredSessions();
+}
 } // namespace
 
  WorkerManager::WorkerManager()
@@ -32,6 +40,7 @@ void WorkerManager::InitMainWorker()
     main_worker_ = std::make_shared<Worker>(Worker::WorkerType::MAIN);
     uint32_t thread_id = static_cast<uint32_t>(std::hash<std::thread::id>{}(main_thread_id_));
     main_worker_->Init(thread_id, 0);
+    main_worker_->SetRecoveredCallback(OnWorkerRecovered);
     tl_current_worker = main_worker_;
     main_worker_->OnStart();
 }
@@ -46,21 +55,30 @@ WorkerPtr WorkerManager::GetMainWorker() const
 	 WorkerPtr       work      = std::make_shared<Worker>(Worker::WorkerType::NORMAL);
 	 work->SetWorkerLogic(worker_logic);
      work->SetServiceType(service_type);
+     work->SetRecoveredCallback(OnWorkerRecovered);
      size_t index = 1;
      {
          std::lock_guard<std::mutex> lock(mutex_);
          index = workers.size() + 1;
          workers.push_back(work);
      }
-     worker_threads.emplace_back([work, index]() {
+     // 同步等待句柄：worker 线程完成 OnStart（runing_ = true）后 set_value，
+     // 消除启动竞态——CreateWorker 返回后即可安全 Post，否则首条消息可能在
+     // 线程执行 OnStart 前到达，被 EnqueueTask 以 !runing_ 拒绝丢弃
+     auto ready  = std::make_shared<std::promise<void>>();
+     auto future = ready->get_future();
+     worker_threads.emplace_back([work, index, ready]() {
          std::thread::id id        = std::this_thread::get_id();
          uint32_t        thread_id = static_cast<uint32_t>(std::hash<std::thread::id>{}(id));
          work->Init(thread_id, index);
          tl_current_worker = work;
          work->OnStart();
+         ready->set_value();
          work->Run();
          tl_current_worker.reset();
      });
+     // 阻塞到 OnStart 完成（毫秒级，一次性启动开销）
+     future.wait();
      return work;
  }
 

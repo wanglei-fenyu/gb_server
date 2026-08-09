@@ -78,9 +78,13 @@ void Worker::Run()
         if (remaining > std::chrono::milliseconds::zero())
         {
             std::unique_lock<std::mutex> lk(event_mutex_);
-            // 移除 size_approx() 检查，依赖 notify_one 提前唤醒
-            // 唤醒后会立即进入下一帧处理队列中的任务
-            event_cv_.wait_for(lk, remaining);
+            // 谓词 wait：消费入队标志。enqueue 后必置标志（EnqueueTask 先
+            // store 再 notify），因此谓词为 true ⇔ 队列有任务待处理（或已停止），
+            // notify 丢失不再导致睡满一帧
+            event_cv_.wait_for(lk, remaining, [this]() {
+                return !runing_.load(std::memory_order_acquire) ||
+                       event_pending_.exchange(false, std::memory_order_acquire);
+            });
         }
     }
 }
@@ -180,6 +184,16 @@ int Worker::OnUpdate(float elapsed)
     {
         if (func)
             func();
+    }
+
+    // 背压恢复：过载后排干到低水位以下，标记健康并通知恢复回调
+    // （滞回区间 [low, high) 内保持过载状态，防止频繁抖动）
+    if (overloaded_.load(std::memory_order_acquire) &&
+        events_.size_approx() < low_watermark_)
+    {
+        overloaded_.store(false, std::memory_order_release);
+        if (recovered_callback_)
+            recovered_callback_();
     }
 
     if (worker_logic_)
@@ -313,16 +327,44 @@ bool Worker::EnqueueTask(std::function<void(void)>&& handler, bool force)
     if (!runing_.load())
         return false;
 
+    // 背压 L4（硬上限兜底）：队列超过绝对上限，拒绝入队防止内存爆炸
+    // 正常过载拦截在投递端（WorkerExecutor::Dispatch 检查 IsOverloaded），
+    // 此处是最后防线，返回 false 由调用方决定丢弃或重试
+    if (events_.size_approx() >= kHardQueueLimit)
+        return false;
+
     events_.enqueue(std::move(handler));
+    // 先置入队标志（release），再 notify：谓词 wait 消费标志，
+    // 即使 notify_one 丢失（目标 worker 未在等待），帧循环下一轮 wait 前
+    // 也会因谓词为 true 而不睡觉，直接处理队列
+    event_pending_.store(true, std::memory_order_release);
     event_cv_.notify_one();
+
+    // 背压 L1：入队后达到高水位，标记过载（投递端据此停投）
+    if (events_.size_approx() >= high_watermark_)
+        overloaded_.store(true, std::memory_order_release);
+
     return true;
+}
+
+void Worker::SetBackpressureThresholds(size_t high_watermark, size_t low_watermark)
+{
+    if (high_watermark > low_watermark)
+    {
+        high_watermark_ = high_watermark;
+        low_watermark_  = low_watermark;
+    }
 }
 
 bool Worker::WaitForFrame(std::chrono::milliseconds duration)
 {
     std::unique_lock<std::mutex> lk(event_mutex_);
-    // 无谓词：EnqueueTask 的 notify_one 负责提前唤醒；伪唤醒返回后由调用方排干队列兜底
-    event_cv_.wait_for(lk, duration);
+    // 谓词 wait（同 Run）：enqueue 后置标志，notify 丢失由谓词兜底；
+    // 伪唤醒时谓词为 false 则继续等待，不误判"有事件"
+    event_cv_.wait_for(lk, duration, [this]() {
+        return !runing_.load(std::memory_order_acquire) ||
+               event_pending_.exchange(false, std::memory_order_acquire);
+    });
     return events_.size_approx() > 0;
 }
 
