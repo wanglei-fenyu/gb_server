@@ -1,5 +1,5 @@
 #pragma once
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "worker.h"
 #include <functional>
 #include <limits>

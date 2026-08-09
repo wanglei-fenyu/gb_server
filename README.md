@@ -286,7 +286,7 @@ void Worker::ProcessFrame(float elapsed) {
 | `BroadcastToWorkers(func)` | 广播到所有 Normal Worker |
 | `IsMainThread()` | 全局主线程判断 |
 
-## ThreadPoolScheduler（src/async/thread_pool_scheduler.h）
+## ThreadPoolScheduler（src/worker/thread_pool_scheduler.h）
 
 **重度计算任务专用的固定线程池**，单例 + `async_simple::Executor` 接口。
 
@@ -331,7 +331,7 @@ w->Post([]() {
 
 # 模块三：传输层（TCP / SSL / KCP）
 
-`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`src/message_stream/byte_stream.cpp`）：
+`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`src/network/message_stream/byte_stream.cpp`）：
 
 ```cpp
 // src/define/define.h
@@ -365,7 +365,7 @@ enum class TRANSPORT_TYPE : int8_t
 
 ## KCP（可靠 UDP）
 
-基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`src/message_stream/transport/kcp_transport.h`）：
+基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`src/network/message_stream/transport/kcp_transport.h`）：
 
 - **无连接语义**：客户端连接时生成唯一 `conv`（`GenerateKcpConv`，碰撞概率 ~1/2³²），服务端按 conv 区分连接。
 - **服务端模型**：`KcpListener` 只 bind 一个 UDP socket（`reuse_address`），收包后按 `ikcp_getconv` 路由到对应会话的 io_context（每连接独立 io_service，多连接复用同一端口）；首包到达时创建 Session。
@@ -397,7 +397,7 @@ gb::Client client(options);
 
 ## 消息头（MessageHeader）
 
-每个 TCP 消息以 **24 字节**消息头开始（`src/message_stream/message_header.h`）：
+每个 TCP 消息以 **24 字节**消息头开始（`src/network/message_stream/message_header.h`）：
 
 ```cpp
 #define MESSAGE_HEAD_MAGIC 322122u
@@ -474,7 +474,7 @@ write_buffer.SwapOut(read_buffer.get());
 
 **流程：** 发送时按 `meta.compress_type` 压缩消息体；接收时 `identify_message_header` 读出头后，按压缩类型解压还原。压缩类型通过 `Meta.compress_type` 逐消息指定。
 
-## 流量控制（src/message_stream/flow_controller.h）
+## 流量控制（src/network/message_stream/flow_controller.h）
 
 ```cpp
 class FlowController {
@@ -492,7 +492,7 @@ class FlowController {
 - 配额不足时 `acquire_*` 返回负序列号，调用方按"越接近零越早触发"排队等待充值；
 - 防止单个连接突发数据压垮接收缓冲 / 发送缓冲无界增长。
 
-## MessageStream（连接级消息流，src/message_stream/）
+## MessageStream（连接级消息流，src/network/message_stream/）
 
 一个连接上的**消息读写编排器**，继承自 `ByteStream`（`USER_SSL_SOCKET` 宏开启时继承 `SSLByteStream`）：
 
@@ -680,7 +680,7 @@ RPC 基于 **Meta(MsgMode::Request/Response) + MD5 方法路由 + msgpack 序列
 
 ## 方法路由
 
-- 方法名 → `MD5::MD5Hash64(method)`（`src/base/md5.hpp`）作为 `Meta.method`，注册与调用两侧计算一致即命中；
+- 方法名 → `MD5::MD5Hash64(method)`（`src/misc/md5.hpp`）作为 `Meta.method`，注册与调用两侧计算一致即命中；
 - 注册表 `RpcInterfaceMap`（method_hash → 处理函数）；
 - 参数序列化：多参数用 msgpack pack；单 protobuf 消息参数直接序列化。
 
@@ -1016,7 +1016,7 @@ Lua 侧 `log.Info/Error/Warning` 自动携带 `文件:行号`（通过 `debug.ge
 
 ---
 
-# 模块十一：Redis Lua 接口（src/db/redis/）
+# 模块十一：Redis Lua 接口（src/middleware/redis/）
 
 **连接池 + hiredis**，Lua 侧支持**回调**与 **Await 协程**两种用法。
 
@@ -1047,7 +1047,7 @@ local err, value = redis.Await("Get", "key")
 
 ---
 
-# 模块十二：PostgreSQL Lua 接口（src/db/postgres/）
+# 模块十二：PostgreSQL Lua 接口（src/middleware/postgres/）
 
 **libpq**，异步连接与查询，支持事务与 Await 协程。
 
@@ -1192,17 +1192,17 @@ src/
     app.h/.cpp               — App: Init/Run/Stop
     server_app.h/.cpp        — ServerApp: CLI 解析(-t/-r)、Worker/Router 引导、TCP Server 启动
     types.h/.cpp             — APP_TYPE 枚举、AppTypeMgr、UIR_TYPE（pugixml 解析 server_config.xml）
-  async/                 — 异步基础设施
+  ctrl/                  — 控制与关闭
     shutdown.h/.cpp          — ShutdownManager（4 阶段关闭状态机）
     signal_handler.h/.cpp    — SignalHandler（Ctrl+C / SIGTERM）
-    thread_pool_scheduler.h  — ThreadPoolScheduler（重度计算线程池，async_simple::Executor）
-  base/                  — 共享工具
+  misc/                  — 杂项工具
     singleton.h              — Singleton<T>
     res_path.h/.cpp          — 资源路径解析
     md5.hpp                  — constexpr MD5（Hash32/Hash64，RPC 方法路由）
     timer_help.h             — CHRONO_SECOND/MICROSECOND 宏
     util_string.h            — 字符串工具
     endpoint_help.h          — 网络端点解析
+    atomic.h                 — 原子操作工具
   buffer/                 — 传输缓冲 + 压缩（NEW）
     buffer.h/.cpp            — ReadBuffer/WriteBuffer（protobuf ZeroCopy 流，块式零拷贝）
     buffer_handle.h          — BufferHandle（缓冲块，引用计数共享）
@@ -1212,21 +1212,22 @@ src/
     gzip_stream.h/.cpp       — gzip 压缩流
     lz4.h/.cpp               — LZ4 压缩流
     tran_buf_pool.h          — 传输缓冲池（接收侧内存复用）
-  db/
-    redis/                   — Redis 连接池 + Lua 绑定（hiredis）
-    postgres/                — PostgreSQL + Lua 绑定（libpq）
   define/
     define.h                 — NET_TYPE（含 NT_NATS）、NET_ErrorCode、通用宏（NEW）
   log/
     log.h/.cpp               — GbLog（spdlog）、LOG_* 宏、CHECK 宏
     net_log_help.h           — 网络日志宏
-  message_stream/         — 连接级消息流（NEW）
-    message_stream.h/.cpp    — MessageStream（读写编排、待发送队列、拆包）
-    message_header.h         — MessageHeader（magic/meta_size/data_size/message_size）
-    flow_controller.h/.cpp   — FlowController（读写配额流控）
-    byte_stream.h            — ByteStream（TCP 流抽象）
-    ssl_byte_stream.h/.cpp   — SSLByteStream（SSL/TLS 流）
   network/
+    message_stream/          — 连接级消息流（NEW）
+      message_stream.h/.cpp    — MessageStream（读写编排、待发送队列、拆包）
+      message_header.h         — MessageHeader（magic/meta_size/data_size/message_size）
+      flow_controller.h/.cpp   — FlowController（读写配额流控）
+      byte_stream.h/.cpp       — ByteStream（TCP 流抽象）
+      transport/               — ITransport 传输层实现
+        tcp_transport.h/.cpp       — TCP 传输
+        ssl_transport.h/.cpp       — SSL/TLS 传输
+        kcp_transport.h/.cpp       — KCP（可靠 UDP）传输
+        itransport.h               — ITransport 接口
     http/                    — HTTP 服务器/客户端（standalone Asio）
       http_coro.h            — 协程支持（HttpAwaitState, HttpCallAwaiter）
       client_http.hpp        — HttpClient（回调 + 同步 + 协程 API）
@@ -1267,6 +1268,18 @@ src/
     etcd/                      — ETCD 服务发现（NEW）
       etcd_manager.h/.cpp          — EtcdManager（KV/租约/Watch，etcd-cpp-apiv3 gRPC）
       register_etcd.cpp            — etcd.* Lua 绑定（含 etcd.Await 协程桥）
+    redis/                     — Redis 连接池 + Lua 绑定（hiredis）
+      redis_connection.h/.cpp      — Redis 连接（异步 API + 回调）
+      redis_pool.h/.cpp            — Redis 连接池
+      redis_value.h/.cpp           — Redis 值类型
+      redis_config.h               — Redis 配置
+      register_redis.h/.cpp        — redis.* Lua 绑定（含 redis.Await 协程桥）
+    postgres/                  — PostgreSQL + Lua 绑定（libpq）
+      pg_connection.h/.cpp         — PgConnection（异步连接/查询/事务）
+      db_connection.h              — DbConnection 抽象接口
+      db_pool.h/.cpp               — PostgreSQL 连接池
+      db_config.h / db_result.h / db_value.h — 配置/结果/值类型
+      register_postgresql.h/.cpp   — pg.* Lua 绑定（含 pg.Await 协程桥）
   script/                  — Lua 脚本系统
     script.h/.cpp               — Script（sol::state 扩展）、ProtoEncode/ProtoDecode
     register_script.h/.cpp      — _lua_ 入口（log/msgpack/proto/net/rpc/redis/pg/nats/etcd/timer）
@@ -1280,6 +1293,8 @@ src/
     worker.h/.cpp               — Worker（帧循环、Post、Lua、RPC 序列号、关闭）
     worker_manager.h/.cpp       — WorkerManager（InitMainWorker/CreateWorker/PostToMain/Broadcast）
     worker_logic_interface.h    — IWorkerLogic（OnStartup/OnUpdate/OnTick/OnCleanup）
+    thread_pool.h               — ThreadPool（抢占式线程池）
+    thread_pool_scheduler.h     — ThreadPoolScheduler（重度计算线程池，async_simple::Executor）
 
 test/
   server_test/             — server_test 二进制（App 直接派生）

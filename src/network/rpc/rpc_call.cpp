@@ -1,6 +1,6 @@
-﻿#include "rpc_call.h"
+#include "rpc_call.h"
 #include "rpc_timer_pool.h"
-#include "base/timer_help.h"
+#include "misc/timer_help.h"
 #include "log/log.h"
 #include "worker/worker.h"
 
@@ -42,9 +42,8 @@ void RpcCall::SetSession(const std::shared_ptr<Session>& session)
 
 void RpcCall::BindCurrentExecutor()
 {
-    // callback_executor_ no longer stored; result_callback_ runs inline on
-    // the Worker thread and refers to the captured WorkerExecutor inside the
-    // coroutine awaiter if needed.
+    // 不再保存 callback_executor_；result_callback_ 直接在 Worker 线程内联执行，
+    // 需要时通过协程 awaiter 内部捕获的 WorkerExecutor 引用。
 }
 
 void RpcCall::Call(Meta& meta, const ReadBufferPtr buffer /*= nullptr*/)

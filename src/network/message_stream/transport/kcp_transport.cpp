@@ -1,6 +1,6 @@
 #include "kcp_transport.h"
 #include <cstring>
-#include "message_stream/byte_stream.h"
+#include "network/message_stream/byte_stream.h"
 
 namespace gb
 {

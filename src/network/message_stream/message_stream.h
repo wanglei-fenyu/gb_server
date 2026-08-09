@@ -1,8 +1,8 @@
 #pragma once
 
 #include "byte_stream.h"
-#include "../buffer/buffer.h"
-#include "../buffer/tran_buf_pool.h"
+#include "buffer/buffer.h"
+#include "buffer/tran_buf_pool.h"
 #include "flow_controller.h"
 #include "message_header.h"
 

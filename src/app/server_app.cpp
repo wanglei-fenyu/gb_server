@@ -1,6 +1,6 @@
 #include "server_app.h"
 #include "worker/worker_manager.h"
-#include "base/res_path.h"
+#include "misc/res_path.h"
 #include "cxxopts.hpp"
 
 // ---------------------------------------------------------------------------

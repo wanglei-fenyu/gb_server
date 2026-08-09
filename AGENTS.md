@@ -94,11 +94,11 @@ server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
        │    └─ IoServicePool → N io_service threads
        ├─ Protobuf (protobuf/)  ← generated .pb.h/.pb.cc from res/proto/*.proto
        ├─ Lua scripting (script/main.lua, src/script/)
-       ├─ DB modules (src/db/redis/, src/db/postgres/)
-       ├─ HTTP client/server (src/network/http/)
-       ├─ Async (src/async/) — ShutdownManager, SignalHandler
-       ├─ Timer (src/timer/) — Timer, TimerManager, SteadyTimer, SystemTimer
-       └─ Base (src/base/) — Singleton, ResPath, MD5, util_string, timer_help
+        ├─ Middleware modules (src/middleware/redis/, src/middleware/postgres/, src/middleware/nats/, src/middleware/etcd/)
+        ├─ HTTP client/server (src/network/http/)
+        ├─ Ctrl (src/ctrl/) — ShutdownManager, SignalHandler
+        ├─ Timer (src/timer/) — Timer, TimerManager, SteadyTimer, SystemTimer
+        └─ Misc (src/misc/) — Singleton, ResPath, MD5, util_string, timer_help
 ```
 
 ### Entrypoints (main.cpp)
@@ -199,21 +199,34 @@ src/
     app.h/.cpp       — App: Init/Run/Stop, 4-phase shutdown hooks
     server_app.h/.cpp— ServerApp: CLI parsing, worker/router bootstrap, TCP Server start
     types.h/.cpp     — APP_TYPE enum, AppTypeMgr (config lookup), UIR_TYPE
-  async/             — New dir: shutdown + signal handlers
+  ctrl/              — New dir: shutdown + signal handlers
     shutdown.h/.cpp  — ShutdownManager (4-phase graceful shutdown)
     signal_handler.h/.cpp — SignalHandler (Ctrl+C, SIGTERM via console handler or POSIX signal)
-  base/              — New dir: shared utilities (was src/common/items)
+  misc/              — New dir: shared utilities (was src/common/items)
     singleton.h      — generic Singleton<T> (inline static C++17)
     res_path.h/.cpp  — resource path resolution
     md5.hpp          — constexpr MD5 (Hash32/Hash64) for RPC method routing
     timer_help.h     — CHRONO_SECOND/MICROSECOND macros (Asio compat)
     util_string.h    — string format, trim, replace, split
-  db/
+    atomic.h         — atomic utilities
+  middleware/        — New dir: middleware modules
     redis/           — Redis connection pool + Lua binding (hiredis)
     postgres/        — PostgreSQL connection + Lua binding (libpq)
+    nats/            — NATS client (nats_manager, register_nats)
+    etcd/            — ETCD service discovery (etcd_manager, register_etcd)
   log/
     log.h/.cpp       — GbLog (spdlog wrapper), LOG_* macros, CHECK macros
   network/
+    message_stream/    — Connection-level message stream
+      message_stream.h/.cpp  — MessageStream (read/write orchestration, pending queue, message splitting)
+      message_header.h       — MessageHeader (magic/meta_size/data_size/message_size)
+      flow_controller.h/.cpp — FlowController (read/write quota flow control)
+      byte_stream.h/.cpp     — ByteStream (transport abstraction)
+      transport/             — ITransport implementations
+        tcp_transport.h/.cpp     — TCP transport
+        ssl_transport.h/.cpp     — SSL/TLS transport
+        kcp_transport.h/.cpp     — KCP (reliable UDP) transport
+        itransport.h             — ITransport interface
     http/            — HTTP client/server
       http_common.h         — HttpRequest, HttpResponse, HttpRequestHandler
       http_server.h/.cpp    — HttpServer (standalone Asio, route registration, SSL)
@@ -263,6 +276,8 @@ src/
     worker.h/.cpp           — Worker: ProcessFrame, Post, Lua init, RPC seq alloc, shutdown
     worker_manager.h/.cpp   — WorkerManager (singleton): CreateWorker, GetWorker, PostToWorker
     worker_logic_interface.h— IWorkerLogic (OnStartup/OnUpdate/OnTick/OnCleanup)
+    thread_pool.h           — ThreadPool (preemptive thread pool)
+    thread_pool_scheduler.h — ThreadPoolScheduler (heavy-compute thread pool, async_simple::Executor)
 
 test/
   server_test/        — server binary (MyApp extends App directly)
@@ -313,11 +328,11 @@ The current `src/` layout has been restructured from an older layout:
 
 | Old Path | New Path |
 |---|---|
-| `src/common/singleton.h` | `src/base/singleton.h` |
-| `src/common/res_path.h` | `src/base/res_path.h` |
-| `src/common/util_string.h` | `src/base/util_string.h` |
-| `src/common/shutdown/` | `src/async/shutdown.h` |
-| `src/common/signal/` | `src/async/signal_handler.h` |
+| `src/common/singleton.h` | `src/misc/singleton.h` |
+| `src/common/res_path.h` | `src/misc/res_path.h` |
+| `src/common/util_string.h` | `src/misc/util_string.h` |
+| `src/common/shutdown/` | `src/ctrl/shutdown.h` |
+| `src/common/signal/` | `src/ctrl/signal_handler.h` |
 | `src/common/timer/` | `src/timer/` |
 | `src/common/worker/` | `src/worker/` |
 | `src/network/net/` | `src/network/io/` |

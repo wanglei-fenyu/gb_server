@@ -11,7 +11,7 @@
 #include <math.h>
 #include <chrono>
 #include <type_traits>
-#include <cstring>   // for memcpy
+#include <cstring>   // 用于 memcpy
 
 #include <sol/sol.hpp>
 #include "define/def.h"
@@ -118,7 +118,7 @@ enum class format_t : uint8_t
     table = 0xe0
 };
 
-// ---------- type traits (unchanged) ----------
+// ---------- 类型特征（未改动） ----------
 template <typename T>
 struct is_containe : public std::false_type
 {
@@ -259,7 +259,7 @@ inline void for_each(std::tuple<Args...> &tue, F &&f)
     }
 }
 
-// ---------- Packer ----------
+// ---------- Packer（打包器） ----------
 class Packer
 {
 public:
@@ -477,7 +477,7 @@ private:
     std::vector<uint8_t> serializedObj_;
 };
 
-// ----- pack_type specializations (with fix types and no bitset) -----
+// ----- pack_type 特化（带 fix 类型、无位集） -----
 
 template <>
 inline void Packer::pack_type(const int8_t &value)
@@ -745,7 +745,7 @@ inline void Packer::pack_type(const std::vector<uint8_t> &data)
     }
 }
 
-// ----- free pack functions (unchanged) -----
+// ----- 自由 pack 函数（未改动） -----
 
 template <typename... Args>
 std::vector<uint8_t> pack(Args &...args)
@@ -866,7 +866,7 @@ std::vector<uint8_t> pack(sol::variadic_args &&args);
 std::vector<uint8_t> pack(sol::protected_function_result &args);
 std::vector<uint8_t> pack(sol::protected_function_result &&args);
 
-// ---------- Unpacker ----------
+// ---------- Unpacker（解包器） ----------
 class Unpacker
 {
 public:
@@ -920,7 +920,7 @@ private:
     }
 
     // ------------------------------------------------------------
-    //  Optimized integer reading: no bitset, just byte assembly
+    //  优化整数读取：不用位集，直接字节拼装
     // ------------------------------------------------------------
     template <typename Int>
     void read_be_unsigned(Int &out)
@@ -944,7 +944,7 @@ private:
             u = (u << 8) | safe_data();
             safe_incremen();
         }
-        // Two's complement conversion
+        // 二进制补码转换
         constexpr Unsigned sign_mask = Unsigned(1) << (sizeof(Int) * 8 - 1);
         if (u & sign_mask)
             out = -static_cast<Int>(~u + 1);
@@ -1233,14 +1233,14 @@ private:
         {
             if (byte >= 0x00 && byte <= 0x7f)
             {
-                // positive fixint
+                // 正数 fixint
                 uint8_t value = byte;
                 safe_incremen();
                 lua_pushinteger(state.lua_state(), value);
             }
             else if (byte >= 0xe0 && byte <= 0xff)
             {
-                // negative fixint
+                // 负数 fixint
                 int8_t value = static_cast<int8_t>(byte);
                 safe_incremen();
                 lua_pushinteger(state.lua_state(), value);
@@ -1272,7 +1272,7 @@ private:
             }
             else
             {
-                // unknown
+                // 未知类型
                 ec = make_error_code(UnPackErrorType::eOutRange);
             }
             break;
@@ -1377,12 +1377,12 @@ private:
         }
         else
         {
-            // unknown
+            // 未知类型
             ec = make_error_code(UnPackErrorType::eOutRange);
         }
     }
 
-    // Optimized number unpacker: uses read_be_unsigned/read_be_signed
+    // 优化数字解包：使用 read_be_unsigned/read_be_signed
     template <typename T>
     void unpack_number(T &val)
     {
@@ -1390,14 +1390,14 @@ private:
         {
             uint8_t byte = safe_data();
 
-            // fixint positive
+            // fixint 正数
             if (byte <= 0x7f)
             {
                 val = static_cast<T>(byte);
                 safe_incremen();
                 return;
             }
-            // fixint negative
+            // fixint 负数
             if (byte >= 0xe0)
             {
                 val = static_cast<T>(static_cast<int8_t>(byte));
@@ -1405,7 +1405,7 @@ private:
                 return;
             }
 
-            // typed markers
+            // 类型化标记
             if (byte == (uint8_t)format_t::uint64)
             {
                 safe_incremen();
@@ -1466,7 +1466,7 @@ private:
             {
                 safe_incremen();
                 float f;
-                // fast memcpy from stream
+                // 从流中快速 memcpy
                 std::memcpy(&f, dataPointer_, sizeof(float));
                 safe_incremen(sizeof(float));
                 val = static_cast<T>(f);
@@ -1491,7 +1491,7 @@ private:
     const uint8_t *dataEnd_;
 };
 
-// ----- unpack_type specializations (delegating to unpack_number) -----
+// ----- unpack_type 特化（委托给 unpack_number） -----
 
 template <>
 inline void Unpacker::unpack_type(int8_t &value)
@@ -1534,7 +1534,7 @@ inline void Unpacker::unpack_type(uint64_t &value)
     unpack_number(value);
 }
 template <>
-inline void Unpacker::unpack_type(std::nullptr_t & /*value*/)
+inline void Unpacker::unpack_type(std::nullptr_t & /*值*/)
 {
     safe_incremen();
 }
@@ -1650,7 +1650,7 @@ inline void Unpacker::unpack_type(std::vector<uint8_t> &value)
     }
 }
 
-// ----- free unpack functions (unchanged) -----
+// ----- 自由 unpack 函数（未改动） -----
 
 template <typename... Args>
 std::tuple<Args...> unpack(const uint8_t *dataStart, const std::size_t size, std::error_code &ec)

@@ -207,8 +207,8 @@ private:
 
     ServerType*          server_{nullptr};
     mutable std::mutex   mutex_;
-    RouteTable           route_cfg_;    // path → method → {uid_source}
-    WorkerTable          worker_funcs_; // worker_index → path → method → sol::function
+    RouteTable           route_cfg_;    // path → method → {uid_source}：路由配置表
+    WorkerTable          worker_funcs_; // worker_index → path → method → sol::function：Worker 处理器表
 };
 
 } // namespace gb::http

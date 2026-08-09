@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <atomic>
 #include "def.h"
-#include "../log/net_log_help.h"
+#include "log/net_log_help.h"
 
 #ifdef USE_STANDALONE_ASIO
 #    include <functional>
@@ -69,10 +69,10 @@ enum NET_ErrorCode {
     NET_ERROR_FOUND_METHOD = 8,
     NET_ERROR_CHANNEL_BROKEN = 9,
     NET_ERROR_CONNECTION_CLOSED = 10,
-    NET_ERROR_REQUEST_TIMEOUT = 11, // request timeout
-    NET_ERROR_REQUEST_CANCELED = 12, // request canceled
-    NET_ERROR_SERVER_UNAVAILABLE = 13, // server un-healthy
-    NET_ERROR_SERVER_UNREACHABLE = 14, // server un-reachable
+    NET_ERROR_REQUEST_TIMEOUT = 11, // 请求超时
+    NET_ERROR_REQUEST_CANCELED = 12, // 请求已取消
+    NET_ERROR_SERVER_UNAVAILABLE = 13, // 服务器不健康
+    NET_ERROR_SERVER_UNREACHABLE = 14, // 服务器不可达
     NET_ERROR_SERVER_SHUTDOWN = 15,
     NET_ERROR_SEND_BUFFER_FULL = 16,
     NET_ERROR_SERIALIZE_REQUEST = 17,
@@ -82,7 +82,7 @@ enum NET_ErrorCode {
     NET_ERROR_NOT_IN_RUNNING = 21,
     NET_ERROR_SERVER_BUSY = 22,
 
-    // error code for listener
+    // 监听器错误码
     NET_ERROR_TOO_MANY_OPEN_FILES = 101,
 
     NET_ERROR_UNKNOWN = 999,

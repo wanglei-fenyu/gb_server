@@ -4,6 +4,8 @@ Debug/
 Release/
 tools/luasocket/.vs
 tools/luasocket/test
+tools/luasocket/build/
+
 *.exe
 !protoc.exe
 *.dll
@@ -23,3 +25,7 @@ generators/
 conaninfo.txt
 conanbuildinfo.*
 CMakeUserPresets.json
+
+
+#log
+log4/

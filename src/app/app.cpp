@@ -1,13 +1,13 @@
-﻿#include "app.h"
+#include "app.h"
 #include "worker/worker_manager.h"
-#include "async/signal_handler.h"
-#include "async/shutdown.h"
+#include "ctrl/signal_handler.h"
+#include "ctrl/shutdown.h"
 #include "network/io/io_service_pool.h"
 #include "network/manager/network_manager.h"
-#include "async/thread_pool_scheduler.h"
+#include "worker/thread_pool_scheduler.h"
 #include <thread>
-#include "base/res_path.h"
-#include "db/redis/register_redis.h"
+#include "misc/res_path.h"
+#include "middleware/redis/register_redis.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN

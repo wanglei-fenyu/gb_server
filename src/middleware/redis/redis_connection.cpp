@@ -75,7 +75,7 @@ std::vector<std::pair<std::string, double>> ToPairs(const RedisValue& v)
     const auto& arr = *v.array_val;
     if (!arr.empty() && arr[0].is_array())
     {
-        // RESP3: [[member, score], ...]
+        // RESP3 协议：[[member, score], ...]
         for (const auto& item : arr)
         {
             if (item.is_array() && item.array_val && item.array_val->size() >= 2)
@@ -84,7 +84,7 @@ std::vector<std::pair<std::string, double>> ToPairs(const RedisValue& v)
     }
     else
     {
-        // RESP2: [member, score, member, score, ...]
+        // RESP2 协议：[member, score, member, score, ...]
         out.reserve(arr.size() / 2);
         for (size_t i = 0; i + 1 < arr.size(); i += 2)
             out.emplace_back(arr[i].as_str(), SafeStod(arr[i + 1].as_str()));
@@ -140,7 +140,7 @@ std::string ToString(const RedisValue& v)
     return {};
 }
 
-} // anonymous namespace
+} // 匿名命名空间
 
 // ════════════════════════════════════════════════════════════════════════
 // 生命周期
@@ -1336,7 +1336,7 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
         }
         break;
 
-    case 1: // PING
+    case 1: // 步骤 1：PING 探测
         PostCommand({"PING"}, [chain, this](RedisValue r) {
             if (r.is_error())
             {

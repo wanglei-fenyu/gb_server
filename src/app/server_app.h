@@ -30,7 +30,7 @@ public:
     virtual ~ServerApp() = default;
 
 protected:
-    // App lifecycle overrides
+    // App 生命周期覆写
     virtual int OnInit() override;
     virtual int OnStartup() override;
     virtual int OnUpdate(float elapsed) override;

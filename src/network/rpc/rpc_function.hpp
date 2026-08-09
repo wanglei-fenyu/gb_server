@@ -65,7 +65,7 @@ rpc_listen_fun MakeRpcHandler(F f)
 			{
 				if constexpr (std::tuple_size_v<ArgsTuple> == 1)
 				{
-					// f(RpcReply)
+					// 仅 f(RpcReply)
 					f(RpcReply(std::move(meta), session));
 				}
 				else if constexpr (std::tuple_size_v<ArgsTuple> == 2 && std::is_base_of_v<google::protobuf::Message, std::tuple_element_t<1, ArgsTuple>>)

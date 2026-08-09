@@ -12,8 +12,8 @@
 ///   与 server_test 共享 src/ 下的全部源码，但不启动 App 框架，
 ///   没有 Worker、NetworkManager 或 Lua 状态。
 
-#include "db/redis/redis_connection.h"
-#include "db/postgres/pg_connection.h"
+#include "middleware/redis/redis_connection.h"
+#include "middleware/postgres/pg_connection.h"
 #include "log/log.h"
 #include "report.h"
 #include <iostream>

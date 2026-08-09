@@ -11,7 +11,7 @@
 
 NAMESPACE_BEGIN(gb)
 
-// ── Payload helpers ──────────────────────────────────────────────────
+// ── 载荷辅助 ──────────────────────────────────────────────────
 
 namespace detail
 {
@@ -28,7 +28,7 @@ inline std::vector<uint8_t> BuildPayload(const Meta& meta,
 
 } // namespace detail
 
-// ── Wildcard match ───────────────────────────────────────────────────
+// ── 通配符匹配 ───────────────────────────────────────────────────
 
 static bool NatsWildcardMatch(const char* pattern, const char* subject)
 {
@@ -76,14 +76,14 @@ static bool MatchSub(const std::string& pattern, const std::string& subject)
     return NatsWildcardMatch(pattern.c_str(), subject.c_str());
 }
 
-// ── thread_local per-worker context ──────────────────────────────────
+// ── thread_local 每 Worker 上下文 ──────────────────────────────────
 
 struct TLS_Nats
 {
-    // Persistent subscriptions: subject → handler
+    // 持久订阅：subject → handler
     std::unordered_map<std::string, NatsHandler> subs;
 
-    // Pending request-response: inbox → promise + timer context
+    // 挂起的请求-响应：inbox → promise + 定时器上下文
     struct PendingRequest
     {
         std::shared_ptr<async_simple::Promise<
@@ -94,7 +94,7 @@ struct TLS_Nats
     };
     std::unordered_map<std::string, PendingRequest> pending;
 
-    // Inbox counter (per-worker, no atomics needed — single-threaded access)
+    // Inbox 计数器（每 Worker，无需原子操作 —— 单线程访问）
     uint64_t inbox_seq{0};
 };
 
@@ -104,7 +104,7 @@ inline TLS_Nats& tlsNats()
     return tls;
 }
 
-// ── Inbox helpers ────────────────────────────────────────────────────
+// ── Inbox 辅助 ────────────────────────────────────────────────────
 
 bool NatsManager::IsNatsInbox(const std::string& subject)
 {
@@ -114,10 +114,10 @@ bool NatsManager::IsNatsInbox(const std::string& subject)
 
 uint32_t NatsManager::ParseInboxWorkerIndex(const std::string& inbox)
 {
-    // Format: _INBOX.W{idx}.N{seq}
+    // 格式：_INBOX.W{idx}.N{seq}
     auto wpos = inbox.find(".W");
     if (wpos == std::string::npos) return 0;
-    wpos += 2; // skip ".W"
+    wpos += 2; // 跳过 ".W"
     auto npos = inbox.find(".N", wpos);
     if (npos == std::string::npos) return 0;
     return static_cast<uint32_t>(
@@ -135,7 +135,7 @@ std::string NatsManager::GenInbox()
     return "_INBOX.W" + std::to_string(wi) + ".N" + std::to_string(seq);
 }
 
-// ── Lifecycle ────────────────────────────────────────────────────────
+// ── 生命周期 ────────────────────────────────────────────────────────
 
 NatsManager::NatsManager() = default;
 
@@ -157,10 +157,10 @@ void NatsManager::AsyncRequest(const std::string&          subject,
         return;
     }
 
-    // ── 1. Unique inbox with embedded worker_index ────────────────
+    // ── 1. 生成带 worker_index 的唯一 inbox ────────────────
     std::string inbox = GenInbox();
 
-    // ── 2. Subscribe to inbox ─────────────────────────────────────
+    // ── 2. 订阅 inbox ─────────────────────────────────────
     natsSubscription* nats_sub = nullptr;
     natsStatus sub_status = natsConnection_Subscribe(
         &nats_sub, conn_, inbox.c_str(),
@@ -173,7 +173,7 @@ void NatsManager::AsyncRequest(const std::string&          subject,
     }
     natsSubscription_AutoUnsubscribe(nats_sub, 1);
 
-    // ── 3. Save callback in thread_local pending map ──────────────
+    // ── 3. 把回调存入 thread_local 待处理映射 ──────────────
     {
         auto& tls = tlsNats();
         TLS_Nats::PendingRequest pr;
@@ -182,7 +182,7 @@ void NatsManager::AsyncRequest(const std::string&          subject,
         tls.pending[inbox] = std::move(pr);
     }
 
-    // ── 4. PublishRequest ─────────────────────────────────────────
+    // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
     auto payload = detail::BuildPayload(meta, data);
     natsStatus pub_status = natsConnection_PublishRequest(
         conn_, subject.c_str(), inbox.c_str(),
@@ -207,7 +207,7 @@ void NatsManager::AsyncRequest(const std::string&          subject,
         return;
     }
 
-    // ── 5. Timeout timer on the requesting worker's TimerManager ──
+    // ── 5. 在发起请求的 Worker 的 TimerManager 上注册超时定时器 ──
     auto cur = WorkerManager::Instance()->GetCurWorker();
     if (cur)
     {
@@ -285,9 +285,9 @@ void NatsManager::Disconnect()
 
     connected_.store(false, std::memory_order_release);
 
-    // Close the nats connection.  This stops all internal I/O threads and
-    // auto-unsubscribes every subscription.  No more callbacks will fire
-    // after this returns (nats.c guarantee).
+    // 关闭 nats 连接。这会停止所有内部 IO 线程并
+    // 自动取消所有订阅。返回后不再有任何回调触发
+    // （nats.c 的保证）。
     if (conn_)
     {
         natsConnection_Close(conn_);
@@ -299,16 +299,16 @@ void NatsManager::Disconnect()
         opts_ = nullptr;
     }
 
-    // Free all NatsSubCtx allocations — no more callbacks can fire.
+    // 释放所有 NatsSubCtx 分配 —— 此后不再有回调触发。
     {
         std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
         sub_ctxs_.clear();
     }
 
-    // Release thread-local Lua handler references while the Lua state is
-    // still alive.  If these were left until thread/process teardown, the
-    // sol::main_function destructors would unref into an already-destroyed
-    // Lua state (access violation at static destruction).
+    // 趁 Lua 状态仍然存活时释放 thread_local 中的 Lua 处理器引用。
+    // 若留到线程/进程销毁时再释放，
+    // sol::main_function 析构函数会在已销毁的
+    // Lua 状态上执行 unref（静态销毁时访问违例）。
     {
         auto& tls = tlsNats();
         tls.subs.clear();
@@ -318,7 +318,7 @@ void NatsManager::Disconnect()
     LOG_INFO("[NatsManager] disconnected");
 }
 
-// ── Publish ──────────────────────────────────────────────────────────
+// ── 发布 ──────────────────────────────────────────────────────────
 
 void NatsManager::Publish(const std::string&       subject,
                           const Meta&              meta,
@@ -369,13 +369,13 @@ void NatsManager::Publish(const std::string&       subject,
                   natsStatus_GetText(s));
 }
 
-// ── Subscribe ────────────────────────────────────────────────────────
+// ── 订阅 ────────────────────────────────────────────────────────
 //
-// Store the handler in the current worker's thread_local subscription
-// map, then register the NATS subscription.  The nats.c callback
-// (OnNatsSubMsg) posts back to this worker so the actual handler
-// runs on the same thread that subscribed — no locks needed for the
-// subs lookup on the hot path.
+// 把处理器存入当前 Worker 的 thread_local 订阅映射，
+// 然后注册 NATS 订阅。nats.c 回调
+// （OnNatsSubMsg）回投到该 Worker，因此实际处理器
+// 运行在订阅所在的同一线程 —— 热路径上的订阅查找
+// 无需加锁。
 
 void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
 {
@@ -385,17 +385,17 @@ void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
         return;
     }
 
-    // Capture current worker index for the per-subscription closure
+    // 为每个订阅的闭包捕获当前 Worker 索引
     uint32_t wi = 0;
     auto cur = WorkerManager::Instance()->GetCurWorker();
     if (cur)
         wi = cur->GetIndex();
 
-    // Store handler in this worker's thread_local storage (no lock)
+    // 把处理器存入该 Worker 的 thread_local 存储（无锁）
     tlsNats().subs[subject] = std::move(handler);
 
-    // Allocate per-subscription context that nats.c will pass back to
-    // OnNatsSubMsg.  Freed in Disconnect() after the connection closes.
+    // 分配 nats.c 会回传给 OnNatsSubMsg 的
+    // 每订阅上下文。在连接关闭后的 Disconnect() 中释放。
     auto ctx = std::make_unique<NatsSubCtx>();
     ctx->worker_index = wi;
 
@@ -412,7 +412,7 @@ void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
         return;
     }
 
-    // Track the context so Disconnect can free it
+    // 跟踪上下文，便于 Disconnect 释放
     {
         std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
         sub_ctxs_.push_back(std::move(ctx));
@@ -421,20 +421,20 @@ void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
     LOG_INFO("[NatsManager] subscribed to '{}' (worker {})", subject, wi);
 }
 
-// ── RequestRaw (coroutine) ──────────────────────────────────────────
+// ── RequestRaw（协程）──────────────────────────────────────────
 //
-// 1. Generate inbox name that embeds the current worker_index.
-// 2. Subscribe to the inbox (OnNatsInboxMsg parses worker_index from
-//    the inbox name — no per-subscription closure needed).
-// 3. Store the promise in thread_local pending map.
-// 4. PublishRequest with inbox as reply subject.
-// 5. Register timeout on this worker's TimerManager.
+// 1. 生成内嵌当前 worker_index 的 inbox 名。
+// 2. 订阅 inbox（OnNatsInboxMsg 从 inbox 名解析 worker_index，
+//    无需每订阅闭包）。
+// 3. 把 promise 存入 thread_local 待处理映射。
+// 4. 以 inbox 作为回复主题执行 PublishRequest。
+// 5. 在该 Worker 的 TimerManager 上注册超时。
 //
-// Both the response handler (posted to worker queue by OnNatsInboxMsg)
-// and the timeout timer (fired by the worker's TimerManager::Update)
-// execute on the same worker thread → they run sequentially, so the
-// second one always finds the pending entry already removed.  No
-// atomic done flag required.
+// 响应处理器（由 OnNatsInboxMsg 投递到 Worker 队列）
+// 与超时定时器（由 Worker 的 TimerManager::Update 触发）
+// 都在同一个 Worker 线程上执行 → 二者顺序运行，因此
+// 后执行的总是发现待处理条目已被移除。
+// 无需原子完成标志。
 
 async_simple::coro::Lazy<NatsResult<std::vector<uint8_t>>>
 NatsManager::RequestRaw(const std::string&          subject,
@@ -448,10 +448,10 @@ NatsManager::RequestRaw(const std::string&          subject,
         co_return NatsResult<std::vector<uint8_t>>{NatsError::Disconnected};
     }
 
-    // ── 1. Unique inbox with embedded worker_index ────────────────
+    // ── 1. 生成带 worker_index 的唯一 inbox ────────────────
     std::string inbox = GenInbox();
 
-    // ── 2. Subscribe to inbox ─────────────────────────────────────
+    // ── 2. 订阅 inbox ─────────────────────────────────────
     natsSubscription* nats_sub = nullptr;
     natsStatus subStatus = natsConnection_Subscribe(
         &nats_sub, conn_, inbox.c_str(),
@@ -464,7 +464,7 @@ NatsManager::RequestRaw(const std::string&          subject,
     }
     natsSubscription_AutoUnsubscribe(nats_sub, 1);
 
-    // ── 3. Promise → thread_local pending map ─────────────────────
+    // ── 3. promise → thread_local 待处理映射 ─────────────────────
     auto promise = std::make_shared<
         async_simple::Promise<NatsResult<std::vector<uint8_t>>>>();
     auto future = promise->getFuture();
@@ -477,7 +477,7 @@ NatsManager::RequestRaw(const std::string&          subject,
         tls.pending[inbox] = std::move(pr);
     }
 
-    // ── 4. PublishRequest ─────────────────────────────────────────
+    // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
     auto payload = detail::BuildPayload(meta, data);
     natsStatus pubStatus = natsConnection_PublishRequest(
         conn_, subject.c_str(), inbox.c_str(),
@@ -486,7 +486,7 @@ NatsManager::RequestRaw(const std::string&          subject,
     {
         LOG_ERROR("[NatsManager] PublishRequest failed: {}",
                   natsStatus_GetText(pubStatus));
-        // Clean up — same worker thread, no races
+        // 清理 —— 同一 Worker 线程，无竞争
         auto& tls = tlsNats();
         auto it = tls.pending.find(inbox);
         if (it != tls.pending.end())
@@ -497,7 +497,7 @@ NatsManager::RequestRaw(const std::string&          subject,
         co_return NatsResult<std::vector<uint8_t>>{NatsError::RequestFailed};
     }
 
-    // ── 5. Timeout timer on the requesting worker's TimerManager ──
+    // ── 5. 在发起请求的 Worker 的 TimerManager 上注册超时定时器 ──
     auto cur = WorkerManager::Instance()->GetCurWorker();
     if (cur)
     {
@@ -507,33 +507,33 @@ NatsManager::RequestRaw(const std::string&          subject,
                 auto& tls = tlsNats();
                 auto it = tls.pending.find(inbox);
                 if (it == tls.pending.end())
-                    return;  // response already handled
+                    return;  // 响应已处理
 
-                // Unsubscribe + destroy subscription
+                // 取消订阅并销毁订阅对象
                 natsSubscription_Unsubscribe(it->second.nats_sub);
                 natsSubscription_Destroy(it->second.nats_sub);
 
-                // Fulfill with Timeout error
+                // 以超时错误结束
                 auto promise = std::move(it->second.promise);
                 tls.pending.erase(it);
                 promise->setValue(
                     NatsResult<std::vector<uint8_t>>{NatsError::Timeout});
             },
-            false /* one-shot */);
+            false /* 一次性 */);
 
-        // Store timer_id in the pending entry
+        // 把 timer_id 存入待处理条目
         auto& tls = tlsNats();
         auto it = tls.pending.find(inbox);
         if (it != tls.pending.end())
             it->second.timer_id = timer_id;
     }
 
-    // ── 6. Await ──────────────────────────────────────────────────
+    // ── 6. 挂起等待 ──────────────────────────────────────────────────
     auto result = co_await std::move(future);
     co_return result;
 }
 
-// ── Reply ────────────────────────────────────────────────────────────
+// ── 回复 ────────────────────────────────────────────────────────────
 
 void NatsManager::Reply(const std::string&       reply_to,
                         const Meta&              meta,
@@ -584,12 +584,12 @@ void NatsManager::Reply(const std::string&       reply_to,
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// nats.c callbacks  (fire on nats.c's internal I/O threads)
+// nats.c 回调（在 nats.c 内部 IO 线程上触发）
 // ══════════════════════════════════════════════════════════════════════
 
-// ── OnNatsSubMsg ─────────────────────────────────────────────────────
-// For persistent subscriptions created via Subscribe().
-// The closure is a NatsSubCtx* holding the subscribing worker's index.
+// ── OnNatsSubMsg（订阅消息回调）─────────────────────────────────────────────────────
+// 供 Subscribe() 创建的持久订阅使用。
+// 闭包是持有订阅 Worker 索引的 NatsSubCtx*。
 
 void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
                                natsSubscription* /*sub*/,
@@ -599,7 +599,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
     auto* ctx = static_cast<NatsSubCtx*>(closure);
     uint32_t worker_index = ctx->worker_index;
 
-    // Extract all data before destroying the natsMsg
+    // 在销毁 natsMsg 前取出全部数据
     const char* subject_cstr = natsMsg_GetSubject(msg);
     if (!subject_cstr)
     {
@@ -621,7 +621,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
 
     natsMsg_Destroy(msg);
 
-    // Route to the subscribing worker thread
+    // 路由到订阅所在的 Worker 线程
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
         [subject, reply_to, payload]() {
@@ -640,7 +640,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
                 return;
             }
 
-            // Wildcard fallback
+            // 通配符回退
             for (auto& kv : tls.subs)
             {
                 if (MatchSub(kv.first, subject))
@@ -661,17 +661,17 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
         });
 }
 
-// ── OnNatsInboxMsg ───────────────────────────────────────────────────
-// For inbox subscriptions created by RequestRaw.
-// The worker_index is extracted from the inbox name itself, so the
-// closure parameter is unused.
+// ── OnNatsInboxMsg（收件箱消息回调）───────────────────────────────────────────────────
+// 供 RequestRaw 创建的 inbox 订阅使用。
+// worker_index 从 inbox 名本身解析，因此
+// 闭包参数未使用。
 
 void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
                                  natsSubscription* /*sub*/,
                                  natsMsg*         msg,
                                  void*            /*closure*/)
 {
-    // Extract inbox (the subject IS the inbox name)
+    // 取出 inbox（主题本身就是 inbox 名）
     const char* subject_cstr = natsMsg_GetSubject(msg);
     if (!subject_cstr)
     {
@@ -680,17 +680,17 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
     }
     std::string inbox = subject_cstr;
 
-    // Parse the originating worker from the inbox name
+    // 从 inbox 名解析发起请求的 Worker
     uint32_t worker_index = ParseInboxWorkerIndex(inbox);
 
-    // Detect server-side "503 No Responders" status message: when
-    // PublishRequest targets a subject with no subscribers, modern NATS
-    // servers immediately reply to the inbox with an empty message carrying
-    // a "Status: 503" header instead of letting the request time out.
-    // Treat it as an error, not a successful reply.
+    // 检测服务端 "503 No Responders" 状态消息：当
+    // PublishRequest 的目标主题没有订阅者时，现代 NATS
+    // 服务器会立即向 inbox 回复一条带
+    // "Status: 503" 头的空消息，而不是让请求超时。
+    // 应将其视为错误，而非成功回复。
     const bool no_responders = natsMsg_IsNoResponders(msg) != 0;
 
-    // Extract payload before destroying msg
+    // 在销毁 msg 前取出载荷
     const char* data_cstr = natsMsg_GetData(msg);
     int         data_len  = natsMsg_GetDataLength(msg);
     std::vector<uint8_t> payload;
@@ -701,16 +701,16 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
 
     natsMsg_Destroy(msg);
 
-    // Route back to the requesting worker thread
+    // 路由回发起请求的 Worker 线程
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
         [inbox, payload, no_responders]() {
             auto& tls = tlsNats();
             auto it = tls.pending.find(inbox);
             if (it == tls.pending.end())
-                return;  // request already timed out
+                return;  // 请求已超时
 
-            // Cancel the timeout timer
+            // 取消超时定时器
             if (it->second.timer_id >= 0)
             {
                 auto cur = WorkerManager::Instance()->GetCurWorker();
@@ -719,15 +719,15 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
                         it->second.timer_id);
             }
 
-            // Destroy subscription (nats.c already auto-unsubscribed,
-            // this just frees the natsSubscription resources)
+            // 销毁订阅（nats.c 已自动取消订阅，
+            // 这里仅释放 natsSubscription 资源）
             if (it->second.nats_sub)
             {
                 natsSubscription_Destroy(it->second.nats_sub);
                 it->second.nats_sub = nullptr;
             }
 
-            // Parse Meta + body
+            // 解析 Meta + 消息体
             Meta meta{};
             std::vector<uint8_t> body;
             if (payload.size() >= sizeof(Meta))
@@ -736,7 +736,7 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
                 body.assign(payload.begin() + sizeof(Meta), payload.end());
             }
 
-            // Fulfill the promise
+            // 完成 promise
             const int error_code =
                 no_responders ? NatsError::NoResponders : NatsError::OK;
             auto promise = std::move(it->second.promise);

@@ -7,10 +7,10 @@
 
 NAMESPACE_BEGIN(gb)
 
-/// Move a sol::function from a coroutine lua_State to the Worker's main state.
-/// Prevents conflicts when a callback captured inside a coroutine fires later
-/// on the Worker thread (coroutine.yield/resume incompatibility).
-/// Mirror of the redis LuaCbBridge pattern in register_redis.cpp.
+/// 把 sol::function 从协程的 lua_State 迁移到 Worker 的主 lua_State。
+/// 防止协程内捕获的回调稍后在 Worker 线程触发时产生冲突
+/// （coroutine.yield/resume 不兼容）。
+/// 与 register_redis.cpp 中 redis 的 LuaCbBridge 模式互为镜像。
 inline sol::function BridgeCallback(sol::function func)
 {
     auto worker = WorkerManager::Instance()->GetCurWorker();
@@ -27,8 +27,8 @@ inline sol::function BridgeCallback(sol::function func)
     return main_func;
 }
 
-/// Register RPC Lua bindings (net.Register, net.Call, RpcCall, RpcReply, net.Await).
-/// Must be called after register_net() creates the global "net" table.
+/// 注册 RPC Lua 绑定（net.Register、net.Call、RpcCall、RpcReply、net.Await）。
+/// 必须在 register_net() 创建全局 "net" 表之后调用。
 void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr);
 
 NAMESPACE_END

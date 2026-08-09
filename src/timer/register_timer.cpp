@@ -23,8 +23,8 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
             return -1;
         }
 
-        // Use shared_ptr to let the callback know its own timer_id
-        // (avoids Lua upvalue capture issues where closure captures nil)
+        // 用 shared_ptr 让回调知道自己的 timer_id
+        // （避免 Lua upvalue 捕获问题——闭包可能捕获到 nil）
         auto id_holder = std::make_shared<int64_t>(0);
         auto timer_id = timer_mgr->RegisterTimer(static_cast<int64_t>(milliseconds), [callback, id_holder]() {
             auto result = callback(static_cast<long long>(*id_holder));

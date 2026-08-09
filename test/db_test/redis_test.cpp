@@ -1,6 +1,6 @@
 #include "redis_test.h"
 #include "define/define.h"
-#include "db/redis/redis_connection.h"
+#include "middleware/redis/redis_connection.h"
 #include "report.h"
 #include <future>
 #include <memory>

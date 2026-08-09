@@ -188,7 +188,7 @@ int EtcdManager::MapError(int code)
     switch (code)
     {
     case 0:                                 return EtcdError::OK;
-    case 5:                                 return EtcdError::KeyNotFound;   // gRPC NOT_FOUND
+    case 5:                                 return EtcdError::KeyNotFound;   // gRPC NOT_FOUND 错误码
     case EtcdError::KeyNotFound:            return EtcdError::KeyNotFound;
     case EtcdError::CompareFailed:          return EtcdError::CompareFailed;
     case EtcdError::KeyAlreadyExists:       return EtcdError::KeyAlreadyExists;
@@ -621,7 +621,7 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Watch
+// Watch（监听）
 // ────────────────────────────────────────────────────────────────────────
 
 int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCallback cb)

@@ -3,7 +3,7 @@
 #include "define/define.h"
 #include <functional>
 #include "script/script.h"
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "concurrentqueue.h"
 #include "timer/timer_manager.h"
 #include <atomic>

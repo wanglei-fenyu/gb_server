@@ -2,7 +2,7 @@
 #include "network/manager/network_manager.h"
 #include "worker/worker_manager.h"
 #include "test.h"
-#include "base/res_path.h"
+#include "misc/res_path.h"
 #include "cxxopts.hpp"
 static bool is_net_init = false;
 

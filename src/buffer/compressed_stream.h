@@ -16,11 +16,11 @@ public:
 class AbstractCompressedInputStream : public google::protobuf::io::ZeroCopyInputStream
 {
 public:
-    //û�ж����������Ҫѹ����������true
+    // 如果没有更多数据需要压缩，返回 true
     virtual bool ExpectAtEnd() = 0;
 };
 
-//level ����zlib
+// level 对应 zlib 压缩等级
 AbstractCompressedOutputStream * get_compressed_output_stream(google::protobuf::io::ZeroCopyOutputStream * ostream, CompressType type, int level=1);
 AbstractCompressedInputStream * get_compressed_input_stream(google::protobuf::io::ZeroCopyInputStream * istream, CompressType type);
 }

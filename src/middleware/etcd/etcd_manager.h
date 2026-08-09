@@ -1,5 +1,5 @@
 #pragma once
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "network/rpc/executor.h"
 #include "define/define.h"
 #include <async_simple/coro/Lazy.h>
@@ -90,7 +90,7 @@ struct EtcdWatchEvent
 //   error_code  — 0 时 events 为增量事件；非 0 表示 watch 结束/出错（events 为空）
 using EtcdWatchCallback = std::function<void(int64_t, int, const std::vector<EtcdWatchEvent>&)>;
 
-// ── ETCD Manager ───────────────────────────────────────────────────────
+// ── ETCD 管理器 ───────────────────────────────────────────────────────
 //
 // 基于 etcd-cpp-apiv3（gRPC），所有阻塞调用均在 EtcdManager 自有的
 // asio::thread_pool 上执行（op_pool_，单线程），完成后自动回投到发起
@@ -189,7 +189,7 @@ public:
     void AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb,
                              std::shared_ptr<void>* keepalive_out = nullptr);
 
-    // ── Watch ────────────────────────────────────────────────────────
+    // ── Watch（监听）────────────────────────────────────────────────────────
     // 回调投递到发起 Watch 的 Worker 帧循环（非 Worker 线程回退 Main Worker）。
     // 返回 watch_id（>0 成功，<=0 失败）；CancelWatch 用同一 id 取消。
 

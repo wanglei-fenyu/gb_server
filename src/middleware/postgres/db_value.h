@@ -16,13 +16,13 @@ enum class DbFieldType : uint8_t
     UINT64,
     FLOAT,
     DOUBLE,
-    NUMERIC,      // numeric/decimal — exact precision, stored as string
+    NUMERIC,      // numeric/decimal — 精确精度，以字符串存储
     STRING,       // text/varchar/char/unknown
     BLOB,         // bytea
     DATE,
     TIME,
-    TIMESTAMP,    // timestamp without time zone
-    TIMESTAMPTZ,  // timestamp with time zone
+    TIMESTAMP,    // 不带时区的 timestamp
+    TIMESTAMPTZ,  // 带时区的 timestamp
     INTERVAL,
     UUID,
     JSON,         // json / jsonb
@@ -33,7 +33,7 @@ enum class DbFieldType : uint8_t
     RANGE,        // int4range/int8range/numrange/tsrange/tstzrange/daterange
     PG_LSN,
     XML,
-    ARRAY,        // PostgreSQL array (text representation)
+    ARRAY,        // PostgreSQL 数组（文本表示）
     MONEY,
     BIT,          // bit / bit varying
 };

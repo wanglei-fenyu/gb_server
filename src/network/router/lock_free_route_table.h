@@ -29,8 +29,8 @@ public:
 
     struct Entry
     {
-        uint64_t begin{0};          // inclusive
-        uint64_t end{0};            // exclusive
+        uint64_t begin{0};          // 包含（闭区间起点）
+        uint64_t end{0};            // 不包含（开区间终点）
         uint32_t worker_index{kInvalidWorker};
     };
 

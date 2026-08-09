@@ -16,7 +16,7 @@ namespace gb
 {
 
 
-//Listener
+//监听函数类型
 typedef std::function<void(const SessionPtr& session, const ReadBufferPtr& buffer, Meta& meta, int meta_size, int64_t data_size)> net_listen_fun;
 
 
@@ -25,8 +25,8 @@ typedef std::function<void(const SessionPtr& session, const ReadBufferPtr& buffe
 //
 // 支持0、1或2个参数的可调用对象：
 //   — 0个参数                     : fn()
-//   — (SessionPtr)                 : fn(session)
-//   — (ProtoMsg)                   : fn(msg)          — 带压缩解析
+//   — (SessionPtr)                 : fn(session)          — 仅会话
+//   — (ProtoMsg)                   : fn(msg)              — 带压缩解析
 //   — (SessionPtr, ProtoMsg)       : fn(session, msg) — 带压缩解析
 //   — (ProtoMsg0, ProtoMsg1)       : fn(meta, msg0)   — 带压缩解析
 // ---------------------------------------------------------------------------

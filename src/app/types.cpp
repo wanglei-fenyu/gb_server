@@ -1,5 +1,5 @@
-﻿#include "types.h"
-#include "base/res_path.h"
+#include "types.h"
+#include "misc/res_path.h"
 #include "pugixml.hpp"
 #include "define/def.h"
 AppTypeMgr::AppTypeMgr()
@@ -73,12 +73,12 @@ std::pair<std::string, std::string> AppTypeMgr::GetServerIpPort(APP_TYPE app_typ
 
 	if (app_type == APP_Global)
 	{
-		// Legacy flat config: <win_tcp ip="..." port="..."/>
+		// 扁平式配置：<win_tcp ip="..." port="..."/>
 		node = root.child(os_entry.c_str());
 	}
 	else
 	{
-		// Hierarchical config: <login><win_tcp ip="..." port="..."/></login>
+		// 层级式配置：<login><win_tcp ip="..." port="..."/></login>
 		std::string app_name = GetAppName(app_type);
 		if (!app_name.empty())
 		{

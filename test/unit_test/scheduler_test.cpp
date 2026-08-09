@@ -18,8 +18,8 @@
 #undef CHECK
 #endif
 
-#include "async/thread_pool_scheduler.h"
-#include "async/thread_pool.h"
+#include "worker/thread_pool_scheduler.h"
+#include "worker/thread_pool.h"
 #include "network/rpc/executor.h"
 
 #include <atomic>

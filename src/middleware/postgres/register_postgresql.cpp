@@ -56,7 +56,7 @@ static gb::DbValue LuaValueToDbValue(sol::object obj)
     if (obj.is<const char*>())
         return gb::DbValue(obj.as<const char*>());
 
-    // fallback: tostring
+    // 回退：tostring
     return gb::DbValue(
         sol::state_view(obj.lua_state())["tostring"](obj).get<std::string>());
 }
@@ -82,7 +82,7 @@ static sol::object DbValueToLua(lua_State* L, const gb::DbValue& val)
         return sol::make_object(L, val.as_float());
     case gb::DbFieldType::DOUBLE:
         return sol::make_object(L, val.as_double());
-    // NUMERIC/DATE/TIME/TIMESTAMP/UUID/JSON/INET/GEOMETRY/XML/ARRAY/BLOB…
+    // 类型名常量：NUMERIC/DATE/TIME/TIMESTAMP/UUID/JSON/INET/GEOMETRY/XML/ARRAY/BLOB…
     // 统一作为字符串返回
     default:
         return sol::make_object(L, std::string(val.as_string()));

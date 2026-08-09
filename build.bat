@@ -1,87 +1,101 @@
 @echo off
-chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
+REM Parse args: build.bat [rebuild]   pass "rebuild" to clean build dir first
+set REBUILD=0
+if /i "%~1"=="rebuild" set REBUILD=1
+
 echo ==========================================
-echo 开始 Windows 编译流程
+echo Start Windows build flow
 echo ==========================================
 
-REM 设置 VS 2026 环境
-echo 初始化 Visual Studio 2026 x64 环境...
+if %REBUILD%==1 (
+    echo [rebuild] detected, cleaning build directory...
+    if exist "build" (
+        rmdir /s /q "build"
+        echo [rebuild] build directory removed
+    ) else (
+        echo [rebuild] build directory not found, skip cleaning
+    )
+    echo.
+)
+
+REM Set up VS 2026 environment
+echo Initializing Visual Studio 2026 x64 environment...
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64
 
-REM 验证编译器是否可用
+REM Verify compiler is available
 where cl >nul 2>nul
 if %errorlevel% neq 0 (
-    echo 错误: VS 环境初始化失败
+    echo ERROR: VS environment init failed
     pause
     exit /b 1
 )
-echo VS x64 环境初始化成功!
+echo VS x64 environment initialized successfully!
 echo.
 
-echo 步骤 1/3: 安装依赖 (conan install)...
-echo   导出补丁配方 (grpc C3539 + cpprestsdk stdext, VS2026 修复)...
+echo Step 1/3: Install dependencies (conan install)...
+echo   Export patched recipes (grpc C3539 + cpprestsdk stdext, VS2026 fixes)...
 conan export --name grpc --version 1.82.0 tools/conan/grpc
 if %errorlevel% neq 0 (
-    echo 错误: grpc 补丁配方导出失败
+    echo ERROR: grpc patched recipe export failed
     pause
     exit /b %errorlevel%
 )
 conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk
 if %errorlevel% neq 0 (
-    echo 错误: cpprestsdk 补丁配方导出失败
+    echo ERROR: cpprestsdk patched recipe export failed
     pause
     exit /b %errorlevel%
 )
-echo   补丁配方导出完成
+echo   Patched recipes exported
 conan install . -pr=profiles/msvc_debug_pr --build=missing
 if %errorlevel% neq 0 (
-    echo 错误: conan install 失败
+    echo ERROR: conan install failed
     pause
     exit /b %errorlevel%
 )
-echo 步骤 1/3 完成!
+echo Step 1/3 done!
 echo.
 
-echo 步骤 2/3: 生成构建文件 (cmake configure)...
+echo Step 2/3: Generate build files (cmake configure)...
 cmake --preset conan-debug
 if %errorlevel% neq 0 (
-    echo 错误: cmake configure 失败
+    echo ERROR: cmake configure failed
     pause
     exit /b %errorlevel%
 )
-echo 步骤 2/3 完成!
+echo Step 2/3 done!
 echo.
 
 echo ==========================================
-echo 准备执行步骤 3/3: 编译项目
+echo About to run step 3/3: build project
 echo ==========================================
 echo.
-echo 即将执行命令: cmake --build --preset conan-debug --parallel
+echo Command: cmake --build --preset conan-debug --parallel
 echo.
-set /p confirm="是否继续编译? (Y/N): "
+set /p confirm="Continue to build? (Y/N): "
 
 if /i "!confirm!" neq "Y" (
-    echo 用户取消编译
+    echo Build cancelled by user
     pause
     exit /b 0
 )
 
 echo.
-echo 步骤 3/3: 编译项目...
+echo Step 3/3: Building project...
 cmake --build --preset conan-debug --parallel
 if %errorlevel% neq 0 (
-    echo 错误: cmake build 失败
+    echo ERROR: cmake build failed
     pause
     exit /b %errorlevel%
 )
 
 echo.
 echo ==========================================
-echo 编译成功完成!
+echo Build completed successfully!
 echo ==========================================
 echo.
-echo 输出目录: build\conan-debug
+echo Output directory: build\Debug\Debug\bin
 pause

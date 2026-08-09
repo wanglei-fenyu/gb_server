@@ -1,4 +1,4 @@
-﻿#pragma once 
+#pragma once 
 #include "define/def.h"
 #include "define/define.h"
 #include "network/io/session.h"
@@ -11,9 +11,9 @@
 #include "network/io/io_service_pool.h"
 #include "network/io/server.h"
 #include "buffer/buffer.h"
-#include "base/md5.hpp"
+#include "misc/md5.hpp"
 #include "network/rpc/executor.h"
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "network/router/router.h"
 #include <atomic>
 #include <mutex>

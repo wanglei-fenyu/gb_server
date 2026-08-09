@@ -8,8 +8,8 @@
 
 namespace MD5 {
 	//////////////////////////////////////////////////////////////////////////////
-	// DATA STRUCTURES
-	// The data representation at each round is a 4-tuple of uint32_t.
+	// 数据结构
+	// 每一轮计算的数据表示为一个 uint32_t 四元组。
 	struct IntermediateData {
 		uint32_t a;
 		uint32_t b;
@@ -17,7 +17,7 @@ namespace MD5 {
 		uint32_t d;
 	};
 	////////////////////////////////////////////////////////////////////////////
-	// CONSTANTS
+	// 常量
 	static constexpr std::array<uint32_t, 64> kConstants = {
 		{0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a,
 		 0xa8304613, 0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
@@ -32,55 +32,53 @@ namespace MD5 {
 		 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391} };
 	static constexpr std::array<uint32_t, 16> kShifts = {
 		{7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21} };
-	// The initial intermediate data.
+	// 初始中间数据。
 	static constexpr IntermediateData kInitialIntermediateData{
 		0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
 	//////////////////////////////////////////////////////////////////////////////
-	// The implementation here is based on the pseudocode provided by Wikipedia:
+	// 本实现基于维基百科提供的伪代码：
 	// https://en.wikipedia.org/wiki/MD5#Pseudocode
 	struct MD5CE {
-		// The input data for a single round consists of 16 uint32_t (64 bytes).
+		// 单轮输入数据为 16 个 uint32_t（64 字节）。
 		using RoundData = std::array<uint32_t, 16>;
 
-		// PADDED MESSAGE GENERATION / EXTRACTION
-		// Given the message length, calculates the padded message length. There has
-		// to be room for the 1-byte end-of-message marker, plus 8 bytes for the
-		// uint64_t encoded message length, all rounded up to a multiple of 64 bytes.
+		// 填充消息生成/提取
+		// 根据消息长度计算填充后的消息长度。需要预留 1 字节的消息结束标记，
+		// 以及 8 字节的 uint64_t 消息长度，再向上取整到 64 字节的倍数。
 		static uint32_t GetPaddedMessageLength(const uint32_t n) {
 			return (((n + 1 + 8) + 63) / 64) * 64;
 		}
-		// Extracts the |i|th byte of a uint64_t, where |i == 0| extracts the least
-		// significant byte. It is expected that 0 <= i < 8.
+		// 提取 uint64_t 的第 |i| 个字节，|i == 0| 提取最低有效字节。
+		// 要求 0 <= i < 8。
 		static uint8_t ExtractByte(const uint64_t value, const uint32_t i) {
 			//    DCHECK_LT(i, 8u);
 			return static_cast<uint8_t>((value >> (i * 8)) & 0xff);
 		}
-		// Extracts the |i|th byte of a message of length |n|.
+		// 提取长度为 |n| 的消息的第 |i| 个填充字节。
 		static uint8_t GetPaddedMessageByte(const char* data, const uint32_t n,
 			const uint32_t m, const uint32_t i) {
 			//    DCHECK_LT(i, m);
 			//    DCHECK_LT(n, m);
 			//    DCHECK_EQ(m % 64, 0u);
 			if (i < n) {
-				// Emit the message itself...
+				// 先输出消息本身...
 				return data[i];
 			}
 			else if (i == n) {
-				// ...followed by the end of message marker.
+				// ...再输出消息结束标记。
 				return 0x80;
 			}
 			else if (i >= m - 8) {
-				// The last 8 bytes encode the original message length times 8.
+				// 最后 8 个字节编码原始消息长度乘以 8。
 				return ExtractByte(n * 8, i - (m - 8));
 			}
 			else {
-				// And everything else is just empyt padding.
+				// 其余部分为填充的零字节。
 				return 0;
 			}
 		}
-		// Extracts the uint32_t starting at position |i| from the padded message
-		// generate by the provided input |data| of length |n|. The bytes are treated
-		// in little endian order.
+		// 从填充消息中提取从位置 |i| 开始的 uint32_t。输入数据 |data| 长度为 |n|。
+		// 字节按小端序处理。
 		static uint32_t GetPaddedMessageWord(const char* data, const uint32_t n,
 			const uint32_t m, const uint32_t i) {
 			//    DCHECK_EQ(i % 4, 0u);
@@ -95,8 +93,7 @@ namespace MD5 {
 				static_cast<uint32_t>((GetPaddedMessageByte(data, n, m, i + 3))
 					<< 24);
 		}
-		// Given an input buffer of length |n| bytes, extracts one round worth of data
-		// starting at offset |i|.
+		// 从长度为 |n| 字节的输入缓冲中，提取从偏移 |i| 开始的一轮数据。
 		static RoundData GetRoundData(const char* data, const uint32_t n,
 			const uint32_t m, const uint32_t i) {
 			//    DCHECK_EQ(i % 64, 0u);
@@ -121,8 +118,8 @@ namespace MD5 {
 							  GetPaddedMessageWord(data, n, m, i + 60)} };
 		}
 		//////////////////////////////////////////////////////////////////////////////
-		// HASH IMPLEMENTATION
-		// Mixes elements |b|, |c| and |d| at round |i| of the calculation.
+		// 哈希实现
+		// 在计算的第 |i| 轮混合元素 |b|、|c| 和 |d|。
 		static uint32_t CalcF(const uint32_t i, const uint32_t b, const uint32_t c,
 			const uint32_t d) {
 			//    DCHECK_LT(i, 64u);
@@ -143,7 +140,7 @@ namespace MD5 {
 			const IntermediateData& intermediate) {
 			return CalcF(i, intermediate.b, intermediate.c, intermediate.d);
 		}
-		// Calculates the indexing function at round |i|.
+		// 计算第 |i| 轮的索引函数。
 		static uint32_t CalcG(const uint32_t i) {
 			//    DCHECK_LT(i, 64u);
 			if (i < 16) {
@@ -159,17 +156,17 @@ namespace MD5 {
 				return (7 * i) % 16;
 			}
 		}
-		// Calculates the rotation to be applied at round |i|.
+		// 计算第 |i| 轮要应用的循环左移位数。
 		static uint32_t GetShift(const uint32_t i) {
 			//    DCHECK_LT(i, 64u);
 			return kShifts[(i / 16) * 4 + (i % 4)];
 		}
-		// Rotates to the left the given |value| by the given |bits|.
+		// 将 |value| 循环左移 |bits| 位。
 		static uint32_t LeftRotate(const uint32_t value, const uint32_t bits) {
 			//    DCHECK_LT(bits, 32u);
 			return (value << bits) | (value >> (32 - bits));
 		}
-		// Applies the ith step of mixing.
+		// 应用第 i 步混合。
 		static IntermediateData ApplyStep(const uint32_t i, const RoundData& data,
 			const IntermediateData& intermediate) {
 			//    DCHECK_LT(i, 64u);
@@ -183,14 +180,14 @@ namespace MD5 {
 				/* c */ intermediate.b,
 				/* d */ intermediate.c };
 		}
-		// Adds two IntermediateData together.
+		// 将两个 IntermediateData 相加。
 		static IntermediateData Add(const IntermediateData& intermediate1,
 			const IntermediateData& intermediate2) {
 			return IntermediateData{
 				intermediate1.a + intermediate2.a, intermediate1.b + intermediate2.b,
 				intermediate1.c + intermediate2.c, intermediate1.d + intermediate2.d };
 		}
-		// Processes an entire message.
+		// 处理整条消息。
 		static IntermediateData ProcessMessage(const char* message,
 			const uint32_t n) {
 			const uint32_t m = GetPaddedMessageLength(n);
@@ -205,12 +202,12 @@ namespace MD5 {
 			return intermediate0;
 		}
 		//////////////////////////////////////////////////////////////////////////////
-		// HELPER FUNCTIONS
+		// 辅助函数
 		static uint32_t StringLength(const char* string) {
 			const char* end = string;
 			while (*end != 0)
 				++end;
-			// Double check that the precision losing conversion is safe.
+			// 双重检查精度丢失的转换是否安全。
 			//    DCHECK(end >= string);
 			//    DCHECK(static_cast<std::ptrdiff_t>(static_cast<uint32_t>(end -
 			//    string)) ==
@@ -222,7 +219,7 @@ namespace MD5 {
 				(((a >> 16) & 0xff) << 8) | ((a >> 24) & 0xff);
 		}
 		//////////////////////////////////////////////////////////////////////////////
-		// WRAPPER FUNCTIONS
+		// 包装函数
 		static uint64_t Hash64(const char* data, uint32_t n) {
 			IntermediateData intermediate = ProcessMessage(data, n);
 			return (static_cast<uint64_t>(SwapEndian(intermediate.a)) << 32) |

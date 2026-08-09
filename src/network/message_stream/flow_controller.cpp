@@ -1,5 +1,5 @@
 #include "flow_controller.h"
-#include "../base/atomic.h"
+#include "misc/atomic.h"
 
 namespace gb
 {

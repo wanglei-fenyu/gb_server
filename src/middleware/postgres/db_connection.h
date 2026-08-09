@@ -15,7 +15,7 @@ namespace gb
 /// 和 WorkerExecutor 无缝配合。
 ///
 /// 实现类：
-///   - PgConnection   (src/db/postgres/pg_connection.h)
+///   - PgConnection   (src/middleware/postgres/pg_connection.h)
 ///
 class DbConnection : public std::enable_shared_from_this<DbConnection>
 {

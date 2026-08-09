@@ -10,15 +10,15 @@ NAMESPACE_BEGIN(gb)
 
 void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
 {
-    // Get the existing "net" table created by register_net()
+    // 获取 register_net() 创建的既有 "net" 表
     sol::table network = (*scriptPtr)["net"];
 
-    // ── Server-side RPC handler registration ──
+    // ── 服务端 RPC 处理器注册 ──
     network["Register"] = [](std::string method, sol::function f) {
         gb::NetworkManager::Instance()->Register(method, f);
     };
 
-    // ── Client-side RPC call ──
+    // ── 客户端 RPC 调用 ──
     network["Call"] = sol::overload(
         [](RpcCallPtr call, std::string method, uint64_t id, sol::variadic_args args) {
             gb::NetworkManager::Instance()->CallImpl(call, method, id, args);
@@ -39,7 +39,7 @@ void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
             }
         });
 
-    // ── RpcCall usertype ──
+    // ── RpcCall 用户类型 ──
     scriptPtr->new_usertype<RpcCall>("RpcCall",
         "new", sol::constructors<RpcCall>(),
         "SetSession", &RpcCall::SetSession,
@@ -49,7 +49,7 @@ void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
         "SetId", &RpcCall::SetId,
         "GetId", &RpcCall::GetId);
 
-    // ── RpcReply usertype ──
+    // ── RpcReply 用户类型 ──
     scriptPtr->new_usertype<RpcReply>("RpcReply",
         "new", sol::constructors<
             RpcReply(Meta&, const std::shared_ptr<Session>&),
@@ -57,14 +57,14 @@ void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
         "Invoke", sol::overload(
             static_cast<void(RpcReply::*)(sol::variadic_args)>(&RpcReply::Invoke)));
 
-    // ── rpc table ──
+    // ── rpc 表 ──
     scriptPtr->create_table("rpc");
 
-    // ── rpc.Await coroutine bridge ──
-    // Call RPC from a Lua coroutine with (err_code, ...values) returns.
+    // ── rpc.Await 协程桥 ──
+    // 从 Lua 协程中发起 RPC 调用，返回 (err_code, ...values)。
     // rpc.Await(method, id, setup, ...) -> err, result
-    // setup is an optional function(call) to configure RpcCall before sending
-    // (e.g. SetSession, SetTimeout, SetId, Cancel).
+    // setup 是可选函数 function(call)，用于在发送前配置 RpcCall
+    // （例如 SetSession、SetTimeout、SetId、Cancel）。
     lua_State* L = scriptPtr->lua_state();
     luaL_dostring(L, R"(
         function rpc.Await(method, id, setup, ...)

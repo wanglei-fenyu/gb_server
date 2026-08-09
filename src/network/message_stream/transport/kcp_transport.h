@@ -5,7 +5,7 @@
 #include <memory>
 #include <vector>
 #include "ikcp.h"
-#include "message_stream/transport/itransport.h"
+#include "network/message_stream/transport/itransport.h"
 
 namespace gb
 {

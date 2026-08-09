@@ -1,7 +1,7 @@
-﻿
+
 #include "session.h"
 #include "network/io/buffer_pack.hpp"
-#include "base/timer_help.h"
+#include "misc/timer_help.h"
 #include "buffer/compressed_stream.h"
 namespace gb
 {
@@ -69,7 +69,7 @@ void Session::Send(const Meta* meta)
 	int64_t       header_pos = write_buffer.Reserve(header_size);
     if (meta == nullptr)
     {
-        //绌烘秷鎭彧鏈夊ご  蹇冭烦鍖?
+        // 空消息只有头（心跳包）
 		write_buffer.SetData(header_pos, reinterpret_cast<const char*>(&header), header_size);
     }
     else

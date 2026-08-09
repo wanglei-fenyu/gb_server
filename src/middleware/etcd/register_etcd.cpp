@@ -56,7 +56,7 @@ sol::table EventsToLua(sol::state_view lua, const std::vector<EtcdWatchEvent>& e
     return tbl;
 }
 
-// ── per-worker watch 回调表 ────────────────────────────────────────────
+// ── 每 Worker 的 watch 回调表 ────────────────────────────────────────────
 // EtcdManager 把 watch 回调投递到发起 Watch 的 Worker 帧循环；
 // Lua 回调函数归属该 Worker 的 Lua 状态，因此按 worker 线程 thread_local
 // 存储（对齐 NATS 订阅的实现方式），保证回调始终在自己的 Lua 状态上执行。
@@ -100,7 +100,7 @@ void register_etcd(std::shared_ptr<Script>& scriptPtr)
 {
     auto etcd = scriptPtr->create_table("etcd");
 
-    // ── Connect / Disconnect ──────────────────────────
+    // ── 连接 / 断开 ──────────────────────────
     etcd["Connect"] = [](const std::string& url) -> int {
         return EtcdManager::Instance()->Connect(url);
     };
@@ -254,7 +254,7 @@ void register_etcd(std::shared_ptr<Script>& scriptPtr)
             });
     };
 
-    // ── Watch ─────────────────────────────────────────
+    // ── Watch（监听）─────────────────────────────────────────
     // 回调运行在发起 Watch 的 Worker 帧循环：
     //   callback(err, events) —— err == 0 时 events 为事件表：
     //     { {type=, key=, value=, prev_value=}, ... }

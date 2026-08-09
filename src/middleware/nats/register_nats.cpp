@@ -48,7 +48,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
 {
     auto nats = scriptPtr->create_table("nats");
 
-    // ── Connect / Disconnect ──────────────────────────
+    // ── 连接 / 断开连接 ──────────────────────────
     nats["Connect"] = [](const std::string& url) -> int {
         return NatsManager::Instance()->Connect(url);
     };
@@ -59,13 +59,13 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         return NatsManager::Instance()->IsConnected();
     };
 
-    // ── Publish (overloaded: raw bytes / protobuf / msgpack) ──
+    // ── 发布（重载：原始字节 / protobuf / msgpack）──
     // Publish(subject, meta_bytes, data_str)
     // Publish(subject, meta_bytes, proto_msg)
     // Publish(subject, meta_bytes, ...)
-    // meta_bytes = BuildMeta output
+    // meta_bytes = BuildMeta 的输出
     nats["Publish"] = sol::overload(
-        // Raw bytes variant
+        // 原始字节变体
         [](const std::string&          subject,
            const std::vector<uint8_t>& meta_bytes,
            const std::string&          data_str) {
@@ -75,7 +75,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             std::vector<uint8_t> data(data_str.begin(), data_str.end());
             NatsManager::Instance()->Publish(subject, meta, data);
         },
-        // Protobuf variant
+        // protobuf 变体
         [](const std::string&          subject,
            const std::vector<uint8_t>& meta_bytes,
            sol::object                  proto_obj) {
@@ -90,7 +90,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
             NatsManager::Instance()->Publish(subject, meta, *msg);
         },
-        // Msgpack variadic variant
+        // msgpack 变参变体
         [](const std::string&          subject,
            const std::vector<uint8_t>& meta_bytes,
            sol::variadic_args           args) {
@@ -102,13 +102,13 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         }
     );
 
-    // ── Reply (overloaded: raw bytes / protobuf / msgpack) ──
+    // ── 回复（重载：原始字节 / protobuf / msgpack）──
     // Reply(reply_to, meta_bytes, data_str)
     // Reply(reply_to, meta_bytes, proto_msg)
     // Reply(reply_to, meta_bytes, ...)
-    // Called inside a Subscribe handler to respond to a Request.
+    // 在 Subscribe 处理器内调用，用于回复 Request。
     nats["Reply"] = sol::overload(
-        // Raw bytes variant
+        // 原始字节变体
         [](const std::string&          reply_to,
            const std::vector<uint8_t>& meta_bytes,
            const std::string&          data_str) {
@@ -118,7 +118,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             std::vector<uint8_t> data(data_str.begin(), data_str.end());
             NatsManager::Instance()->Reply(reply_to, meta, data);
         },
-        // Protobuf variant
+        // protobuf 变体
         [](const std::string&          reply_to,
            const std::vector<uint8_t>& meta_bytes,
            sol::object                  proto_obj) {
@@ -133,7 +133,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
             NatsManager::Instance()->Reply(reply_to, meta, *msg);
         },
-        // Msgpack variadic variant
+        // msgpack 变参变体
         [](const std::string&          reply_to,
            const std::vector<uint8_t>& meta_bytes,
            sol::variadic_args           args) {
@@ -145,12 +145,12 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         }
     );
 
-    // ── Subscribe (overloaded: raw bytes / protobuf / msgpack) ──
+    // ── 订阅（重载：原始字节 / protobuf / msgpack）──
     // Subscribe(subject, handler)
     // Subscribe(subject, handler, proto_name)
     // Subscribe(subject, handler, "msgpack")
     nats["Subscribe"] = sol::overload(
-        // Raw bytes: handler(meta_tbl, body_str, reply_to)
+        // 原始字节：handler(meta_tbl, body_str, reply_to)
         [](const std::string& subject, sol::main_function handler_fn) {
             NatsHandler handler;
             if (!handler_fn.valid()) return;
@@ -172,8 +172,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             };
             NatsManager::Instance()->Subscribe(subject, std::move(handler));
         },
-        // Proto / Msgpack: handler(meta_tbl, proto_tbl, reply_to)
-        //             or  handler(meta_tbl, values_tbl, reply_to)
+        // protobuf / msgpack：handler(meta_tbl, proto_tbl, reply_to)
+        //             或 handler(meta_tbl, values_tbl, reply_to)
         [](const std::string& subject, sol::main_function handler_fn, const std::string& mode) {
             NatsHandler handler;
             if (!handler_fn.valid()) return;
@@ -204,7 +204,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             }
             else
             {
-                // Treat mode as protobuf type name
+                // 把 mode 当作 protobuf 类型名
                 handler = [handler_fn, mode](const Meta& meta,
                                              const std::vector<uint8_t>& body,
                                              const std::string& reply_to) {
@@ -238,7 +238,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         }
     );
 
-    // ── AsyncRequest ───────────────────────────────────────────────
+    // ── AsyncRequest（异步请求）───────────────────────────────────────────────
     // 公开绑定：AsyncRequest(subject, meta_bytes, data_str, callback(err, body_str)[, timeout_ms])
     //        或 AsyncRequest(subject, meta_bytes, data_str, timeout_ms[, callback(err, body_str)])
     // 两种顺序都接受，与 AsyncRequestMsgpack/AsyncRequestProto（回调在最后）以及 nats.Await 桥保持一致。
@@ -290,7 +290,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     };
 
     // AsyncRequestMsgpack(subject, meta_bytes, ...[, timeout_ms], callback)
-    // callback(err, unpacked...)
+    // callback(err, 解包值...)
     nats["AsyncRequestMsgpack"] = [scriptPtr](const std::string& subject,
                                                    const std::vector<uint8_t>& meta_bytes,
                                                    sol::variadic_args args) {
@@ -327,7 +327,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     };
 
     // AsyncRequestProto(subject, meta_bytes, request_proto_obj, response_proto_name[, timeout_ms], callback)
-    // callback(err, response_proto_obj)
+    // callback(err, 响应 protobuf 对象)
     nats["AsyncRequestProto"] = [scriptPtr](const std::string&          subject,
                                              const std::vector<uint8_t>& meta_bytes,
                                              sol::object                  request_obj,

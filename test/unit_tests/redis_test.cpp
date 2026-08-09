@@ -1,6 +1,6 @@
 #include "test_common.h"
-#include "db/redis/redis_connection.h"
-#include "db/redis/redis_config.h"
+#include "middleware/redis/redis_connection.h"
+#include "middleware/redis/redis_config.h"
 #include <async_simple/coro/SyncAwait.h>
 
 using namespace unit_test;

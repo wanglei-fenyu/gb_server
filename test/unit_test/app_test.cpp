@@ -1,6 +1,6 @@
 #include "app_test.h"
-#include "base/res_path.h"
-#include "async/thread_pool_scheduler.h"
+#include "misc/res_path.h"
+#include "worker/thread_pool_scheduler.h"
 #include "network/rpc/executor.h"
 #include "msgpack/msgpack.hpp"
 #include <cstdio>

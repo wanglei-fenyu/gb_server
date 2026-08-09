@@ -91,7 +91,7 @@ public:
     using AsyncCbStrVec = std::function<void(RedisError, std::vector<std::string>)>;
     using AsyncCbPairs  = std::function<void(RedisError, std::vector<std::pair<std::string, double>>)>;
 
-    // ── KV ──
+    // ── 键值（KV）──
     void AsyncSet(std::string key, std::string value, AsyncCb cb);
     void AsyncSetEx(std::string key, std::string value, int64_t ttl_seconds, AsyncCb cb);
     void AsyncGet(std::string key, AsyncCbStr cb);
@@ -100,7 +100,7 @@ public:
     void AsyncIncr(std::string key, AsyncCbInt cb);
     void AsyncIncrBy(std::string key, int64_t delta, AsyncCbInt cb);
 
-    // ── Hash ──
+    // ── 哈希（Hash）──
     void AsyncHSet(std::string key, std::string field, std::string value, AsyncCbInt cb);
     void AsyncHGet(std::string key, std::string field, AsyncCbStr cb);
     void AsyncHDel(std::string key, std::string field, AsyncCbInt cb);
@@ -108,14 +108,14 @@ public:
     void AsyncHVals(std::string key, AsyncCbStrVec cb);
     void AsyncHLen(std::string key, AsyncCbInt cb);
 
-    // ── List ──
+    // ── 列表（List）──
     void AsyncLPush(std::string key, std::string value, AsyncCbInt cb);
     void AsyncRPush(std::string key, std::string value, AsyncCbInt cb);
     void AsyncLPop(std::string key, AsyncCbStr cb);
     void AsyncRPop(std::string key, AsyncCbStr cb);
     void AsyncLLen(std::string key, AsyncCbInt cb);
 
-    // ── Sorted Set ──
+    // ── 有序集合（Sorted Set）──
     void AsyncZAdd(std::string key, double score, std::string member, AsyncCbInt cb);
     void AsyncZRange(std::string key, int64_t start, int64_t stop, bool with_scores, AsyncCbStrVec cb);
     void AsyncZRevRange(std::string key, int64_t start, int64_t stop, bool with_scores, AsyncCbStrVec cb);
@@ -153,7 +153,7 @@ public:
     // 返回 async_simple::coro::Lazy<T>，可在 Worker 线程上 co_await
     // ════════════════════════════════════════════════════════════════════════
 
-    // ── KV ──
+    // ── 键值（KV）──
     async_simple::coro::Lazy<bool>                  CoSet(std::string key, std::string value);
     async_simple::coro::Lazy<bool>                  CoSetEx(std::string key, std::string value, int64_t ttl_seconds);
     async_simple::coro::Lazy<std::string>           CoGet(std::string key);
@@ -162,7 +162,7 @@ public:
     async_simple::coro::Lazy<int64_t>               CoIncr(std::string key);
     async_simple::coro::Lazy<int64_t>               CoIncrBy(std::string key, int64_t delta);
 
-    // ── Hash ──
+    // ── 哈希（Hash）──
     async_simple::coro::Lazy<int64_t>               CoHSet(std::string key, std::string field, std::string value);
     async_simple::coro::Lazy<std::string>           CoHGet(std::string key, std::string field);
     async_simple::coro::Lazy<int64_t>               CoHDel(std::string key, std::string field);
@@ -170,14 +170,14 @@ public:
     async_simple::coro::Lazy<std::vector<std::string>> CoHVals(std::string key);
     async_simple::coro::Lazy<int64_t>               CoHLen(std::string key);
 
-    // ── List ──
+    // ── 列表（List）──
     async_simple::coro::Lazy<int64_t>               CoLPush(std::string key, std::string value);
     async_simple::coro::Lazy<int64_t>               CoRPush(std::string key, std::string value);
     async_simple::coro::Lazy<std::string>           CoLPop(std::string key);
     async_simple::coro::Lazy<std::string>           CoRPop(std::string key);
     async_simple::coro::Lazy<int64_t>               CoLLen(std::string key);
 
-    // ── Sorted Set ──
+    // ── 有序集合（Sorted Set）──
     async_simple::coro::Lazy<int64_t>               CoZAdd(std::string key, double score, std::string member);
     async_simple::coro::Lazy<std::vector<std::string>> CoZRange(std::string key, int64_t start, int64_t stop, bool with_scores);
     async_simple::coro::Lazy<std::vector<std::string>> CoZRevRange(std::string key, int64_t start, int64_t stop, bool with_scores);

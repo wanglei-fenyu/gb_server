@@ -42,7 +42,7 @@
 //#include <google/protobuf/io/gzip_stream.h>
 
 #include <google/protobuf/stubs/common.h>
-#include "../log/net_log_help.h"
+#include "log/net_log_help.h"
 #include "gzip_stream.h"
 
 
@@ -82,7 +82,7 @@ GzipInputStream::GzipInputStream(
 
 GzipInputStream::~GzipInputStream() {
   operator delete(output_buffer_);
-  // Back up input stream if there are unused bytes
+  // 如果有未使用的字节，回退输入流
   if (ExpectAtEnd() && zcontext_.avail_in > 0) {
     sub_stream_->BackUp(zcontext_.avail_in);
     zcontext_.avail_in = 0;
@@ -103,7 +103,7 @@ static inline int internalInflateInit2(
 
 int GzipInputStream::Inflate(int flush) {
   if ((zerror_ == Z_OK) && (zcontext_.avail_out == 0)) {
-    // previous inflate filled output buffer. don't change input params yet.
+    // 上一次 inflate 已填满输出缓冲，暂不改变输入参数。
   } else if (zcontext_.avail_in == 0) {
     const void* in;
     int in_size;
@@ -137,7 +137,7 @@ void GzipInputStream::DoNextOutput(const void** data, int* size) {
   output_position_ = zcontext_.next_out;
 }
 
-// implements ZeroCopyInputStream ----------------------------------
+// 实现 ZeroCopyInputStream ----------------------------------
 bool GzipInputStream::Next(const void** data, int* size) {
   bool ok = (zerror_ == Z_OK) || (zerror_ == Z_STREAM_END)
       || (zerror_ == Z_BUF_ERROR);
@@ -149,12 +149,12 @@ bool GzipInputStream::Next(const void** data, int* size) {
     return true;
   }
   if (zerror_ == Z_STREAM_END) {
-    // First backup stream
+    // 先回退底层流
     if (zcontext_.avail_in) {
       sub_stream_->BackUp(zcontext_.avail_in);
     }
     if (zcontext_.next_out != NULL) {
-      // sub_stream_ may have concatenated streams to follow
+      // sub_stream_ 后面可能还有拼接的流
       zerror_ = inflateEnd(&zcontext_);
       if (zerror_ != Z_OK) {
         return false;
@@ -171,7 +171,7 @@ bool GzipInputStream::Next(const void** data, int* size) {
   }
   zerror_ = Inflate(Z_NO_FLUSH);
   if ((zerror_ == Z_STREAM_END) && (zcontext_.next_out == NULL)) {
-    // The underlying stream's Next returned false inside Inflate.
+    // 底层流的 Next 在 Inflate 内部返回了 false。
     return false;
   }
   ok = (zerror_ == Z_OK) || (zerror_ == Z_STREAM_END)
@@ -273,7 +273,7 @@ void GzipOutputStream::Init(ZeroCopyOutputStream* sub_stream,
   zcontext_.avail_in = 0;
   zcontext_.total_in = 0;
   zcontext_.msg = NULL;
-  // default to GZIP format
+  // 默认为 GZIP 格式
   int windowBitsFormat = 16;
   if (options.format == ZLIB) {
     windowBitsFormat = 0;
@@ -294,7 +294,7 @@ GzipOutputStream::~GzipOutputStream() {
   }
 }
 
-// private
+// 私有
 int GzipOutputStream::Deflate(int flush) {
   int error = Z_OK;
   do {
@@ -312,16 +312,16 @@ int GzipOutputStream::Deflate(int flush) {
     error = deflate(&zcontext_, flush);
   } while (error == Z_OK && zcontext_.avail_out == 0);
   if ((flush == Z_FULL_FLUSH) || (flush == Z_FINISH)) {
-    // Notify lower layer of data.
+    // 通知底层有数据。
     sub_stream_->BackUp(zcontext_.avail_out);
-    // We don't own the buffer anymore.
+    // 我们不再拥有该缓冲。
     sub_data_ = NULL;
     sub_data_size_ = 0;
   }
   return error;
 }
 
-// implements ZeroCopyOutputStream ---------------------------------
+// 实现 ZeroCopyOutputStream ---------------------------------
 bool GzipOutputStream::Next(void** data, int* size) {
   if ((zerror_ != Z_OK) && (zerror_ != Z_BUF_ERROR)) {
     return false;
@@ -333,13 +333,13 @@ bool GzipOutputStream::Next(void** data, int* size) {
     }
   }
   if (zcontext_.avail_in == 0) {
-    // all input was consumed. reset the buffer.
+    // 所有输入已消费，重置缓冲。
     zcontext_.next_in = static_cast<Bytef*>(input_buffer_);
     zcontext_.avail_in = input_buffer_length_;
     *data = input_buffer_;
     *size = input_buffer_length_;
   } else {
-    // The loop in Deflate should consume all avail_in
+    // Deflate 中的循环应消费全部 avail_in
     //GOOGLE_LOG(DFATAL) << "Deflate left bytes unconsumed";
   }
   return true;
@@ -372,5 +372,5 @@ bool GzipOutputStream::Close() {
   return ok;
 }
 
-} // namespace pbrpc
+} // namespace gb
 

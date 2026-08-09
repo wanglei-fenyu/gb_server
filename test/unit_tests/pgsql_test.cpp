@@ -1,7 +1,7 @@
 #include "test_common.h"
-#include "db/postgres/pg_connection.h"
-#include "db/postgres/db_config.h"
-#include "db/postgres/db_result.h"
+#include "middleware/postgres/pg_connection.h"
+#include "middleware/postgres/db_config.h"
+#include "middleware/postgres/db_result.h"
 #include <async_simple/coro/SyncAwait.h>
 
 using namespace unit_test;

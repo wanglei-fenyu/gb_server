@@ -1,8 +1,10 @@
 #!/bin/bash
 
 # Linux 编译脚本
-# 使用方法: ./build.sh [venv_path]
+# 使用方法: ./build.sh [venv_path] [rebuild]
 # 例如: ./build.sh ~/my_venv
+#       ./build.sh ~/my_venv rebuild   (清理构建目录后重新完整编译)
+#       ./build.sh rebuild             (venv 使用默认 ~/.venv)
 
 set -e
 
@@ -14,8 +16,27 @@ echo "=========================================="
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# 虚拟环境路径（可通过参数指定，默认为 ~/.venv）
+# 解析参数: rebuild 标志 + 虚拟环境路径（默认为 ~/.venv）
+REBUILD=0
 VENV_PATH="${1:-$HOME/.venv}"
+if [[ "${1}" == "rebuild" ]]; then
+    REBUILD=1
+    VENV_PATH="${2:-$HOME/.venv}"
+elif [[ "${2}" == "rebuild" ]]; then
+    REBUILD=1
+fi
+
+# rebuild 模式: 清理构建目录
+if [[ ${REBUILD} -eq 1 ]]; then
+    echo "[rebuild] 检测到 rebuild 参数，清理构建目录..."
+    if [ -d "build" ]; then
+        rm -rf build
+        echo "[rebuild] build 目录已删除"
+    else
+        echo "[rebuild] build 目录不存在，跳过清理"
+    fi
+    echo ""
+fi
 
 # 检查并激活虚拟环境
 if [ -d "$VENV_PATH" ]; then

@@ -49,7 +49,7 @@ PgConnection::~PgConnection()
 //   3. PQconsumeInput → 读取服务端数据
 //   4. PQisBusy      → 若返回 1，等待 socket 可读后重试
 //   5. PQgetResult   → 收集结果（循环）
-//   6. callback(result)
+//   6. callback(result) → 触发回调
 //   7. StartNext()   → 处理队列中下一个请求
 // =========================================================================
 
@@ -322,7 +322,7 @@ async_simple::coro::Lazy<DbResult> PgConnection::Query(
         temp_strs.reserve(params_copy->size());
 
         for (const auto& p : *params_copy) {
-            formats.push_back(0); // text format
+            formats.push_back(0); // 文本格式
             if (p.is_null()) {
                 values.push_back(nullptr);
                 lengths.push_back(0);
@@ -709,7 +709,7 @@ DbResult PgConnection::ParseResult(PGresult* res)
     }
 
     if (status == PGRES_COMMAND_OK) {
-        // INSERT / UPDATE / DELETE
+        // INSERT / UPDATE / DELETE 命令
         const char* affected_str = PQcmdTuples(res);
         uint64_t affected = 0;
         if (affected_str && affected_str[0] != '\0')
@@ -731,9 +731,9 @@ DbValue PgConnection::ToDbValue(const char* value, Oid type_oid)
     switch (type_oid) {
         case 16:   // bool
             return DbValue(value[0] == 't');
-        case 20:   // int8  (int64)
-        case 21:   // int2  (int16)
-        case 23:   // int4  (int32)
+        case 20:   // int8（int64）
+        case 21:   // int2（int16）
+        case 23:   // int4（int32）
             return DbValue(static_cast<int64_t>(std::atoll(value)));
         case 700:  // float4
             return DbValue(static_cast<float>(std::atof(value)));

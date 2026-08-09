@@ -1,5 +1,5 @@
 #pragma once
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "concurrentqueue.h"
 #include "log/log.h"
 #include <atomic>

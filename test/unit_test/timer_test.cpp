@@ -1,6 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include "worker/worker_manager.h"
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "log/log.h"
 
 using namespace gb;

@@ -1,11 +1,11 @@
 #include "byte_stream.h"
 #include "buffer/buffer.h"
 #include "buffer/tran_buf_pool.h"
-#include "base/atomic.h"
-#include "base/endpoint_help.h"
-#include "message_stream/transport/kcp_transport.h"
-#include "message_stream/transport/tcp_transport.h"
-#include "message_stream/transport/ssl_transport.h"
+#include "misc/atomic.h"
+#include "misc/endpoint_help.h"
+#include "network/message_stream/transport/kcp_transport.h"
+#include "network/message_stream/transport/tcp_transport.h"
+#include "network/message_stream/transport/ssl_transport.h"
 namespace gb
 {
 

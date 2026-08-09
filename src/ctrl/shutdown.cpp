@@ -21,7 +21,7 @@ void ShutdownManager::Shutdown()
     bool expected = false;
     if (!shutdown_requested_.compare_exchange_strong(expected, true))
     {
-        return; // 宸插浜庡叧闂姸鎬?
+        return; // 已经处于关闭状态
     }
     LOG_INFO("Graceful shutdown initiated");
     AdvancePhase();
@@ -48,13 +48,13 @@ bool ShutdownManager::WaitForShutdown(int timeout_ms)
 
     if (timeout_ms < 0)
     {
-        // 鏃犻檺绛夊緟
+        // 无限等待
         phase_cv_.wait(lock, [this]() { return current_phase_.load() == ShutdownPhase::Done; });
         return true;
     }
     else
     {
-        // 甯﹁秴鏃剁瓑寰?
+        // 带超时等待
         return phase_cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
                                   [this]() { return current_phase_.load() == ShutdownPhase::Done; });
     }
@@ -77,16 +77,16 @@ void ShutdownManager::ForceShutdown()
 
 void ShutdownManager::AdvancePhase()
 {
-    // 闃叉閫掑綊璋冪敤锛屼絾璁板綍闇€瑕佸啀娆℃帹杩?
+    // 防止递归调用，但记录需要再次推进
     if (is_advancing_.exchange(true))
     {
-        // 宸茬粡鍦?AdvancePhase 涓紝鏍囪闇€瑕佸啀娆℃帹杩?
+        // 已经在 AdvancePhase 中，标记需要再次推进
         pending_advance_.store(true);
         LOG_DEBUG("AdvancePhase already in progress, will retry later");
         return;
     }
 
-    // RAII 鑷姩閲嶇疆鏍囧織锛屽苟澶勭悊寰呭鐞嗙殑鎺ㄨ繘
+    // RAII 自动重置标志，并处理待处理的推进
     struct ResetGuard
     {
         std::atomic<bool>& flag;
@@ -96,16 +96,16 @@ void ShutdownManager::AdvancePhase()
         ~ResetGuard()
         {
             flag.store(false);
-            // 濡傛灉鏈夊緟澶勭悊鐨勬帹杩涜姹傦紝鍦ㄩ€€鍑哄墠鎵ц
+            // 如果有待处理的推进请求，在退出前执行
             if (pending.exchange(false))
             {
-                // 娉ㄦ剰锛氳繖閲屼笉鑳界洿鎺ヨ皟鐢?AdvancePhase锛岄渶瑕佽澶栭儴寰幆鏉ュ鐞?
-                // 鎵€浠ュ彧鏄竻闄ゆ爣蹇楋紝鐢卞灞傚惊鐜鐞?
+                // 注意：这里不能直接调用 AdvancePhase，需要让外部循环来处理
+                // 所以只是清除标志，由外层循环处理
             }
         }
     } guard{is_advancing_, pending_advance_};
 
-    // 寰幆鎵ц锛岀洿鍒版病鏈夊緟澶勭悊鐨勬帹杩?
+    // 循环执行，直到没有待处理的推进
     bool has_pending = false;
     do {
         has_pending = false;
@@ -139,13 +139,13 @@ void ShutdownManager::AdvancePhase()
                 return;
         }
 
-        // 鍏堟洿鏂扮姸鎬?
+        // 先更新状态
         current_phase_.store(next);
 
-        // 閫氱煡绛夊緟鑰?
+        // 通知等待者
         phase_cv_.notify_all();
 
-        // 璋冪敤鍥炶皟锛堝洖璋冧腑鍙兘浼氬啀娆¤皟鐢?NextPhase锛屼絾浼氳涓婇潰鐨勯€掑綊妫€鏌ユ嫤鎴級
+        // 调用回调（回调中可能会再次调用 NextPhase，但会被上面的递归检查拦截）
         switch (current)
         {
             case ShutdownPhase::Normal:
@@ -168,10 +168,10 @@ void ShutdownManager::AdvancePhase()
                 break;
         }
 
-        // 妫€鏌ュ湪鍥炶皟鎵ц鏈熼棿鏄惁鏈夋柊鐨勬帹杩涜姹?
+        // 检查在回调执行期间是否有新的推进请求
         has_pending = pending_advance_.exchange(false);
 
-    } while (has_pending); // 濡傛灉鏈夊緟澶勭悊鐨勬帹杩涳紝缁х画寰幆
+    } while (has_pending); // 如果有待处理的推进，继续循环
 }
 
 } // namespace gb

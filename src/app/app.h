@@ -4,8 +4,8 @@
 #include <chrono>
 #include <atomic>
 #include <functional>
-#include "async/shutdown.h"
-#include "async/signal_handler.h"
+#include "ctrl/shutdown.h"
+#include "ctrl/signal_handler.h"
 #include "log/log.h"
 
 namespace gb

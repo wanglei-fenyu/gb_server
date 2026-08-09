@@ -1,6 +1,6 @@
 #pragma once
 #include <memory>
-#include "../base/atomic.h"
+#include "misc/atomic.h"
 
 #ifndef TRAN_BUF_BLOCK_BASE_SIZE
 // 基础块大小 = 64B
@@ -8,7 +8,7 @@
 #endif
 
 #ifndef TRAN_BUF_BLOCK_MAX_FACTOR
-// 最���块大小 = 64<<9 = 32K
+// 最大块大小 = 64<<9 = 32K
 #define TRAN_BUF_BLOCK_MAX_FACTOR (9u)
 #endif
 

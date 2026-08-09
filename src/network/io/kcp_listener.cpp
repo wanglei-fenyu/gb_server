@@ -1,5 +1,5 @@
 #include "kcp_listener.h"
-#include "base/endpoint_help.h"
+#include "misc/endpoint_help.h"
 #include "ikcp.h"
 
 namespace gb

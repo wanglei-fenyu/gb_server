@@ -89,7 +89,7 @@ static void register_net(std::shared_ptr<Script>& scriptPtr)
                                             gb::NetworkManager::Instance()->Send(session, meta, *messgae);
                                     });
     // ── BuildMeta ─────────────────────────────────
-    // Lua: meta_table -> binary bytes
+    // Lua：meta_table -> 二进制字节
     network["BuildMeta"] = [](sol::table meta_tbl) -> std::vector<uint8_t> {
         Meta meta;
         meta.mode           = static_cast<MsgMode>(meta_tbl.get_or("mode", 0));
@@ -104,7 +104,7 @@ static void register_net(std::shared_ptr<Script>& scriptPtr)
     };
 
     // ── ParseMeta ─────────────────────────────────
-    // binary bytes -> Lua table
+    // 二进制字节 -> Lua table
     network["ParseMeta"] = [scriptPtr](const std::vector<uint8_t>& data) -> sol::table {
         Meta meta{};
         if (data.size() >= sizeof(meta))

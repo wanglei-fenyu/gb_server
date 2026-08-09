@@ -1,7 +1,7 @@
-﻿#include "worker.h"
+#include "worker.h"
 #include "log/log.h"
 #include "script/register_script.h"
-#include "base/res_path.h"
+#include "misc/res_path.h"
 #include "network/rpc/executor.h"
 #include "network/rpc/rpc_call.h"
 

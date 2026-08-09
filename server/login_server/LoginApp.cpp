@@ -1,6 +1,6 @@
 #include "LoginApp.h"
 #include "app/types.h"
-#include "base/res_path.h"
+#include "misc/res_path.h"
 #include "network/http/register_http.h"
 
 // HTTP 连接 io_context 池大小（每个 io_context 一个线程，连接轮询分布）

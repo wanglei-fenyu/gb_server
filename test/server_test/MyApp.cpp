@@ -1,10 +1,10 @@
 #include "MyApp.h"
 #include "test.h"
 #include "worker/worker_manager.h"
-#include "base/res_path.h"
+#include "misc/res_path.h"
 #include "network/manager/network_manager.h"
 #include "cxxopts.hpp"
-#include "../../src/base/singleton.h"
+#include "../../src/misc/singleton.h"
 
  MyApp::MyApp(int argc, char* argv[]) :
     App(argc, argv)

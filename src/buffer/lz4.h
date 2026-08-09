@@ -2,58 +2,60 @@
 namespace gb {
 
 //****************************
-// Simple Functions
+// 简单函数
 //****************************
 
 int LZ4_compress   (const char* source, char* dest, int isize);
 int LZ4_uncompress (const char* source, char* dest, int osize);
 
 /*
-LZ4_compress() :
-	isize  : is the input size. Max supported value is ~1.9GB
-	return : the number of bytes written in buffer dest
-			 or 0 if the compression fails (if LZ4_COMPRESSMIN is set)
-	note : destination buffer must be already allocated.
-		destination buffer must be sized to handle worst cases situations (input data not compressible)
-		worst case size evaluation is provided by function LZ4_compressBound()
+LZ4_compress()：
+	isize  ：输入大小，最大支持约 1.9GB
+	return ：写入 dest 缓冲区的字节数；
+	         若压缩失败返回 0（设置了 LZ4_COMPRESSMIN 时）
+	note   ：目标缓冲区必须已分配。
+	         目标缓冲区必须按最坏情况（输入数据不可压缩）大小分配，
+	         最坏情况大小由 LZ4_compressBound() 给出。
 
-LZ4_uncompress() :
-	osize  : is the output size, therefore the original size
-	return : the number of bytes read in the source buffer
-			 If the source stream is malformed, the function will stop decoding and return a negative result, indicating the byte position of the faulty instruction
-			 This function never writes beyond dest + osize, and is therefore protected against malicious data packets
-	note : destination buffer must be already allocated
+LZ4_uncompress()：
+	osize  ：输出大小，即原始大小
+	return ：从源缓冲区读取的字节数
+	         若源数据流损坏，函数停止解码并返回负值，
+	         指示出错指令的字节位置
+	         本函数从不写超过 dest + osize，可防御恶意数据包
+	note   ：目标缓冲区必须已分配
 */
 
 
 //****************************
-// Advanced Functions
+// 高级函数
 //****************************
 
 int LZ4_compressBound(int isize);
 
 /*
-LZ4_compressBound() :
-	Provides the maximum size that LZ4 may output in a "worst case" scenario (input data not compressible)
-	primarily useful for memory allocation of output buffer.
+LZ4_compressBound()：
+	返回 LZ4 在"最坏情况"（输入数据不可压缩）下可能输出的最大大小，
+	主要用于输出缓冲区内存分配。
 
-	isize  : is the input size. Max supported value is ~1.9GB
-	return : maximum output size in a "worst case" scenario
-	note : this function is limited by "int" range (2^31-1)
+	isize  ：输入大小，最大支持约 1.9GB
+	return ："最坏情况"下的最大输出大小
+	note   ：本函数受 "int" 范围限制（2^31-1）
 */
 
 
 int LZ4_uncompress_unknownOutputSize (const char* source, char* dest, int isize, int maxOutputSize);
 
 /*
-LZ4_uncompress_unknownOutputSize() :
-	isize  : is the input size, therefore the compressed size
-	maxOutputSize : is the size of the destination buffer (which must be already allocated)
-	return : the number of bytes decoded in the destination buffer (necessarily <= maxOutputSize)
-			 If the source stream is malformed, the function will stop decoding and return a negative result, indicating the byte position of the faulty instruction
-			 This function never writes beyond dest + maxOutputSize, and is therefore protected against malicious data packets
-	note   : Destination buffer must be already allocated.
-	         This version is slightly slower than LZ4_uncompress()
+LZ4_uncompress_unknownOutputSize()：
+	isize  ：输入大小，即压缩后大小
+	maxOutputSize ：目标缓冲区大小（必须已分配）
+	return ：目标缓冲区中解码的字节数（必然 <= maxOutputSize）
+	         若源数据流损坏，函数停止解码并返回负值，
+	         指示出错指令的字节位置
+	         本函数从不写超过 dest + maxOutputSize，可防御恶意数据包
+	note   ：目标缓冲区必须已分配。
+	         本版本比 LZ4_uncompress() 略慢
 */
 
 
@@ -61,19 +63,19 @@ int LZ4_compressCtx(void** ctx, const char* source,  char* dest, int isize);
 int LZ4_compress64kCtx(void** ctx, const char* source,  char* dest, int isize);
 
 /*
-LZ4_compressCtx() :
-	This function explicitly handles the CTX memory structure.
-	It avoids allocating/deallocating memory between each call, improving performance when malloc is heavily invoked.
-	This function is only useful when memory is allocated into the heap (HASH_LOG value beyond STACK_LIMIT)
-	Performance difference will be noticeable only when repetitively calling the compression function over many small segments.
-	Note : by default, memory is allocated into the stack, therefore "malloc" is not invoked.
-LZ4_compress64kCtx() :
-	Same as LZ4_compressCtx(), but specific to small inputs (<64KB).
-	isize *Must* be <64KB, otherwise the output will be corrupted.
+LZ4_compressCtx()：
+	本函数显式管理 CTX 内存结构。
+	避免每次调用时分配/释放内存，在频繁调用 malloc 时提高性能。
+	仅当内存分配在堆上时有用（HASH_LOG 值超过 STACK_LIMIT）。
+	性能差异仅在重复对许多小数据段调用压缩函数时明显。
+	note：默认情况下内存分配在栈上，因此不会调用 "malloc"。
+LZ4_compress64kCtx()：
+	与 LZ4_compressCtx() 相同，但针对小输入（<64KB）优化。
+	isize *必须* <64KB，否则输出将损坏。
 
-	On first call : provide a *ctx=NULL; It will be automatically allocated.
-	On next calls : reuse the same ctx pointer.
-	Use different pointers for different threads when doing multi-threading.
+	首次调用：传入 *ctx=NULL，会自动分配。
+	后续调用：复用同一个 ctx 指针。
+	多线程时请为不同线程使用不同指针。
 
 */
 

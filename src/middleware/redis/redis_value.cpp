@@ -35,7 +35,7 @@ int64_t SafeStoll(const std::string& s)
     return static_cast<int64_t>(v);
 }
 
-} // anonymous namespace
+} // 匿名命名空间
 
 std::string RedisValue::as_str() const
 {

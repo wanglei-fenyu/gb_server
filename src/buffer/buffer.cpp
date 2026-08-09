@@ -1,6 +1,6 @@
 #include "buffer.h"
 #include "tran_buf_pool.h"
-#include "../log/net_log_help.h"
+#include "log/net_log_help.h"
 
 
 namespace gb

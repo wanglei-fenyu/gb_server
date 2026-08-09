@@ -10,7 +10,7 @@ void protobuf_new_table(lua_State* L, const google::protobuf::Message* msg)
 	{
 		const google::protobuf::FieldDescriptor* fd = des->field(i);
 		std::string key = std::string(fd->name());
-		lua_pushstring(L, key.c_str());//key
+		lua_pushstring(L, key.c_str());// 键
 		if (fd->is_repeated())
 		{
 			int arr_len = ref->FieldSize(*msg, fd);

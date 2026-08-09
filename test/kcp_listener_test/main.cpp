@@ -20,8 +20,8 @@
 #include "network/io/message_meta.h"
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
-#include "message_stream/message_header.h"
-#include "message_stream/message_stream.h"
+#include "network/message_stream/message_header.h"
+#include "network/message_stream/message_stream.h"
 #include "buffer/buffer.h"
 
 using namespace gb;

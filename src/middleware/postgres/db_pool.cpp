@@ -45,7 +45,7 @@ std::shared_ptr<DbConnectionPool> DbConnectionPool::Create(
 }
 
 // =========================================================================
-// Start / Stop
+// 启动 / 停止
 // =========================================================================
 
 async_simple::coro::Lazy<bool> DbConnectionPool::Start()
@@ -117,7 +117,7 @@ async_simple::coro::Lazy<void> DbConnectionPool::Stop()
 }
 
 // =========================================================================
-// Acquire / Release
+// 获取 / 释放
 // =========================================================================
 
 async_simple::coro::Lazy<DbConnectionPtr> DbConnectionPool::Acquire()

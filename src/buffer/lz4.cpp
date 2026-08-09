@@ -36,100 +36,100 @@
 */
 
 //**************************************
-// Tuning parameters
+// 调优参数
 //**************************************
-// COMPRESSIONLEVEL :
-// Increasing this value improves compression ratio
-// Lowering this value reduces memory usage
-// Reduced memory usage typically improves speed, due to cache effect (ex : L1 32KB for Intel, L1 64KB for AMD)
-// Memory usage formula : N->2^(N+2) Bytes (examples : 12 -> 16KB ; 17 -> 512KB)
+// COMPRESSIONLEVEL：
+// 增大该值可提高压缩率
+// 减小该值可降低内存占用
+// 内存占用减小通常会因缓存效应提升速度（例：Intel L1 32KB，AMD L1 64KB）
+// 内存占用公式：N -> 2^(N+2) 字节（例：12 -> 16KB；17 -> 512KB）
 #define COMPRESSIONLEVEL 12
 
-// NOTCOMPRESSIBLE_CONFIRMATION :
-// Decreasing this value will make the algorithm skip faster data segments considered "incompressible"
-// This may decrease compression ratio dramatically, but will be faster on incompressible data
-// Increasing this value will make the algorithm search more before declaring a segment "incompressible"
-// This could improve compression a bit, but will be slower on incompressible data
-// The default value (6) is recommended
+// NOTCOMPRESSIBLE_CONFIRMATION：
+// 减小该值会让算法更快跳过被视为"不可压缩"的数据段
+// 这可能会显著降低压缩率，但在不可压缩数据上会更快
+// 增大该值会让算法在判定某段"不可压缩"前做更多搜索
+// 可能略微提升压缩率，但在不可压缩数据上会更慢
+// 推荐使用默认值（6）
 #define NOTCOMPRESSIBLE_CONFIRMATION 6
 
-// LZ4_COMPRESSMIN :
-// Compression function will *fail* if it is not successful at compressing input by at least LZ4_COMPRESSMIN bytes
-// Since the compression function stops working prematurely, it results in a speed gain
-// The output however is unusable. Compression function result will be zero.
-// Default : 0 = disabled
+// LZ4_COMPRESSMIN：
+// 若压缩无法比原始输入至少节省 LZ4_COMPRESSMIN 字节，压缩函数将*失败*
+// 由于压缩函数会提前停止工作，因此能获得速度提升
+// 但此时输出不可用，压缩函数返回 0。
+// 默认：0 = 禁用
 #define LZ4_COMPRESSMIN 0
 
-// BIG_ENDIAN_NATIVE_BUT_INCOMPATIBLE :
-// This will provide a boost to performance for big endian cpu, but the resulting compressed stream will be incompatible with little-endian CPU.
-// You can set this option to 1 in situations where data will stay within closed environment
-// This option is useless on Little_Endian CPU (such as x86)
+// BIG_ENDIAN_NATIVE_BUT_INCOMPATIBLE：
+// 该选项能为大端 CPU 带来性能提升，但生成的压缩流将与小端 CPU 不兼容。
+// 当数据只会在封闭环境中使用时，可将此选项设为 1
+// 该选项在小端 CPU（如 x86）上无效
 //#define BIG_ENDIAN_NATIVE_BUT_INCOMPATIBLE 1
 
 
 
 //**************************************
-// CPU Feature Detection
+// CPU 特性检测
 //**************************************
-// 32 or 64 bits ?
-#if (defined(__x86_64__) || defined(__x86_64) || defined(__amd64__) || defined(__amd64) || defined(__ppc64__) || defined(_WIN64) || defined(__LP64__) || defined(_LP64) )   // Detects 64 bits mode
+// 32 位还是 64 位？
+#if (defined(__x86_64__) || defined(__x86_64) || defined(__amd64__) || defined(__amd64) || defined(__ppc64__) || defined(_WIN64) || defined(__LP64__) || defined(_LP64) )   // 检测 64 位模式
 #  define LZ4_ARCH64 1
 #else
 #  define LZ4_ARCH64 0
 #endif
 
-// Little Endian or Big Endian ?
-// Note : overwrite the below #define if you know your architecture endianess
+// 小端还是大端？
+// 注：如果你知道目标架构的字节序，可覆盖下面的 #define
 #if (defined(__BIG_ENDIAN__) || defined(__BIG_ENDIAN) || defined(_BIG_ENDIAN) || defined(_ARCH_PPC) || defined(__PPC__) || defined(__PPC) || defined(PPC) || defined(__powerpc__) || defined(__powerpc) || defined(powerpc) || ((defined(__BYTE_ORDER__)&&(__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__))) )
 #  define LZ4_BIG_ENDIAN 1
 #else
-// Little Endian assumed. PDP Endian and other very rare endian format are unsupported.
+// 假定为小端。不支持 PDP 字节序及其他非常罕见的字节序格式。
 #endif
 
-// Unaligned memory access is automatically enabled for "common" CPU, such as x86.
-// For others CPU, the compiler will be more cautious, and insert extra code to ensure aligned access is respected
-// If you know your target CPU supports unaligned memory access, you may want to force this option manually to improve performance
+// 对"常见" CPU（如 x86）自动启用非对齐内存访问。
+// 对其他 CPU，编译器会更为谨慎，插入额外代码以保证对齐访问
+// 如果你知道目标 CPU 支持非对齐内存访问，可手动强制开启该选项以提升性能
 #if defined(__ARM_FEATURE_UNALIGNED)
 #  define LZ4_FORCE_UNALIGNED_ACCESS 1
 #endif
 
-// Define this parameter if your target system or compiler does not support hardware bit count
-#if defined(_MSC_VER) && defined(_WIN32_WCE)            // Visual Studio for Windows CE does not support Hardware bit count
+// 若目标系统或编译器不支持硬件位计数，请定义此参数
+#if defined(_MSC_VER) && defined(_WIN32_WCE)            // Windows CE 的 Visual Studio 不支持硬件位计数
 #  define LZ4_FORCE_SW_BITCOUNT
 #endif
 
 
 //**************************************
-// Compiler Options
+// 编译器选项
 //**************************************
 #if __STDC_VERSION__ >= 199901L // C99
-/* "restrict" is a known keyword */
+/* "restrict" 是已知关键字 */
 #else
-#  define restrict // Disable restrict
+#  define restrict // 禁用 restrict
 #endif
 
 #define GCC_VERSION (__GNUC__ * 100 + __GNUC_MINOR__)
 
-//#ifdef _MSC_VER  // Visual Studio
-//#  define inline __forceinline           // Visual is not C99, but supports some kind of inline
-//#  if LZ4_ARCH64	// 64-bit
-//#    pragma intrinsic(_BitScanForward64) // For Visual 2005
-//#    pragma intrinsic(_BitScanReverse64) // For Visual 2005
+//#ifdef _MSC_VER  // Visual Studio 编译器
+//#  define inline __forceinline           // Visual 不是 C99，但支持某种 inline
+//#  if LZ4_ARCH64	// 64 位
+//#    pragma intrinsic(_BitScanForward64) // 供 Visual 2005 使用
+//#    pragma intrinsic(_BitScanReverse64) // 供 Visual 2005 使用
 //#  else
-//#    pragma intrinsic(_BitScanForward)   // For Visual 2005
-//#    pragma intrinsic(_BitScanReverse)   // For Visual 2005
+//#    pragma intrinsic(_BitScanForward)   // 供 Visual 2005 使用
+//#    pragma intrinsic(_BitScanReverse)   // 供 Visual 2005 使用
 //#  endif
 //#endif
 
-#ifdef _MSC_VER  // Check if the compiler is Microsoft Visual Studio
+#ifdef _MSC_VER  // 检查编译器是否为 Microsoft Visual Studio
 #include <intrin.h>
-#  define inline __forceinline           // Use __forceinline for inlining functions
-#  if defined(_M_X64) || defined(_M_ARM64)    // Check for 64-bit architecture
-#    pragma intrinsic(_BitScanForward64) // Enable intrinsic for 64-bit BitScanForward
-#    pragma intrinsic(_BitScanReverse64) // Enable intrinsic for 64-bit BitScanReverse
+#  define inline __forceinline           // 使用 __forceinline 内联函数
+#  if defined(_M_X64) || defined(_M_ARM64)    // 检查是否为 64 位架构
+#    pragma intrinsic(_BitScanForward64) // 启用 64 位 BitScanForward 内建函数
+#    pragma intrinsic(_BitScanReverse64) // 启用 64 位 BitScanReverse 内建函数
 #  else
-#    pragma intrinsic(_BitScanForward)   // Enable intrinsic for 32-bit BitScanForward
-#    pragma intrinsic(_BitScanReverse)   // Enable intrinsic for 32-bit BitScanReverse
+#    pragma intrinsic(_BitScanForward)   // 启用 32 位 BitScanForward 内建函数
+#    pragma intrinsic(_BitScanReverse)   // 启用 32 位 BitScanReverse 内建函数
 #  endif
 #endif
 
@@ -150,17 +150,17 @@
 
 
 //**************************************
-// Includes
+// 头文件
 //**************************************
-#include <stdlib.h>   // for malloc
-#include <string.h>   // for memset
+#include <stdlib.h>   // 供 malloc 使用
+#include <string.h>   // 供 memset 使用
 #include "lz4.h"
 
 
 //**************************************
-// Basic Types
+// 基础类型
 //**************************************
-#if defined(_MSC_VER)    // Visual Studio does not support 'stdint' natively
+#if defined(_MSC_VER)    // Visual Studio 不原生支持 'stdint'
 #  define BYTE	unsigned __int8
 #  define U16		unsigned __int16
 #  define U32		unsigned __int32
@@ -193,7 +193,7 @@ typedef struct _U64_S { U64 v; } U64_S;
 
 
 //**************************************
-// Constants
+// 常量
 //**************************************
 #define MINMATCH 4
 
@@ -203,7 +203,7 @@ typedef struct _U64_S { U64 v; } U64_S;
 
 #define SKIPSTRENGTH (NOTCOMPRESSIBLE_CONFIRMATION>2?NOTCOMPRESSIBLE_CONFIRMATION:2)
 #define STACKLIMIT 13
-#define HEAPMODE (HASH_LOG>STACKLIMIT)  // Defines if memory is allocated into the stack (local variable), or into the heap (malloc()).
+#define HEAPMODE (HASH_LOG>STACKLIMIT)  // 定义内存是分配在栈上（局部变量）还是堆上（malloc()）。
 #define COPYLENGTH 8
 #define LASTLITERALS 5
 #define MFLIMIT (COPYLENGTH+MINMATCH)
@@ -219,9 +219,9 @@ typedef struct _U64_S { U64 v; } U64_S;
 
 
 //**************************************
-// Architecture-specific macros
+// 架构相关宏
 //**************************************
-#if LZ4_ARCH64	// 64-bit
+#if LZ4_ARCH64	// 64 位
 #  define STEPSIZE 8
 #  define UARCH U64
 #  define AARCH A64
@@ -230,7 +230,7 @@ typedef struct _U64_S { U64 v; } U64_S;
 #  define LZ4_SECURECOPY(s,d,e)	if (d<e) LZ4_WILDCOPY(s,d,e)
 #  define HTYPE U32
 #  define INITBASE(base)			const BYTE* const base = ip
-#else		// 32-bit
+#else		// 32 位
 #  define STEPSIZE 4
 #  define UARCH U32
 #  define AARCH A32
@@ -244,7 +244,7 @@ typedef struct _U64_S { U64 v; } U64_S;
 #if (defined(LZ4_BIG_ENDIAN) && !defined(BIG_ENDIAN_NATIVE_BUT_INCOMPATIBLE))
 #  define LZ4_READ_LITTLEENDIAN_16(d,s,p) { U16 v = A16(p); v = lz4_bswap16(v); d = (s) - v; }
 #  define LZ4_WRITE_LITTLEENDIAN_16(p,i)  { U16 v = (U16)(i); v = lz4_bswap16(v); A16(p) = v; p+=2; }
-#else		// Little Endian
+#else		// 小端
 #  define LZ4_READ_LITTLEENDIAN_16(d,s,p) { d = (s) - A16(p); }
 #  define LZ4_WRITE_LITTLEENDIAN_16(p,v)  { A16(p) = v; p+=2; }
 #endif
@@ -254,7 +254,7 @@ namespace gb {
 
 
 //**************************************
-// Local structures
+// 局部结构
 //**************************************
 struct refTables
 {
@@ -263,7 +263,7 @@ struct refTables
 
 
 //**************************************
-// Macros
+// 宏
 //**************************************
 #define LZ4_HASH_FUNCTION(i)	(((i) * 2654435761U) >> ((MINMATCH*8)-HASH_LOG))
 #define LZ4_HASH_VALUE(p)		LZ4_HASH_FUNCTION(A32(p))
@@ -272,7 +272,7 @@ struct refTables
 
 
 //****************************
-// Private functions
+// 私有函数
 //****************************
 #if LZ4_ARCH64
 
@@ -341,7 +341,7 @@ inline static int LZ4_NbCommonBytes (register U32 val)
 
 
 //****************************
-// Public functions
+// 公共函数
 //****************************
 
 int LZ4_compressBound(int isize)
@@ -352,7 +352,7 @@ int LZ4_compressBound(int isize)
 
 
 //******************************
-// Compression functions
+// 压缩函数
 //******************************
 
 int LZ4_compressCtx(void** ctx,
@@ -381,7 +381,7 @@ int LZ4_compressCtx(void** ctx,
 	U32 forwardH;
 
 
-	// Init
+	// 初始化
 	if (isize<MINLENGTH) goto _last_literals;
 #if HEAPMODE
 	if (*ctx == NULL)
@@ -396,11 +396,11 @@ int LZ4_compressCtx(void** ctx,
 #endif
 
 
-	// First Byte
+	// 第一个字节
 	HashTable[LZ4_HASH_VALUE(ip)] = ip - base;
 	ip++; forwardH = LZ4_HASH_VALUE(ip);
 
-	// Main Loop
+	// 主循环
     for ( ; ; )
 	{
 		int findMatchAttempts = (1U << skipStrength) + 3;
@@ -408,7 +408,7 @@ int LZ4_compressCtx(void** ctx,
 		const BYTE* ref;
 		BYTE* token;
 
-		// Find a match
+		// 查找匹配
 		do {
 			U32 h = forwardH;
 			int step = findMatchAttempts++ >> skipStrength;
@@ -423,24 +423,24 @@ int LZ4_compressCtx(void** ctx,
 
 		} while ((ref < ip - MAX_DISTANCE) || (A32(ref) != A32(ip)));
 
-		// Catch up
+		// 回追
 		while ((ip>anchor) && (ref>(BYTE*)source) && unlikely(ip[-1]==ref[-1])) { ip--; ref--; }
 
-		// Encode Literal length
+		// 编码字面量长度
 		length = ip - anchor;
 		token = op++;
 		if (length>=(int)RUN_MASK) { *token=(RUN_MASK<<ML_BITS); len = length-RUN_MASK; for(; len > 254 ; len-=255) *op++ = 255; *op++ = (BYTE)len; }
 		else *token = (length<<ML_BITS);
 
-		// Copy Literals
+		// 拷贝字面量
 		LZ4_BLINDCOPY(anchor, op, length);
 
 _next_match:
-		// Encode Offset
+		// 编码偏移
 		LZ4_WRITE_LITTLEENDIAN_16(op,ip-ref);
 
-		// Start Counting
-		ip+=MINMATCH; ref+=MINMATCH;   // MinMatch verified
+		// 开始计数
+		ip+=MINMATCH; ref+=MINMATCH;   // 最小匹配已验证
 		anchor = ip;
 		while likely(ip<matchlimit-(STEPSIZE-1))
 		{
@@ -454,29 +454,29 @@ _next_match:
 		if ((ip<matchlimit) && (*ref == *ip)) ip++;
 _endCount:
 
-		// Encode MatchLength
+		// 编码匹配长度
 		len = (ip - anchor);
 		if (len>=(int)ML_MASK) { *token+=ML_MASK; len-=ML_MASK; for(; len > 509 ; len-=510) { *op++ = 255; *op++ = 255; } if (len > 254) { len-=255; *op++ = 255; } *op++ = (BYTE)len; }
 		else *token += len;
 
-		// Test end of chunk
+		// 测试块是否结束
 		if (ip > mflimit) { anchor = ip;  break; }
 
-		// Fill table
+		// 填充哈希表
 		HashTable[LZ4_HASH_VALUE(ip-2)] = ip - 2 - base;
 
-		// Test next position
+		// 测试下一位置
 		ref = base + HashTable[LZ4_HASH_VALUE(ip)];
 		HashTable[LZ4_HASH_VALUE(ip)] = ip - base;
 		if ((ref > ip - (MAX_DISTANCE + 1)) && (A32(ref) == A32(ip))) { token = op++; *token=0; goto _next_match; }
 
-		// Prepare next loop
+		// 准备下一轮循环
 		anchor = ip++;
 		forwardH = LZ4_HASH_VALUE(ip);
 	}
 
 _last_literals:
-	// Encode Last Literals
+	// 编码末尾字面量
 	{
 		int lastRun = iend - anchor;
 		if ((LZ4_COMPRESSMIN>0) && (((op - (BYTE*)dest) + lastRun + 1 + ((lastRun-15)/255)) > isize - LZ4_COMPRESSMIN)) return 0;
@@ -486,13 +486,13 @@ _last_literals:
 		op += iend-anchor;
 	}
 
-	// End
+	// 结束
 	return (int) (((char*)op)-dest);
 }
 
 
 
-// Note : this function is valid only if isize < LZ4_64KLIMIT
+// 注：此函数仅在 isize < LZ4_64KLIMIT 时有效
 #define LZ4_64KLIMIT ((1<<16) + (MFLIMIT-1))
 #define HASHLOG64K (HASH_LOG+1)
 #define HASH64KTABLESIZE (1U<<HASHLOG64K)
@@ -524,7 +524,7 @@ int LZ4_compress64kCtx(void** ctx,
 	U32 forwardH;
 
 
-	// Init
+	// 初始化
 	if (isize<MINLENGTH) goto _last_literals;
 #if HEAPMODE
 	if (*ctx == NULL)
@@ -539,10 +539,10 @@ int LZ4_compress64kCtx(void** ctx,
 #endif
 
 
-	// First Byte
+	// 第一个字节
 	ip++; forwardH = LZ4_HASH64K_VALUE(ip);
 
-	// Main Loop
+	// 主循环
     for ( ; ; )
 	{
 		int findMatchAttempts = (1U << skipStrength) + 3;
@@ -550,7 +550,7 @@ int LZ4_compress64kCtx(void** ctx,
 		const BYTE* ref;
 		BYTE* token;
 
-		// Find a match
+		// 查找匹配
 		do {
 			U32 h = forwardH;
 			int step = findMatchAttempts++ >> skipStrength;
@@ -565,24 +565,24 @@ int LZ4_compress64kCtx(void** ctx,
 
 		} while (A32(ref) != A32(ip));
 
-		// Catch up
+		// 回追
 		while ((ip>anchor) && (ref>(BYTE*)source) && (ip[-1]==ref[-1])) { ip--; ref--; }
 
-		// Encode Literal length
+		// 编码字面量长度
 		length = ip - anchor;
 		token = op++;
 		if (length>=(int)RUN_MASK) { *token=(RUN_MASK<<ML_BITS); len = length-RUN_MASK; for(; len > 254 ; len-=255) *op++ = 255; *op++ = (BYTE)len; }
 		else *token = (length<<ML_BITS);
 
-		// Copy Literals
+		// 拷贝字面量
 		LZ4_BLINDCOPY(anchor, op, length);
 
 _next_match:
-		// Encode Offset
+		// 编码偏移
 		LZ4_WRITE_LITTLEENDIAN_16(op,ip-ref);
 
-		// Start Counting
-		ip+=MINMATCH; ref+=MINMATCH;   // MinMatch verified
+		// 开始计数
+		ip+=MINMATCH; ref+=MINMATCH;   // 最小匹配已验证
 		anchor = ip;
 		while (ip<matchlimit-(STEPSIZE-1))
 		{
@@ -596,29 +596,29 @@ _next_match:
 		if ((ip<matchlimit) && (*ref == *ip)) ip++;
 _endCount:
 
-		// Encode MatchLength
+		// 编码匹配长度
 		len = (ip - anchor);
 		if (len>=(int)ML_MASK) { *token+=ML_MASK; len-=ML_MASK; for(; len > 509 ; len-=510) { *op++ = 255; *op++ = 255; } if (len > 254) { len-=255; *op++ = 255; } *op++ = (BYTE)len; }
 		else *token += len;
 
-		// Test end of chunk
+		// 测试块是否结束
 		if (ip > mflimit) { anchor = ip;  break; }
 
-		// Fill table
+		// 填充哈希表
 		HashTable[LZ4_HASH64K_VALUE(ip-2)] = ip - 2 - base;
 
-		// Test next position
+		// 测试下一位置
 		ref = base + HashTable[LZ4_HASH64K_VALUE(ip)];
 		HashTable[LZ4_HASH64K_VALUE(ip)] = ip - base;
 		if (A32(ref) == A32(ip)) { token = op++; *token=0; goto _next_match; }
 
-		// Prepare next loop
+		// 准备下一轮循环
 		anchor = ip++;
 		forwardH = LZ4_HASH64K_VALUE(ip);
 	}
 
 _last_literals:
-	// Encode Last Literals
+	// 编码末尾字面量
 	{
 		int lastRun = iend - anchor;
 		if ((LZ4_COMPRESSMIN>0) && (((op - (BYTE*)dest) + lastRun + 1 + ((lastRun-15)/255)) > isize - LZ4_COMPRESSMIN)) return 0;
@@ -628,7 +628,7 @@ _last_literals:
 		op += iend-anchor;
 	}
 
-	// End
+	// 结束
 	return (int) (((char*)op)-dest);
 }
 
@@ -656,20 +656,20 @@ int LZ4_compress(const char* source,
 
 
 //****************************
-// Decompression functions
+// 解压函数
 //****************************
 
-// Note : The decoding functions LZ4_uncompress() and LZ4_uncompress_unknownOutputSize()
-//		are safe against "buffer overflow" attack type.
-//		They will never write nor read outside of the provided output buffers.
-//      LZ4_uncompress_unknownOutputSize() also insures that it will never read outside of the input buffer.
-//		A corrupted input will produce an error result, a negative int, indicating the position of the error within input stream.
+// 注：解压函数 LZ4_uncompress() 和 LZ4_uncompress_unknownOutputSize()
+//		对"缓冲区溢出"类攻击是安全的。
+//		它们绝不会在提供的输出缓冲区之外读写。
+//      LZ4_uncompress_unknownOutputSize() 同时保证绝不会在输入缓冲区之外读取。
+//		损坏的输入会产生错误结果：一个负整数，表示输入流中出错的位置。
 
 int LZ4_uncompress(const char* source,
 				 char* dest,
 				 int osize)
 {
-	// Local Variables
+	// 局部变量
 	const BYTE* restrict ip = (const BYTE*) source;
 	const BYTE* restrict ref;
 
@@ -683,32 +683,32 @@ int LZ4_uncompress(const char* source,
 	size_t dec[] ={0, 3, 2, 3, 0, 0, 0, 0};
 
 
-	// Main Loop
+	// 主循环
 	while (1)
 	{
-		// get runlength
+		// 读取 run 长度
 		token = *ip++;
 		if ((length=(token>>ML_BITS)) == RUN_MASK)  { for (;(len=*ip++)==255;length+=255){} length += len; }
 
-		// copy literals
+		// 拷贝字面量
 		cpy = op+length;
 		if unlikely(cpy>oend-COPYLENGTH)
 		{
-			if (cpy > oend) goto _output_error;          // Error : request to write beyond destination buffer
+			if (cpy > oend) goto _output_error;          // 错误：请求写入超出目标缓冲区
 			memcpy(op, ip, length);
 			ip += length;
-			break;    // Necessarily EOF
+			break;    // 必然是 EOF
 		}
 		LZ4_WILDCOPY(ip, op, cpy); ip -= (op-cpy); op = cpy;
 
-		// get offset
+		// 读取偏移
 		LZ4_READ_LITTLEENDIAN_16(ref,cpy,ip); ip+=2;
-		if (ref < (BYTE* const)dest) goto _output_error;   // Error : offset create reference outside destination buffer
+		if (ref < (BYTE* const)dest) goto _output_error;   // 错误：偏移创建了超出目标缓冲区的引用
 
-		// get matchlength
+		// 读取匹配长度
 		if ((length=(token&ML_MASK)) == ML_MASK) { for (;*ip==255;length+=255) {ip++;} length += *ip++; }
 
-		// copy repeated sequence
+		// 拷贝重复序列
 		if unlikely(op-ref<STEPSIZE)
 		{
 #if LZ4_ARCH64
@@ -728,21 +728,21 @@ int LZ4_uncompress(const char* source,
 		cpy = op + length - (STEPSIZE-4);
 		if (cpy>oend-COPYLENGTH)
 		{
-			if (cpy > oend) goto _output_error;             // Error : request to write beyond destination buffer
+			if (cpy > oend) goto _output_error;             // 错误：请求写入超出目标缓冲区
 			LZ4_SECURECOPY(ref, op, (oend-COPYLENGTH));
 			while(op<cpy) *op++=*ref++;
 			op=cpy;
-			if (op == oend) break;    // Check EOF (should never happen, since last 5 bytes are supposed to be literals)
+			if (op == oend) break;    // 检查 EOF（理论上不会发生，因为最后 5 个字节应是字面量）
 			continue;
 		}
 		LZ4_SECURECOPY(ref, op, cpy);
 		op=cpy;		// correction
 	}
 
-	// end of decoding
+	// 解码结束
 	return (int) (((char*)ip)-source);
 
-	// write overflow error detected
+	// 检测到写出溢出错误
 _output_error:
 	return (int) (-(((char*)ip)-source));
 }
@@ -754,7 +754,7 @@ int LZ4_uncompress_unknownOutputSize(
 				int isize,
 				int maxOutputSize)
 {
-	// Local Variables
+	// 局部变量
 	const BYTE* restrict ip = (const BYTE*) source;
 	const BYTE* const iend = ip + isize;
 	const BYTE* restrict ref;
@@ -766,38 +766,38 @@ int LZ4_uncompress_unknownOutputSize(
 	size_t dec[] ={0, 3, 2, 3, 0, 0, 0, 0};
 
 
-	// Main Loop
+	// 主循环
 	while (ip<iend)
 	{
 		BYTE token;
 		int length;
 
-		// get runlength
+		// 读取 run 长度
 		token = *ip++;
 		if ((length=(token>>ML_BITS)) == RUN_MASK) { int s=255; while ((ip<iend) && (s==255)) { s=*ip++; length += s; } }
 
-		// copy literals
+		// 拷贝字面量
 		cpy = op+length;
 		if ((cpy>oend-COPYLENGTH) || (ip+length>iend-COPYLENGTH))
 		{
-			if (cpy > oend) goto _output_error;          // Error : request to write beyond destination buffer
-			if (ip+length > iend) goto _output_error;    // Error : request to read beyond source buffer
+			if (cpy > oend) goto _output_error;          // 错误：请求写入超出目标缓冲区
+			if (ip+length > iend) goto _output_error;    // 错误：请求读取超出源缓冲区
 			memcpy(op, ip, length);
 			op += length;
 			ip += length;
-			if (ip<iend) goto _output_error;             // Error : LZ4 format violation
-			break;    // Necessarily EOF, due to parsing restrictions
+			if (ip<iend) goto _output_error;             // 错误：LZ4 格式违规
+			break;    // 必然是 EOF，受解析限制
 		}
 		LZ4_WILDCOPY(ip, op, cpy); ip -= (op-cpy); op = cpy;
 
-		// get offset
+		// 读取偏移
 		LZ4_READ_LITTLEENDIAN_16(ref,cpy,ip); ip+=2;
-		if (ref < (BYTE* const)dest) goto _output_error;   // Error : offset creates reference outside of destination buffer
+		if (ref < (BYTE* const)dest) goto _output_error;   // 错误：偏移创建了超出目标缓冲区的引用
 
-		// get matchlength
+		// 读取匹配长度
 		if ((length=(token&ML_MASK)) == ML_MASK) { while (ip<iend) { int s = *ip++; length +=s; if (s==255) continue; break; } }
 
-		// copy repeated sequence
+		// 拷贝重复序列
 		if unlikely(op-ref<STEPSIZE)
 		{
 #if LZ4_ARCH64
@@ -817,25 +817,25 @@ int LZ4_uncompress_unknownOutputSize(
 		cpy = op + length - (STEPSIZE-4);
 		if (cpy>oend-COPYLENGTH)
 		{
-			if (cpy > oend) goto _output_error;           // Error : request to write outside of destination buffer
+			if (cpy > oend) goto _output_error;           // 错误：请求写出超出目标缓冲区
 			LZ4_SECURECOPY(ref, op, (oend-COPYLENGTH));
 			while(op<cpy) *op++=*ref++;
 			op=cpy;
-			if (op == oend) break;    // Check EOF (should never happen, since last 5 bytes are supposed to be literals)
+			if (op == oend) break;    // 检查 EOF（理论上不会发生，因为最后 5 个字节应是字面量）
 			continue;
 		}
 		LZ4_SECURECOPY(ref, op, cpy);
 		op=cpy;		// correction
 	}
 
-	// end of decoding
+	// 解码结束
 	return (int) (((char*)op)-dest);
 
-	// write overflow error detected
+	// 检测到写出溢出错误
 _output_error:
 	return (int) (-(((char*)ip)-source));
 }
 
-} // namespace pbrpc
+} // namespace gb
 
 /* vim: set ts=4 sw=4 sts=4 tw=100 */

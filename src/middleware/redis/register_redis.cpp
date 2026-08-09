@@ -82,8 +82,8 @@ static auto RedisValueToLua(lua_State* L, const RedisValue& v) -> sol::object
         sol::table t = sol::state_view(L).create_table();
         for (size_t i = 0; i < v.array_val->size(); ++i)
             t[i + 1] = RedisValueToLua(L, (*v.array_val)[i]);
-        // Check if this is a flat [member, score, member, score, ...] array
-        // (RESP2 ZRANGE WITHSCORES) — convert to table of {member, score} pairs
+        // 检查是否为扁平 [member, score, member, score, ...] 数组
+        // （RESP2 ZRANGE WITHSCORES）—— 转为 {member, score} 对组成的表
         if (v.array_val->size() >= 2 && v.array_val->size() % 2 == 0)
         {
             bool is_flat_pairs = true;

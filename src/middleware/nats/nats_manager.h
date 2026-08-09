@@ -1,5 +1,5 @@
 #pragma once
-#include "base/singleton.h"
+#include "misc/singleton.h"
 #include "msgpack/msgpack.hpp"
 #include "network/io/message_meta.h"
 #include <async_simple/Promise.h>
@@ -27,7 +27,7 @@ typedef struct __natsMsg natsMsg;
 
 NAMESPACE_BEGIN(gb)
 
-// ── Error codes ───────────────────────────────────────────────────────
+// ── 错误码 ───────────────────────────────────────────────────────
 
 namespace NatsError {
     constexpr int OK              = 0;
@@ -36,13 +36,13 @@ namespace NatsError {
     constexpr int PublishFailed   = -3;
     constexpr int SubscribeFailed = -4;
     constexpr int RequestFailed   = -5;
-    constexpr int NoResponders    = -6;   // server replied "503 No Responders"
+    constexpr int NoResponders    = -6;   // 服务器回复 "503 No Responders"
 }
 
-// ── NatsResult ────────────────────────────────────────────────────────
-// NatsResult<T>          — single value: .value is T
-// NatsResult<T1,T2,...>  — multiple msgpack values: .value is std::tuple<T1,T2,...>
-// NatsResult<void>       — status only, no value
+// ── NatsResult（结果封装）────────────────────────────────────────────────────────
+// NatsResult<T>          — 单值：.value 为 T
+// NatsResult<T1,T2,...>  — 多个 msgpack 值：.value 为 std::tuple<T1,T2,...>
+// NatsResult<void>       — 仅状态，无值
 
 template<typename... Args>
 struct NatsResult
@@ -60,22 +60,20 @@ struct NatsResult<void>
     int error_code{NatsError::OK};
 };
 
-// ── Handler ──────────────────────────────────────────────────────────
+// ── 处理器 ──────────────────────────────────────────────────────────
 // handler(meta, body_bytes, reply_to)
-// reply_to is non-empty when the incoming message is a Request.
+// 当收到的是 Request 消息时 reply_to 非空。
 
 using NatsHandler = std::function<void(
     const Meta&, const std::vector<uint8_t>&, const std::string&)>;
 
-// ── Single-arg routing guard ─────────────────────────────────────────
-// The variadic Publish/Reply templates msgpack-pack extra args into the
-// body.  A single std::vector<uint8_t> must route to the dedicated raw
-// overload (NOT be msgpack-packed again) and a single protobuf Message
-// must route to the proto overload.  Excluding both from the variadic
-// template also prevents the template's own forwarding call (which always
-// passes vector<uint8_t>) from resolving back into the template — that
-// self-recursion previously caused an infinite loop / runtime stack
-// overflow (MSVC C4717).
+// ── 单参数路由守卫 ─────────────────────────────────────────────────────
+// 变参 Publish/Reply 模板会把额外参数 msgpack 打包进 body。单个
+// std::vector<uint8_t> 必须路由到专用的原始字节重载（不能再被 msgpack
+// 打包一次），单个 protobuf Message 必须路由到 proto 重载。把它们从
+// 变参模板中排除，同时可以防止模板自身的转发调用（总是传
+// vector<uint8_t>）再次解析回模板本身——该自递归曾导致无限循环 /
+// 运行时栈溢出（MSVC C4717）。
 
 template<typename... Args>
 struct IsSingleRawOrProtoArg : std::false_type {};
@@ -86,14 +84,14 @@ struct IsSingleRawOrProtoArg<T> : std::bool_constant<
     std::is_same_v<std::decay_t<T>, std::vector<uint8_t>>> {};
 
 
-// ── Per-subscription context (nats.c closure) ────────────────────────
+// ── 订阅上下文（nats.c 回调闭包）───────────────────────────────────────
 
 struct NatsSubCtx
 {
     uint32_t    worker_index{0};
 };
 
-// ── NATS Manager ─────────────────────────────────────────────────────
+// ── NATS 管理器 ─────────────────────────────────────────────────────
 
 class NatsManager : public Singleton<NatsManager>
 {
@@ -104,13 +102,13 @@ public:
     NatsManager(const NatsManager&) = delete;
     NatsManager& operator=(const NatsManager&) = delete;
 
-    // ── Connection ──────────────────────────────────────────────────
+    // ── 连接 ──────────────────────────────────────────────────
 
     int  Connect(const std::string& url);
     void Disconnect();
     bool IsConnected() const { return connected_.load(std::memory_order_acquire); }
 
-    // ── Publish ─────────────────────────────────────────────────────
+    // ── 发布 ─────────────────────────────────────────────────────
 
     void Publish(const std::string&       subject,
                  const Meta&              meta,
@@ -120,9 +118,9 @@ public:
                  const Meta&              meta,
                  const google::protobuf::Message& msg);
 
-    // Variadic Publish — msgpack-packs all extra arguments into the body
-    // Disabled for a single raw bytes (vector<uint8_t>) or protobuf
-    // argument (both route to their dedicated non-template overloads).
+    // 变参 Publish —— 把所有额外参数 msgpack 打包进 body。
+    // 单个原始字节（vector<uint8_t>）或 protobuf 参数时禁用
+    // （两者都路由到各自的专用非模板重载）。
     template<typename... Args,
         typename = std::enable_if_t<!IsSingleRawOrProtoArg<Args...>::value>>
     void Publish(const std::string& subject,
@@ -134,16 +132,16 @@ public:
         Publish(subject, meta, data);
     }
 
-    // ── Subscribe ───────────────────────────────────────────────────
-    // handler is stored per-worker via thread_local.
-    // nats.c callback delivers to the subscribing worker's event queue.
+    // ── 订阅 ───────────────────────────────────────────────────
+    // handler 通过 thread_local 按 Worker 分别存储。
+    // nats.c 回调投递到订阅所在 Worker 的事件队列。
 
     void Subscribe(const std::string& subject, NatsHandler handler);
 
-    // Generalized Subscribe template — variadic, supports multi-value msgpack:
+    // 通用 Subscribe 模板 —— 变参，支持多值 msgpack：
     //   Subscribe<MyProto>("sub", [](NatsResult<MyProto> r) { ... });        // protobuf
-    //   Subscribe<int>("sub", [](NatsResult<int> r) { ... });                // single msgpack
-    //   Subscribe<int,float>("sub", [](NatsResult<int,float> r) {            // multi msgpack
+    //   Subscribe<int>("sub", [](NatsResult<int> r) { ... });                // 单值 msgpack
+    //   Subscribe<int,float>("sub", [](NatsResult<int,float> r) {            // 多值 msgpack
     //       auto [a, b] = r.value;
     //   });
     template<typename... Args>
@@ -178,7 +176,7 @@ public:
             }
             else
             {
-                // Multi-value: msgpack unpack into tuple
+                // 多值：msgpack 解包进 tuple
                 using TupleType = std::tuple<Args...>;
                 auto tuple = gb::msgpack::unpack<TupleType>(body);
                 handler(NatsResult<Args...>{NatsError::OK, std::get<0>(std::move(tuple))});
@@ -186,7 +184,7 @@ public:
         });
     }
 
-    // ── Request (coroutine only) ────────────────────────────────────
+    // ── 请求（仅协程）───────────────────────────────────────────────────
 
     using RequestCallback = std::function<void(int, std::vector<uint8_t>)>;
 
@@ -232,10 +230,10 @@ public:
         }
     }
 
-    // ── Request with protobuf request / response ────────────────────
+    // ── protobuf 请求 / 响应 ────────────────────────────────────
     //   auto result = co_await NatsManager::Instance()->Request<MyProto>(
     //       "sub", meta, request_msg);
-    //   result.value is MyProto by value.
+    //   result.value 为 MyProto 值。
 
     template<typename ProtoMsg>
     async_simple::coro::Lazy<NatsResult<ProtoMsg>> Request(
@@ -267,11 +265,11 @@ public:
         co_return NatsResult<ProtoMsg>{NatsError::OK, std::move(response)};
     }
 
-    // Variadic Request — msgpack-pack request args, msgpack-unpack response.
+    // 变参 Request —— msgpack 打包请求参数，msgpack 解包响应。
     //   auto r = co_await Request<int,float>("sub", meta, arg1, arg2);
-    //   r.value is tuple<int,float> when Ret pack size > 1, else T directly.
-    // SFINAE: disabled when Args is exactly one vector<uint8_t> or one
-    // protobuf message (delegates to the existing raw / proto overloads).
+    //   当 Ret 打包数量 > 1 时 r.value 为 tuple<int,float>，否则直接为 T。
+    // SFINAE：当 Args 恰好是单个 vector<uint8_t> 或单个 protobuf
+    // 消息时禁用（委托给已有的 raw / proto 重载）。
     template<typename... Ret, typename... Args,
         typename = std::enable_if_t<
             (sizeof...(Args) > 1) ||
@@ -309,7 +307,7 @@ public:
         }
     }
 
-    // ── Reply ───────────────────────────────────────────────────────
+    // ── 回复 ───────────────────────────────────────────────────────
 
     void Reply(const std::string&       reply_to,
                const Meta&              meta,
@@ -319,9 +317,9 @@ public:
                const Meta&              meta,
                const google::protobuf::Message& msg);
 
-    // Variadic Reply — msgpack-packs all extra arguments into the body
-    // Disabled for a single raw bytes (vector<uint8_t>) or protobuf
-    // argument (both route to their dedicated non-template overloads).
+    // 变参 Reply —— 把所有额外参数 msgpack 打包进 body。
+    // 单个原始字节（vector<uint8_t>）或 protobuf 参数时禁用
+    // （两者都路由到各自的专用非模板重载）。
     template<typename... Args,
         typename = std::enable_if_t<!IsSingleRawOrProtoArg<Args...>::value>>
     void Reply(const std::string& reply_to,
@@ -334,13 +332,13 @@ public:
     }
 
 private:
-    // nats.c callbacks (static — fire on nats.c I/O threads)
+    // nats.c 回调（静态 —— 在 nats.c 的 IO 线程上触发）
     static void OnNatsSubMsg(natsConnection* nc, natsSubscription* sub,
                              natsMsg* msg, void* closure);
     static void OnNatsInboxMsg(natsConnection* nc, natsSubscription* sub,
                                natsMsg* msg, void* closure);
 
-    // Internals
+    // 内部辅助
     std::string     GenInbox();
     static bool     IsNatsInbox(const std::string& subject);
     static uint32_t ParseInboxWorkerIndex(const std::string& inbox);
@@ -350,7 +348,7 @@ private:
     natsOptions*      opts_{nullptr};
     std::atomic<bool> connected_{false};
 
-    // NatsSubCtx tracking (for cleanup on Disconnect)
+    // NatsSubCtx 跟踪（用于 Disconnect 时清理）
     std::mutex                                sub_ctx_mutex_;
     std::vector<std::unique_ptr<NatsSubCtx>>  sub_ctxs_;
 };
