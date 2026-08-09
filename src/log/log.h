@@ -17,8 +17,11 @@
         if (condition) LOG_ERROR(__VA_ARGS__); \
     } while (0)
 
+// #ifndef 保护：避免与 Catch2（catch_test_macros.hpp 也定义 CHECK）宏重定义冲突
+#ifndef CHECK
 #define CHECK(expression) \
     LOG_IF(!(expression), "CHECK failed: " #expression)
+#endif
 
 #define CHECK_EQ(a, b) LOG_IF((a) != (b), "CHECK_EQ failed: {} != {}", (a), (b))
 #define CHECK_NE(a, b) LOG_IF((a) == (b), "CHECK_NE failed: {} == {}", (a), (b))

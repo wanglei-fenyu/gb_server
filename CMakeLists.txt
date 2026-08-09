@@ -47,8 +47,9 @@ if(MSVC)
         add_link_options(/DEBUG)
     endif()
     # 强制 /EHa（异步异常展开）：SEH 翻译器（_set_se_translator）捕获 AV 依赖它；
-    # CMake 4.x 默认标志已不含 /EHsc，def.cmake 的 REPLACE 不再生效
-    add_compile_options(/EHa)
+    # 必须在 project() 之后 REPLACE——此时 CMAKE_CXX_FLAGS 才含 CMake 默认注入的 /EHsc，
+    # 直接替换而非追加，避免 /EHsc 与 /EHa 共存产生 D9025 覆盖警告
+    string(REPLACE "/EHsc" "/EHa" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
     # MSVC 不接受 -fPIC（Conan 工具链可能开启）
     set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
     # 从所有标志变量中彻底清除 -fPIC（覆盖 CMAKE_*_INIT / find_package 注入）

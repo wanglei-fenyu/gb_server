@@ -63,7 +63,9 @@ typedef uint32_t	uint32;
 
 #else
 
+#ifndef FD_SETSIZE
 #define FD_SETSIZE      1024
+#endif
 
 #include <Ws2tcpip.h>
 

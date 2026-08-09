@@ -60,10 +60,10 @@ uint32_t IoWorker::GetWorkerId()
 
 
 
-IoServicePool::IoServicePool(int workerNum) :
+IoServicePool::IoServicePool(size_t workerNum) :
     _next_service(0)
 {
-    for (int i = 0; i < workerNum; i++)
+    for (size_t i = 0; i < workerNum; i++)
     {
         auto worker = IoWorkerPtr(new IoWorker());
         m_workers.push_back(worker);

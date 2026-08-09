@@ -46,7 +46,7 @@ using IoWorkerPtr = std::shared_ptr<IoWorker>;
 class IoServicePool 
 {
 public:
-    IoServicePool(int workerNum = 4);
+    IoServicePool(size_t workerNum = 4);
 
 public:
 	size_t GetWorkerCount() { return m_workers.size(); }

@@ -59,8 +59,8 @@ message("CMAKE_CXX_COMPILER_VERSION: ${CMAKE_CXX_COMPILER_VERSION}")
 message("CMAKE_CONFIGURATION_TYPES: ${CMAKE_CONFIGURATION_TYPES}")
 
 if(MSVC)
-    # MSVC 默认添加 /EHsc，替换为 /EHa 而不是追加，避免 D9025 覆盖警告
-    string(REPLACE "/EHsc" "/EHa" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    # 注意：/EHsc → /EHa 的 REPLACE 已移至根 CMakeLists.txt 的 MSVC 块中执行——
+    # 本文件在 project() 之前被 include，此时 CMAKE_CXX_FLAGS 为空，REPLACE 不生效。
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /bigobj")
     # 第三方头文件（#include <>）的警告全部静音
     add_compile_options(/external:anglebrackets /external:W0)
