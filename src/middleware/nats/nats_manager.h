@@ -36,6 +36,7 @@ namespace NatsError {
     constexpr int PublishFailed   = -3;
     constexpr int SubscribeFailed = -4;
     constexpr int RequestFailed   = -5;
+    constexpr int NoResponders    = -6;   // server replied "503 No Responders"
 }
 
 // ── NatsResult ────────────────────────────────────────────────────────
@@ -65,6 +66,25 @@ struct NatsResult<void>
 
 using NatsHandler = std::function<void(
     const Meta&, const std::vector<uint8_t>&, const std::string&)>;
+
+// ── Single-arg routing guard ─────────────────────────────────────────
+// The variadic Publish/Reply templates msgpack-pack extra args into the
+// body.  A single std::vector<uint8_t> must route to the dedicated raw
+// overload (NOT be msgpack-packed again) and a single protobuf Message
+// must route to the proto overload.  Excluding both from the variadic
+// template also prevents the template's own forwarding call (which always
+// passes vector<uint8_t>) from resolving back into the template — that
+// self-recursion previously caused an infinite loop / runtime stack
+// overflow (MSVC C4717).
+
+template<typename... Args>
+struct IsSingleRawOrProtoArg : std::false_type {};
+
+template<typename T>
+struct IsSingleRawOrProtoArg<T> : std::bool_constant<
+    std::is_base_of_v<google::protobuf::Message, std::decay_t<T>> ||
+    std::is_same_v<std::decay_t<T>, std::vector<uint8_t>>> {};
+
 
 // ── Per-subscription context (nats.c closure) ────────────────────────
 
@@ -101,11 +121,10 @@ public:
                  const google::protobuf::Message& msg);
 
     // Variadic Publish — msgpack-packs all extra arguments into the body
-    // Disabled for single protobuf argument (delegates to proto overload).
+    // Disabled for a single raw bytes (vector<uint8_t>) or protobuf
+    // argument (both route to their dedicated non-template overloads).
     template<typename... Args,
-        typename = std::enable_if_t<!(sizeof...(Args) == 1 &&
-            std::is_base_of_v<google::protobuf::Message,
-                std::decay_t<std::tuple_element_t<0, std::tuple<Args...>>>>)>>
+        typename = std::enable_if_t<!IsSingleRawOrProtoArg<Args...>::value>>
     void Publish(const std::string& subject,
                  const Meta&        meta,
                  Args&&...          args)
@@ -301,11 +320,10 @@ public:
                const google::protobuf::Message& msg);
 
     // Variadic Reply — msgpack-packs all extra arguments into the body
-    // Disabled for single protobuf argument (delegates to proto overload).
+    // Disabled for a single raw bytes (vector<uint8_t>) or protobuf
+    // argument (both route to their dedicated non-template overloads).
     template<typename... Args,
-        typename = std::enable_if_t<!(sizeof...(Args) == 1 &&
-            std::is_base_of_v<google::protobuf::Message,
-                std::decay_t<std::tuple_element_t<0, std::tuple<Args...>>>>)>>
+        typename = std::enable_if_t<!IsSingleRawOrProtoArg<Args...>::value>>
     void Reply(const std::string& reply_to,
                const Meta&        meta,
                Args&&...          args)

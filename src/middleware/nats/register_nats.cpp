@@ -1,8 +1,48 @@
 #include "script/register_script.h"
 #include "log/log.h"
-#include "network/nats/nats_manager.h"
+#include "middleware/nats/nats_manager.h"
 
 using namespace gb;
+
+namespace
+{
+// nats.AsyncRequest 内部实现：显式参数，供各绑定与 Await 桥复用。
+void NatsAsyncRequestImpl(const std::string&          subject,
+                          const std::vector<uint8_t>& meta_bytes,
+                          const std::string&          data_str,
+                          sol::main_function          callback,
+                          int                         timeout_ms)
+{
+    if (!callback.valid())
+        return;
+
+    Meta meta{};
+    if (meta_bytes.size() >= sizeof(meta))
+        std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+
+    std::vector<uint8_t> data(data_str.begin(), data_str.end());
+    auto cb_ptr = std::make_shared<sol::main_function>(std::move(callback));
+
+    NatsManager::Instance()->AsyncRequest(
+        subject,
+        meta,
+        data,
+        [cb_ptr](int ec, std::vector<uint8_t> body) {
+            if (!cb_ptr || !cb_ptr->valid())
+                return;
+
+            if (ec != NatsError::OK)
+            {
+                (*cb_ptr)("nats request failed", sol::lua_nil);
+                return;
+            }
+
+            std::string body_str(reinterpret_cast<const char*>(body.data()), body.size());
+            (*cb_ptr)("", body_str);
+        },
+        std::chrono::milliseconds(timeout_ms));
+}
+} // namespace
 
 void register_nats(std::shared_ptr<Script>& scriptPtr)
 {
@@ -111,7 +151,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     // Subscribe(subject, handler, "msgpack")
     nats["Subscribe"] = sol::overload(
         // Raw bytes: handler(meta_tbl, body_str, reply_to)
-        [](const std::string& subject, sol::function handler_fn) {
+        [](const std::string& subject, sol::main_function handler_fn) {
             NatsHandler handler;
             if (!handler_fn.valid()) return;
             handler = [handler_fn](const Meta& meta,
@@ -134,7 +174,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         },
         // Proto / Msgpack: handler(meta_tbl, proto_tbl, reply_to)
         //             or  handler(meta_tbl, values_tbl, reply_to)
-        [](const std::string& subject, sol::function handler_fn, const std::string& mode) {
+        [](const std::string& subject, sol::main_function handler_fn, const std::string& mode) {
             NatsHandler handler;
             if (!handler_fn.valid()) return;
 
@@ -199,49 +239,61 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     );
 
     // ── AsyncRequest ───────────────────────────────────────────────
-    // AsyncRequest(subject, meta_bytes, data_str, callback(err, body_str), timeout_ms?)
-    auto async_request = [](const std::string&          subject,
-                            const std::vector<uint8_t>& meta_bytes,
-                            const std::string&          data_str,
-                            sol::function               callback,
-                            sol::optional<int>          timeout_ms) {
+    // 公开绑定：AsyncRequest(subject, meta_bytes, data_str, callback(err, body_str)[, timeout_ms])
+    //        或 AsyncRequest(subject, meta_bytes, data_str, timeout_ms[, callback(err, body_str)])
+    // 两种顺序都接受，与 AsyncRequestMsgpack/AsyncRequestProto（回调在最后）以及 nats.Await 桥保持一致。
+    nats["AsyncRequest"] = [](const std::string&          subject,
+                              const std::vector<uint8_t>& meta_bytes,
+                              const std::string&          data_str,
+                              sol::variadic_args          args) {
+        std::vector<sol::object> argv;
+        argv.reserve(static_cast<size_t>(args.size()));
+        for (auto it = args.begin(); it != args.end(); ++it)
+            argv.emplace_back(*it);
+
+        sol::main_function callback;
+        int                timeout_ms = 5000;
+
+        if (!argv.empty() && argv.back().is<sol::function>())
+        {
+            // 新顺序：(..., callback[, timeout_ms])
+            callback = argv.back().as<sol::main_function>();
+            argv.pop_back();
+            if (!argv.empty() && argv.back().is<int>())
+            {
+                timeout_ms = argv.back().as<int>();
+                argv.pop_back();
+            }
+        }
+        else
+        {
+            // 旧顺序：(..., timeout_ms, callback)
+            if (!argv.empty() && argv.back().is<int>())
+            {
+                timeout_ms = argv.back().as<int>();
+                argv.pop_back();
+            }
+            if (!argv.empty() && argv.back().is<sol::function>())
+            {
+                callback = argv.back().as<sol::main_function>();
+                argv.pop_back();
+            }
+        }
+
         if (!callback.valid())
+        {
+            LOG_ERROR("[Lua] AsyncRequest: missing callback");
             return;
+        }
 
-        Meta meta{};
-        if (meta_bytes.size() >= sizeof(meta))
-            std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
-
-        std::vector<uint8_t> data(data_str.begin(), data_str.end());
-        auto cb_ptr = std::make_shared<sol::function>(std::move(callback));
-
-        NatsManager::Instance()->AsyncRequest(
-            subject,
-            meta,
-            data,
-            [cb_ptr](int ec, std::vector<uint8_t> body) {
-                if (!cb_ptr || !cb_ptr->valid())
-                    return;
-
-                if (ec != NatsError::OK)
-                {
-                    (*cb_ptr)("nats request failed", sol::lua_nil);
-                    return;
-                }
-
-                std::string body_str(reinterpret_cast<const char*>(body.data()), body.size());
-                (*cb_ptr)("", body_str);
-            },
-            std::chrono::milliseconds(timeout_ms.value_or(5000)));
+        NatsAsyncRequestImpl(subject, meta_bytes, data_str, std::move(callback), timeout_ms);
     };
-
-    nats["AsyncRequest"] = async_request;
 
     // AsyncRequestMsgpack(subject, meta_bytes, ...[, timeout_ms], callback)
     // callback(err, unpacked...)
-    nats["AsyncRequestMsgpack"] = [scriptPtr, &async_request](const std::string& subject,
-                                               const std::vector<uint8_t>& meta_bytes,
-                                               sol::variadic_args args) {
+    nats["AsyncRequestMsgpack"] = [scriptPtr](const std::string& subject,
+                                                   const std::vector<uint8_t>& meta_bytes,
+                                                   sol::variadic_args args) {
         std::vector<sol::object> argv;
         argv.reserve(static_cast<size_t>(args.size()));
         for (auto it = args.begin(); it != args.end(); ++it)
@@ -253,7 +305,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             return;
         }
 
-        sol::function callback = argv.back().as<sol::function>();
+        sol::main_function callback = argv.back().as<sol::main_function>();
         argv.pop_back();
 
         int timeout_ms = 5000;
@@ -271,7 +323,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         std::vector<uint8_t> req_data = gb::msgpack::pack(req_vals);
         std::string req_payload(reinterpret_cast<const char*>(req_data.data()), req_data.size());
 
-        async_request(subject, meta_bytes, req_payload, std::move(callback), timeout_ms);
+        NatsAsyncRequestImpl(subject, meta_bytes, req_payload, std::move(callback), timeout_ms);
     };
 
     // AsyncRequestProto(subject, meta_bytes, request_proto_obj, response_proto_name[, timeout_ms], callback)
@@ -292,7 +344,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             return;
         }
 
-        sol::function callback = argv.back().as<sol::function>();
+        sol::main_function callback = argv.back().as<sol::main_function>();
         argv.pop_back();
 
         int timeout_ms = 5000;
@@ -316,7 +368,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             return;
         }
 
-        auto cb_ptr = std::make_shared<sol::function>(std::move(callback));
+        auto cb_ptr = std::make_shared<sol::main_function>(std::move(callback));
 
         Meta meta{};
         if (meta_bytes.size() >= sizeof(meta))
@@ -374,8 +426,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     luaL_dostring(L, R"(
         if not nats.Await then
             function nats.Await(method, ...)
-                local co = coroutine.running()
-                if not co then
+                local co, ismain = coroutine.running()
+                if not co or ismain then
                     error("nats.Await() must be called from a coroutine")
                 end
 

@@ -40,6 +40,15 @@ find_package(etcd-cpp-apiv3 REQUIRED)
 find_package(gRPC REQUIRED)
 
 if(MSVC)
+    # cmake_minimum_required < 3.25 → CMP0141 OLD → MSVC Debug 默认无 /Zi /DEBUG
+    # 显式补上编译 /Zi + 链接 /DEBUG，生成链接器 PDB（RSDS）供符号化
+    if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+        add_compile_options(/Zi)
+        add_link_options(/DEBUG)
+    endif()
+    # 强制 /EHa（异步异常展开）：SEH 翻译器（_set_se_translator）捕获 AV 依赖它；
+    # CMake 4.x 默认标志已不含 /EHsc，def.cmake 的 REPLACE 不再生效
+    add_compile_options(/EHa)
     # MSVC 不接受 -fPIC（Conan 工具链可能开启）
     set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
     # 从所有标志变量中彻底清除 -fPIC（覆盖 CMAKE_*_INIT / find_package 注入）
@@ -72,6 +81,7 @@ add_subdirectory(test/server_test)
 add_subdirectory(test/client_test)
 add_subdirectory(test/db_test)
 add_subdirectory(test/unit_test)
+add_subdirectory(test/unit_tests)
 add_subdirectory(test/kcp_listener_test)
 
 # Game server processes

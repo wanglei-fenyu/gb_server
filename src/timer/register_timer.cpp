@@ -9,7 +9,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
 {
     auto timer_table = scriptPtr->create_table("timer");
 
-    timer_table["Register"] = [](long long milliseconds, sol::function callback, bool loop) -> long long {
+    timer_table["Register"] = [](long long milliseconds, sol::main_function callback, bool loop) -> long long {
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
@@ -39,7 +39,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
         return static_cast<long long>(timer_id);
     };
 
-    timer_table["RegisterSystem"] = [](long long milliseconds, sol::function callback, bool loop) -> long long {
+    timer_table["RegisterSystem"] = [](long long milliseconds, sol::main_function callback, bool loop) -> long long {
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {

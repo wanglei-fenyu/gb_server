@@ -148,8 +148,7 @@ std::string ToString(const RedisValue& v)
 
 RedisConnection::RedisConnection(Asio::io_context& io_ctx)
     : io_ctx_(io_ctx)
-    , read_descriptor_(io_ctx_)
-    , write_descriptor_(io_ctx_)
+    , descriptor_(io_ctx_)
 {
 }
 
@@ -202,6 +201,7 @@ bool RedisConnection::Connect(const RedisConfig& cfg)
     }
 
     // 超时 — FailConnect 会 post 到 IO 线程清理上下文
+    LOG_ERROR("[Redis] Connect timeout after {}ms (fd never became writable)", timeout_ms);
     FailConnect();
     return false;
 }
@@ -1007,7 +1007,9 @@ async_simple::coro::Lazy<bool> RedisConnection::CoPing()
 void RedisConnection::PostCommand(std::vector<std::string> argv,
                                    std::function<void(RedisValue)> on_reply)
 {
-    if (!async_ctx_ || !connected_)
+    // 注意：连接握手链（OnConnectStep）在 connected_ 置位前就会 PostCommand，
+    // 因此这里不能检查 connected_ —— 断开后 async_ctx_ 会被清空，足以拒绝命令。
+    if (!async_ctx_)
     {
         on_reply(RedisValue::MakeError("not connected"));
         return;
@@ -1044,17 +1046,25 @@ void RedisConnection::CommandCallback(redisAsyncContext* ac, void* r, void* priv
     if (!self)
         return;
 
+    // 先取走并清空回调，再调用：回调内可能立即 PostCommand 下一个命令（连接握手链），
+    // 重新赋值 pending_cb_。若先调用后清空，会覆盖新命令的回调（历史 bug：
+    // HELLO 回复到达时 pending_cb_ 已被清空 → bad_function_call → IO 线程终止）。
+    std::function<void(RedisValue)> cb;
     if (!r)
     {
-        self->pending_cb_(RedisValue::MakeError("connection closed"));
+        cb = std::move(self->pending_cb_);
         self->pending_cb_ = nullptr;
+        if (cb)
+            cb(RedisValue::MakeError("connection closed"));
         return;
     }
 
     auto* reply = static_cast<redisReply*>(r);
     RedisValue val = RedisValue::FromReply(reply);
-    self->pending_cb_(std::move(val));
+    cb = std::move(self->pending_cb_);
     self->pending_cb_ = nullptr;
+    if (cb)
+        cb(std::move(val));
 }
 
 void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& chain)
@@ -1090,9 +1100,16 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
     }
 
     ctx_alive_ = true;
-    RedisAssignHandle(read_descriptor_, fd);
-    RedisAssignHandle(write_descriptor_, fd);
+    // 注意：同一 fd 只能 assign 给一个 asio socket 对象——Windows 上对同一
+    // 非 OVERLAPPED socket 第二次 CreateIoCompletionPort 会返回
+    // ERROR_INVALID_PARAMETER，asio 的 assign() 会抛异常（历史死锁/崩溃根因）。
+    // 因此 read/write 等待共用 descriptor_，用请求标志做电平触发式重武装。
+    RedisAssignHandle(descriptor_, fd);
     OnAddRead();
+    // 必须注册写事件：非阻塞 connect() 的完成通过"可写"事件通知，
+    // hiredis 在 redisAsyncHandleWrite 内检测 connect 结果并触发 EvConnect。
+    // 此前只注册了读事件，connect 永远不会完成 → Connect() 必然超时返回 false。
+    OnAddWrite();
 }
 
 void RedisConnection::FailConnect()
@@ -1116,10 +1133,18 @@ void RedisConnection::DisconnectInternal()
         async_ctx_ = nullptr;
     }
     ctx_alive_ = false;
+    read_requested_  = false;
+    write_requested_ = false;
+    // 复用本连接对象前必须复位 in_progress，否则旧等待已取消后标志卡死，
+    // 重连时 OnAddRead/OnAddWrite 会因 in_progress_ 残留而不再武装。
+    read_in_progress_  = false;
+    write_in_progress_ = false;
     connect_state_.reset();
     connected_ = false;
-    read_descriptor_.cancel();
-    write_descriptor_.cancel();
+    // 用 close() 而非 cancel()：close() 只做 reactor 反注册 + closesocket，
+    // 不调用 CancelIoEx，不会触发 select_reactor 线程死锁（见 OnCleanupEv 注释）。
+    Asio::error_code ec;
+    descriptor_.close(ec);
 }
 
 // ── hiredis 事件回调（静态 thunk）──
@@ -1179,44 +1204,76 @@ void RedisConnection::OnAddRead()
 {
     if (!async_ctx_ || !ctx_alive_)
         return;
-    read_descriptor_.async_wait(RedisIoHandle::wait_read,
+    read_requested_ = true;
+    if (read_in_progress_)
+        return;
+    read_in_progress_ = true;
+    descriptor_.async_wait(RedisIoHandle::wait_read,
         [this](const Asio::error_code& ec) {
+            read_in_progress_ = false;
+            // 断开/关闭后（close() 反注册触发 operation_aborted）async_ctx_ 已为空，
+            // 必须直接返回，否则会向已释放的 hiredis 上下文读数据。
+            if (!async_ctx_ || !ctx_alive_)
+                return;
             if (!ec)
             {
                 redisAsyncHandleRead(async_ctx_);
-                OnAddRead();
+                // 电平触发：仅当 hiredis 仍请求读且未被 handle 内 addRead 重新武装时补武装。
+                // （hiredis 的 redisAsyncRead 每次处理完都会 addRead，这里只是兜底）
+                if (read_requested_ && !read_in_progress_)
+                    OnAddRead();
             }
         });
 }
 
 void RedisConnection::OnDelRead()
 {
-    read_descriptor_.cancel();
+    read_requested_ = false;
 }
 
 void RedisConnection::OnAddWrite()
 {
     if (!async_ctx_ || !ctx_alive_)
         return;
-    write_descriptor_.async_wait(RedisIoHandle::wait_write,
+    write_requested_ = true;
+    if (write_in_progress_)
+        return;
+    write_in_progress_ = true;
+    // 电平触发：socket 空闲时可写，等待触发后必须按 hiredis 的 addWrite/delWrite
+    // 请求状态决定是否重新武装，否则会忙循环。
+    descriptor_.async_wait(RedisIoHandle::wait_write,
         [this](const Asio::error_code& ec) {
+            write_in_progress_ = false;
+            // 断开/关闭后（close() 反注册触发 operation_aborted）async_ctx_ 已为空，
+            // 必须直接返回，否则会向已释放的 hiredis 上下文写数据。
+            if (!async_ctx_ || !ctx_alive_)
+                return;
             if (!ec)
             {
                 redisAsyncHandleWrite(async_ctx_);
-                OnAddWrite();
+                // 电平触发兜底：hiredis 在 redisAsyncHandleWrite 内部会自行
+                // addWrite（未写完）/ delWrite（写完）。只有 hiredis 既没重新武装
+                // 也没撤销时才补一次，避免无条件重武装导致的每命令多余写等待。
+                if (write_requested_ && !write_in_progress_)
+                    OnAddWrite();
             }
         });
 }
 
 void RedisConnection::OnDelWrite()
 {
-    write_descriptor_.cancel();
+    write_requested_ = false;
 }
 
 void RedisConnection::OnCleanupEv()
 {
-    read_descriptor_.cancel();
-    write_descriptor_.cancel();
+    // 绝不能在 hiredis 释放期间调用 descriptor_.cancel()：
+    // cancel() 内部会调用 CancelIoEx(sock, 0)，而 select_reactor 线程正阻塞在
+    // 本 socket 的同步 select() 上，CancelIoEx 无法取消该同步操作，会一直等待
+    // → 实测死锁（OnCleanupEv called 之后永久卡住，IO 线程挂死，主线程 join 超时）。
+    // 关闭统一由 DisconnectInternal 末尾的 descriptor_.close() 完成（无 CancelIoEx）。
+    read_requested_  = false;
+    write_requested_ = false;
 }
 
 void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
@@ -1253,9 +1310,33 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
     if (chain->done.load())
         return;
 
+    LOG_DEBUG("[Redis] handshake step {}", chain->step);
+
     switch (chain->step)
     {
-    case 0:
+    case 0: // AUTH（配置了密码时）
+        if (!config_.password.empty())
+        {
+            PostCommand({"AUTH", config_.password}, [chain, this](RedisValue r) {
+                if (r.is_error())
+                {
+                    LOG_ERROR("Redis AUTH failed: {}", r.err().message);
+                    chain->promise.set_value(false);
+                    chain->done = true;
+                    return;
+                }
+                chain->step = 1;
+                OnConnectStep(chain, std::move(r));
+            });
+        }
+        else
+        {
+            chain->step = 1;
+            OnConnectStep(chain, std::move(v));
+        }
+        break;
+
+    case 1: // PING
         PostCommand({"PING"}, [chain, this](RedisValue r) {
             if (r.is_error())
             {
@@ -1263,25 +1344,19 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
                 chain->done = true;
                 return;
             }
-            chain->step = 1;
-            OnConnectStep(chain, std::move(r));
-        });
-        break;
-
-    case 1:
-        PostCommand({"HELLO", "3"}, [chain, this](RedisValue r) {
-            if (r.is_error())
-            {
-                chain->step = 2;
-                OnConnectStep(chain, std::move(r));
-                return;
-            }
             chain->step = 2;
             OnConnectStep(chain, std::move(r));
         });
         break;
 
-    case 2:
+    case 2: // HELLO 3（RESP3，失败回退 RESP2）
+        PostCommand({"HELLO", "3"}, [chain, this](RedisValue r) {
+            chain->step = 3;
+            OnConnectStep(chain, std::move(r));
+        });
+        break;
+
+    case 3:
         if (config_.db_index > 0)
         {
             PostCommand({"SELECT", std::to_string(config_.db_index)},

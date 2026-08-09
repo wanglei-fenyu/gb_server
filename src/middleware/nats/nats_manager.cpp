@@ -1,4 +1,4 @@
-#include "network/nats/nats_manager.h"
+#include "middleware/nats/nats_manager.h"
 #include "log/log.h"
 #include "worker/worker_manager.h"
 #include "worker/worker.h"
@@ -303,6 +303,16 @@ void NatsManager::Disconnect()
     {
         std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
         sub_ctxs_.clear();
+    }
+
+    // Release thread-local Lua handler references while the Lua state is
+    // still alive.  If these were left until thread/process teardown, the
+    // sol::main_function destructors would unref into an already-destroyed
+    // Lua state (access violation at static destruction).
+    {
+        auto& tls = tlsNats();
+        tls.subs.clear();
+        tls.pending.clear();
     }
 
     LOG_INFO("[NatsManager] disconnected");
@@ -673,6 +683,13 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
     // Parse the originating worker from the inbox name
     uint32_t worker_index = ParseInboxWorkerIndex(inbox);
 
+    // Detect server-side "503 No Responders" status message: when
+    // PublishRequest targets a subject with no subscribers, modern NATS
+    // servers immediately reply to the inbox with an empty message carrying
+    // a "Status: 503" header instead of letting the request time out.
+    // Treat it as an error, not a successful reply.
+    const bool no_responders = natsMsg_IsNoResponders(msg) != 0;
+
     // Extract payload before destroying msg
     const char* data_cstr = natsMsg_GetData(msg);
     int         data_len  = natsMsg_GetDataLength(msg);
@@ -687,7 +704,7 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
     // Route back to the requesting worker thread
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
-        [inbox, payload]() {
+        [inbox, payload, no_responders]() {
             auto& tls = tlsNats();
             auto it = tls.pending.find(inbox);
             if (it == tls.pending.end())
@@ -720,6 +737,8 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
             }
 
             // Fulfill the promise
+            const int error_code =
+                no_responders ? NatsError::NoResponders : NatsError::OK;
             auto promise = std::move(it->second.promise);
             auto callback = std::move(it->second.callback);
             tls.pending.erase(it);
@@ -727,11 +746,11 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
             {
                 promise->setValue(
                     NatsResult<std::vector<uint8_t>>{
-                        NatsError::OK, body});
+                        error_code, body});
             }
             if (callback && *callback)
             {
-                (*callback)(NatsError::OK, std::move(body));
+                (*callback)(error_code, std::move(body));
             }
         });
 }

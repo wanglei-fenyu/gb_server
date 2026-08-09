@@ -167,59 +167,22 @@ static RedisConnection* GetConn()
 
 /// Lua 异步回调包装。
 /// 在 IO 线程上收到回调，通过 Worker::Post 桥接到目标 Worker 线程。
+///
+/// ⚠️ 关键：sol::function 在协程上下文创建时会引用协程的 lua_State，
+/// 导致后续 (*cb_)(args) 在协程栈上执行（而非主线程），
+/// 从而与 coroutine.yield/resume 产生死锁。
+/// 因此统一使用 sol::main_function —— 构造时把 lua_State 归一化到主线程
+/// （registry 引用全局有效），回调始终在主 Lua 状态上安全执行。
 class LuaCbBridge
 {
 public:
     /// 创建回调桥。shared_ptr 捕获 Worker 和 Lua function。
-    ///
-    /// ⚠️ 关键：sol::function 在协程上下文创建时会引用协程的 lua_State，
-    /// 导致后续 (*cb_)(args) 在协程栈上执行（而非主线程），
-    /// 从而与 coroutine.yield/resume 产生死锁。
-    /// 这里通过 lua_xmove 强制将函数引用迁移到主 Lua 状态。
-    static auto Create(gb::WorkerPtr w, sol::function cb)
+    static auto Create(gb::WorkerPtr w, sol::main_function cb)
         -> std::shared_ptr<LuaCbBridge>
     {
-        auto b = std::make_shared<LuaCbBridge>();
-
-        // 获取 Worker 主 Lua 状态（迁移目标）
-        lua_State* main_L = w ? w->GetScript()->lua_state() : nullptr;
-
-        if (main_L)
-        {
-            lua_State* coro_L = cb.lua_state();
-            LOG_INFO("[LuaCbBridge::Create] main_L={} coro_L={} same={}",
-                     static_cast<void*>(main_L), static_cast<void*>(coro_L),
-                     (coro_L == main_L) ? "yes" : "no");
-            if (coro_L && coro_L != main_L)
-            {
-                // 从协程栈复制函数到主栈
-                cb.push();
-                LOG_INFO("[LuaCbBridge::Create] after push, coro_L stack top={} ivalid={}",
-                         lua_gettop(coro_L), cb.valid() ? "valid" : "invalid");
-                lua_xmove(coro_L, main_L, 1);
-                LOG_INFO("[LuaCbBridge::Create] after xmove, main_L stack top={}",
-                         lua_gettop(main_L));
-                // 在主状态上创建 sol::function（registry 引用在主状态上）
-                sol::function main_cb(main_L, lua_gettop(main_L));
-                lua_pop(main_L, 1);
-                b->cb_ = std::make_shared<sol::function>(std::move(main_cb));
-                LOG_INFO("[LuaCbBridge::Create] xmove path DONE, cb_ valid={}",
-                         b->cb_->valid() ? "yes" : "no");
-            }
-            else
-            {
-                b->cb_ = std::make_shared<sol::function>(std::move(cb));
-                LOG_INFO("[LuaCbBridge::Create] direct path (same state), cb_ valid={}",
-                         b->cb_->valid() ? "yes" : "no");
-            }
-        }
-        else
-        {
-            b->cb_ = std::make_shared<sol::function>(std::move(cb));
-            LOG_INFO("[LuaCbBridge::Create] no main_L path");
-        }
-
-        b->worker_ = std::move(w);
+        auto b        = std::make_shared<LuaCbBridge>();
+        b->cb_        = std::make_shared<sol::main_function>(std::move(cb));
+        b->worker_    = std::move(w);
         return b;
     }
 
@@ -274,12 +237,7 @@ public:
         auto w = worker_.lock();
         if (!w) { LOG_WARN("[PostCbBool] worker expired"); return; }
         auto cb_ptr = cb_;
-        LOG_INFO("[PostCbBool] posting to worker: cb_valid={} ec={} val={}",
-                 cb_ptr->valid() ? "yes" : "no",
-                 ec ? ec.message : "none",
-                 static_cast<int>(val));
         w->Post([cb_ptr, ec]() {
-            LOG_INFO("[PostCbBool] lambda ON WORKER: cb_valid={}", cb_ptr->valid() ? "yes" : "no");
             if (cb_ptr->valid())
             {
                 sol::protected_function_result result;
@@ -291,10 +249,6 @@ public:
                 {
                     sol::error err = result;
                     LOG_ERROR("[PostCbBool] callback LUA ERROR: {}", err.what());
-                }
-                else
-                {
-                    LOG_INFO("[PostCbBool] lambda DONE ok");
                 }
             }
         });
@@ -379,7 +333,7 @@ public:
 
 private:
     gb::WorkerWeakPtr                worker_;
-    std::shared_ptr<sol::function>   cb_;
+    std::shared_ptr<sol::main_function>   cb_;
 };
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -424,7 +378,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncSet(key, value, callback(err))
     redis["AsyncSet"] = [](const std::string& key, const std::string& value,
-                           sol::function cb) {
+                           sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -436,7 +390,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncSetEx(key, value, ttl, callback(err))
     redis["AsyncSetEx"] = [](const std::string& key, const std::string& value,
-                             int64_t ttl, sol::function cb) {
+                             int64_t ttl, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -447,7 +401,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncGet(key, callback(err, val))
-    redis["AsyncGet"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncGet"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -458,7 +412,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncDel(key, callback(err, n))
-    redis["AsyncDel"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncDel"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -469,7 +423,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncExists(key, callback(err, exists))
-    redis["AsyncExists"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncExists"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -480,7 +434,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncIncr(key, callback(err, new_val))
-    redis["AsyncIncr"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncIncr"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -491,7 +445,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncIncrBy(key, delta, callback(err, new_val))
-    redis["AsyncIncrBy"] = [](const std::string& key, int64_t delta, sol::function cb) {
+    redis["AsyncIncrBy"] = [](const std::string& key, int64_t delta, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -505,7 +459,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncHSet(key, field, value, callback(err, n))
     redis["AsyncHSet"] = [](const std::string& key, const std::string& field,
-                            const std::string& value, sol::function cb) {
+                            const std::string& value, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -517,7 +471,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncHGet(key, field, callback(err, val))
     redis["AsyncHGet"] = [](const std::string& key, const std::string& field,
-                            sol::function cb) {
+                            sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -529,7 +483,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncHDel(key, field, callback(err, n))
     redis["AsyncHDel"] = [](const std::string& key, const std::string& field,
-                            sol::function cb) {
+                            sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -540,7 +494,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncHKeys(key, callback(err, {key, ...}))
-    redis["AsyncHKeys"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncHKeys"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -551,7 +505,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncHVals(key, callback(err, {val, ...}))
-    redis["AsyncHVals"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncHVals"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -562,7 +516,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncHLen(key, callback(err, n))
-    redis["AsyncHLen"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncHLen"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -576,7 +530,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncLPush(key, value, callback(err, len))
     redis["AsyncLPush"] = [](const std::string& key, const std::string& value,
-                             sol::function cb) {
+                             sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -588,7 +542,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncRPush(key, value, callback(err, len))
     redis["AsyncRPush"] = [](const std::string& key, const std::string& value,
-                             sol::function cb) {
+                             sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -599,7 +553,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncLPop(key, callback(err, val))
-    redis["AsyncLPop"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncLPop"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -610,7 +564,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncRPop(key, callback(err, val))
-    redis["AsyncRPop"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncRPop"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -621,7 +575,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncLLen(key, callback(err, len))
-    redis["AsyncLLen"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncLLen"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -635,7 +589,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZAdd(key, score, member, callback(err, n))
     redis["AsyncZAdd"] = [](const std::string& key, double score,
-                            const std::string& member, sol::function cb) {
+                            const std::string& member, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -647,7 +601,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRange(key, start, stop, with_scores, callback(err, {val, ...}))
     redis["AsyncZRange"] = [](const std::string& key, int64_t start, int64_t stop,
-                              bool with_scores, sol::function cb) {
+                              bool with_scores, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -660,7 +614,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRevRange(key, start, stop, with_scores, callback(err, {val, ...}))
     redis["AsyncZRevRange"] = [](const std::string& key, int64_t start, int64_t stop,
-                                 bool with_scores, sol::function cb) {
+                                 bool with_scores, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -672,7 +626,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncZCard(key, callback(err, count))
-    redis["AsyncZCard"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncZCard"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -684,7 +638,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRem(key, member, callback(err, n))
     redis["AsyncZRem"] = [](const std::string& key, const std::string& member,
-                            sol::function cb) {
+                            sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -696,7 +650,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZScore(key, member, callback(err, score))
     redis["AsyncZScore"] = [](const std::string& key, const std::string& member,
-                              sol::function cb) {
+                              sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -708,7 +662,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRank(key, member, callback(err, rank))
     redis["AsyncZRank"] = [](const std::string& key, const std::string& member,
-                             sol::function cb) {
+                             sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -720,7 +674,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRevRank(key, member, callback(err, rank))
     redis["AsyncZRevRank"] = [](const std::string& key, const std::string& member,
-                                sol::function cb) {
+                                sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -732,7 +686,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZCount(key, min, max, callback(err, count))
     redis["AsyncZCount"] = [](const std::string& key, double min, double max,
-                              sol::function cb) {
+                              sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -744,7 +698,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZIncrBy(key, member, delta, callback(err, new_score))
     redis["AsyncZIncrBy"] = [](const std::string& key, const std::string& member,
-                               double delta, sol::function cb) {
+                               double delta, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -756,7 +710,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRangeByScore(key, min, max, with_scores, callback(err, {val, ...}))
     redis["AsyncZRangeByScore"] = [](const std::string& key, double min, double max,
-                                     bool with_scores, sol::function cb) {
+                                     bool with_scores, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -769,7 +723,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRevRangeByScore(key, min, max, with_scores, callback(err, {val, ...}))
     redis["AsyncZRevRangeByScore"] = [](const std::string& key, double min, double max,
-                                        bool with_scores, sol::function cb) {
+                                        bool with_scores, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -782,7 +736,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRemRangeByRank(key, start, stop, callback(err, n))
     redis["AsyncZRemRangeByRank"] = [](const std::string& key, int64_t start, int64_t stop,
-                                       sol::function cb) {
+                                       sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -794,7 +748,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRemRangeByScore(key, min, max, callback(err, n))
     redis["AsyncZRemRangeByScore"] = [](const std::string& key, double min, double max,
-                                        sol::function cb) {
+                                        sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -806,7 +760,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRangeWithScores(key, start, stop, callback(err, {{member, score}, ...}))
     redis["AsyncZRangeWithScores"] = [](const std::string& key, int64_t start, int64_t stop,
-                                        sol::function cb) {
+                                        sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -820,7 +774,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
 
     /// redis.AsyncZRevRangeWithScores(key, start, stop, callback(err, {{member, score}, ...}))
     redis["AsyncZRevRangeWithScores"] = [](const std::string& key, int64_t start, int64_t stop,
-                                           sol::function cb) {
+                                           sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -835,7 +789,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     // ── Key 管理异步 ──
 
     /// redis.AsyncExpire(key, seconds, callback(err))
-    redis["AsyncExpire"] = [](const std::string& key, int64_t seconds, sol::function cb) {
+    redis["AsyncExpire"] = [](const std::string& key, int64_t seconds, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -846,7 +800,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncTTL(key, callback(err, ttl))
-    redis["AsyncTTL"] = [](const std::string& key, sol::function cb) {
+    redis["AsyncTTL"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
@@ -857,7 +811,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// redis.AsyncPing(callback(err, ok))
-    redis["AsyncPing"] = [](sol::function cb) {
+    redis["AsyncPing"] = [](sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         LOG_INFO("[AsyncPing] entered: c={} w={}", static_cast<void*>(c), static_cast<void*>(w.get()));
@@ -887,7 +841,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
                             sol::variadic_args args) {
         // 最后一个参数是 callback
         if (args.size() == 0) return;
-        sol::function cb = args[args.size() - 1].as<sol::function>();
+        sol::main_function cb = args[args.size() - 1].as<sol::main_function>();
 
         std::vector<std::string> str_args;
         str_args.reserve(args.size() - 1);
@@ -898,7 +852,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
 
-        auto cb_ptr = std::make_shared<sol::function>(std::move(cb));
+        auto cb_ptr = std::make_shared<sol::main_function>(std::move(cb));
         c->AsyncCall(cmd, str_args, [w, cb_ptr](RedisError ec,
                                                  RedisConnection::GenericResponse resp) {
             w->Post([cb_ptr, ec, resp = std::move(resp)]() mutable {
@@ -920,7 +874,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     /// @param keys   KEYS 表 (table of strings)
     /// @param args   ARGV 表 (table of strings)
     redis["AsyncEval"] = [](sol::this_state s, const std::string& script,
-                            sol::table keys, sol::table args, sol::function cb) {
+                            sol::table keys, sol::table args, sol::main_function cb) {
         auto to_str_vec = [](sol::table t) -> std::vector<std::string> {
             std::vector<std::string> v;
             for (auto& [k, val] : t)
@@ -937,7 +891,7 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!c || !w) return;
 
-        auto cb_ptr = std::make_shared<sol::function>(std::move(cb));
+        auto cb_ptr = std::make_shared<sol::main_function>(std::move(cb));
         c->AsyncEval(script, to_str_vec(keys), to_str_vec(args),
                      [w, cb_ptr](RedisError ec,
                                   RedisConnection::GenericResponse resp) {
@@ -972,8 +926,8 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     luaL_dostring(L, R"(
         if not redis.Await then
             function redis.Await(method, ...)
-                local co = coroutine.running()
-                if not co then
+                local co, ismain = coroutine.running()
+                if not co or ismain then
                     error("redis.Await() must be called from a coroutine")
                 end
 

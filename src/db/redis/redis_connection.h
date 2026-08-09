@@ -258,8 +258,7 @@ private:
 private:
     Asio::io_context&                                        io_ctx_;
     redisAsyncContext*                                                async_ctx_{nullptr};
-    RedisIoHandle                                                     read_descriptor_;
-    RedisIoHandle                                                     write_descriptor_;
+    RedisIoHandle                                                     descriptor_;
     std::atomic<bool>                                                 connected_{false};
     bool                                                              ctx_alive_{false};
     bool                                                              read_requested_{false};

@@ -4,6 +4,61 @@
     <linux_tcp ip="127.0.0.1" port="29989"/>
     <win_http ip="127.0.0.1" port="8888" />
     <linux_http ip="127.0.0.1" port="8080"/>
+	
+	
+	<!-- NATS 连接配置 -->
+    <nats>
+        <!-- 服务地址，支持 nats:// 或 tls:// -->
+        <url>nats://192.168.31.186:4222</url>
+
+        <!-- 可选：认证 -->
+        <!-- <user>admin</user> -->
+        <!-- <password>changeme</password> -->
+
+        <!-- 连接选项 -->
+        <connect_timeout_ms>5000</connect_timeout_ms>
+        <reconnect_wait_ms>2000</reconnect_wait_ms>
+        <max_reconnect_attempts>60</max_reconnect_attempts>
+        <ping_interval_sec>30</ping_interval_sec>
+
+        <!-- 订阅配置 -->
+        <!-- 格式: <sub subject="xxx" queue="yyy" /> -->
+        <!-- queue 为可选的 queue group -->
+        <!-- 具体的 subject 和解析规则在 Lua 或 C++ 初始化时传入 -->
+    </nats>
+	
+	
+	<!-- etcd 服务发现配置 -->
+    <etcd>
+        <!-- 服务地址：http://ip:2379（etcd v3 gRPC），多端点逗号分隔 -->
+        <url>http://192.168.31.186:2379</url>
+
+    </etcd>
+	
+	<!-- pgsql 服务发现配置 -->
+    <pgsql>
+        <!-- 服务地址：http://ip:2379（etcd v3 gRPC），多端点逗号分隔 -->
+        <host>192.168.31.186</host>
+		<port>5432</port>
+		<user>fys</user>
+		<password>fengyu</password>
+		<database>mydb</database>
+		<use_ssl>false</use_ssl>
+		<connect_timeout>5</connect_timeout>
+    </pgsql>
+	
+	<!-- redis 服务发现配置 -->
+    <redis>
+        <!-- 服务地址：http://ip:2379（etcd v3 gRPC），多端点逗号分隔 -->
+        <host>192.168.31.186</host>
+		<port>6379</port>
+		<password>fengyu</password>
+		<db>0</db>
+		<pool_size>2</pool_size>
+		<timeout>5000</timeout>
+
+
+    </redis>
 
     <!-- Login Server -->
     <login>

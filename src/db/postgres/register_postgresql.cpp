@@ -127,35 +127,22 @@ static sol::object DbResultToLua(lua_State* L, const gb::DbResult& result_ref)
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// 协程回调桥接 — 将 sol::function 从协程 lua_State 迁移到主 Lua 状态
+// 协程回调桥接 — 归一化到 Worker 主 Lua 状态
 // ═════════════════════════════════════════════════════════════════════════════
 
-/// 将 sol::function 迁移到 Worker 主线程的 lua_State。
+/// 将回调归一化到 Worker 主线程的 lua_State。
 ///
 /// ⚠️ 关键：sol::function 在协程上下文创建时会引用协程的 lua_State，
 /// 导致后续 (*cb_ptr)(args) 在协程栈上执行（而非主线程），
 /// 从而与 coroutine.yield/resume 产生冲突（尝试 resume 一个 running 的协程）。
-/// 这里通过 lua_xmove 强制将函数引用迁移到主 Lua 状态。
+/// 统一使用 sol::main_function —— 构造时把 lua_State 归一化到主线程
+/// （registry 引用全局有效），回调始终在主 Lua 状态上安全执行。
 ///
 /// 参考 Redis 的 LuaCbBridge::Create（register_redis.cpp）。
-static auto BridgeCallback(gb::WorkerPtr w, sol::function cb)
-    -> std::shared_ptr<sol::function>
+static auto BridgeCallback(gb::WorkerPtr w, sol::main_function cb)
+    -> std::shared_ptr<sol::main_function>
 {
-    lua_State* main_L = w ? w->GetScript()->lua_state() : nullptr;
-    lua_State* cb_L   = cb.lua_state();
-
-    if (main_L && cb_L && cb_L != main_L)
-    {
-        // 从协程栈复制函数到主栈
-        cb.push();
-        lua_xmove(cb_L, main_L, 1);
-        // 在主状态上创建 sol::function（registry 引用在主状态上）
-        sol::function main_cb(main_L, lua_gettop(main_L));
-        lua_pop(main_L, 1);
-        return std::make_shared<sol::function>(std::move(main_cb));
-    }
-
-    return std::make_shared<sol::function>(std::move(cb));
+    return std::make_shared<sol::main_function>(std::move(cb));
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -198,7 +185,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     ///                    user="postgres", password=""}, function(err, ok)
     ///       if ok then log.Info("PG connected!") end
     ///   end)
-    pg["AsyncConnect"] = [](sol::table cfg, sol::function cb) {
+    pg["AsyncConnect"] = [](sol::table cfg, sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
@@ -269,7 +256,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     // ── 异步关闭 ──────────────────────────────────────────────────────────
 
     /// pg.AsyncClose(callback(err))
-    pg["AsyncClose"] = [](sol::function cb) {
+    pg["AsyncClose"] = [](sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
         auto cb_ptr = BridgeCallback(w, std::move(cb));
@@ -316,7 +303,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
 
         // 最后一个参数是 callback
         if (args.size() == 0) return;
-        sol::function cb = args[args.size() - 1].as<sol::function>();
+        sol::main_function cb = args[args.size() - 1].as<sol::main_function>();
 
         // 前面的参数是 SQL 参数
         bool has_params = (args.size() > 1);
@@ -395,7 +382,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             LOG_ERROR("[AsyncExecute] no callback arg");
             return;
         }
-        sol::function cb = args[args.size() - 1].as<sol::function>();
+        sol::main_function cb = args[args.size() - 1].as<sol::main_function>();
 
         bool has_params = (args.size() > 1);
         auto params = std::make_shared<std::vector<gb::DbValue>>();
@@ -454,7 +441,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     // ── 异步事务 ──────────────────────────────────────────────────────────
 
     /// pg.AsyncBegin(callback(err, ok))
-    pg["AsyncBegin"] = [](sol::function cb) {
+    pg["AsyncBegin"] = [](sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
@@ -479,7 +466,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// pg.AsyncCommit(callback(err, ok))
-    pg["AsyncCommit"] = [](sol::function cb) {
+    pg["AsyncCommit"] = [](sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
@@ -504,7 +491,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     };
 
     /// pg.AsyncRollback(callback(err, ok))
-    pg["AsyncRollback"] = [](sol::function cb) {
+    pg["AsyncRollback"] = [](sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
@@ -556,8 +543,8 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     luaL_dostring(L, R"(
         if not pg.Await then
             function pg.Await(method, ...)
-                local co = coroutine.running()
-                if not co then
+                local co, ismain = coroutine.running()
+                if not co or ismain then
                     error("pg.Await() must be called from a coroutine")
                 end
 

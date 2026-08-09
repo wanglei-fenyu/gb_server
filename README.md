@@ -788,7 +788,7 @@ union SequenceId {
 | `redis` | register_redis | 连接池 + 异步 + `Await` |
 | `pg` | register_postgresql | 异步 + `Await` |
 | `nats` | register_nats | `Connect/Publish/Reply/Subscribe/AsyncRequest` |
-| `etcd` | register_etcd | `Connect/Put/Get/Delete/Watch/Await` |
+| `etcd` | register_etcd | `Connect/Put/Add/Modify/Rm/Ls/Get/Lease/Watch/CancelWatch/Await` |
 | `Session` | register_net | 会话对象（不透明，用于 Send） |
 | `RpcCall` / `RpcReply` | RegisterRpcLua | RPC 调用/响应对象 |
 | `MsgMode` / `CompressType` | register_net | 枚举 |
@@ -1073,7 +1073,7 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 
 ---
 
-# 模块十三：NATS 消息系统（src/network/nats/）
+# 模块十三：NATS 消息系统（src/middleware/nats/）
 
 基于 **cnats（NATS C 客户端）** 的异步消息系统，支持**普通消息 + 请求/响应**，与 `Meta` 无缝对接。
 
@@ -1126,42 +1126,61 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 ---
 
-# 模块十四：ETCD 服务发现（src/network/etcd/）
+# 模块十四：ETCD 服务发现（src/middleware/etcd/）
 
-基于 **etcd v3 HTTP JSON API**（使用框架自研 HttpClient，底层 Asio）的 KV + 租约 + Watch，用于服务注册与发现。
+基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，用于服务注册与发现。所有操作通过 **ThreadPool** 执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。
+
+## 线程模型
+
+- **KV / 租约**：`co_await ThreadPoolScheduler::Schedule<etcd::Response>(...)` 在线程池执行阻塞调用，协程在发起调用的 Worker 帧循环恢复，回调直接在该 Worker 执行；
+- **Watch**：etcd watcher 线程收到事件 → 投递到**发起 Watch 的 Worker** 帧循环 → Lua 回调在该 Worker 自己的 Lua 状态上执行（与 NATS 订阅同模型，回调函数不会跨线程）；
+- **租约续约**：`AsyncLeaseKeepAlive` 内部持有 `etcd::KeepAlive`（refresh 周期 = ttl-1s），由 `EtcdManager` 统一管理，`LeaseRevoke` / `Disconnect` 时释放；
+- **关闭**：Watcher / KeepAlive 析构会 join 内部线程，`Disconnect()` / `Shutdown()` 必须在主线程关闭 Phase 4 调用，禁止在 Worker 线程销毁。
 
 ## Lua 接口
 
 ```lua
--- 连接（endpoints 逗号分隔；user/password 可选）
-etcd.Connect("http://127.0.0.1:2379")
+-- 连接 / 状态（url 如 "http://127.0.0.1:2379"）
+etcd.Connect(url)
 etcd.IsConnected()
 etcd.Disconnect()
 
--- KV（同步语义内部异步，结果回投）
-etcd.Put(key, value)
-etcd.PutWithLease(key, value, lease_id)
-etcd.PutWithTTL(key, value, ttl_seconds)
-etcd.Get(key)
-etcd.Delete(key)
+-- KV（异步回调风格，回调首参为错误串："" 成功，否则错误描述）
+etcd.AsyncPut(key, value, cb)                 -- 覆盖写
+etcd.AsyncPut(key, value, lease_id, cb)       -- 带租约写入
+etcd.AsyncAdd(key, value, cb)                 -- 键已存在报错（KeyAlreadyExists）
+etcd.AsyncModify(key, value, cb)              -- 键不存在报错（KeyNotFound）
+etcd.AsyncRm(key, cb)
+etcd.AsyncRmdir(key, recursive, cb)
+etcd.AsyncGet(key, cb)                        -- cb(err, value)
+etcd.AsyncLs(key, cb)                         -- cb(err, keys_table)
 
 -- 租约
-etcd.GrantLease(ttl_seconds)               -- 返回 lease_id
+etcd.AsyncLeaseGrant(ttl, cb)                 -- cb({error_code, lease_id, ttl})
+etcd.AsyncLeaseRevoke(lease_id, cb)
+etcd.AsyncLeaseKeepAlive(ttl, cb)             -- 自动续约，KeepAlive 由 EtcdManager 持有
 
--- 监听（key 前缀匹配，回调在系统消息中执行）
-etcd.Watch("prefix/", function(change_type, key, value) ... end)
-etcd.Unwatch(key_prefix)
-etcd.Update(key_prefix)                    -- 手动拉取刷新
+-- Watch（回调运行在发起 Watch 的 Worker 帧循环）
+--   cb(err, events)：err == 0 时 events = { {type=, key=, value=, prev_value=}, ... }
+--   err != 0 表示 watch 结束/出错，回调后自动注销
+local watch_id = etcd.Watch(key, recursive, cb)   -- 返回 watch_id（>0 成功）
+local watch_id = etcd.WatchPrefix(prefix, cb)
+etcd.CancelWatch(watch_id)
 
--- 异步 + 协程
-etcd.AsyncPut/AsyncPutWithLease/AsyncPutWithTTL/AsyncGet/AsyncDelete/AsyncGrantLease(..., callback)
-etcd.Async(method, ...)
-etcd.Await("Put", key, value)              -- 协程风格
+-- 协程风格（必须在 coroutine 内）
+local err, value = etcd.Await("Get", key)
+local err       = etcd.Await("Put", key, value)
+local err       = etcd.Await("Put", key, value, lease_id)
+local err, keys = etcd.Await("Ls", key)
+local lease     = etcd.Await("LeaseGrant", ttl)   -- {error_code, lease_id, ttl}
+local err       = etcd.Await("LeaseRevoke", lease_id)
 ```
 
-**典型用法：** 服务启动 `PutWithTTL` 注册自身 → `Watch` 服务前缀发现对端 → 租约过期自动摘除（心跳由框架续约）。
+**事件类型：** 事件表元素的 `type` 取值：`0` = Put、`1` = Delete（对应 `EtcdEventType`）。
 
-**注意：** ETCD 回调同样运行在**主线程 Worker**（系统消息通道）。
+**典型用法：** 服务启动 `AsyncLeaseKeepAlive(ttl, cb)` 注册租约 → `AsyncPut(key, value, lease_id)` 注册自身 → `WatchPrefix(prefix, cb)` 发现对端 → 租约过期自动摘除（框架持续续约）。
+
+**注意：** Watch / KV 回调运行在**发起调用的 Worker** 帧循环，直接操作该 Worker 数据安全；跨 Worker 操作需 `Post` 到目标 Worker。
 
 ---
 
@@ -1224,12 +1243,6 @@ src/
     manager/
       network_manager.h/.cpp    — NetworkManager（单例：Send/Listen/Register/Dispatch/Freeze）
     msgpack/                   — msgpack 序列化（pack/unpack + sol 绑定）
-    nats/                      — NATS 客户端（NEW）
-      nats_manager.h/.cpp          — NatsManager（连接、发布、订阅、请求响应）
-      register_nats.cpp            — nats.* Lua 绑定（含 nats.Await 协程桥）
-    etcd/                      — ETCD 服务发现（NEW）
-      etcd_manager.h/.cpp          — EtcdManager（KV/租约/Watch）
-      register_etcd.cpp            — etcd.* Lua 绑定
     router/                    — 消息路由
       message_type.h              — MessageType 枚举
       route_table.h/.cpp          — RouteTable（路由表 + FrozenSnapshot 冻结快照）
@@ -1247,6 +1260,13 @@ src/
       rpc_threadlocal.h/.cpp      — ThreadLocalRpcContext
       rpc_timer_pool.h/.cpp       — RpcTimerPool（每 IO 线程超时管理）
       register_rpc.h/.cpp         — net.Register/Call、RpcCall/RpcReply、rpc.Await
+  middleware/              — 中间件（NEW）
+    nats/                      — NATS 客户端（NEW）
+      nats_manager.h/.cpp          — NatsManager（连接、发布、订阅、请求响应）
+      register_nats.cpp            — nats.* Lua 绑定（含 nats.Await 协程桥）
+    etcd/                      — ETCD 服务发现（NEW）
+      etcd_manager.h/.cpp          — EtcdManager（KV/租约/Watch，etcd-cpp-apiv3 gRPC）
+      register_etcd.cpp            — etcd.* Lua 绑定（含 etcd.Await 协程桥）
   script/                  — Lua 脚本系统
     script.h/.cpp               — Script（sol::state 扩展）、ProtoEncode/ProtoDecode
     register_script.h/.cpp      — _lua_ 入口（log/msgpack/proto/net/rpc/redis/pg/nats/etcd/timer）

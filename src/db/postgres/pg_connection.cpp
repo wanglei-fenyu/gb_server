@@ -356,8 +356,11 @@ async_simple::coro::Lazy<DbResult> PgConnection::Query(
                         temp_strs.emplace_back(p.as_string());
                         break;
                     }
+                    // 复杂类型（TIMESTAMP/UUID/JSON/INET 等）按 DbValue(str, type)
+                    // 构造时值已存于 str_val_，作为文本参数原样发送，
+                    // 由 PG 服务端按目标列类型做输入转换。
                     default:
-                        temp_strs.push_back("");
+                        temp_strs.emplace_back(p.as_string());
                         break;
                 }
                 values.push_back(temp_strs.back().c_str());
@@ -558,8 +561,11 @@ void PgConnection::AsyncQuery(std::string_view sql, const std::vector<DbValue>& 
                     case DbFieldType::STRING:
                         temp_strs.emplace_back(p.as_string());
                         break;
+                    // 复杂类型（TIMESTAMP/UUID/JSON/INET 等）按 DbValue(str, type)
+                    // 构造时值已存于 str_val_，作为文本参数原样发送，
+                    // 由 PG 服务端按目标列类型做输入转换。
                     default:
-                        temp_strs.push_back("");
+                        temp_strs.emplace_back(p.as_string());
                         break;
                 }
                 values.push_back(temp_strs.back().c_str());

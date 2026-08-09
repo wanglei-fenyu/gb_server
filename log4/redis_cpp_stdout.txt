@@ -1,0 +1,53 @@
+2026-08-08 11:42:21.147|t:7760|main.cpp:42|unit_tests starting, 2 args
+2026-08-08 11:42:21.147|t:7760|worker.cpp:40|Main worker start
+2026-08-08 11:42:21.149|t:7760|register_redis.cpp:972|Redis Lua API registered (async + await)
+2026-08-08 11:42:21.149|t:7760|register_postgresql.cpp:580|PostgreSQL Lua API registered (async + await)
+2026-08-08 11:42:21.150|t:7760|register_nats.cpp:479|NATS Lua API registered (async + await)
+2026-08-08 11:42:21.150|t:7760|register_etcd.cpp:361|ETCD Lua API registered (async + await)
+2026-08-08 11:42:21.151|t:7760|worker.cpp:272|Start Lua Debug Fail cannot open ../script/start_debug.lua: No such file or directory
+2026-08-08 11:42:21.151|t:7760|script.cpp:175|[LUA]: cannot open ../script/main.lua: No such file or directory
+Filters: "Redis C++ API"
+Randomness seeded to: 2132487489
+2026-08-08 11:42:21.152|t:19428|redis_connection.cpp:1094|[redis_probe] StartConnectChain RUNNING (io thread), host=192.168.31.186:6379
+2026-08-08 11:42:21.155|t:19428|redis_connection.cpp:1143|[redis_probe] waits armed, fd=164
+2026-08-08 11:42:21.156|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.156|t:19428|redis_connection.cpp:1326|Redis connected: 192.168.31.186:6379
+2026-08-08 11:42:21.156|t:19428|redis_connection.cpp:1353|[Redis] handshake step 0
+2026-08-08 11:42:21.157|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.157|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.157|t:19428|redis_connection.cpp:1353|[Redis] handshake step 1
+2026-08-08 11:42:21.158|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.158|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.159|t:19428|redis_connection.cpp:1353|[Redis] handshake step 2
+2026-08-08 11:42:21.159|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.160|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.160|t:19428|redis_connection.cpp:1353|[Redis] handshake step 3
+2026-08-08 11:42:21.161|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.161|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.162|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.162|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.163|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.163|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.164|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.164|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.165|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.165|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.165|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.166|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.167|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.168|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.168|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.169|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.169|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.170|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.170|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.171|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.171|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.172|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.172|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.173|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.174|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.174|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite
+2026-08-08 11:42:21.175|t:19428|redis_connection.cpp:1253|[redis_probe] read wait fired, ec=none
+2026-08-08 11:42:21.175|t:7760|redis_connection.cpp:234|Redis disconnected: 192.168.31.186:6379
+2026-08-08 11:42:21.175|t:19428|redis_connection.cpp:1292|[redis_probe] write wait fired, calling redisAsyncHandleWrite

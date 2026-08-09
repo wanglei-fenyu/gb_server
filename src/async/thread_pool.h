@@ -50,9 +50,6 @@ public:
     {
         if (!threads_.empty())
             return; // 已初始化
-
-        if (thread_count == 0)
-            thread_count = std::thread::hardware_concurrency();
         if (thread_count == 0)
             thread_count = 1;
 
