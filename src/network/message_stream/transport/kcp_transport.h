@@ -58,11 +58,11 @@ public:
 
     // 服务端共享 socket 模式(KcpListener 分发):绑定共享 udp socket + 对端地址 + conv,
     // 之后由 KcpListener 调用 HandleInput 投递数据,不再自持接收循环
-    bool Setup(const std::shared_ptr<Asio::ip::udp::socket>& shared_socket,
-               const Asio::ip::udp::endpoint& remote,
-               uint32_t conv);
+     bool Setup(const std::shared_ptr<Asio::ip::udp::socket>& shared_socket,
+                const Asio::ip::udp::endpoint& remote,
+                uint32_t conv) override;
     // 共享 socket 收包入口(必须在 transport 所属 io_context 线程调用,由 KcpListener post 过来)
-    void HandleInput(const char* buf, int len);
+     void HandleInput(const char* buf, int len) override;
     // 供 KcpListener 复用共享 socket 与目标 io_context
     std::shared_ptr<Asio::ip::udp::socket>& kcp_socket() { return _socket; }
     IoService& owner_io_service() { return _io_service; }
