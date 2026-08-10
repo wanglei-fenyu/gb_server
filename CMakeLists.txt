@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 4.2)
 add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 # 项目定义（必须在 def.cmake 之前，使 MSVC/WIN32/LINUX 变量生效）
 include(cmake/def.cmake)
@@ -46,10 +46,9 @@ if(MSVC)
         add_compile_options(/Zi)
         add_link_options(/DEBUG)
     endif()
-    # 强制 /EHa（异步异常展开）：SEH 翻译器（_set_se_translator）捕获 AV 依赖它；
-    # 必须在 project() 之后 REPLACE——此时 CMAKE_CXX_FLAGS 才含 CMake 默认注入的 /EHsc，
-    # 直接替换而非追加，避免 /EHsc 与 /EHa 共存产生 D9025 覆盖警告
-    string(REPLACE "/EHsc" "/EHa" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+    # 保持 MSVC 默认 /EHsc（C++ 异常处理）：
+    # 代码库没有 _set_se_translator/SEH 的使用，/EHa 无实际收益；
+    # 默认 /EHsc 避免 D9025 覆盖警告，且对 C++20 modules 兼容性更稳
     # MSVC 不接受 -fPIC（Conan 工具链可能开启）
     set(CMAKE_POSITION_INDEPENDENT_CODE OFF)
     # 从所有标志变量中彻底清除 -fPIC（覆盖 CMAKE_*_INIT / find_package 注入）
