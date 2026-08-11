@@ -2,6 +2,7 @@
 #include "define/define.h"
 #include "pg_connection.h"          // PgConnection（异步回调 API）
 #include "db_config.h"              // DbConfig
+#include "misc/process_io_context.h"
 #include "worker/worker_manager.h"
 #include "script/script.h"          // Script（用于 lua_xmove 迁移到主状态）
 #include "log/log.h"
@@ -15,6 +16,8 @@
 namespace {
 
 /// 全局 PG IO 上下文（供 Lua 全局连接使用）。
+/// 服务器进程：复用 ServerApp 注册的共享 IO 池（ProcessIoContext），不建线程。
+/// 非服务器进程（db_test 等）：回退到自建 io_context + 后台线程。
 Asio::io_context g_pg_io_ctx;
 /// work_guard 防止 io_context::run() 在无待处理事件时退出。
 /// 若无此 guard，g_pg_io_thread 启动后立即退出 → AsyncConnect 等 post 的事件永不执行。
@@ -23,6 +26,14 @@ std::unique_ptr<WorkGuard> g_pg_work_guard;
 std::thread             g_pg_io_thread;
 bool                    g_pg_thread_started = false;
 
+/// 中间件使用的 io_context：轮询服务器共享池（每次取下一个 worker），回退到自有上下文。
+Asio::io_context& GetPgIoContext()
+{
+    if (Asio::io_context* shared = gb::ProcessIoContext::TryGet())
+        return *shared;
+    return g_pg_io_ctx;
+}
+
 /// 保护 g_pg_conn 的互斥锁。
 std::mutex              g_pg_mutex;
 
@@ -30,6 +41,17 @@ std::mutex              g_pg_mutex;
 std::shared_ptr<gb::PgConnection> g_pg_conn;
 
 } // namespace
+
+/// 受控关闭：异步关闭全局 PG 连接（与 CloseRedisPool 对称，必须在共享 IO 池销毁前调用）。
+void ClosePgConnection()
+{
+    std::lock_guard<std::mutex> lock(g_pg_mutex);
+    if (g_pg_conn)
+    {
+        auto conn = std::move(g_pg_conn);
+        conn->AsyncClose([]() {});
+    }
+}
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 辅助函数 — DbValue / DbResult ↔ Lua 类型转换
@@ -151,8 +173,8 @@ static auto BridgeCallback(gb::WorkerPtr w, sol::main_function cb)
 
 void register_postgresql(std::shared_ptr<Script>& scriptPtr)
 {
-    // ── 启动全局 PG IO 线程 ──────────────────────────────────────────────
-    if (!g_pg_thread_started)
+    // ── 启动全局 PG IO 线程（服务器进程共享池已由 ServerApp 启动，无需自建）──
+    if (!gb::ProcessIoContext::HasPool() && !g_pg_thread_started)
     {
         g_pg_thread_started = true;
         g_pg_work_guard = std::make_unique<WorkGuard>(
@@ -207,7 +229,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto cb_ptr   = BridgeCallback(w, std::move(cb));
         auto weak_w   = std::weak_ptr<gb::Worker>(w);
         auto conn_ptr = std::make_shared<std::shared_ptr<gb::PgConnection>>(
-            std::make_shared<gb::PgConnection>(g_pg_io_ctx));
+            std::make_shared<gb::PgConnection>(GetPgIoContext()));
 
         // 异步连接
         (*conn_ptr)->AsyncConnect(config, [cb_ptr, weak_w, conn_ptr](bool ok) {

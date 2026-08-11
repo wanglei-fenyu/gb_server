@@ -1,6 +1,9 @@
 #include "server_app.h"
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
+#include "misc/process_io_context.h"
+#include "middleware/redis/register_redis.h"
+#include "middleware/postgres/register_postgresql.h"
 #include <cxxopts.hpp>
 
 // ---------------------------------------------------------------------------
@@ -60,7 +63,7 @@ int ServerApp::OnInit()
 
     gb::ServerOptions opts;
     opts.keep_alive_time    = -1;
-    opts.io_service_pool_size = 1;
+    opts.io_service_pool_size = 2;
     server_ = std::make_unique<gb::Server>(opts);
 
     server_->SetConnnectCallBack([](const gb::SessionPtr& session) {
@@ -72,11 +75,21 @@ int ServerApp::OnInit()
 
     gb::NetworkManager::Instance()->Init(server_.get());
 
-    // 子类钩子
+    // 先启动 Server（Start 内同步创建 IO 池），子类 OnServerInit 才能取到
+    // server_->GetIoServicePool() 的 io_context（HTTP 共享等）
+    if (!server_->Start(uri))
+    {
+        LOG_ERROR("ServerApp::OnInit server start failed: {}", uri);
+        return -1;
+    }
+
+    // 注册进程级共享 IO 池（Redis/PG 中间件每次轮询获取其中的 io_context）
+    gb::ProcessIoContext::Set(server_->GetIoServicePool());
+
+    // 子类钩子（此时 IO 池已就绪）
     if (int ret = OnServerInit(); ret != 0)
         return ret;
 
-    server_->Start(uri);
     return 0;
 }
 
@@ -89,9 +102,6 @@ int ServerApp::OnStartup()
     }
     return 0;
 }
-
-int ServerApp::OnUpdate(float /*elapsed*/) { return 0; }
-int ServerApp::OnTick(float /*elapsed*/)    { return 0; }
 
 int ServerApp::OnCleanup()
 {

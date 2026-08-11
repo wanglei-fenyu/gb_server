@@ -93,24 +93,39 @@ gb::IoServicePoolPtr ClientImpl::GetIoServicePool()
     return _io_service_pool;
 }
 
-void ClientImpl::Connect(CONNECT_TYPE type, std::string_view address)
+void ClientImpl::Connect(uint64_t key, std::string_view address)
 {
     Endpoint endpoint;
     ResolveAddressByStr(std::string(address), &endpoint);
     SessionPtr session = FindOrCreateStream(endpoint);
     if (session)
     {
-		std::lock_guard<std::mutex> _lock(_session_type_map_mutex);
-		_session_type_map[type] = session;
+		std::lock_guard<std::mutex> _lock(_session_key_map_mutex);
+		_session_key_map[key] = session;
     }
+}
+
+void ClientImpl::Connect(CONNECT_TYPE type, std::string_view address)
+{
+    Connect(ConnectId::Make(static_cast<uint32_t>(type), 0), address);
+}
+
+void ClientImpl::Connect(CONNECT_TYPE type, uint32_t id, std::string_view address)
+{
+    Connect(ConnectId::Make(static_cast<uint32_t>(type), id), address);
+}
+
+const gb::SessionPtr ClientImpl::GetSession(uint64_t key)
+{
+    auto it = _session_key_map.find(key);
+    if (it != _session_key_map.end())
+        return it->second;
+    return nullptr;
 }
 
 const gb::SessionPtr ClientImpl::GetSession(CONNECT_TYPE type)
 {
-    auto it = _session_type_map.find(type);
-    if (it != _session_type_map.end())
-        return it->second;
-    return nullptr;
+    return GetSession(ConnectId::Make(static_cast<uint32_t>(type), 0));
 }
 
 void ClientImpl::ResetOptions(const ClientOptions& options)
@@ -220,13 +235,13 @@ void ClientImpl::OnClosed(const SessionPtr& session)
     }
 
     {
-		std::lock_guard<std::mutex> _lock(_session_type_map_mutex);
-		auto it = std::find_if(_session_type_map.begin(), _session_type_map.end(), [&session](auto& pair) {
+		std::lock_guard<std::mutex> _lock(_session_key_map_mutex);
+		auto it = std::find_if(_session_key_map.begin(), _session_key_map.end(), [&session](auto& pair) {
 			return pair.second->remote_endpoint() == session->remote_endpoint();
 		});
-		if (it != _session_type_map.end())
+		if (it != _session_key_map.end())
 		{
-			_session_type_map.erase(it);
+			_session_key_map.erase(it);
 		}
     }
     
@@ -264,8 +279,8 @@ void ClientImpl::ClearSessions()
     }
 
     {
-        std::lock_guard<std::mutex> _lock(_session_type_map_mutex);
-        _session_type_map.clear();
+        std::lock_guard<std::mutex> _lock(_session_key_map_mutex);
+        _session_key_map.clear();
     }
 }
 
@@ -402,54 +417,54 @@ void Client::Shutdown()
 }
 
 
-void Client::Send(CONNECT_TYPE type, Meta* meta)
+void Client::Send(uint64_t key, Meta* meta)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta);
     else
         NETWORK_LOG("session is null")
 }
 
-void Client::Send(CONNECT_TYPE type, const Meta* meta, const google::protobuf::Message* message)
+void Client::Send(uint64_t key, const Meta* meta, const google::protobuf::Message* message)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta,message);
     else
         NETWORK_LOG("session is null")
 }
 
-void Client::Send(CONNECT_TYPE type, const Meta* meta, const std::vector<uint8_t>& data)
+void Client::Send(uint64_t key, const Meta* meta, const std::vector<uint8_t>& data)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta,data);
     else
         NETWORK_LOG("session is null")
 }
 
-void Client::Send(CONNECT_TYPE type, const Meta* meta, std::string_view data)
+void Client::Send(uint64_t key, const Meta* meta, std::string_view data)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta,data);
     else
         NETWORK_LOG("session is null")
 }
 
-void Client::Send(CONNECT_TYPE type, const Meta* meta, const char* data, std::size_t size)
+void Client::Send(uint64_t key, const Meta* meta, const char* data, std::size_t size)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta,data,size);
     else
         NETWORK_LOG("session is null")
 }
 
-void Client::Send(CONNECT_TYPE type, const Meta* meta, const ReadBufferPtr& buffer)
+void Client::Send(uint64_t key, const Meta* meta, const ReadBufferPtr& buffer)
 {
-    SessionPtr session = GetSession(type);
+    SessionPtr session = GetSession(key);
     if (session)
         session->Send(meta,buffer);
     else
@@ -471,6 +486,11 @@ void Client::SetCloseCallBack(Session::session_closed_callback_t callback)
     _impl->SetCloseCallBack(callback);
 }
 
+const gb::SessionPtr Client::GetSession(uint64_t key)
+{
+    return _impl->GetSession(key);
+}
+
 const gb::SessionPtr Client::GetSession(CONNECT_TYPE type)
 {
     return _impl->GetSession(type);
@@ -486,9 +506,19 @@ gb::IoServicePoolPtr Client::GetIoServicePool()
     return _impl->GetIoServicePool();
 }
 
+void Client::Connect(uint64_t key, std::string_view address)
+{
+    _impl->Connect(key, address);
+}
+
 void Client::Connect(CONNECT_TYPE type, std::string_view address)
 {
     _impl->Connect(type, address);
+}
+
+void Client::Connect(CONNECT_TYPE type, uint32_t id, std::string_view address)
+{
+    _impl->Connect(type, id, address);
 }
 
 }

@@ -85,6 +85,7 @@ add_subdirectory(test/unit_tests)
 add_subdirectory(test/kcp_listener_test)
 
 # Game server processes
+add_subdirectory(server/db_server)
 add_subdirectory(server/login_server)
 add_subdirectory(server/gateway_server)
 add_subdirectory(server/scene_server)

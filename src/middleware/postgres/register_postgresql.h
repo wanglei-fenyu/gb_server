@@ -26,3 +26,7 @@
 /// @endcode
 /// 所有异步回调约定：callback(err, ...)，err="" 表示成功。
 void register_postgresql(std::shared_ptr<Script>& scriptPtr);
+
+/// 在受控关闭阶段异步关闭全局 PG 连接（与 CloseRedisPool 对称）。
+/// 应在共享 IO 池销毁前调用。
+void ClosePgConnection();

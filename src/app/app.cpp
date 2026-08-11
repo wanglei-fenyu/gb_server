@@ -8,7 +8,6 @@
 #include "worker/thread_pool_scheduler.h"
 #include <thread>
 #include "misc/res_path.h"
-#include "middleware/redis/register_redis.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -27,31 +26,14 @@
 class App::MainWorkerLogic : public gb::IWorkerLogic
 {
 public:
-    explicit MainWorkerLogic(App* app)
-        : app_(app)
+    explicit MainWorkerLogic()
     {
     }
 
-    int OnStartup() override { return 0; }   // App::OnStartup 由 App::Run 直接驱动，不在此重复
-
-    int OnUpdate(float elapsed) override
-    {
-        if (app_->OnUpdate(elapsed) != 0)
-            app_->Stop();
-        return 0;
-    }
-
-    int OnTick(float elapsed) override
-    {
-        if (app_->OnTick(elapsed) != 0)
-            app_->Stop();
-        return 0;
-    }
-
-    int OnCleanup() override { return 0; }   // App::OnCleanup 由关闭流程直接驱动
-
-private:
-    App* app_;
+	int OnStartup() override {return 0;};
+	int OnUpdate(float elapsed)  override {return 0;};
+	int OnTick(float elapsed) override {return 0;};
+	int OnCleanup() override {return 0;};
 };
 
 
@@ -87,7 +69,7 @@ int App::Init()
     // 主线程管理逻辑挂到 main_worker：App::OnUpdate/OnTick 由 Worker::ProcessFrame 统一驱动
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
     if (main_worker)
-        main_worker->SetWorkerLogic(std::make_shared<App::MainWorkerLogic>(this));
+        main_worker->SetWorkerLogic(std::make_shared<App::MainWorkerLogic>());
 
     shutdown_manager_ = std::make_shared<gb::ShutdownManager>();
     shutdown_manager_->Initialize(
@@ -226,7 +208,6 @@ void App::OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase)
     }
 
     gb::ThreadPoolScheduler::Instance()->Stop();
-    CloseRedisPool();
 
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
     LOG_INFO("Cleaning up worker threads");

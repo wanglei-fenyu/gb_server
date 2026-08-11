@@ -121,16 +121,6 @@ int MyApp::OnStartup()
     return 0;
 }
 
-int MyApp::OnUpdate(float elapsed)
-{
-    return 0;
-}
-
-int MyApp::OnTick(float /*elapsed*/)
-{
-    return 0;
-
-}
 
 int MyApp::OnCleanup()
 {

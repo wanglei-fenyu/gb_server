@@ -33,13 +33,12 @@ protected:
     // App 生命周期覆写
     virtual int OnInit() override;
     virtual int OnStartup() override;
-    virtual int OnUpdate(float elapsed) override;
-    virtual int OnTick(float elapsed) override;
     virtual int OnCleanup() override;
     virtual int OnUnInit() override;
 
     /// 子类可重写以注册自定义的 Listen/Register 处理器。
-    /// 在 OnInit() 中，Worker 创建之后、Server::Start() 之前调用。
+    /// 在 OnInit() 中，Worker 创建之后、Server::Start() 之后调用
+    /// （此时 server_->GetIoServicePool() 已可用，可共享 IO 池的 io_context）。
     virtual int OnServerInit() { return 0; }
 
 protected:

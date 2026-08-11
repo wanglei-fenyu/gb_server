@@ -37,7 +37,10 @@ if "%BUILD_TYPE%"=="" (
 
 :: Resolve server preset if -s was given
 if defined SERVER_PRESET (
-    if /i "!SERVER_PRESET!"=="login" (
+    if /i "!SERVER_PRESET!"=="db" (
+        set "EXE_NAME=db_server.exe"
+        set "APP_TYPE_VALUE=1"
+    ) else if /i "!SERVER_PRESET!"=="login" (
         set "EXE_NAME=login_server.exe"
         set "APP_TYPE_VALUE=8"
     ) else if /i "!SERVER_PRESET!"=="gateway" (
@@ -51,7 +54,7 @@ if defined SERVER_PRESET (
         set "APP_TYPE_VALUE=1"
     ) else (
         echo Unknown server preset: !SERVER_PRESET!
-        echo Available: login, gateway, scene, server_test
+        echo Available: db, login, gateway, scene, server_test
         pause
         exit /b 1
     )

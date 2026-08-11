@@ -68,6 +68,14 @@
         <linux_http ip="127.0.0.1" port="20001"/>
     </login>
 
+    <!-- DB Server -->
+    <dbmgr>
+        <win_tcp ip="127.0.0.1" port="10004"/>
+        <linux_tcp ip="127.0.0.1" port="10004"/>
+        <win_http ip="127.0.0.1" port="20004"/>
+        <linux_http ip="127.0.0.1" port="20004"/>
+    </dbmgr>
+
     <!-- Gateway Server -->
     <gateway>
         <win_tcp ip="127.0.0.1" port="10002"/>

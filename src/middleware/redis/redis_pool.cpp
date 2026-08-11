@@ -1,4 +1,5 @@
 #include "redis_pool.h"
+#include "misc/process_io_context.h"
 #include "log/log.h"
 
 RedisConnectionPool::RedisConnectionPool(Asio::io_context& io_ctx)
@@ -20,7 +21,9 @@ bool RedisConnectionPool::Init(const RedisConfig& cfg)
 
     for (int i = 0; i < pool_size; ++i)
     {
-        auto conn = std::make_unique<RedisConnection>(io_ctx_);
+        // 共享池已注册时，每条连接轮询取一个 io_context，连接分散到多个 worker
+        Asio::io_context* shared = gb::ProcessIoContext::TryGet();
+        auto conn = std::make_unique<RedisConnection>(shared ? *shared : io_ctx_);
         bool ok   = conn->Connect(cfg);
 
         if (!ok)

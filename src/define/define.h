@@ -46,6 +46,29 @@ enum class CONNECT_TYPE :int8_t
 {
     CT_GATEWAY = 0,
     CT_LOGIN   = 1,
+    CT_SCENE   = 2,
+    CT_DB      = 3,
+};
+
+// 连接标识：高 32 位 = 连接类型（CONNECT_TYPE 枚举值），低 32 位 = 服务器实例 ID
+// 一个 Client 可用 key 区分多个同类连接（如网关同时连多个场景服）
+union ConnectId
+{
+    struct { uint64_t id : 32; uint64_t type : 32; };
+    uint64_t value;
+
+    static constexpr uint64_t Make(uint32_t type, uint32_t id)
+    {
+        return (static_cast<uint64_t>(type) << 32) | static_cast<uint64_t>(id);
+    }
+    constexpr uint32_t GetType() const
+    {
+        return static_cast<uint32_t>(value >> 32);
+    }
+    constexpr uint32_t GetId() const
+    {
+        return static_cast<uint32_t>(value & 0xFFFFFFFFull); //ull = unsigned long long
+    }
 };
 
 // 传输层类型:ByteStream 构造时按此选择 ITransport 实现

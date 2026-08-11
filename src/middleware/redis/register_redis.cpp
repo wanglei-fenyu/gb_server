@@ -2,6 +2,7 @@
 #include "define/define.h"
 #include "register_redis.h"
 #include "redis_pool.h"
+#include "misc/process_io_context.h"
 #include "worker/worker_manager.h"
 #include "log/log.h"
 #include <mutex>
@@ -10,7 +11,8 @@
 // ═════════════════════════════════════════════════════════════════════════════
 // 全局 Redis IO 上下文（供 Lua 全局连接池使用）。
 //
-// 与 PgConnectionPool 相同：io_context 由此处创建并在后台线程运行，
+// 服务器进程：复用 ServerApp 注册的共享 IO 池（ProcessIoContext），不建线程。
+// 非服务器进程（db_test 等）：回退到自建 io_context + 后台线程。
 // RedisConnection 只持有其引用，不创建线程。
 // ═════════════════════════════════════════════════════════════════════════════
 
@@ -21,6 +23,14 @@ using WorkGuard = Asio::executor_work_guard<Asio::io_context::executor_type>;
 std::unique_ptr<WorkGuard>         g_redis_work_guard;
 std::thread                        g_redis_io_thread;
 bool                               g_redis_thread_started = false;
+
+/// 中间件使用的 io_context：轮询服务器共享池（每次取下一个 worker），回退到自有上下文。
+Asio::io_context& GetRedisIoContext()
+{
+    if (Asio::io_context* shared = gb::ProcessIoContext::TryGet())
+        return *shared;
+    return g_redis_io_ctx;
+}
 
 } // namespace
 
@@ -33,7 +43,7 @@ bool                               g_redis_thread_started = false;
 
 static RedisConnectionPool& GetRedisPool()
 {
-    static RedisConnectionPool* pool = new RedisConnectionPool(g_redis_io_ctx);
+    static RedisConnectionPool* pool = new RedisConnectionPool(GetRedisIoContext());
     return *pool;
 }
 
@@ -42,9 +52,11 @@ void CloseRedisPool()
     GetRedisPool().CloseAll();
 }
 
-/// 启动全局 Redis IO 线程（仅调用一次）。
+/// 确保 Redis IO 上下文在运行。服务器进程共享池已由 ServerApp 启动，无需自建线程。
 static void EnsureRedisIoThread()
 {
+    if (gb::ProcessIoContext::HasPool())
+        return;
     if (!g_redis_thread_started)
     {
         g_redis_thread_started = true;

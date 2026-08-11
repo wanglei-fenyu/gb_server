@@ -23,8 +23,6 @@ public:
 protected:
 	virtual int OnInit();
 	virtual int OnStartup();
-	virtual int OnUpdate(float);
-	virtual int OnTick(float);
 	virtual int OnCleanup();
     virtual int OnUnInit();
 

@@ -696,6 +696,7 @@ void TestApp::HandleMenuCommand(char cmd)
 
 // ─── Frame Loop ─────────────────────────────────────────────
 
+/*
 int TestApp::OnUpdate(float)
 {
     if (!menu_drawn_)
@@ -772,11 +773,15 @@ int TestApp::OnUpdate(float)
     return 0;
 }
 
-int TestApp::OnTick(float /*elapsed*/)
-{
-    ++frame_count_;
-    return menu_quit_ ? -1 : 0;
-}
+*/
+
+
+//int TestApp::OnTick(float /*elapsed*/)
+//{
+//    ++frame_count_;
+//    return menu_quit_ ? -1 : 0;
+//}
+
 
 int TestApp::OnCleanup()
 {

@@ -25,7 +25,7 @@ void SendMsg1(std::shared_ptr<gb::Client> client)
     meta.user_unique_id = 2;
     meta.compress_type = CompressTypeGzip;
 
-    client->Send(gb::CONNECT_TYPE::CT_GATEWAY, &meta, &msg);
+    client->Send(gb::ConnectId::Make(static_cast<uint32_t>(gb::CONNECT_TYPE::CT_GATEWAY), 0), &meta, &msg);
 }
 
 

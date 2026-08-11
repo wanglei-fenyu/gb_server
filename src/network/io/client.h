@@ -54,7 +54,10 @@ public:
     ClientOptions GetOptions();
     IoServicePoolPtr GetIoServicePool();
 
+    void Connect(uint64_t key, std::string_view address);
     void Connect(CONNECT_TYPE type, std::string_view address);
+    void Connect(CONNECT_TYPE type, uint32_t id, std::string_view address);
+    const SessionPtr GetSession(uint64_t key);
     const SessionPtr GetSession(CONNECT_TYPE type);
 
     void ResetOptions(const ClientOptions& options);
@@ -108,8 +111,8 @@ private:
     std::map<Endpoint, SessionPtr> _session_map;
     std::mutex                     _session_map_mutex;
 
-    std::map<CONNECT_TYPE, SessionPtr> _session_type_map;
-    std::mutex                         _session_type_map_mutex;
+    std::map<uint64_t, SessionPtr> _session_key_map;
+    std::mutex                     _session_key_map_mutex;
 
 private:
     Session::session_received_callback_t  _received_callback;
@@ -135,12 +138,12 @@ public:
     void Shutdown();
 
 public:
-    void Send(CONNECT_TYPE type, Meta* meta);
-    void Send(CONNECT_TYPE type,const Meta* meta, const google::protobuf::Message* message);
-    void Send(CONNECT_TYPE type,const Meta* meta, const std::vector<uint8_t>& data);
-    void Send(CONNECT_TYPE type,const Meta* meta, std::string_view data);
-    void Send(CONNECT_TYPE type,const Meta* meta, const char* data,std::size_t size);
-    void Send(CONNECT_TYPE type,const Meta* meta, const ReadBufferPtr& buffer);
+    void Send(uint64_t key, Meta* meta);
+    void Send(uint64_t key,const Meta* meta, const google::protobuf::Message* message);
+    void Send(uint64_t key,const Meta* meta, const std::vector<uint8_t>& data);
+    void Send(uint64_t key,const Meta* meta, std::string_view data);
+    void Send(uint64_t key,const Meta* meta, const char* data,std::size_t size);
+    void Send(uint64_t key,const Meta* meta, const ReadBufferPtr& buffer);
 
 public:
     virtual void SetReceivedCallBack(Session::session_received_callback_t callback) override;
@@ -148,9 +151,12 @@ public:
     virtual void SetCloseCallBack(Session::session_closed_callback_t callback) override;
 
 public:
+    const SessionPtr GetSession(uint64_t key);
     const SessionPtr GetSession(CONNECT_TYPE type);
     IoServicePoolPtr GetIoServicePool();
-     void Connect(CONNECT_TYPE type, std::string_view address);
+    void Connect(uint64_t key, std::string_view address);
+    void Connect(CONNECT_TYPE type, std::string_view address);
+    void Connect(CONNECT_TYPE type, uint32_t id, std::string_view address);
 public:
     const std::shared_ptr<ClientImpl>& impl() const; 
 

@@ -46,7 +46,7 @@ void SendInitialBatch(gb::Client* client)
     meta.type           = gb::MT_EchoBench;
     meta.user_unique_id = 1;
     for (int i = 0; i < g_batch; ++i)
-        client->Send(gb::CONNECT_TYPE::CT_GATEWAY, &meta, &msg);
+        client->Send(gb::ConnectId::Make(static_cast<uint32_t>(gb::CONNECT_TYPE::CT_GATEWAY), 0), &meta, &msg);
 }
 } // namespace
 

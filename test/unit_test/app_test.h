@@ -30,8 +30,6 @@ public:
 
     int OnInit() override;
     int OnStartup() override;
-    int OnUpdate(float) override;
-    int OnTick(float) override;
     int OnCleanup() override;
     int OnUnInit() override { return 0; }
 
