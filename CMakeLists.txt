@@ -4,6 +4,7 @@ add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 include(cmake/def.cmake)
 include(cmake/base.cmake)
 project(GBServer)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND CMAKE_PREFIX_PATH "${CMAKE_BINARY_DIR}/generators")
 # 包含自定义函数和配置
 
