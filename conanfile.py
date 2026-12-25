@@ -8,19 +8,12 @@ class GBServer(ConanFile):
 
     generators = "CMakeToolchain","CMakeDeps"
     settings = "os", "compiler", "build_type", "arch"
-    # 全局接管 malloc/new：Conan 默认 mimalloc/*:override=False（MI_OVERRIDE=OFF），
-    # 静态库即使链接也不会覆盖系统分配器。
-    # Linux: MI_OVERRIDE=ON 静态库定义 malloc/free 与 operator new/delete 覆盖 glibc；
-    # Windows: shared + win_redirect（MD/MDd），由 src/misc/mimalloc_new_delete.cpp
-    #          在唯一编译单元全局重载 new/delete 并拉入 mimalloc DLL，其依赖的
-    #          mimalloc-redirect.dll 重定向 CRT malloc。业务代码零显式 mi_* 调用。
+    # 仅 Linux 启用 mimalloc 全局接管：Conan 默认 mimalloc/*:override=False
+    # （MI_OVERRIDE=OFF），静态库即使链接也不会覆盖系统分配器；开启后静态库
+    # 在链接器层面定义 malloc/free/realloc 与 operator new/delete 覆盖 glibc，
+    # 业务代码无需显式调用 mi_*。Windows 不引入 mimalloc，避免随 exe 分发 DLL。
     # 需要关闭时（如 ASan 构建）可命令行覆盖：-o "mimalloc/*:override=False"
     default_options = {"mimalloc/*:override": True}
-
-    def configure(self):
-        if self.settings.os == "Windows":
-            self.options["mimalloc"].shared = True
-            self.options["mimalloc"].win_redirect = True
 
     def layout(self):
         cmake_layout(self)
@@ -35,7 +28,8 @@ class GBServer(ConanFile):
         self.requires("async_simple/1.4")
         self.requires("concurrentqueue/1.0.5")
         self.requires("lua/5.4.6")
-        self.requires("mimalloc/2.1.2")
+        if self.settings.os != "Windows":
+            self.requires("mimalloc/2.1.2")
         self.requires("glaze/7.8.4")
         self.requires("pugixml/1.16")
         self.requires("sol2/3.5.0")
