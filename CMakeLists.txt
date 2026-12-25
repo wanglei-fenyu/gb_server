@@ -36,7 +36,11 @@ find_package(protobuf REQUIRED)
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(lua REQUIRED)
-find_package(mimalloc REQUIRED)
+# mimalloc 仅 Linux 引入（见 conanfile.py / cmake/def.cmake）；Windows 不依赖，
+# 否则干净环境（无残留 Conan 生成器）下 find_package 会直接失败
+if(NOT WIN32)
+    find_package(mimalloc REQUIRED)
+endif()
 find_package(async_simple REQUIRED)
 find_package(concurrentqueue REQUIRED)
 find_package(glaze REQUIRED)

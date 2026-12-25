@@ -29,6 +29,20 @@ cmake --build --preset conan-debug --parallel
 
 产物在 `build/<config>/<config>/bin/`，库在 `lib/`。
 
+### 两端常见报错
+
+- **Windows：`Could NOT find mimalloc` / `find_package(mimalloc REQUIRED)` 失败**。
+  mimalloc 仅 Linux 引入，`CMakeLists.txt` 已用 `if(NOT WIN32)` 守护；
+  若仍报错，说明 `build/Debug/generators` 是旧 Conan 变体残留，重跑一次
+  `conan install . -pr=profiles/msvc_debug_pr --build=missing` 即可。
+- **Linux：`c++: error: unrecognized command-line option '-stdlib=libstdc++'`**。
+  Conan 按 clang profile 在 toolchain 里注入该参数，但 `build/Debug/CMakeCache.txt`
+  里记的却是 GCC（`/usr/bin/c++`，通常是换过 profile 或用过别的编译器留下的陈旧缓存）。
+  清理后重配：`cmake --preset conan-debug --fresh`（或删除 `CMakeCache.txt` + `CMakeFiles/`
+  再执行 `cmake --preset conan-debug`），确认缓存中 `CMAKE_CXX_COMPILER=/usr/bin/clang++-22`。
+- **`Could not find toolchain file: generators/conan_toolchain.cmake`**：
+  generators 目录被清掉了，先重跑 `conan install`，不要直接手工 `cmake -S/-B` 指定相对 toolchain。
+
 ## 每个可执行目标的标准套路
 
 1. include `cmake/base.cmake` 与 `cmake/def.cmake`；
