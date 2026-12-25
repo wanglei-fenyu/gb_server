@@ -41,6 +41,36 @@ cmake --build --preset conan-debug --parallel
 产出的可执行文件：`gb_tests`（统一测试）与 `login_server`、`gateway_server`、
 `scene_server`、`db_server` 四个服务进程；旧 `test/` 目录及其 6 个目标已删除。
 
+## mimalloc 接管（已开启）
+
+`conanfile.py` 默认 `mimalloc/*:override=True`，业务源码零显式 `mi_*` 调用，两端全局接管：
+
+| 平台 | Conan 变体 / 链接目标 | `new/delete` | C `malloc` |
+|---|---|---|---|
+| Linux | `shared=False, override=True` → `mimalloc-static` | 静态库 `alloc-override.c` 定义全套 `operator new/delete` 覆盖 libc++ | 静态库定义 `malloc/free/realloc/calloc` 覆盖 glibc |
+| Windows | `shared=True, override=True, win_redirect=True` → `mimalloc` | `src/misc/mimalloc_new_delete.cpp` 在唯一编译单元引入 `<mimalloc-new-delete.h>` 全局重载 | `mimalloc*.dll` 导入的 `mimalloc-redirect.dll` 重定向 CRT `malloc/free/realloc` |
+
+`src/misc/mimalloc_new_delete.cpp` 用 `#ifdef _WIN32` 守护：Linux 下静态库已定义
+`operator new/delete`，重复定义会报 `multiple definition`；所有目标都 glob 收集
+`src/` 全部 `.cpp`，因此 Windows 下无需业务文件引入即可自动生效。它引入的 `mi_*`
+调用同时保证 exe 导入表包含 `mimalloc*.dll`，从而让 `mimalloc-redirect.dll` 被加载。
+
+Windows 下 `conan_link_libraries` 会把 `mimalloc*.dll` 与 `mimalloc-redirect.dll` 拷到 exe 同目录，
+`tools/gen_deploy.py` 生成多实例部署目录时也会一并拷贝；Linux 静态链接无额外运行文件。
+`win_redirect` 要求 MSVC 动态运行时 MD/MDd（见 `profiles/msvc_*_pr`）。
+
+验证（Linux）：`nm --defined-only build/Debug/Debug/bin/gb_tests | grep -E ' [TWD] (malloc|free|realloc|calloc)$'`
+应能看到 mimalloc 的定义，`nm -u` 不应再出现 `malloc@GLIBC`。
+验证（Windows）：`dumpbin /IMPORTS build/Debug/Debug/bin/gb_tests.exe` 应包含 `mimalloc-debug.dll`，
+且 exe 同目录存在 `mimalloc-debug.dll` 与 `mimalloc-redirect.dll`。
+
+ASan 等 sanitizer 构建需要关闭覆盖：`conan install ... -o "mimalloc/*:override=False"`。
+
+> 为什么不采用 `/FI mimalloc-override.h` 全局宏替换：实测 Windows 与 UCRT 的
+> `<corecrt_malloc.h>/<stdlib.h>` 声明冲突（C2375 重定义），Linux 下 asio 的
+> `std::free` / `std::aligned_alloc` 会被宏改成 `std::mi_free` / `std::mi_aligned_alloc`
+> 而编译失败。
+
 ## 几个必须知道的坑
 
 - **`CMakePresets.json` 由 Conan 生成**到 `build/<config>/generators/`，`CMakeUserPresets.json` 只是 include 它。

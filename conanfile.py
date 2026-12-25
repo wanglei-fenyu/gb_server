@@ -8,6 +8,19 @@ class GBServer(ConanFile):
 
     generators = "CMakeToolchain","CMakeDeps"
     settings = "os", "compiler", "build_type", "arch"
+    # 全局接管 malloc/new：Conan 默认 mimalloc/*:override=False（MI_OVERRIDE=OFF），
+    # 静态库即使链接也不会覆盖系统分配器。
+    # Linux: MI_OVERRIDE=ON 静态库定义 malloc/free 与 operator new/delete 覆盖 glibc；
+    # Windows: shared + win_redirect（MD/MDd），由 src/misc/mimalloc_new_delete.cpp
+    #          在唯一编译单元全局重载 new/delete 并拉入 mimalloc DLL，其依赖的
+    #          mimalloc-redirect.dll 重定向 CRT malloc。业务代码零显式 mi_* 调用。
+    # 需要关闭时（如 ASan 构建）可命令行覆盖：-o "mimalloc/*:override=False"
+    default_options = {"mimalloc/*:override": True}
+
+    def configure(self):
+        if self.settings.os == "Windows":
+            self.options["mimalloc"].shared = True
+            self.options["mimalloc"].win_redirect = True
 
     def layout(self):
         cmake_layout(self)

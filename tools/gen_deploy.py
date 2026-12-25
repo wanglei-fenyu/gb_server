@@ -247,6 +247,11 @@ def copy_exe(bin_dirs: list[Path], exe: str, platform: str, dest: Path, link: bo
         shutil.copy2(src, target)
         if platform != "windows":
             target.chmod(target.stat().st_mode | 0o111)
+    # Windows 下 mimalloc 采用 shared override + win_redirect，运行时需要
+    # mimalloc*.dll 与 mimalloc-redirect.dll 位于 exe 同目录；CMake 已将其拷到 src.parent
+    if platform == "windows":
+        for dll in src.parent.glob("mimalloc*.dll"):
+            shutil.copy2(dll, dest / dll.name)
     return name
 
 

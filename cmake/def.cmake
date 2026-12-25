@@ -14,6 +14,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(LINUX true)
 endif()
 
+# mimalloc 目标随 Conan 变体变化：Linux 静态 override -> mimalloc-static，
+# Windows 共享 override + win_redirect -> mimalloc（间接加载 mimalloc-redirect.dll）
+if(WIN32)
+    set(GB_MIMALLOC_TARGET mimalloc)
+else()
+    set(GB_MIMALLOC_TARGET mimalloc-static)
+endif()
+
 # 用法：conan_link_libraries(target_name [PRIVATE|PUBLIC|INTERFACE])
 macro(conan_link_libraries target_name)
     set(_link_type PRIVATE)
@@ -32,7 +40,7 @@ macro(conan_link_libraries target_name)
         OpenSSL::Crypto
         ZLIB::ZLIB
         lua::lua
-        mimalloc-static
+        ${GB_MIMALLOC_TARGET}
         async_simple::async_simple_header_only
         concurrentqueue::concurrentqueue
         glaze::glaze
@@ -48,6 +56,25 @@ macro(conan_link_libraries target_name)
         argon2::argon2
         yaml-cpp::yaml-cpp
     )
+
+    # Windows mimalloc shared override：把 mimalloc*.dll 与 mimalloc-redirect.dll
+    # 拷到 exe 同目录，确保 CRT malloc 被全局重定向（含多实例部署目录）
+    if(WIN32)
+        get_cmake_property(_gb_mi_vars VARIABLES)
+        foreach(_gb_mi_var IN LISTS _gb_mi_vars)
+            if(_gb_mi_var MATCHES "^mimalloc_BIN_DIRS_")
+                foreach(_gb_mi_dir IN LISTS ${_gb_mi_var})
+                    file(GLOB _gb_mi_dlls "${_gb_mi_dir}/mimalloc*.dll")
+                    foreach(_gb_mi_dll IN LISTS _gb_mi_dlls)
+                        add_custom_command(TARGET ${target_name} POST_BUILD
+                            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                                "${_gb_mi_dll}" "$<TARGET_FILE_DIR:${target_name}>"
+                        )
+                    endforeach()
+                endforeach()
+            endif()
+        endforeach()
+    endif()
 
 endmacro()
 
