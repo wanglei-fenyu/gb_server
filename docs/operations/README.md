@@ -30,12 +30,12 @@ export GB_REDIS_PASSWORD=<Redis 口令>
 
 | 进程 | 预设 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（instance_id=1） |
 |---|---|---|---|---|---|
-| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 11300 | 20300 | **127.0.0.1:30300** |
-| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 11700 | — | **127.0.0.1:30700** |
-| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 11500 | — | **127.0.0.1:30500** |
-| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 11000 | 20000 | **127.0.0.1:30000** |
+| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 11300 | 20300 | **GB_BIND_IP:30300** |
+| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 11700 | — | **GB_BIND_IP:30700** |
+| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 11500 | — | **GB_BIND_IP:30500** |
+| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 11000 | 20000 | **GB_BIND_IP:30000** |
 
-> admin 只监听回环地址，外部访问通过 SSH 隧道或本机反向代理；不要把它暴露到公网。
+> admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`，包含回环）；若只允许内网访问，可保持 `127.0.0.1`，或由 SSH 隧道/反向代理暴露。
 
 ## 2. 配置参考（`config.yml` + `.env`）
 

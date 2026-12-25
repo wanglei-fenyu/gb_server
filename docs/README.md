@@ -111,7 +111,7 @@
   `.env` 兜底，缺 key 立即 fail-fast。C++ 与 Go 共用一份。
   `file:<PATH>` 仍可作 Docker secrets 通道。
 - **端口**：`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`（每类从 1 开始、按类型自动分块），加载器校验全局唯一；
-  admin 固定 `127.0.0.1` —— 实例 1 时 dbmgr `30000`、login `30300`、space `30500`、gateway `30700`；
+  admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`）—— 实例 1 时 dbmgr `30000`、login `30300`、space `30500`、gateway `30700`；
   业务端口与多实例生成见 [配置说明](../res/config/README.md)、[工具手册](../tools/README.md)。
 - **错误处理**：返回 `0` 成功、`-1` 失败；启动校验失败由 `main` 检测 `App::Init() != 0` 并以退出码 `1` 结束。
 - **代码风格**：C++23、`#pragma once`、`gb` 命名空间、4 空格缩进、指针对齐靠左

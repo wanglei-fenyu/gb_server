@@ -5,7 +5,7 @@
 //   GET  /metrics               Prometheus 文本指标（需 Bearer token）
 //   GET  /version               构建/版本信息（需 Bearer token）
 //   POST /admin/log/level       运行时调整日志级别（需 Bearer token）
-// 监听地址默认 127.0.0.1，由反代/隧道对外暴露；审计与鉴权失败都会写日志。
+// 监听地址由配置 bind_ip（GB_BIND_IP）决定（默认 0.0.0.0）；审计与鉴权失败都会写日志。
 #include "observability/admin_config.h"
 
 #include <atomic>

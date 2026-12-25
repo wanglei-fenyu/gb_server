@@ -53,7 +53,7 @@ protected:
     std::string cli_error_;
     /// 日志配置解析失败原因（非空时 OnInit 失败返回）
     std::string log_cfg_error_;
-    /// 进程内运维管理面（admin HTTP，127.0.0.1）；未配置时不创建
+    /// 进程内运维管理面（admin HTTP，监听 GB_BIND_IP）；未配置时不创建
     std::unique_ptr<gb::AdminServer> admin_server_;
     /// Server 启动成功且 OnServerInit 通过后置 true；/readyz 依赖该状态
     std::atomic<bool> server_started_{false};

@@ -5,7 +5,7 @@
 
 ## 1. Admin 管理面
 
-每个进程独立监听 `127.0.0.1`（端口 = `port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，每类从 1 开始；
+每个进程独立监听 `GB_BIND_IP`（默认 0.0.0.0；端口 = `port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，每类从 1 开始；
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 从 `.env` 注入）：
 
 | 进程 | admin 端口（instance_id=1） |

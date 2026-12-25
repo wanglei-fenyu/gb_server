@@ -17,7 +17,7 @@
 
 ## 接入前提
 
-1. 每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，实例号从 1 起）启动 admin 端口（仅 127.0.0.1）；
+1. 每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，实例号从 1 起）启动 admin 端口（监听 GB_BIND_IP，默认 0.0.0.0）；
 2. 在 `res/config/.env` 中设置 `GB_ADMIN_TOKEN`（至少 16 字符，`config.yml` 用 `${GB_ADMIN_TOKEN}` 引用）；
 3. 把同一个 token 写到 `deploy/prometheus/secrets/admin_token`，与 `prometheus.yml` 的
    `bearer_token_file: /etc/prometheus/secrets/admin_token` 对应。

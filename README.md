@@ -52,8 +52,8 @@ c++ 网络游戏服务器框架
 >
 > 未设置或长度不足时进程在启动阶段 fail-fast（退出码 1）。仓库内不保存任何明文口令/私钥。
 
-- **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`）监听 `127.0.0.1`
-  （实例 1：`dbmgr`:30000、`login`:30300、`space`:30500、`gateway`:30700），默认仅本机可访问，对外由反向代理/隧道暴露。
+- **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`）监听 `GB_BIND_IP`（默认 `0.0.0.0`）
+  （实例 1：`dbmgr`:30000、`login`:30300、`space`:30500、`gateway`:30700）。
   - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
   - Bearer token：`GET /metrics`（Prometheus 文本）、`GET /version`、`POST /admin/log/level`（`{"level":"debug"}` 或 `?level=debug`）、`POST /admin/lua/reload`、`POST /admin/lua/rollback`、`GET /admin/lua/status`
 - **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）；

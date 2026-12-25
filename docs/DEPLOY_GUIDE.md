@@ -255,7 +255,7 @@ cp res/config/.env.example res/config/.env
 
 ```ini
 # 服务监听 IP（已取消 win/linux 区分）
-GB_BIND_IP=127.0.0.1
+GB_BIND_IP=0.0.0.0
 
 # admin 管理面 Bearer token，至少 16 字符；Prometheus 也用这个
 GB_ADMIN_TOKEN=<至少16字符的随机串>
@@ -351,7 +351,7 @@ port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 - `instance_id` **从 1 起（1..100）**，每一类服务独立编号，`port_stride=100` 保证按类型自动分块、互不冲突；
   加载器仍展开全部 `(app_type, kind, id)` 并校验**端口全局唯一**、`app_type` 合法、`instances` 服务名已登记；冲突直接启动失败。
 
-| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1，id=1） |
+| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（id=1，监听 GB_BIND_IP） |
 |---|---|---|---|---|---|
 | db_server | 1 | 0 | 11000 | 20000 | 30000 |
 | login_server | 8 | 3 | 11300 | 20300 | 30300 |
@@ -454,7 +454,7 @@ curl -s http://127.0.0.1:30300/readyz      # {"status":"ready",...,"checks":[{"n
 
 ### 7.1 第一层：admin 管理面
 
-每个进程独立监听 `127.0.0.1:<port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)>`，
+每个进程独立监听 `<bind_ip>:<port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)>`（默认 bind_ip=0.0.0.0），
 （实例号从 1 起，见 [5.4 端口公式](#54-端口公式必背)），
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**，外部访问走 SSH 隧道 / 反代。
 
@@ -577,7 +577,7 @@ scrape_configs:
 
 > 宿主机直接跑 Prometheus 时，把 `bearer_token_file` 与 `rule_files` 改成**实际绝对路径**
 > （例如 `/home/fys/workspace/gb_server/deploy/prometheus/secrets/admin_token`）。
-> admin 只监听 `127.0.0.1`，所以 Prometheus 必须与进程**同机**，或走反代/隧道后改 `targets`。
+> admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`，包含回环），宿主机直接跑 Prometheus 时仍可通过 `127.0.0.1` 抓取；如需其他抓取地址，改 `targets`。
 
 **Step 3 — 校验配置**：
 
@@ -679,7 +679,7 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 ### 7.10 运维检测配置清单
 
 - [ ] `GB_ADMIN_TOKEN` ≥ 16 字符，且 `.env` / 进程 env / `admin_token` 文件三处一致
-- [ ] 4 个 admin 端口只绑 `127.0.0.1`
+- [ ] 4 个 admin 端口按 `GB_BIND_IP` 绑定（默认 `0.0.0.0`）
 - [ ] `/healthz` `/livez` `/readyz` 返回 200
 - [ ] `/metrics` 带 token 返回 200 且含 `gb_uptime_seconds`
 - [ ] `promtool check config/rules` 通过

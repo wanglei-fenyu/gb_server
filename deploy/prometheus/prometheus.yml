@@ -2,9 +2,9 @@
 # Prometheus 抓取配置 — gb_server 运维管理面（admin HTTP）
 #
 # 架构说明：
-#   - 每个进程的 admin 服务只监听 127.0.0.1（instance_id=1 时 login:30300 /
-#     gateway:30700 / space:30500 / dbmgr:30000），因此 Prometheus 必须与进程在同一台主机上，
-#     或通过反向代理/隧道暴露到可抓取地址（见 README）。
+#   - 每个进程的 admin 服务监听 GB_BIND_IP（默认 0.0.0.0，即所有网卡；instance_id=1 时
+#     login:30300 / gateway:30700 / space:30500 / dbmgr:30000），因此 Prometheus
+#     可通过回环地址抓取（0.0.0.0 包含 127.0.0.1），或通过反向代理/隧道暴露到可抓取地址（见 README）。
 #   - /metrics 需要 Bearer token（与进程启动时的环境变量 GB_ADMIN_TOKEN 一致），
 #     下面通过 bearer_token_file 读取，不要把 token 直接写进本文件。
 #   - 免鉴权探针 /healthz、/livez、/readyz 不属于 Prometheus 文本格式，

@@ -212,7 +212,7 @@ instances:
 
 ```dotenv
 # 由 tools/gen_deploy.py 生成：template2 实例专属配置
-GB_BIND_IP=127.0.0.1
+GB_BIND_IP=0.0.0.0
 GB_NATS_URL=nats://192.168.31.186:4222
 ...（其余共用敏感信息）...
 SVC_NAME=template

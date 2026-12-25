@@ -83,7 +83,7 @@ port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 
 单实例（instance_id = 1）端口：
 
-| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1） |
+| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（GB_BIND_IP，默认 0.0.0.0） |
 |---|---|---|---|---|---|
 | db_server (APP_DB_MGR) | 1 | 0 | 11000 | 20000 | 30000 |
 | login_server | 8 | 3 | 11300 | 20300 | 30300 |

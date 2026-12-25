@@ -2,7 +2,7 @@
 
 > 📖 项目手册总索引：[docs/README.md](../../docs/README.md)；运维专题见 [operations](../../docs/operations/README.md)。
 
-本目录提供 Prometheus 抓取配置与告警规则示例，接入对象是每个进程内置的 admin HTTP 服务（`127.0.0.1`）。
+本目录提供 Prometheus 抓取配置与告警规则示例，接入对象是每个进程内置的 admin HTTP 服务（监听 `GB_BIND_IP`，默认 `0.0.0.0`）。
 
 ## 1. 端口与端点
 
@@ -46,7 +46,7 @@ sudo chmod 600 /etc/prometheus/secrets/admin_token
 
 ## 3. 启动 Prometheus
 
-网络要求：admin 只监听 `127.0.0.1`，Prometheus 需要访问本机回环地址。
+网络要求：admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`，包含回环），Prometheus 可通过回环地址访问（`0.0.0.0` 包含 `127.0.0.1`）。
 
 - 宿主机直接运行：把 `prometheus.yml` 中 `bearer_token_file`、`rule_files` 改为实际绝对路径即可。
 - Docker 运行（Linux，使用 host 网络才能访问 `127.0.0.1`）：
