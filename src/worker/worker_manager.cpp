@@ -116,8 +116,7 @@ bool WorkerManager::PostToWorker(size_t index, const std::function<void()>& hand
     auto worker = GetWorker(index);
     if (!worker || !handler)
         return false;
-    worker->Post(handler);
-    return true;
+    return worker->Post(handler);
 }
 
 bool WorkerManager::PostToWorker(size_t index, std::function<void()>&& handler) const
@@ -125,29 +124,43 @@ bool WorkerManager::PostToWorker(size_t index, std::function<void()>&& handler) 
     auto worker = GetWorker(index);
     if (!worker || !handler)
         return false;
-    worker->Post(std::move(handler));
-    return true;
+    return worker->Post(std::move(handler));
 }
 
 bool WorkerManager::PostToMain(const std::function<void()>& handler) const
 {
     if (!main_worker_ || !handler)
         return false;
-    main_worker_->Post(handler);
-    return true;
+    return main_worker_->Post(handler);
 }
 
 bool WorkerManager::PostToMain(std::function<void()>&& handler) const
 {
     if (!main_worker_ || !handler)
         return false;
-    main_worker_->Post(std::move(handler));
-    return true;
+    return main_worker_->Post(std::move(handler));
 }
 
 bool WorkerManager::IsMainThread() const
 {
     return std::this_thread::get_id() == main_thread_id_;
+}
+
+void WorkerManager::StopAndJoinWorkers()
+{
+    for (auto& worker : workers)
+    {
+        if (worker)
+            worker->Stop();
+    }
+    for (auto& thread : worker_threads)
+    {
+        if (thread.joinable())
+            thread.join();
+    }
+    worker_threads.clear();
+    if (main_worker_)
+        main_worker_->Stop();
 }
 
 void WorkerManager::BroadcastToWorkers(const std::function<void(const WorkerPtr&)>& dispatcher)

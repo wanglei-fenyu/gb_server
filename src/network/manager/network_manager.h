@@ -17,7 +17,9 @@
 #include "network/router/router.h"
 #include <atomic>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 NAMESPACE_BEGIN(gb)
 
@@ -153,21 +155,29 @@ public:
     void ResumeBackpressuredSessions();
 
 private:
+    /// 一次投递尝试：成功返回 true；返回 false 时由调用方保留并在恢复后重投
+    using RetryFn = std::function<bool()>;
+
+    /// 尝试投递，失败则暂停连接并把消息挂在背压队列，避免静默丢包
+    void SubmitOrBackpressure(const SessionPtr& session, RetryFn attempt);
+
 	Router router_;
     ListenMap listen_function_map_{};
     RpcInterfaceMap rpc_interface_map_{};
     std::mutex listen_mutex_;
     std::mutex rpc_interface_mutex_;
 
-    /// 冻结的只读快照——由Freeze()填充一次，之后无锁读取
-    /// 生命周期：在Freeze()期间分配一次，永不释放（有意为之——进程生命周期）
+    /// 冻结的只读快照——由Freeze()填充；Lua 热重载后通过写时复制发布新快照
+    /// 生命周期：旧快照不释放（有意为之——读端无锁，避免并发读悬空）
     std::atomic<const ListenMap*>    frozen_listen_map_{nullptr};
     std::atomic<const RpcInterfaceMap*> frozen_rpc_interface_map_{nullptr};
+    /// 热重载更新冻结快照时的串行化锁（锁顺序：listen/rpc 映射锁 -> frozen_mutex_）
+    mutable std::mutex frozen_mutex_;
 
-    /// 背压：因目标 Worker 过载而被暂停接收的连接集合
-    /// 写侧：IO 线程（PauseSession）；读侧：Worker 帧循环（ResumeBackpressuredSessions）
+    /// 背压：因目标 Worker 过载而被暂停接收的连接 -> 按原顺序滞留待重投的消息
+    /// 写侧：IO 线程（PauseSession / SubmitOrBackpressure）；读侧：Worker 帧循环
     std::mutex bp_mutex_;
-    std::unordered_set<SessionPtr> paused_sessions_;
+    std::unordered_map<SessionPtr, std::vector<RetryFn>> paused_sessions_;
 
 };
 

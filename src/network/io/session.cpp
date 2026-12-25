@@ -3,6 +3,7 @@
 #include "network/io/buffer_pack.hpp"
 #include "misc/timer_help.h"
 #include "buffer/compressed_stream.h"
+#include "observability/metrics.h"
 namespace gb
 {
 
@@ -26,14 +27,17 @@ bool Session::on_sending(const ReadBufferPtr& message)
 
 void Session::on_sent(const ReadBufferPtr& message)
 {
+    auto& reg = gb::metrics::Registry::Instance();
+    reg.Inc("gb_messages_sent_total");
+    if (message)
+        reg.Inc("gb_messages_bytes_sent_total", static_cast<double>(message->TotalCount()));
     if (_sent_callbcak)
         _sent_callbcak(std::dynamic_pointer_cast<Session>(shared_from_this()), message);
 }
 
 void Session::on_send_failed(std::string_view peason, const ReadBufferPtr& message)
 {
-    //寰呭姙
-
+    gb::metrics::Registry::Instance().Inc("gb_messages_send_failed_total");
 }
 
 void Session::on_received(const ReadBufferPtr& message, int meta_size, int64_t data_size)

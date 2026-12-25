@@ -1,7 +1,7 @@
 #include "types.h"
-#include "misc/res_path.h"
-#include <pugixml.hpp>
-#include "define/def.h"
+#include "misc/config_loader.h"
+#include "log/log.h"
+
 AppTypeMgr::AppTypeMgr()
 {
 	_names.insert(std::make_pair(APP_TYPE::APP_Global, "global"));
@@ -31,72 +31,48 @@ std::string AppTypeMgr::GetAppName(const APP_TYPE appType)
 	return iter->second;
 }
 
-std::pair<std::string, std::string> AppTypeMgr::GetServerIpPort(APP_TYPE app_type, int os_type)
+std::pair<std::string, std::string> AppTypeMgr::GetServerIpPort(APP_TYPE app_type,
+                                                                gb::config::EndpointKind kind)
 {
-	pugi::xml_document doc;
-	const std::string file_path = ResPath::Instance()->FindResPath("config/server_config.xml");
-	pugi::xml_parse_result result = doc.load_file(file_path.c_str());
-	if (!result)
+	std::pair<std::string, std::string> out;
+	std::string err;
+	if (!TryGetServerIpPort(app_type, kind, out, err))
 		return { "", "" };
+	return out;
+}
 
-	pugi::xml_node root = doc.document_element();
+bool AppTypeMgr::IsValidAppType(int value)
+{
+	return value > 0 && (value & ~static_cast<int>(APP_ALL)) == 0;
+}
+
+bool AppTypeMgr::TryGetServerIpPort(APP_TYPE app_type,
+                                    gb::config::EndpointKind kind,
+                                    std::pair<std::string, std::string>& out,
+                                    std::string& err)
+{
+	out = { "", "" };
+	auto* loader = gb::config::ConfigLoader::Instance();
+	if (!loader->Load(err))
+	{
+		LOG_ERROR("[Config] {}", err);
+		return false;
+	}
+
 	std::string ip;
-	std::string port;
-	std::string os_entry;
-
-	switch (os_type)
+	uint16_t    port = 0;
+	if (!loader->GetEndpoint(static_cast<int>(app_type), kind, loader->InstanceId(), ip, port, err))
 	{
-	case UIR_TYPE::UT_None:
-	#ifdef WIN32
-		os_entry = "win_tcp";
-	#else
-		os_entry = "linux_tcp";
-	#endif
-		break;
-	case UIR_TYPE::UT_WIN_TCP:
-		os_entry = "win_tcp";
-		break;
-	case UIR_TYPE::UT_LINUX_TCP:
-		os_entry = "linux_tcp";
-		break;
-	case UIR_TYPE::UT_WIN_HTTP:
-		os_entry = "win_http";
-		break;
-	case UIR_TYPE::UT_LINUX_HTTP:
-		os_entry = "linux_http";
-		break;
-	default:
-		break;
+		LOG_ERROR("[Config] {}", err);
+		return false;
 	}
-
-	pugi::xml_node node;
-
-	if (app_type == APP_Global)
+	if (ip.empty() || port == 0)
 	{
-		// 扁平式配置：<win_tcp ip="..." port="..."/>
-		node = root.child(os_entry.c_str());
+		err = "config.yml: 端点 " + GetAppName(app_type) + "/" +
+		      gb::config::EndpointKindName(kind) + " 的 ip 或端口为空";
+		LOG_ERROR("[Config] {}", err);
+		return false;
 	}
-	else
-	{
-		// 层级式配置：<login><win_tcp ip="..." port="..."/></login>
-		std::string app_name = GetAppName(app_type);
-		if (!app_name.empty())
-		{
-			pugi::xml_node app_node = root.child(app_name.c_str());
-			if (app_node)
-				node = app_node.child(os_entry.c_str());
-		}
-	}
-
-	if (node)
-	{
-		pugi::xml_attribute ip_attr = node.attribute("ip");
-		if (ip_attr)
-			ip = ip_attr.value();
-		pugi::xml_attribute port_attr = node.attribute("port");
-		if (port_attr)
-			port = port_attr.value();
-	}
-
-	return { ip, port };
+	out = { ip, std::to_string(port) };
+	return true;
 }

@@ -1,0 +1,894 @@
+# 从 0 到部署启动 · 全流程教程
+
+> **目标**：拿一台干净的开发机 / 服务器，从装依赖开始，到 4 个 C++ 服务进程 + Go 服务 +
+> Prometheus 监控全部跑起来，并且能用脚本一键启动与巡检。
+>
+> **怎么读**：按第 1 → 9 章顺序做，每章都有「做什么 / 可照抄命令 / 验收标准」；
+> 第 7 章专门讲**运维检测怎么配置**，第 9 章是最终的**脚本启动**。
+> 只想看设计说明的，请回 [手册总索引](README.md)；本文只讲操作步骤。
+>
+> 命令前缀约定：`WIN` = Windows（cmd / PowerShell），`LINUX` = Linux（bash）。
+> 本文命令在 Windows VS2026 与 Linux `192.168.31.186:~/workspace/gb_server` 双端实测过。
+
+---
+
+## 0. 全局地图
+
+| 阶段 | 模块 | 关键产物 | 验收标准 |
+|---|---|---|---|
+| 1 | 环境准备 | 编译器 / Conan / CMake / Go / Docker | 自检命令全部有输出 |
+| 2 | 编译构建 | `build/Debug/Debug/bin/*` | 5 个可执行文件 + `gb_tests` 存在 |
+| 3 | 测试验收 | 测试报告 | 五套件全绿 |
+| 4 | 中间件准备 | PG / Redis / NATS / etcd 容器 | `docker ps` 4 个 healthy |
+| 5 | 配置 | `res/config/.env` + `config.yml` | 启动不 fail-fast |
+| 6 | 首次启动 | 单进程 | `/healthz` = 200 |
+| 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 | `/targets` 4 个 UP、巡检脚本全 OK |
+| 8 | 多实例部署 | `deploy/` 目录（生成器产物） | 端口清单无冲突 |
+| 9 | **脚本启动** | `start_all.sh` / `start_all.bat` | 一键拉起 + 一键巡检 + 优雅关闭 |
+
+一句话架构：**`.env` 存敏感信息 → `config.yml` 用 `${KEY}` 引用并算端口 →
+`gen_deploy.py` 生成实例目录 → `start_all.sh` 拉起 → `check_health.py` + Prometheus 盯着**。
+
+---
+
+## 1. 模块一：环境准备
+
+### 1.1 依赖清单
+
+| 依赖 | Windows | Linux | 检查命令 | 用途 |
+|---|---|---|---|---|
+| C++ 编译器 | VS2026（MSVC 14.52 / 19.5x） | Clang 22（或 GCC） | `cl` / `clang --version` | C++23 编译 |
+| CMake | ≥ 3.28 | ≥ 3.28 | `cmake --version` | 构建 |
+| Ninja | 随 VS / 单独装 | `ninja` | `ninja --version` | Conan preset 后端 |
+| Python | 3.10+ | 3.10+（**必须 venv**） | `python --version` | Conan / 工具脚本 |
+| Conan | 2.x | 2.x（装在 venv 里） | `conan --version` | 第三方依赖 |
+| Go | 1.22+（可选） | 1.22+（可选） | `go version` | `services/template` |
+| Docker | 可选 | 推荐 | `docker ps` | 中间件 + Prometheus |
+| curl / jq | curl 自带 | curl、可选 jq | `curl --version` | 探针验证 |
+
+> Windows 上 VS2026 **不把 `cl` 放系统 PATH**，必须在
+> `x64 Native Tools Command Prompt for VS` 里操作，或先执行
+> `call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64`。
+> `build.bat` 已经替你做了这一步。
+
+### 1.2 一键自检
+
+```bat
+:: WIN
+where cl && cmake --version && ninja --version && python --version && conan --version
+```
+
+```bash
+# LINUX
+python3 -m venv ~/.venv && source ~/.venv/bin/activate && pip install conan
+for c in clang cmake ninja python3 conan go docker curl; do printf '%-10s ' "$c"; command -v $c || echo MISSING; done
+```
+
+### 1.3 拿代码 & 目录速览
+
+```bash
+git clone <repo> gb_server && cd gb_server
+# 已有代码（Linux 实测路径）：cd ~/workspace/gb_server
+```
+
+```
+gb_server/
+├── build.bat / build.sh               # 一键编译（依赖安装 + configure + build）
+├── start_process.bat / start_process.sh   # 单进程启动脚本
+├── conanfile.py                       # 依赖清单（yaml-cpp、glaze、Catch2…）
+├── profiles/                          # Conan profile（编译器 / Debug|Release）
+├── res/config/                        # ★ .env（不入库）+ config.yml（入库）
+├── res/ssl/                           # 开发证书（不入库）
+├── script/                            # Lua 业务脚本（支持热重载）
+├── src/                               # 框架源码（每个子目录有 README）
+├── server/                            # 4 个进程入口
+├── services/template/                 # Go 服务模板
+├── tests/                             # 五套件测试
+├── tools/gen_deploy.py                # ★ 多实例部署生成器
+├── tools/check_health.py              # ★ 运维巡检脚本
+└── deploy/prometheus/                 # ★ 抓取配置 + 告警规则
+```
+
+---
+
+## 2. 模块二：编译构建
+
+### 2.1 依赖安装原理（先看懂，再执行）
+
+`grpc/1.82.0` 与 `cpprestsdk/2.10.19` 在 VS2026 下编译不过，仓库在 `tools/conan/` 带了补丁配方。
+Conan **本地缓存优先**，所以 `build.bat` 会先 `conan export` 两个补丁配方，再 `conan install`；
+手工装依赖时必须照做，否则会拉 conancenter 原版配方而报错。
+
+### 2.2 Windows 构建
+
+```bat
+:: 方式 A：一键（推荐）
+build.bat                 :: 需要交互确认一次 "Continue to build? (Y/N)"
+build.bat rebuild         :: 清 build/ 后全量重编
+
+:: 方式 B：手工三步（在 x64 Native Tools Command Prompt 中）
+conan export --name grpc --version 1.82.0 tools/conan/grpc
+conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk
+conan install . -pr=profiles/msvc_debug_pr --build=missing
+cmake --preset conan-debug
+cmake --build --preset conan-debug --parallel
+```
+
+### 2.3 Linux 构建
+
+```bash
+# 方式 A：一键（默认 venv = ~/.venv）
+./build.sh                    # 交互确认一次
+./build.sh rebuild            # 全量重编
+
+# 方式 B：手工
+python3 -m venv ~/.venv && source ~/.venv/bin/activate && pip install conan
+conan install . -pr=profiles/clang_debug_pr --build=missing
+cmake --preset conan-debug
+cmake --build --preset conan-debug --parallel
+```
+
+> Release 把 profile 换成 `msvc_release_pr` / `clang_release_pr`，preset 换成 `conan-release`。
+
+### 2.4 产物与常见坑
+
+```
+build/Debug/Debug/bin/
+  login_server(.exe)  gateway_server(.exe)  scene_server(.exe)  db_server(.exe)  gb_tests(.exe)
+```
+
+| 坑 | 处理 |
+|---|---|
+| `CMakePresets.json` 找不到 | 必须先 `conan install`，preset 由它生成到 `build/<config>/generators/`，且**不要提交** |
+| Windows `LNK1104: 无法打开 psapi.lib` | 漏了 MSVC 的 `INCLUDE`/`LIB`，用 `build.bat` 或 vcvarsall 环境 |
+| 新增 `src/` 源文件不生效 | 全量 glob，需重新 `cmake --preset conan-debug` |
+| `conan install` 报 profile 相关 | Linux 必须显式 `-pr=profiles/clang_debug_pr` |
+
+### 2.5 Go 服务（可选）
+
+```bash
+cd services/template
+go mod download          # 依赖：nats.go、yaml.v3 等
+make build               # → bin/template-server(.exe)
+go test ./... -count=1   # 配置加载器 11 个用例
+```
+
+---
+
+## 3. 模块三：测试验收
+
+```bash
+python tests/scripts/run_tests.py all            # 五套件，逐套件分进程
+python tests/scripts/run_tests.py unit microbench
+```
+
+或直接用可执行文件：
+
+```bash
+BIN=build/Debug/Debug/bin/gb_tests        # Windows 加 .exe
+$BIN "[unit]" --reporter compact
+$BIN "[lua-unit]" --reporter compact
+$BIN "[microbench]" --reporter compact
+$BIN "[macrobench]" --reporter compact
+export GB_TEST_PG_PASSWORD=... GB_TEST_REDIS_PASSWORD=...
+$BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 章）
+```
+
+**基线**：`[unit]` 231 cases / 1601 assertions；`[lua-unit]` 7 文件 40 cases；
+`[lua-integration]` 4 文件 30 cases；`[microbench]` 6 cases；`[macrobench]` 3 cases / 3075 assertions。
+不带筛选参数时 `gb_tests` 会**按套件分进程**运行（各套件对 main worker / thread_local 的假设互斥）。
+
+> 验收标准：五套件全部 `All tests passed`。任何失败先别往下走。
+
+---
+
+## 4. 模块四：中间件准备
+
+`db_server` 需要 PG + Redis；跨语言通信需要 NATS；服务发现用 etcd。
+配置段见 `config.yml` 的 `pgsql:` / `redis:` / `nats:` / `etcd:`。
+
+### 4.1 期望端口
+
+| 组件 | 端口 | 容器名（实测环境） | `.env` 键 |
+|---|---|---|---|
+| PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` |
+| Redis | 6379 | `redis` | `GB_REDIS_HOST` / `GB_REDIS_PORT` / `GB_REDIS_PASSWORD` |
+| NATS | 4222（监控 8222） | `nats-server` | `GB_NATS_URL=nats://<host>:4222` |
+| etcd | 2379 / 2380 | `etcd-server` | `GB_ETCD_URL=http://<host>:2379` |
+
+### 4.2 启动 / 核对
+
+```bash
+cd ~/docker                # 已有编排目录（docker-compose.yml）
+docker compose up -d postgres
+docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'postgres|redis|etcd-server|nats-server'
+```
+
+若机器上还没有编排，最小启动示例（**口令请替换成自己的，别用示例值**）：
+
+```bash
+docker run -d --name redis -p 6379:6379 redis:7-alpine redis-server --requirepass '<REDIS_PWD>'
+docker run -d --name nats-server -p 4222:4222 -p 8222:8222 nats:latest
+docker run -d --name postgres -p 5432:5432 -e POSTGRES_USER=fys -e POSTGRES_PASSWORD='<PG_PWD>' -e POSTGRES_DB=mydb postgres:16-alpine
+```
+
+### 4.3 连通性自检（先于启动服务）
+
+```bash
+redis-cli -h <PG_OR_REDIS_HOST> -p 6379 -a '<REDIS_PWD>' ping          # PONG
+PGPASSWORD='<PG_PWD>' psql -h <HOST> -U fys -d mydb -c 'select 1'      # 1
+curl -s http://<HOST>:8222/varz | head -c 200                            # NATS 监控
+curl -s http://<HOST>:2379/health                                        # etcd
+```
+
+> 若 Redis 不在 `127.0.0.1/localhost/::1`，**必须**配 `GB_REDIS_PASSWORD`，否则启动 fail-fast；
+> PG 一律要求口令。断线后四种中间件都会自动重连（指数退避 / NATS 无限重试），无需重启进程。
+
+---
+
+## 5. 模块五：配置体系（最容易出错的一章）
+
+### 5.1 两个文件与优先级
+
+| 文件 | 职责 | 入库 |
+|---|---|---|
+| `res/config/.env` | 敏感信息：口令、IP、token、URL | ❌（`.gitignore` 忽略，只有 `.env.example` 入库） |
+| `res/config/config.yml` | 结构：端口表、实例表、中间件段、日志、会话、Lua | ✅ |
+
+```
+进程环境变量 > 实例 .env > config.yml 的 ${KEY} 展开 > 代码默认值
+```
+
+- `${KEY}` 支持递归展开（最多 8 层），**缺 key 立即 fail-fast**，错误信息含 yml 路径 + key 名。
+- `file:PATH` 可作 Docker secrets 通道；历史 `env:VAR` 等价 `${VAR}`。
+- `GB_CONFIG_FILE` / `GB_ENV_FILE` 是**定位键**，必须先从进程 env 读到才能找到 `.env`；
+  C++ 的 `-e` / `-i` 命令行参数属显式覆盖，优先级最高。
+- C++ 与 Go **共用同一份配置**。
+
+### 5.2 首次生成 `.env`
+
+```bash
+cp res/config/.env.example res/config/.env
+```
+
+按机器实际填（下面是结构示例，值请替换）：
+
+```ini
+# 服务监听 IP（已取消 win/linux 区分）
+GB_BIND_IP=127.0.0.1
+
+# admin 管理面 Bearer token，至少 16 字符；Prometheus 也用这个
+GB_ADMIN_TOKEN=<至少16字符的随机串>
+
+# PostgreSQL
+GB_PG_HOST=192.168.31.186
+GB_PG_PORT=5432
+GB_PG_USER=fys
+GB_PG_PASSWORD=<PG 口令>
+GB_PG_DATABASE=mydb
+
+# Redis
+GB_REDIS_HOST=192.168.31.186
+GB_REDIS_PORT=6379
+GB_REDIS_PASSWORD=<Redis 口令>
+
+# 中间件 URL
+GB_NATS_URL=nats://192.168.31.186:4222
+GB_ETCD_URL=http://192.168.31.186:2379
+
+# 单实例保持 0；多实例由生成器写进各自的 .env
+GB_INSTANCE_ID=0
+```
+
+生成 token 的办法：
+
+```bash
+# LINUX
+openssl rand -hex 24
+# WIN (PowerShell)
+# -join ((1..48) | ForEach-Object { '{0:x}' -f (Get-Random -Max 16) })
+```
+
+也可用进程 env 覆盖（**优先级高于 `.env`**，适合容器/CI，不必落地文件）：
+
+```bash
+export GB_ADMIN_TOKEN=override-token-20261225-abcdef
+```
+
+### 5.3 `config.yml` 逐段说明
+
+```yaml
+bind_ip: "${GB_BIND_IP}"                 # 不再区分 win/linux IP
+
+service_types:                           # 端口基准表，键 = APP_TYPE 位掩码
+  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
+  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
+  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
+  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
+  256: { name: template, kind: go, go_http: 18001 }
+
+instances:                               # 每类服务要启动的实例号（从 0 起）
+  login: [0]   gateway: [0]   space: [0]   dbmgr: [0]   template: [0]
+
+admin:   { token: "${GB_ADMIN_TOKEN}" }   # 管理面 Bearer
+pgsql:   { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ..., password: "${GB_PG_PASSWORD}" }
+redis:   { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", pool_size: 2, ... }
+nats:    { url: "${GB_NATS_URL}", connect_timeout_ms: 5000, ... }
+etcd:    { url: "${GB_ETCD_URL}" }
+session: { ttl_sec: 86400 }              # 会话 token 有效期
+
+log:                                     # 日志（第 7.3 节）
+  level: info
+  dir: log4
+  console: true
+  async: true
+  max_size_mb: 100
+  max_files: 10
+
+lua:                                     # 沙箱 / 热重载（第 7.8 节）
+  watch: false
+  debug: false
+  watch_interval_ms: 500
+  debounce_ms: 400
+  dir: ../script
+```
+
+### 5.4 端口公式（必背）
+
+```
+port = service_types[app_type][kind] + instance_id
+```
+
+- `app_type`：`1=dbmgr, 8=login, 32=space, 128=gateway, 256=template(Go)`
+- `kind`：`tcp / http / admin / go_http`
+- `instance_id` 从 0 起，加载器会展开全部 `(app_type, kind, id)` 并校验**端口全局唯一**、
+  `app_type` 已知、`instances` 里的服务名已登记；冲突直接启动失败。
+
+| 进程 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1） |
+|---|---|---|---|---|
+| login_server | 8 | 10001 | 20001 | 20091 |
+| gateway_server | 128 | 10002 | — | 20092 |
+| scene_server | 32 | 10003 | — | 20093 |
+| db_server | 1 | 10004 | 20004 | 20094 |
+| Go template | 256 | — | 18001 (`go_http`) | — |
+
+### 5.5 fail-fast 报错速查
+
+| 报错 / 现象 | 原因 |
+|---|---|
+| `引用了未定义的键 ${KEY}` | `.env` 缺 key 且进程环境没有；报错里带 yml 路径 |
+| admin token 相关失败 | `GB_ADMIN_TOKEN` 为空或 < 16 字符 |
+| PG / Redis 口令校验失败 | PG 必填口令；Redis 非回环地址必填口令 |
+| 端口冲突 / 未知 app_type | `service_types` 或 `instances` 段写错 |
+| 日志/Lua 配置非法 | 非法级别、布尔、大小、路径穿越 |
+
+改 `config.yml` / `.env` **需要重启进程**；只有 Lua 脚本支持热重载。
+
+### 5.6 开发证书（可选）
+
+```bash
+tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
+```
+
+生成物在 `res/ssl/`，`*.key/.crt/.csr/.srl/.pem` 已被 `.gitignore` 忽略；
+**生产证书由部署系统注入**，不要用开发脚本生成生产凭据。
+
+---
+
+## 6. 模块六：首次启动（单进程）
+
+### 6.1 命令行参数
+
+```
+-t / --type <APP_TYPE>       必需，十进制位掩码：1 / 8 / 32 / 128
+-r / --res <资源根目录>      指向 res/，程序读 <res>/config/config.yml 与 <res>/config/.env
+-i / --instance <0..1000>    实例号，端口 = 基准 + 该值
+-e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <res>/config/.env
+```
+
+### 6.2 用脚本启动（最省事）
+
+```bat
+:: WIN
+start_process.bat -s login   -t Debug
+start_process.bat -s gateway -t Debug
+start_process.bat -s scene   -t Debug
+start_process.bat -s db      -t Debug
+```
+
+```bash
+# LINUX
+sh start_process.sh -t Debug -n login_server
+```
+
+脚本会：拼出 `build/<type>/<type>/bin/<exe>` → 检查 exe 存在 → 检查 `res/config/.env` 存在 →
+带 `-t <APP_TYPE> -r <res>` 启动。
+
+> **两个已知限制**：`start_process.sh` 里 `PROJECT_ROOT=~/workspace/gb_server` 是写死的，
+> 换机器要改这行；它启动命令固定 `-t 1`（只起 dbmgr），起别的进程用 `-n` 指定 exe 或
+> 直接用 6.3 的命令行 / 第 9 章的部署生成器脚本。
+
+### 6.3 直接命令行（排障推荐）
+
+```bash
+# LINUX（在仓库根）
+build/Debug/Debug/bin/gateway_server -t 128 -r "$PWD/res"
+
+# WIN
+build\Debug\Debug\bin\gateway_server.exe -t 128 -r "%CD%\res"
+```
+
+### 6.4 预期结果
+
+```bash
+curl -s http://127.0.0.1:20092/healthz     # {"status":"ok"}
+curl -s http://127.0.0.1:20092/readyz      # {"status":"ready",...,"checks":[{"name":"server","ok":true,...}]}
+```
+
+- 启动失败：`App::Init() != 0` → 打印原因 → 退出码 `1`（不会崩溃、不会 139）。
+- 日志默认写在 `log4/<app>.log`（`login.log` / `gateway.log` / `space.log` / `dbmgr.log`），按大小轮转。
+
+---
+
+## 7. 模块七：运维检测怎么配置（重点）
+
+运维检测分四层，**从内到外**依次配置：
+
+```
+① 进程内 admin 端点（探针 + 鉴权）  ← 代码内置，只需配 token/端口
+② 日志与 trace_id                  ← config.yml 的 log: 段
+③ /metrics 指标                    ← 代码内置，Prometheus 来抓
+④ Prometheus + 告警 + 巡检脚本      ← deploy/prometheus/ 与 tools/check_health.py
+```
+
+### 7.1 第一层：admin 管理面
+
+每个进程独立监听 `127.0.0.1:<service_types[app_type].admin + 实例号>`，
+token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**，外部访问走 SSH 隧道 / 反代。
+
+| 方法与路径 | 鉴权 | 说明 |
+|---|---|---|
+| `GET /healthz` | 免 | 进程存活 `{"status":"ok"}` |
+| `GET /livez` | 免 | 存活探针（同上） |
+| `GET /readyz` | 免 | 逐项就绪，未就绪 `503` + `{"checks":[...]}` |
+| `GET /metrics` | Bearer | Prometheus 文本，带 `# HELP` / `# TYPE` |
+| `GET /version` | Bearer | `{"app","app_type","version","build_time"}` |
+| `POST /admin/log/level` | Bearer | 运行时改日志级别 `{"level":"debug"}` 或 `?level=debug` |
+| `POST /admin/lua/reload` | Bearer | Lua 热重载 `{"dry_run":true}` / `{"workers":[0]}` / `{}` |
+| `POST /admin/lua/rollback` | Bearer | 回滚到 last-good |
+| `GET /admin/lua/status` | Bearer | 当前/上次版本、watch、最近结果 |
+
+鉴权头：`Authorization: Bearer <GB_ADMIN_TOKEN>`（常量时间比较，失败 `401` + `WWW-Authenticate: Bearer`）。
+审计日志形如 `[Admin] op=<op> remote=<ip> result=ok|fail|bad_request`。
+
+```bash
+TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
+curl -s http://127.0.0.1:20092/healthz
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:20092/version
+curl -s -X POST -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' -d '{"level":"debug"}' \
+     http://127.0.0.1:20092/admin/log/level
+```
+
+### 7.2 探针怎么给编排用
+
+| 探针 | 给谁用 | 期望 |
+|---|---|---|
+| `/livez` | 容器 liveness / systemd 看门狗 | HTTP 200 |
+| `/readyz` | 容器 readiness / 负载均衡摘挂 | HTTP 200；503 时响应体列出未就绪项 |
+| `/healthz` | 人工巡检 / 脚本 | HTTP 200 |
+
+`/readyz` 是**逐项检查**（如 `checks:[{"name":"server","ok":true,"detail":"..."}]`），
+503 时先看响应体再翻启动日志里的 `[Server]` / admin 日志。
+
+### 7.3 第二层：日志与 trace_id
+
+```yaml
+log:
+  level: info            # trace/debug/info/warn/error/critical/off
+  dir: log4              # 按 APP_TYPE 命名：login.log / gateway.log / space.log / dbmgr.log
+  console: true
+  async: true
+  max_size_mb: 100       # 单文件轮转大小
+  max_files: 10          # 保留份数
+```
+
+- 非法级别 / 布尔 / 大小 / 路径穿越会在 `ServerApp::OnInit` fail-fast。
+- 运行时改级别：`POST /admin/log/level`（不用重启）。
+- **trace_id**：HTTP 入口读 `X-Trace-Id`（合法 16..32 位 hex 沿用并回写响应头，非法重新生成），
+  HTTP Client 自动附带，NATS 发布写消息头，Redis/PG 异步回调 `WrapCallback` 还原上下文；
+  `LOG_*` 宏在有上下文时加 `tid=<id>| ` 前缀。跨服务排障按 tid 检索日志：
+
+```bash
+grep 'tid=' log4/*.log | head
+curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20004/api/... -i | grep -i x-trace
+```
+
+### 7.4 第三层：metrics 指标
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:20094/metrics | grep -E '^# (HELP|TYPE) gb_|^gb_'
+```
+
+指标分组（全部带 `# HELP`）：
+
+| 分类 | 代表指标 |
+|---|---|
+| 内置 | `gb_uptime_seconds`、`gb_build_info{app,version}` |
+| 认证 | `gb_auth_login_success_total`、`gb_auth_login_failed_total`、`gb_auth_rate_limited_total` |
+| 连接/消息 | `gb_connections_total/current`、`gb_messages_received_total`、`gb_messages_bytes_sent_total`、`gb_messages_dropped_total{reason}` |
+| RPC | `gb_rpc_calls_total`、`gb_rpc_duration_seconds`（直方图 1ms..10s） |
+| Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、`gb_backpressure_paused_sessions` |
+| 中间件 | `gb_redis_connected`、`gb_pg_reconnect_attempts_total`、`gb_nats_messages_dropped_total`、`gb_etcd_connected` |
+| Lua | `gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` |
+
+> **指标按首次使用出现**：刚启动没流量时很多 `gb_*` 看不到是正常的，需要连接 / 收发 / RPC / 重连事件触发。
+
+### 7.5 第四层：Prometheus 接入（逐步照做）
+
+**Step 1 — 写 token 文件**（值必须与进程 `GB_ADMIN_TOKEN` 完全一致，单行、无引号、无 `\r\n`）：
+
+```bash
+sudo mkdir -p /etc/prometheus/secrets
+printf '%s' "$TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
+sudo chmod 600 /etc/prometheus/secrets/admin_token
+```
+
+也可以放到仓库内 `deploy/prometheus/secrets/admin_token`（已被 `.gitignore` 忽略）。
+
+**Step 2 — 核对 `deploy/prometheus/prometheus.yml`**：
+
+```yaml
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+  external_labels: { cluster: gb_server }
+
+rule_files:
+  - /etc/prometheus/alert_rules.yml          # 容器内绝对路径
+
+scrape_configs:
+  - job_name: gb_server
+    metrics_path: /metrics
+    bearer_token_file: /etc/prometheus/secrets/admin_token
+    static_configs:
+      - targets: ['127.0.0.1:20091']
+        labels: { app: login }
+      - targets: ['127.0.0.1:20092']
+        labels: { app: gateway }
+      - targets: ['127.0.0.1:20093']
+        labels: { app: space }
+      - targets: ['127.0.0.1:20094']
+        labels: { app: dbmgr }
+```
+
+> 宿主机直接跑 Prometheus 时，把 `bearer_token_file` 与 `rule_files` 改成**实际绝对路径**
+> （例如 `/home/fys/workspace/gb_server/deploy/prometheus/secrets/admin_token`）。
+> admin 只监听 `127.0.0.1`，所以 Prometheus 必须与进程**同机**，或走反代/隧道后改 `targets`。
+
+**Step 3 — 校验配置**：
+
+```bash
+promtool check config deploy/prometheus/prometheus.yml
+promtool check rules deploy/prometheus/alert_rules.yml
+```
+
+**Step 4 — 启动 Prometheus**（Linux 用 host 网络才能访问回环地址）：
+
+```bash
+cd <repo>/deploy/prometheus
+docker run -d --name gb-prometheus --network host \
+  -v $PWD/prometheus.yml:/etc/prometheus/prometheus.yml:ro \
+  -v $PWD/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro \
+  -v /etc/prometheus/secrets/admin_token:/etc/prometheus/secrets/admin_token:ro \
+  -v gb-prometheus-data:/prometheus \
+  prom/prometheus:v2.53.0 \
+  --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus
+```
+
+**Step 5 — 验收**：
+
+```bash
+curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 "health":"up"
+# 或浏览器打开 http://127.0.0.1:9090/targets，查询 up{job="gb_server"}
+```
+
+| target 状态 | 原因 |
+|---|---|
+| DOWN + 401 | `admin_token` 文件与进程 token 不一致（注意末尾换行） |
+| DOWN + connection refused | 进程没起 / 端口没监听 / 容器没用 `--network host` |
+| UP 但没 `gb_*` | 无流量，指标按需出现 |
+
+### 7.6 告警规则（`alert_rules.yml`）
+
+| 告警 | 条件 | 级别 |
+|---|---|---|
+| `GbServerTargetDown` | `up{job="gb_server"} == 0` 持续 1m | critical |
+| `GbServerLoginFailedBurst` | `increase(gb_auth_login_failed_total[5m]) > 100` 持续 2m | warning |
+| `GbServerRateLimitBurst` | `increase(gb_auth_rate_limited_total[5m]) > 20` 持续 1m | warning |
+
+通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
+多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
+
+### 7.7 可选：探测 `/readyz`
+
+`prometheus.yml` 末尾有注释掉的 `gb_server_ready` job（blackbox_exporter + `http_2xx` 模块），
+放开后把 `/readyz` 纳入探测；该路径免鉴权。
+
+### 7.8 第四层补充：一键巡检脚本 `tools/check_health.py`
+
+对每个 admin 端口依次检查 `/healthz`、`/livez`、`/readyz`、`/metrics`（带 token 且含
+`gb_uptime_seconds`）、`/version`（带 token）。token 自动从 `--token` / `--token-file` /
+`GB_ADMIN_TOKEN` / `deploy/prometheus/secrets/admin_token` / `res/config/.env` 里找。
+
+```bash
+python tools/check_health.py                                   # 默认 20091..20094
+python tools/check_health.py --ports 20091,20092,20093,20094,20095
+python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token --json
+```
+
+期望输出：
+
+```
+=== gb_server 巡检  host=127.0.0.1  token=res/config/.env:GB_ADMIN_TOKEN ===
+  :20091  login    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :20092  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  ...
+=== 结果: 全部通过 ===
+```
+
+退出码 `0` 全通过、`1` 有 FAIL、`2` 参数错误；`--json` 便于 CI 解析。
+放进定时巡检：
+
+```bash
+# crontab：每 5 分钟巡检，失败写日志
+*/5 * * * * cd /path/to/gb_server && python tools/check_health.py >> /var/log/gb_health.log 2>&1
+```
+
+Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚本跨平台，仅标准库）。
+
+### 7.9 运行时运维动作（不重启进程）
+
+| 动作 | 命令 |
+|---|---|
+| 改日志级别 | `POST /admin/log/level` |
+| Lua 预检 | `POST /admin/lua/reload {"dry_run":true}` |
+| Lua 灰度/全量 | `{"workers":[0]}` → `{}` |
+| Lua 回滚/状态 | `POST /admin/lua/rollback {}` / `GET /admin/lua/status` |
+
+> `lua.watch: false` 时**改源文件不会自动生效**，必须下发 GM 命令；`watch: true`（Debug 默认）
+> 保存约 1 秒自动生效。每个进程 admin 端口不同，需逐进程下发。
+
+### 7.10 运维检测配置清单
+
+- [ ] `GB_ADMIN_TOKEN` ≥ 16 字符，且 `.env` / 进程 env / `admin_token` 文件三处一致
+- [ ] 4 个 admin 端口只绑 `127.0.0.1`
+- [ ] `/healthz` `/livez` `/readyz` 返回 200
+- [ ] `/metrics` 带 token 返回 200 且含 `gb_uptime_seconds`
+- [ ] `promtool check config/rules` 通过
+- [ ] `/targets` 4 个 UP
+- [ ] Alertmanager / node_exporter 按需接入
+- [ ] `check_health.py` 全通过，并接入 cron / CI
+- [ ] 日志目录 `log4/` 可写、轮转生效、trace_id 前缀正常
+
+---
+
+## 8. 模块八：多实例部署生成
+
+### 8.1 `tools/gen_deploy.py` 参数
+
+| 参数 | 说明 |
+|---|---|
+| `--login N` / `--gateway N` / `--space N` / `--dbmgr N` / `--template N` | 各类实例数（不给参数默认 `--login 3`） |
+| `--service NAME:N` | 通用写法，可重复 |
+| `--out DIR` | 输出目录，默认 `deploy/` |
+| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
+| `--bin-dir DIR` | 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
+| `--platform windows\|linux` | exe 后缀与启动脚本格式 |
+| `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
+
+### 8.2 完整示例
+
+```bash
+python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 \
+  --template 1 --out deploy_prod --platform linux --force
+```
+
+生成 `login1/ login2/ login3/ gateway1/ space1/ dbmgr1/ template1/`，
+按「端口全局唯一」分配 `instance_id`（从 0 起，与其它服务基准端口不冲突时顺延）。
+
+### 8.3 生成物结构
+
+```
+deploy_prod/
+├── res/config/config.yml       # instances: 段按实例数重写
+├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
+├── login1/
+│   ├── login_server            # 从 --bin-dir 拷贝/链接
+│   ├── .env                    # 含 GB_INSTANCE_ID / GB_ENV_FILE / GB_CONFIG_FILE
+│   └── start.sh                # （Windows 为 start.bat）
+├── login2/ ...
+├── start_all.sh                # 一键全启（Windows 为 start_all.bat）
+└── README.md                   # 实例端口清单
+```
+
+### 8.4 启动脚本解剖
+
+C++ 实例：
+
+```sh
+#!/bin/sh
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/login_server" -t 8 -i 0 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
+```
+
+Go 实例（无 CLI，用三个环境变量）：
+
+```sh
+export GB_CONFIG_FILE="/abs/path/deploy_prod/res/config/config.yml"
+export GB_ENV_FILE="$DIR/.env"
+export GB_INSTANCE_ID=0
+exec "$DIR/template-server"
+```
+
+> ⚠️ `-r` / `GB_CONFIG_FILE` 写的是**生成机上的绝对路径**。若把目录拷到另一台机器，
+> 请在目标机上重新生成（推荐），或批量改脚本里的路径。
+> exe 未编译时启动脚本仍会生成（保留预期文件名），`README.md` 会列出"需自行补齐"的 exe。
+
+### 8.5 多实例与监控
+
+- 端口 = 基准 + `instance_id`，但 `instance_id` **不保证等于目录序号**：生成器按
+  `login → gateway → space → dbmgr → template` 顺序分配，后分配的服务会顺延避让。
+  上面 8.2 的示例实测端口清单（`deploy_prod/README.md`）：
+
+  | 实例 | instance_id | admin |
+  |---|---|---|
+  | login1 / login2 / login3 | 0 / 1 / 2 | 20091 / 20092 / 20093 |
+  | gateway1 | 2 | 20094 |
+  | space1 | 2 | 20095 |
+  | dbmgr1 | 2 | 20096 |
+  | template1 | 0 | 18001 (`go_http`) |
+
+  **绝不能按「基准 + 目录序号」猜端口**，一律以生成的 `README.md` 端口清单为准。
+- 把新 admin 端口加进 `prometheus.yml` 的 `static_configs.targets`（上例为
+  `20091,20092,20093,20094,20095,20096`），给 `app` 标签加实例区分，
+  再 `promtool check config` + 热加载 Prometheus 配置。
+- `python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096` 覆盖全部实例。
+
+---
+
+## 9. 模块九：脚本启动（最后一步）
+
+### 9.1 启动顺序建议
+
+```
+中间件（PG/Redis/NATS/etcd） → dbmgr → space → login → gateway → Go template → Prometheus → 巡检
+```
+
+`db_server` 提供认证接口，先起它；其它进程依赖中间件，中间件会自动重连所以顺序不敏感。
+
+### 9.2 单实例脚本启动
+
+```bat
+:: WIN（每个窗口一个进程）
+start_process.bat -s db      -t Debug
+start_process.bat -s login   -t Debug
+start_process.bat -s gateway -t Debug
+```
+
+### 9.3 一键全量启动
+
+```bash
+# LINUX：用生成器产物
+./deploy_prod/start_all.sh
+# 等价于：逐个 "<dir>/start.sh" & 最后 wait（前台保持，Ctrl+C 会向进程组发信号）
+```
+
+```bat
+:: WIN
+deploy_prod\start_all.bat
+:: 内部为 start "<label>" cmd /c "%~dp0<label>\start.bat"，每个实例一个窗口
+```
+
+后台守护（Linux）：
+
+```bash
+nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 &
+echo $! > /var/run/gb_server.pid
+```
+
+### 9.4 优雅关闭
+
+```bash
+kill -TERM $(cat /var/run/gb_server.pid)      # 四阶段关闭状态机，退出码 0
+# 或逐个：pkill -TERM -f 'login_server|gateway_server|scene_server|db_server'
+```
+
+```bat
+taskkill /IM login_server.exe /IM gateway_server.exe /IM scene_server.exe /IM db_server.exe
+```
+
+不要直接 `kill -9`，会跳过资源清理。
+
+### 9.5 启动后验收（一条流水）
+
+```bash
+sleep 3
+python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096   # 按生成器 README 改
+curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"' | wc -l
+tail -20 log4/gateway.log
+```
+
+### 9.6 重启 / 回滚
+
+```bash
+kill -TERM $(cat /var/run/gb_server.pid) && sleep 2
+# 替换二进制与 res/（res/config、res/proto、script/）
+nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 &
+python tools/check_health.py && echo "发布 OK" || echo "发布失败，回退旧二进制/配置"
+```
+
+Lua 逻辑可以**不重启**热修：改 `script/` 源文件 → `POST /admin/lua/reload {"dry_run":true}` →
+灰度 → 全量；异常 `POST /admin/lua/rollback {}`。
+
+### 9.7 从 0 到启动 · 一页速查（Linux）
+
+```bash
+# 1 环境
+python3 -m venv ~/.venv && source ~/.venv/bin/activate && pip install conan
+# 2 编译
+./build.sh
+# 3 测试
+python tests/scripts/run_tests.py all
+# 4 中间件
+cd ~/docker && docker compose up -d && cd -
+# 5 配置
+cp res/config/.env.example res/config/.env && $EDITOR res/config/.env
+# 6 监控 token
+TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
+sudo mkdir -p /etc/prometheus/secrets && printf '%s' "$TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
+sudo chmod 600 /etc/prometheus/secrets/admin_token
+promtool check config deploy/prometheus/prometheus.yml && promtool check rules deploy/prometheus/alert_rules.yml
+# 7 生成部署目录
+python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 --out deploy_prod --platform linux --force
+# 8 脚本启动
+nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 & echo $! > /var/run/gb_server.pid
+# 9 运维检测（按 deploy_prod/README.md 的 admin 端口清单调整）
+sleep 3 && python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096
+# 10 启动 Prometheus（命令见 7.5 Step 4）
+```
+
+---
+
+## 10. 排障速查
+
+| 现象 | 先看哪里 |
+|---|---|
+| 启动即退出，退出码 1 | 启动日志的 fail-fast 原因：缺 `GB_ADMIN_TOKEN` / PG/Redis 口令 / 端口冲突 / yml 非法 |
+| `/readyz` 503 | 响应体 `checks` 逐项；再看 `log4/<app>.log` 的 `[Server]` |
+| `/metrics` 401 | Bearer token 与 `.env`/`admin_token` 不一致 |
+| Prometheus target DOWN + 401 / refused | token 文件末尾换行 / 容器未用 `--network host` |
+| 中间件连不上 | 第 4.3 节自检；进程内会自动重连，看 `gb_redis_connected` 等指标 |
+| Lua 改了不生效 | `GET /admin/lua/status` 看 `watch`；`watch=false` 需下发 reload |
+| 日志没有 `tid=` | 请求未带 `X-Trace-Id` 且不在带上下文的异步回调内 |
+| 改了 `.env` 没变化 | 配置需重启；进程 env 会覆盖 `.env`，检查是否有同名 export |
+| 端口和预期不一样 | `port = 基准 + instance_id`，看生成器 `README.md` 端口清单 |
+
+---
+
+## 11. 相关文档
+
+| 主题 | 文档 |
+|---|---|
+| 手册总索引 | [docs/README.md](README.md) |
+| 运维手册（端口/发布回滚/FAQ） | [docs/operations/README.md](operations/README.md) |
+| 配置说明 | [res/config/README.md](../res/config/README.md) |
+| 部署生成器 / 巡检脚本 | [tools/README.md](../tools/README.md) |
+| Prometheus 接入 | [deploy/prometheus/README.md](../deploy/prometheus/README.md) |
+| admin / trace / 指标全表 | [src/observability/README.md](../src/observability/README.md) |
+| 中间件与自动重连 | [src/middleware/README.md](../src/middleware/README.md) |
+| Lua 沙箱与热重载 | [src/script/README.md](../src/script/README.md) |
+| Go 服务从零上手 | [services/template/USAGE.md](../services/template/USAGE.md) |
+| 测试体系 | [tests/README.md](../tests/README.md) |
+| 构建脚本与 profiles | [cmake/README.md](../cmake/README.md)、[profiles/README.md](../profiles/README.md) |

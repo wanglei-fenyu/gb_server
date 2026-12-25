@@ -1,10 +1,24 @@
 #include "server_app.h"
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
+#include "misc/config_loader.h"
 #include "misc/process_io_context.h"
+#include "misc/util_string.h"
+#include "log/log_config.h"
+#include "observability/admin_config.h"
+#include "script/lua_reload.h"
 #include "middleware/redis/register_redis.h"
 #include "middleware/postgres/register_postgresql.h"
 #include <cxxopts.hpp>
+#include <charconv>
+#include <utility>
+
+#ifndef GB_GIT_SHA
+#define GB_GIT_SHA "unknown"
+#endif
+#ifndef GB_BUILD_TIME
+#define GB_BUILD_TIME __DATE__ " " __TIME__
+#endif
 
 // ---------------------------------------------------------------------------
 // DefaultWorkerLogic — 默认工作线程逻辑
@@ -30,27 +44,109 @@ ServerApp::ServerApp(int argc, char* argv[])
 {
     cxxopts::Options options("server", "game server");
     options.add_options()
-        ("t,type", "process type", cxxopts::value<std::string>())
-        ("r,res",  "resource path", cxxopts::value<std::string>());
+        ("t,type", "process type (APP_TYPE bitmask)", cxxopts::value<std::string>())
+        ("r,res",  "resource path", cxxopts::value<std::string>())
+        ("i,instance", "instance id, port = base + id", cxxopts::value<int>())
+        ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
 
-    auto result = options.parse(argc, argv);
-
-    if (result.count("type"))
+    try
     {
-        std::string typeStr   = result["type"].as<std::string>();
-        int         typeValue = std::stoi(typeStr);
-        appType_              = (APP_TYPE)typeValue;
-    }
+        auto result = options.parse(argc, argv);
 
-    if (result.count("res"))
-    {
-        std::string res_path = result["res"].as<std::string>();
-        ResPath::Instance()->SetResRootPath(res_path);
+        if (result.count("type"))
+        {
+            std::string typeStr   = result["type"].as<std::string>();
+            int         typeValue = 0;
+            const char* begin     = typeStr.data();
+            const char* end       = begin + typeStr.size();
+            auto [ptr, ec]        = std::from_chars(begin, end, typeValue);
+            if (ec != std::errc() || ptr != end)
+            {
+                cli_error_ = "无效的 -t/--type 参数 \"" + typeStr + "\"（需要十进制 APP_TYPE 数值，如 8=login, 32=scene, 128=gateway）";
+            }
+            else if (!AppTypeMgr::IsValidAppType(typeValue))
+            {
+                cli_error_ = "未知的 -t/--type 值 " + typeStr + "（不在 APP_TYPE 合法位集合内）";
+            }
+            else
+            {
+                appType_ = static_cast<APP_TYPE>(typeValue);
+            }
+        }
+        else
+        {
+            cli_error_ = "缺少必需参数 -t/--type <APP_TYPE>（如 8=login, 32=scene, 128=gateway）";
+        }
+
+        if (result.count("res"))
+        {
+            std::string res_path = result["res"].as<std::string>();
+            ResPath::Instance()->SetResRootPath(res_path);
+        }
+
+        if (result.count("instance"))
+        {
+            const int id = result["instance"].as<int>();
+            if (id < 0 || id > 1000)
+                cli_error_ = "无效的 -i/--instance 值 " + std::to_string(id) + "（应为 0..1000）";
+            else
+                gb::config::ConfigLoader::Instance()->SetInstanceId(id);
+        }
+        if (result.count("env"))
+        {
+            // 指定实例专属 .env；yml 路径仍由 -r 决定（"" 表示 Load 时自动推导）
+            gb::config::ConfigLoader::Instance()->SetPaths("", result["env"].as<std::string>());
+        }
     }
+    catch (const std::exception& e)
+    {
+        cli_error_ = std::string("命令行参数解析失败: ") + e.what();
+    }
+}
+
+GbLogOptions ServerApp::BuildLogOptions()
+{
+    GbLogOptions opts;
+    const std::string app_name = AppTypeMgr::Instance()->GetAppName(appType_);
+    const std::string default_file = (app_name.empty() ? "server" : app_name) + ".log";
+    const std::string yml_path = ResPath::Instance()->FindResPath("config/config.yml");
+
+    std::string err;
+    if (!gb::logcfg::LoadOptions(yml_path, default_file, opts, err))
+    {
+        log_cfg_error_ = err;
+        GbLogOptions fallback;
+        fallback.file_path = ResPath::Instance()->FindResPath("log4/test.log");
+        return fallback;
+    }
+    opts.file_path = ResPath::Instance()->FindResPath(opts.file_path);
+    return opts;
 }
 
 int ServerApp::OnInit()
 {
+    if (!cli_error_.empty())
+    {
+        LOG_ERROR("ServerApp: {}", cli_error_);
+        return -1;
+    }
+    if (!log_cfg_error_.empty())
+    {
+        LOG_ERROR("ServerApp: {}", log_cfg_error_);
+        return -1;
+    }
+
+    // --- 配置校验：IP/端口非法直接启动失败，避免带着空地址进入运行期 ---
+    std::pair<std::string, std::string> endpoint;
+    std::string                         cfg_err;
+    if (!AppTypeMgr::Instance()->TryGetServerIpPort(appType_, gb::config::EndpointKind::Tcp, endpoint, cfg_err))
+    {
+        LOG_ERROR("ServerApp: {}", cfg_err);
+        return -1;
+    }
+    const std::string& ip   = endpoint.first;
+    const std::string& port = endpoint.second;
+
     // --- worker — 创建工作线程 ---
     auto* work_mng = gb::WorkerManager::Instance();
     auto  worker   = work_mng->CreateWorker(std::make_shared<DefaultWorkerLogic>(), gb::SWT_Normal);
@@ -58,7 +154,6 @@ int ServerApp::OnInit()
     gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, worker);
 
     // --- network — 启动网络 ---
-    auto [ip, port] = AppTypeMgr::Instance()->GetServerIpPort(appType_);
     std::string uri = ip + ":" + port;
 
     gb::ServerOptions opts;
@@ -86,10 +181,59 @@ int ServerApp::OnInit()
     // 注册进程级共享 IO 池（Redis/PG 中间件每次轮询获取其中的 io_context）
     gb::ProcessIoContext::Set(server_->GetIoServicePool());
 
+    // --- 运维管理面（admin HTTP，仅本机监听，Bearer token 鉴权）---
+    gb::ops::AdminEndpointConfig admin_cfg;
+    std::string                   admin_err;
+    const std::string             cfg_path = ResPath::Instance()->FindResPath("config/config.yml");
+    if (!gb::ops::LoadAdminConfig(appType_, admin_cfg, admin_err))
+    {
+        LOG_ERROR("ServerApp: {}", admin_err);
+        server_->Stop();
+        return -1;
+    }
+    if (admin_cfg.enabled)
+    {
+        admin_server_ = std::make_unique<gb::AdminServer>();
+        admin_server_->AddReadyCheck("server", [this]() -> std::pair<bool, std::string> {
+            const bool up = server_started_.load();
+            return {up, up ? "running" : "stopped"};
+        });
+        if (!admin_server_->Start(admin_cfg,
+                                  AppTypeMgr::Instance()->GetAppName(appType_),
+                                  static_cast<int>(appType_),
+                                  GB_GIT_SHA,
+                                  GB_BUILD_TIME,
+                                  admin_err))
+        {
+            LOG_ERROR("ServerApp: admin server start failed ({}:{}): {}",
+                      admin_cfg.ip, admin_cfg.port, admin_err);
+            admin_server_.reset();
+            server_->Stop();
+            return -1;
+        }
+        LOG_INFO("ServerApp: admin endpoint listening on {}:{}", admin_cfg.ip, admin_server_->Port());
+    }
+    else
+    {
+        LOG_WARN("ServerApp: admin endpoint disabled (no admin base port / instance for {} in {})",
+                 AppTypeMgr::Instance()->GetAppName(appType_), cfg_path);
+    }
+
     // 子类钩子（此时 IO 池已就绪）
     if (int ret = OnServerInit(); ret != 0)
+    {
+        LOG_ERROR("ServerApp::OnInit OnServerInit failed (code={})", ret);
+        if (admin_server_)
+        {
+            admin_server_->Stop();
+            admin_server_.reset();
+        }
+        if (server_)
+            server_->Stop();
         return ret;
+    }
 
+    server_started_.store(true);
     return 0;
 }
 
@@ -100,16 +244,44 @@ int ServerApp::OnStartup()
     {
         if (w) w->OnStartup();
     }
+    // Lua watcher：仅配置 <lua watch="true"/>（debug 默认开启）时启动；release 默认关闭，
+    // 改脚本后由 GM 命令 POST /admin/lua/reload 手动触发生效
+    gb::lua_reload::LuaReloadManager::Instance().StartWatcher();
     return 0;
+}
+
+void ServerApp::OnStopNetwork()
+{
+    // 先停 Lua watcher（避免关闭过程中还在派发重载任务），再关管理面与业务网络
+    gb::lua_reload::LuaReloadManager::Instance().StopWatcher();
+    server_started_.store(false);
+    if (admin_server_)
+        admin_server_->Stop();
+
+    // 阶段 1：先取消中间件在共享 IO 池上的异步连接/定时器等常驻工作，
+    // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
+    ::CloseRedisPool();
+    ::ClosePgConnection();
+    // 停止监听/会话/网络 IO 线程（幂等，后续清理阶段再次调用安全）
+    if (server_)
+        server_->Stop();
 }
 
 int ServerApp::OnCleanup()
 {
-    auto* work_mng = gb::WorkerManager::Instance();
-    for (auto& w : work_mng->GetWorkers())
+    gb::lua_reload::LuaReloadManager::Instance().StopWatcher();
+    if (admin_server_)
     {
-        if (w) w->OnCleanup();
+        admin_server_->Stop();
+        admin_server_.reset();
     }
+    if (server_)
+        server_->Stop();
+
+    // 中间件与共享 IO 池清理（普通 worker 的 OnCleanup 已由各自线程退出前执行）
+    ::CloseRedisPool();
+    ::ClosePgConnection();
+    gb::ProcessIoContext::Clear();
     return 0;
 }
 

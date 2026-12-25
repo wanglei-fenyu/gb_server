@@ -1,6 +1,7 @@
 #include "redis_pool.h"
 #include "misc/process_io_context.h"
 #include "log/log.h"
+#include <mutex>
 
 RedisConnectionPool::RedisConnectionPool(Asio::io_context& io_ctx)
     : io_ctx_(io_ctx)
@@ -15,6 +16,7 @@ RedisConnectionPool::~RedisConnectionPool()
 bool RedisConnectionPool::Init(const RedisConfig& cfg)
 {
     config_ = cfg;
+    std::lock_guard<std::recursive_mutex> lock(connections_mutex_);
     connections_.clear();
 
     int pool_size = (cfg.pool_size > 0) ? cfg.pool_size : 1;
@@ -24,11 +26,13 @@ bool RedisConnectionPool::Init(const RedisConfig& cfg)
         // 共享池已注册时，每条连接轮询取一个 io_context，连接分散到多个 worker
         Asio::io_context* shared = gb::ProcessIoContext::TryGet();
         auto conn = std::make_unique<RedisConnection>(shared ? *shared : io_ctx_);
+        // 连接级自动重连：连接失败/断线后在后台指数退避重试，无需池轮询
+        conn->SetAutoReconnect(true);
         bool ok   = conn->Connect(cfg);
 
         if (!ok)
         {
-            LOG_WARN("Redis pool connection [{}/{}] failed: {}:{}",
+            LOG_WARN("Redis pool connection [{}/{}] failed (will auto-reconnect in background): {}:{}",
                      i + 1, pool_size, cfg.host, cfg.port);
         }
         else
@@ -39,14 +43,44 @@ bool RedisConnectionPool::Init(const RedisConfig& cfg)
         connections_.emplace_back(std::move(conn));
     }
 
+    const int healthy = CountHealthy();
     LOG_INFO("RedisConnectionPool initialized: {} connection(s), {} healthy",
-             pool_size, CountHealthy());
+             pool_size, healthy);
 
-    return !connections_.empty();
+    return healthy > 0;
+}
+
+void RedisConnectionPool::InitAsync(const RedisConfig& cfg)
+{
+    config_ = cfg;
+    std::lock_guard<std::recursive_mutex> lock(connections_mutex_);
+    connections_.clear();
+
+    int pool_size = (cfg.pool_size > 0) ? cfg.pool_size : 1;
+    for (int i = 0; i < pool_size; ++i)
+    {
+        Asio::io_context* shared = gb::ProcessIoContext::TryGet();
+        auto conn = std::make_unique<RedisConnection>(shared ? *shared : io_ctx_);
+        conn->SetAutoReconnect(true);
+        RedisConnection* raw = conn.get();
+        const std::string host = cfg.host;
+        const int         port = cfg.port;
+        const int         db   = cfg.db_index;
+        const int         idx  = i + 1;
+        raw->ConnectAsync(cfg, [idx, pool_size, host, port, db](bool ok) {
+            if (ok)
+                LOG_INFO("Redis pool connection [{}/{}] connected: {}:{}/{}", idx, pool_size, host, port, db);
+            else
+                LOG_WARN("Redis pool connection [{}/{}] failed (auto-reconnecting): {}:{}", idx, pool_size, host, port);
+        });
+        connections_.emplace_back(std::move(conn));
+    }
+    LOG_INFO("RedisConnectionPool async init started: {} connection(s)", pool_size);
 }
 
 void RedisConnectionPool::CloseAll()
 {
+    std::lock_guard<std::recursive_mutex> lock(connections_mutex_);
     for (auto& conn : connections_)
     {
         if (conn)
@@ -58,6 +92,7 @@ void RedisConnectionPool::CloseAll()
 
 RedisConnection* RedisConnectionPool::GetConnection()
 {
+    std::lock_guard<std::recursive_mutex> lock(connections_mutex_);
     if (connections_.empty())
         return nullptr;
 
@@ -88,6 +123,7 @@ bool RedisConnectionPool::IsHealthy() const
 
 int RedisConnectionPool::CountHealthy() const
 {
+    std::lock_guard<std::recursive_mutex> lock(connections_mutex_);
     int count = 0;
     for (auto& conn : connections_)
     {

@@ -95,6 +95,9 @@ private:
     void StopSession();
     void ClearSession();
 
+    /// 重建监听器（调用方必须已持有 _start_stop_mutex）
+    bool ReStartListenLocked();
+
     void TimerMaintain(const time_point_t& now);
 
 
@@ -105,7 +108,7 @@ private:
     KcpListenerPtr _kcp_listener;
     ServerOptions _options;
 
-    bool _is_runing;
+    std::atomic<bool> _is_runing;
     time_point_t _start_time;
     int64_t _ticks_per_second;
     int64_t _last_maintain_ticks;

@@ -33,6 +33,8 @@ class GBServer(ConanFile):
         self.requires("cnats/3.12.0")
         self.requires("kcp/2.1.1")
         self.requires("etcd-cpp-apiv3/0.15.4")
+        self.requires("argon2/20190702")
+        self.requires("yaml-cpp/0.8.0")
 
     def build_requirements(self):
         self.tool_requires("protobuf/6.33.5")

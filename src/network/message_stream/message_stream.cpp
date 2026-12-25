@@ -447,14 +447,22 @@ bool MessageStream::split_and_process_message(char* data, int size, std::deque<R
 		}
 
 		int64_t message_size = _receiving_header.message_size;
+		if (message_size <= 0 || _received_message_size < 0 || _received_message_size > message_size)
+		{
+            return false;
+		}
 		if (_received_message_size + size < message_size)
 		{
             _receiving_message->Append(BufferHandle(_tran_buf, size, data - _tran_buf));
             _received_message_size += size;
             return true;
-		}
+        }
 
 		int64_t consume_size = message_size - _received_message_size;
+		if (consume_size <= 0 || consume_size > size)
+		{
+            return false;
+		}
 		if (consume_size > 0)
 		{
             _receiving_message->Append(BufferHandle(_tran_buf, consume_size, data - _tran_buf));
@@ -491,15 +499,13 @@ int MessageStream::identify_message_header(char* data, int size, int* consumed)
     }
 	else
 	{
-		if (!_receiving_header.CheckMagicString())
+		const char* reason = nullptr;
+		if (!ValidateMessageHeader(_receiving_header, &reason))
 		{
-            NETWORK_LOG("identify_message_header(): {}: check magic string failed: {}", EndpointToString(_remote_endpoint), _receiving_header.magic_str_value);
+            NETWORK_LOG("identify_message_header(): {}: invalid header ({}): magic={:#x}, meta_size={}, data_size={}, message_size={}",
+                        EndpointToString(_remote_endpoint), reason ? reason : "unknown", _receiving_header.magic_str_value,
+                        _receiving_header.meta_size, _receiving_header.data_size, _receiving_header.message_size);
             return -1;
-		}
-		if (_receiving_header.meta_size + _receiving_header.data_size != _receiving_header.message_size)
-		{
-            NETWORK_LOG("identify_message_header(): {}: check size in header failed: meta_size={}, data_size={}, message_size={}", EndpointToString(_remote_endpoint), _receiving_header.meta_size,
-                        _receiving_header.data_size, _receiving_header.message_size);
 		}
         return 1;
 	}

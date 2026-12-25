@@ -115,8 +115,7 @@ public:
             // 调用方（NetworkManager::Dispatch）据此联动来源连接停读，把负载传导回客户端
             if (worker->IsOverloaded())
                 return false;
-            worker->Post(std::move(fn));
-            return true;
+            return worker->Post(std::move(fn));
         }
         if (dispatch_)
         {

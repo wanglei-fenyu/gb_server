@@ -45,6 +45,8 @@ macro(conan_link_libraries target_name)
         hiredis::hiredis
         etcd-cpp-apiv3::etcd-cpp-apiv3
         grpc::grpc
+        argon2::argon2
+        yaml-cpp::yaml-cpp
     )
 
 endmacro()

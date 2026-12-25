@@ -12,6 +12,7 @@ public:
 
 protected:
     int OnServerInit() override;
+    void OnStopNetwork() override;
     int OnCleanup() override;
 
 private:

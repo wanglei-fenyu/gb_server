@@ -2,7 +2,7 @@
 -- db_test_lua_redis_pg.lua
 --
 -- Lua 侧 Redis / PostgreSQL 绑定测试。
--- 被 test/db_test/lua_test.cpp 以绝对路径加载。
+-- 历史遗留脚本：原由旧 test/ 目标以绝对路径加载，现保留作参考。
 --
 -- 约定：
 --   每个 test_* 函数使用全局的 redis_state / pg_state 表来汇报结果：
@@ -19,7 +19,7 @@ redis_state = { done = false, ok = false, msg = "" }
 
 -- 初始化 Redis 连接池（必须在任意 Async* 之前调用）
 redis.Connect({
-    host     = "192.168.31.186",
+    host     = "127.0.0.1",
     port     = 6379,
     password = "fengyu",
     db       = 0,
@@ -410,7 +410,7 @@ end
 function test_pg_connect_query()
     reset_pg()
     pg.AsyncConnect({
-        host     = "192.168.31.186",
+        host     = "127.0.0.1",
         port     = 5432,
         database = "mydb",
         user     = "fys",
@@ -840,7 +840,7 @@ function test_pg_connect_query_coro()
     reset_pg()
     local co = coroutine.create(function()
         local err, ok = pg.Await("Connect", {
-            host     = "192.168.31.186",
+            host     = "127.0.0.1",
             port     = 5432,
             database = "mydb",
             user     = "fys",

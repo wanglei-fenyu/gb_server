@@ -50,6 +50,7 @@ private:
     std::shared_ptr<Asio::ip::udp::socket> _socket;
     Asio::ip::udp::endpoint _sender_endpoint;
     std::unordered_map<uint32_t, SessionPtr> _kcp_map;
+    std::mutex _kcp_map_mutex;
 
     callback_t _create_callback;
     callback_t _accept_callback;

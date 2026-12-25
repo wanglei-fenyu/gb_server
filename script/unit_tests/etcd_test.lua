@@ -2,7 +2,7 @@
 -- unit_tests/etcd_test.lua
 --
 -- ETCD Lua 绑定测试（KV + 租约 + Watch + Await 协程）。
--- 被 test/unit_tests/etcd_test.cpp 以绝对路径加载。
+-- 历史遗留脚本：原由旧 test/ 目标以绝对路径加载，现保留作参考。
 --
 -- 约定：
 --   etcd_state 表汇报结果（.done / .ok / .msg）
@@ -20,7 +20,7 @@ end
 -- ── 1. Connect + IsConnected ───────────────────────────────────────
 function test_etcd_connect()
     reset_etcd()
-    local ret = etcd.Connect("http://192.168.31.186:2379")
+    local ret = etcd.Connect("http://127.0.0.1:2379")
     etcd_state.done = true
     if ret ~= 0 then
         etcd_state.msg = "Connect returned " .. tostring(ret)

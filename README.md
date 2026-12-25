@@ -1,6 +1,14 @@
 # gb_server
 c++ 网络游戏服务器框架
 
+> 🚀 **第一次部署**：先看 [从 0 到部署启动 · 全流程教程](docs/DEPLOY_GUIDE.md)（环境 → 编译 → 中间件 → 配置 → 运维检测 → 脚本启动）。
+> 📖 **帮助手册**：[docs/README.md](docs/README.md) 是模块化手册总索引。
+> 项目里每个主要目录下都有自己的 `README.md`（`src/`、`res/config/`、`script/`、`server/`、
+> `deploy/`、`tests/` 等），讲"这个模块是干什么的、里面有什么、平时怎么用"。
+> 常用入口：[运维手册](docs/operations/README.md) · [配置说明](res/config/README.md) ·
+> [Lua 热重载](src/script/README.md) · [可观测/指标](src/observability/README.md) ·
+> [安全](src/security/README.md) · [测试](tests/README.md)。
+
 # 编译
 ## windows
     注意*: vs2026环境不会默认安装到系统环境，执行以上命令需要到 x64 Native Tools Command Prompt for VS下运行
@@ -17,6 +25,82 @@ c++ 网络游戏服务器框架
     2. conan install . -pr=profiles/clang_debug_pr --build=missing
     3. cmake --preset conan-debug
     4. cmake --build --preset conan-debug --parallel
+
+## 运维与安全基线（admin 端口 / 日志 / 密钥注入 / 认证与会话）
+
+> 启动任一服务器（`login` / `gateway` / `scene` / `db`）前必须提供 admin token
+> （`res/config/.env` 中 `GB_ADMIN_TOKEN`，由 `config.yml` 的 `admin.token: "${GB_ADMIN_TOKEN}"` 引用，至少 16 字符；
+> 也可注入同名进程环境变量覆盖，**进程 env 优先于 `.env`**）；
+> 启动 `db_server` 还需要 PG / Redis 口令（`config.yml` 中 `pgsql.password: "${GB_PG_PASSWORD}"`、
+> `redis.password: "${GB_REDIS_PASSWORD}"`）：
+>
+> ```bat
+> set GB_ADMIN_TOKEN=<至少16字符的随机字符串>
+> set GB_PG_PASSWORD=<PG 口令>
+> set GB_REDIS_PASSWORD=<Redis 口令>
+> ```
+>
+> ```bash
+> export GB_ADMIN_TOKEN=<至少16字符的随机字符串>
+> export GB_PG_PASSWORD=<PG 口令>
+> export GB_REDIS_PASSWORD=<Redis 口令>
+> ```
+>
+> 未设置或长度不足时进程在启动阶段 fail-fast（退出码 1）。仓库内不保存任何明文口令/私钥。
+
+- **运维管理面**：每个进程按 `config.yml` 端口表（`service_types[app_type].admin + 实例号`）监听 `127.0.0.1`
+  （`login`:20091、`gateway`:20092、`space`:20093、`dbmgr`:20094），默认仅本机可访问，对外由反向代理/隧道暴露。
+  - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
+  - Bearer token：`GET /metrics`（Prometheus 文本）、`GET /version`、`POST /admin/log/level`（`{"level":"debug"}` 或 `?level=debug`）、`POST /admin/lua/reload`、`POST /admin/lua/rollback`、`GET /admin/lua/status`
+- **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）；
+  未配置时按 `APP_TYPE` 写入 `log4/<app>.log`（login.log / gateway.log / space.log / dbmgr.log），按大小轮转。
+- **密钥注入**：`<pgsql>/<password>`、`<redis>/<password>`、`<admin>/<token>` 支持 `env:VAR` 与 `file:PATH` 前缀，
+  避免口令写入仓库；PG 必须配置口令、非本机 Redis 必须配置口令，否则启动失败。
+- **日志脱敏**：HTTP 登录接口不再把含密码的请求体写入日志。
+- **trace_id 链路追踪**：HTTP 服务端自动读取 `X-Trace-Id` 请求头（合法 16..32 位十六进制，非法则忽略并重新生成），
+  handler 内用 `gb::trace::Current()` 获取，响应头自动回写；HTTP Client 在调用方未显式指定时自动附带当前值；
+  NATS 发布自动附带 `X-Trace-Id` 消息头（不改动 30 字节 Meta 线协议），订阅/收件箱回调自动还原上下文；
+  Redis/PG 异步回调通过 `WrapCallback` 在提交线程捕获、执行线程还原；`LOG_*` 宏在存在 trace 上下文时
+  自动在消息前加 `tid=<id>| ` 前缀（无上下文时保持原格式）。跨服务排障按 tid 检索日志即可。
+- **Prometheus 抓取**：抓取配置、告警规则与部署说明见 `deploy/prometheus/`（`prometheus.yml`、`alert_rules.yml`、`README.md`；
+  `/metrics` 的 Bearer token 从 `secrets/admin_token` 文件读取，该目录已被 `.gitignore` 忽略）。
+- **核心指标**（均带 `# HELP`，详见 `deploy/prometheus/README.md`）：TCP 连接与消息收发
+  （`gb_connections_total/current`、`gb_messages_*`）、RPC 调用与耗时直方图（`gb_rpc_*`、`gb_rpc_duration_seconds`）、
+  Worker 队列/过载/挂起 RPC 与背压（`gb_worker_queue_depth{worker}` 等）、中间件连接与重连
+  （`gb_redis_*`、`gb_pg_*`、`gb_nats_*`、`gb_etcd_*`）、db_server 认证（`gb_auth_*`）。
+- **证书不入库**：`res/ssl/` 下 `.key/.crt/.csr/.srl` 已被 `.gitignore` 忽略，开发/测试证书用
+  `tools/gen_dev_certs.sh`（或 `.bat`）生成；生产证书由部署系统注入。
+
+### 认证与会话（db_server）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/register` | JSON `{"username","password"}`；用户名 3..32 位 `[A-Za-z0-9_]`，密码 8..128 字节；密码以 **Argon2id**（m=19456 KiB, t=2, p=1）PHC 串入库 |
+| `POST /api/login` | JSON `{"username","password"}`；兼容历史 MD5 哈希并在登录成功后**渐进升级**为 Argon2id；成功返回 `{"gateway","token","expires_in"}` |
+| `POST /api/session/verify` | JSON `{"token"}`；成功返回 `{"username","gateway"}`，否则 401 `invalid session` |
+| `POST /api/logout` | JSON `{"token"}`；注销当前会话（幂等） |
+
+- **会话 token**：32 字节随机数的 64 位十六进制串；Redis 只存 `SHA-256(token)`：
+  `session:<hash> -> username`（TTL = `<session><ttl_sec>`，默认 86400 秒），
+  `session_user:<username> -> 当前有效 hash`。再次登录会覆盖 `session_user`，旧 token 立即失效（顶号）。
+- **限流**：登录按 IP 30 次/分钟、按用户名 10 次/分钟；注册按 IP 10 次/分钟；超限返回 429 `too many requests`。
+- **错误文案统一**：登录失败（用户不存在/密码错误/格式不合法）统一 401 `invalid credentials`，
+  未知用户也执行一次哑校验以对齐耗时；请求体仅接受 JSON（≤8 KiB），不再支持 query string 传参。
+- **认证指标**：`gb_auth_login_success_total`、`gb_auth_login_failed_total`、`gb_auth_register_total`、
+  `gb_auth_session_issued_total`、`gb_auth_rate_limited_total`（经 `/metrics` 暴露）。
+
+## Go 服务（services/）
+
+独立于 C++ 服务器的 Go 服务放在 `services/<服务名>/`，与 C++ 通过 NATS（Request/Reply +
+Publish/Subscribe）和 HTTP 通信。新建服务从 `services/template/` 复制，目录约定、线协议
+（30 字节 `Meta` 头）与检查清单见 [services/README.md](services/README.md)。
+
+```bash
+cd services/template
+go test ./...                                         # 单元测试
+SVC_TEST_NATS_URL=nats://127.0.0.1:4222 go test ./internal/natsclient -run Integration -v
+SVC_NATS_URL=nats://192.168.31.186:4222 SVC_HTTP_ADDR=127.0.0.1:18080 go run ./cmd/server
+```
 
 ### 依赖补丁（VS2026 / MSVC 19.51 兼容）
 
@@ -84,13 +168,11 @@ c++ 网络游戏服务器框架
 
 | 目标 | 入口 | 基类 | 用途 |
 |---|---|---|---|---|
-| `server_test` | `test/server_test/main.cpp` | `App` | 开发测试服务端 |
-| `client_test` | `test/client_test/main.cpp` | `App` | 开发测试客户端（RPC 协程调用等） |
-| `db_test` | `test/db_test/main.cpp` | 无（独立控制台） | 数据库/Redis 集成测试 |
-| `unit_test` | `test/unit_test/main.cpp` | 无（Catch2） | 单元测试（msgpack / 路由 / 调度器 / 定时器 / App） |
+| `gb_tests` | `tests/common/test_main.cpp` | 无（Catch2） | 统一测试与基准（五套件） |
 | `login_server` | `server/login_server/main.cpp` | `ServerApp` | 登录服务器（带 HttpServer） |
 | `gateway_server` | `server/gateway_server/main.cpp` | `ServerApp` | 网关服务器 |
 | `scene_server` | `server/scene_server/main.cpp` | `ServerApp` | 场景服务器 |
+| `db_server` | `server/db_server/main.cpp` | `ServerApp` | 数据库/认证服务器 |
 
 所有二进制都通过 glob 包含 `src/` 下**所有源文件**，不存在按需选择。
 
@@ -361,7 +443,7 @@ enum class TRANSPORT_TYPE : int8_t
 - 证书配置：
   - 服务端 `ServerOptions.ssl_cert_file` + `ssl_key_file`（证书链 + 私钥，`use_certificate_chain_file` + `use_private_key_file`）；
   - 客户端 `ClientOptions.ssl_ca_file`（CA 证书，`load_verify_file` + `verify_peer` 校验服务端证书链）。
-- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`NET_LOG_ERROR` 记录 `handshake error`，见模块十）。自签名测试证书见 `res/ssl/`（ca/server/client × .crt/.key，有效期 10 年）。
+- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`NET_LOG_ERROR` 记录 `handshake error`，见模块十）。自签名测试证书**不入库**，用 `tools/gen_dev_certs.sh`（Windows：`tools\gen_dev_certs.bat`）生成到 `res/ssl/`（ca/server/client × .crt/.key，默认 825 天，见 `res/ssl/README.md`）。
 
 ## KCP（可靠 UDP）
 
@@ -839,6 +921,42 @@ Worker::OnStart()
        └─ require("main.lua")                 — 用户脚本入口
 ```
 
+## Lua 沙箱与热重载
+
+配置（`res/config/config.yml` 的 `lua:` 段，缺省值随构建模式：Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false`）：
+
+```xml
+<lua watch="true" debug="false" watch_interval_ms="500" debounce_ms="400"/>
+```
+
+- **沙箱（debug=false，生产默认）**：仅开 `base/package/string/table/math/bit32/coroutine/utf8`；
+  `io/debug/ffi/jit` 不打开；`os` 只保留 `time/clock/date`；禁用 `load/loadstring/loadfile/dofile/string.dump`；
+  `package.loadlib` 剥离且只保留 preload/Lua 两个搜索器；`require` 仅允许加载脚本根目录内的 `.lua`（拒绝 `..`、绝对路径、非法字符）。
+- **debug=true（开发）**：保持原有全量标准库、`socket.core` 与 `start_debug.lua`（LuaPanda）加载。
+- **热重载**：改 `script/*.lua` 原文件（无版本目录/无 manifest）后：
+  - debug 且 `watch=true`：watcher 轮询目录，去抖后自动预检并逐 Worker 切换；
+  - release：`watch=false`，执行 GM 命令生效：
+    ```bash
+    # 预检（语法/字节码编译，不切换）
+    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+      -H "Content-Type: application/json" -d '{"dry_run":true}'
+    # 灰度单个 worker / 全量
+    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+      -H "Content-Type: application/json" -d '{"workers":[0]}'
+    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+      -H "Content-Type: application/json" -d '{}'
+    # 回滚到上一次成功版本（内存 last-good 快照）
+    curl -X POST http://127.0.0.1:20092/admin/lua/rollback -H "Authorization: Bearer $GB_ADMIN_TOKEN" -d '{}'
+    # 状态
+    curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20092/admin/lua/status
+    ```
+- **切换流程**：全量预检编译（临时 Lua 状态，不执行）→ 逐 Worker 帧边界：`OnHotLeave()` → 新 `sol::state` + 沙箱 + 绑定 → 执行新 `main.lua` → `OnHotEnter()` →
+  取消旧脚本代定时器（timer 按 worker 的 Lua 代打归属标签，C++ 定时器不受影响）→ 切换并保留旧状态（避免异步回调悬空）。
+  预检或 `main.lua` 执行失败时旧版本继续服务；`gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` 暴露指标，审计日志 `[Admin] op=lua.reload|rollback ...`。
+- **钩子**：`main.lua` 可选导出 `OnHotLeave()`（热更前保存状态/清理）与 `OnHotEnter()`（热更后恢复状态）；
+  Lua 全局/闭包状态不跨版本保留，需要保留的状态通过钩子落盘/落库或放 C++ 侧。
+- `NetworkManager` 的监听/RPC 注册表在 `Freeze()` 后支持写时复制更新，热重载重新注册 `net.Listen` / `net.Register` 可立即生效。
+
 ## 调试
 
 - `script/start_debug.lua` — 启动 LuaPanda 调试器（默认 127.0.0.1:8828），可用 VS Code 附加调试；脚本缺失或加载失败仅告警，不影响启动。
@@ -887,9 +1005,9 @@ void HttpServer::Stop();
 ```cpp
 int LoginApp::OnServerInit()
 {
-    // HTTP 地址端口来自 server_config.xml（APP_LOGIN × win_http/linux_http）
+    // HTTP 地址端口来自 config.yml（service_types[8].http + 实例号）
     auto [http_ip, http_port_str] = AppTypeMgr::Instance()->GetServerIpPort(
-        APP_LOGIN, UIR_TYPE::UT_LINUX_HTTP);
+        APP_LOGIN, gb::config::EndpointKind::Http);
 
     // 注册登录路由
     http_server_.Post("/api/login", [](const gb::HttpRequest& req, gb::HttpResponse& res) {
@@ -1043,7 +1161,7 @@ local err, value = redis.Await("Get", "key")
 | ZSet | `AsyncZAdd` `AsyncZRem` `AsyncZScore` `AsyncZRank` `AsyncZRevRank` `AsyncZCount` `AsyncZCard` `AsyncZIncrBy` `AsyncZRange` `AsyncZRevRange` `AsyncZRangeByScore` `AsyncZRevRangeByScore` `AsyncZRangeWithScores` `AsyncZRevRangeWithScores` `AsyncZRemRangeByRank` `AsyncZRemRangeByScore` |
 | 脚本 | `AsyncEval` |
 
-集成测试：`test/db_test/`（独立二进制）+ `script/test_db.lua`。
+集成测试：`tests/lua/integration/`（需外部 Redis/PG）+ `script/test_db.lua`。
 
 ---
 
@@ -1069,7 +1187,7 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 | `AsyncClose` | 关闭连接 |
 | `Async(method, ...)` / `Await(method, ...)` | 通用异步 / 协程桥 |
 
-集成测试：`test/db_test/` + `script/test_db.lua`。
+集成测试：`tests/lua/integration/` + `script/test_db.lua`。
 
 ---
 
@@ -1077,15 +1195,15 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 
 基于 **cnats（NATS C 客户端）** 的异步消息系统，支持**普通消息 + 请求/响应**，与 `Meta` 无缝对接。
 
-## 配置（res/config/nats_config.xml）
+## 配置（`res/config/config.yml` 的 `nats:` 段）
 
-```xml
-<root>
-    <nats>
-        <url>nats://127.0.0.1:4222</url>
-        <num_pending_publishes>1024</num_pending_publishes>
-    </nats>
-</root>
+```yaml
+nats:
+  url: "${GB_NATS_URL}"          # 真实地址在 res/config/.env
+  connect_timeout_ms: 5000
+  reconnect_wait_ms: 2000
+  max_reconnect_attempts: 60
+  ping_interval_sec: 30
 ```
 
 ## Lua 接口
@@ -1191,7 +1309,7 @@ src/
   app/                   — App 基类（帧循环、生命周期、4 阶段优雅关闭）
     app.h/.cpp               — App: Init/Run/Stop
     server_app.h/.cpp        — ServerApp: CLI 解析(-t/-r)、Worker/Router 引导、TCP Server 启动
-    types.h/.cpp             — APP_TYPE 枚举、AppTypeMgr、UIR_TYPE（pugixml 解析 server_config.xml）
+    types.h/.cpp             — APP_TYPE 枚举、AppTypeMgr（config.yml 端口表查端点）
   ctrl/                  — 控制与关闭
     shutdown.h/.cpp          — ShutdownManager（4 阶段关闭状态机）
     signal_handler.h/.cpp    — SignalHandler（Ctrl+C / SIGTERM）
@@ -1296,13 +1414,11 @@ src/
     thread_pool.h               — ThreadPool（抢占式线程池）
     thread_pool_scheduler.h     — ThreadPoolScheduler（重度计算线程池，async_simple::Executor）
 
-test/
-  server_test/             — server_test 二进制（App 直接派生）
-  client_test/             — client_test 二进制（RPC 协程示例）
-  db_test/                 — db_test 二进制（Redis/PG/Lua 集成测试，无 App）
-  unit_test/               — unit_test 二进制（Catch2：msgpack/路由/调度器/定时器/App）
+tests/                    — 统一测试与基准（gb_tests，Catch2 v3）
+  common/ unit/ microbench/ macrobench/ lua/
 
 server/
+  db_server/               — db_server（ServerApp + 认证接口）
   login_server/            — login_server（ServerApp + HttpServer）
   gateway_server/          — gateway_server
   scene_server/            — scene_server
@@ -1318,8 +1434,8 @@ script/                    — Lua 脚本
 
 res/
   config/
-    server_config.xml      — 服务器 IP/端口（win/linux × tcp/http × APP_TYPE）
-    nats_config.xml        — NATS 地址与待发布队列大小
+    .env.example / .env     — 敏感信息（口令/IP/token/URL；.env 不入库）
+    config.yml             — 结构配置：端口表、实例表、中间件、日志、Lua
   proto/
     meta.proto             — Meta 协议定义
     msg.proto              — TestMsg 示例协议

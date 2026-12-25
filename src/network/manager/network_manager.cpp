@@ -1,6 +1,6 @@
 ﻿#include "network_manager.h"
-#include "app/types.h"
 #include "network/io/server.h"
+#include "observability/metrics.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 
@@ -13,9 +13,6 @@ void NetworkManager::Init(HandleInterface* handleInterface)
         LOG_ERROR("handle interface is nullptr");
         return;
 	}
-	auto [ip, port] = AppTypeMgr::Instance()->GetServerIpPort();
-	std::string uir = ip + ":" + port;
-
     handleInterface->SetReceivedCallBack([this](const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size) {
 		OnReceiveCall(session, buffer, meta_size, data_size);
 	});
@@ -35,6 +32,15 @@ void NetworkManager::UnListen(uint32_t type, std::string signal, int level)
 	}
 	{
 		listen_function_map_.erase(p_FunsIt);
+	}
+	// 冻结后热重载：写时复制发布新快照（删除该监听项）
+	if (auto* old = frozen_listen_map_.load(std::memory_order_acquire))
+	{
+		std::lock_guard<std::mutex> flock(frozen_mutex_);
+		old = frozen_listen_map_.load(std::memory_order_acquire);
+		auto* snap = new ListenMap(*old);
+		snap->erase(key);
+		frozen_listen_map_.store(snap, std::memory_order_release);
 	}
 }
 
@@ -68,6 +74,16 @@ void NetworkManager::ListenOption(uint32_t type, net_listen_fun f, std::string p
 {
     uint64_t key              = type;
     std::lock_guard<std::mutex> lock(listen_mutex_);
+    // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新的只读快照
+    if (auto* old = frozen_listen_map_.load(std::memory_order_acquire))
+    {
+        std::lock_guard<std::mutex> flock(frozen_mutex_);
+        old = frozen_listen_map_.load(std::memory_order_acquire);
+        auto* snap = new ListenMap(*old);
+        (*snap)[key] = f;
+        frozen_listen_map_.store(snap, std::memory_order_release);
+        return;
+    }
 	listen_function_map_[key] = f;
 }
 
@@ -125,6 +141,7 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 	// 响应（或超时）将通过Worker::TakePendingRpc(local_seq)移除它
 	// 在同一个Worker线程中
 	worker->StorePendingRpc(local_seq, call);
+	gb::metrics::Registry::Instance().Inc("gb_rpc_calls_total");
 
 	call->BindCurrentExecutor();
 
@@ -138,7 +155,17 @@ void NetworkManager::RegisterOption(std::string method, rpc_listen_fun fn)
 {
 	uint64_t key = MD5::MD5Hash64(method.c_str());
     std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
-	rpc_interface_map_.insert({key, fn});
+    // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新快照并覆盖旧处理器
+    if (auto* old = frozen_rpc_interface_map_.load(std::memory_order_acquire))
+    {
+        std::lock_guard<std::mutex> flock(frozen_mutex_);
+        old = frozen_rpc_interface_map_.load(std::memory_order_acquire);
+        auto* snap = new RpcInterfaceMap(*old);
+        (*snap)[key] = fn;
+        frozen_rpc_interface_map_.store(snap, std::memory_order_release);
+        return;
+    }
+	rpc_interface_map_[key] = fn;
 }
 
 void NetworkManager::UnRegister(std::string method)
@@ -146,6 +173,14 @@ void NetworkManager::UnRegister(std::string method)
 	uint64_t key = MD5::MD5Hash64(method.c_str());
     std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
 	rpc_interface_map_.erase(key);
+    if (auto* old = frozen_rpc_interface_map_.load(std::memory_order_acquire))
+    {
+        std::lock_guard<std::mutex> flock(frozen_mutex_);
+        old = frozen_rpc_interface_map_.load(std::memory_order_acquire);
+        auto* snap = new RpcInterfaceMap(*old);
+        snap->erase(key);
+        frozen_rpc_interface_map_.store(snap, std::memory_order_release);
+    }
 }
 
 net_listen_fun NetworkManager::FindListenFunction(uint32_t type)
@@ -198,14 +233,19 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             auto           executor    = router_.GetExecutor(meta.type, meta.user_unique_id);
             net_listen_fun listen_func = FindListenFunction(meta.type);
             if (!listen_func)
-                return;
-            // 背压：目标 Worker 过载时 Dispatch 返回 false，暂停来源连接接收
-            if (!executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, listen_func = std::move(listen_func)]() mutable {
-                    listen_func(session, buffer, meta, meta_size, data_size);
-                }))
             {
-                PauseSession(session);
+                gb::metrics::Registry::Instance().Inc(
+                    "gb_messages_dropped_total", {{"reason", "no_handler"}});
+                return;
             }
+            // 背压：目标 Worker 过载时投递失败，暂停来源连接并保留消息，待恢复后按顺序重投
+            SubmitOrBackpressure(
+                session,
+                [executor, session, buffer, meta, meta_size, data_size, listen_func]() mutable -> bool {
+                    return executor.Dispatch([session, buffer, meta, meta_size, data_size, listen_func]() mutable {
+                        listen_func(session, buffer, meta, meta_size, data_size);
+                    });
+                });
             break;
         }
         case MsgMode::Request:
@@ -213,14 +253,19 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             auto           executor  = router_.GetExecutor(meta.type, meta.user_unique_id);
             rpc_listen_fun rpc_func = FindRpcFunction(meta.method);
             if (!rpc_func)
-                return;
-            // 背压：目标 Worker 过载时 Dispatch 返回 false，暂停来源连接接收
-            if (!executor.Dispatch([session = session, buffer = buffer, meta = meta, meta_size, data_size, rpc_func = std::move(rpc_func)]() mutable {
-                    rpc_func(session, buffer, meta, meta_size, data_size);
-                }))
             {
-                PauseSession(session);
+                gb::metrics::Registry::Instance().Inc(
+                    "gb_messages_dropped_total", {{"reason", "no_rpc_handler"}});
+                return;
             }
+            // 背压：目标 Worker 过载时投递失败，暂停来源连接并保留消息，待恢复后按顺序重投
+            SubmitOrBackpressure(
+                session,
+                [executor, session, buffer, meta, meta_size, data_size, rpc_func]() mutable -> bool {
+                    return executor.Dispatch([session, buffer, meta, meta_size, data_size, rpc_func]() mutable {
+                        rpc_func(session, buffer, meta, meta_size, data_size);
+                    });
+                });
             break;
         }
         case MsgMode::Response:
@@ -235,26 +280,53 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             auto worker     = worker_mgr->GetWorker(worker_index);
             if (!worker)
             {
+                gb::metrics::Registry::Instance().Inc(
+                    "gb_messages_dropped_total", {{"reason", "unknown_worker"}});
                 LOG_WARN("Response for unknown worker index: {}", worker_index);
                 return;
             }
 
-            // 背压：目标 Worker 过载时暂停来源连接接收（RPC 响应由调用方超时兜底）
-            if (worker->IsOverloaded())
-            {
-                PauseSession(session);
-                return;
-            }
-
-            worker->Post([session, buffer, meta, meta_size, data_size, local_seq, worker]() mutable {
-                auto call = worker->TakePendingRpc(local_seq);
-                if (call)
-                    call->Done(session, buffer, meta, meta_size, data_size);
-            });
+            // 背压：目标 Worker 过载时暂停来源连接并保留响应，待恢复后重投（调用方另有超时兜底）
+            SubmitOrBackpressure(
+                session,
+                [worker, session, buffer, meta, meta_size, data_size, local_seq]() mutable -> bool {
+                    if (worker->IsOverloaded())
+                        return false;
+                    return worker->Post([session, buffer, meta, meta_size, data_size, local_seq, worker]() mutable {
+                        auto call = worker->TakePendingRpc(local_seq);
+                        if (call)
+                            call->Done(session, buffer, meta, meta_size, data_size);
+                    });
+                });
             break;
         }
         default:
             break;
+    }
+}
+
+void NetworkManager::SubmitOrBackpressure(const SessionPtr& session, RetryFn attempt)
+{
+    if (!attempt)
+        return;
+    if (attempt())
+        return;
+    if (!session)
+        return;
+
+    // 投递失败：暂停来源连接接收，并把本次消息挂在会话的滞留队列头部之后
+    // 同一会话后续到达的消息（同一次读回调中拆出的多条）也按序追加
+    session->PauseReceive();
+    bool first = false;
+    {
+        std::lock_guard<std::mutex> lock(bp_mutex_);
+        auto& pending = paused_sessions_[session];
+        first = pending.empty();
+        pending.push_back(std::move(attempt));
+        gb::metrics::Registry::Instance().SetGauge(
+            "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+        if (first)
+            LOG_WARN("Backpressure: session paused with pending message, paused count: {}", paused_sessions_.size());
     }
 }
 
@@ -266,22 +338,52 @@ void NetworkManager::PauseSession(const SessionPtr& session)
     session->PauseReceive();
     {
         std::lock_guard<std::mutex> lock(bp_mutex_);
-        if (paused_sessions_.insert(session).second)
+        auto [it, inserted] = paused_sessions_.try_emplace(session);
+        gb::metrics::Registry::Instance().SetGauge(
+            "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+        if (inserted)
             LOG_WARN("Backpressure: session paused, paused count: {}", paused_sessions_.size());
     }
 }
 
 void NetworkManager::ResumeBackpressuredSessions()
 {
-    std::unordered_set<SessionPtr> to_resume;
+    // 持锁遍历：重投期间若仍过载则留在表中保持暂停；全部重投成功才恢复连接
+    // 重投只调用 Worker 投递接口（不回调 IO 线程），持锁不会与 PauseSession 形成死锁
+    std::lock_guard<std::mutex> lock(bp_mutex_);
+    if (paused_sessions_.empty())
     {
-        std::lock_guard<std::mutex> lock(bp_mutex_);
-        to_resume.swap(paused_sessions_);
+        gb::metrics::Registry::Instance().SetGauge("gb_backpressure_paused_sessions", 0);
+        return;
     }
-    for (auto& session : to_resume)
-        session->ResumeReceive();
-    if (!to_resume.empty())
-        LOG_INFO("Backpressure released: {} session(s) resumed", to_resume.size());
+
+    size_t resumed = 0;
+    for (auto it = paused_sessions_.begin(); it != paused_sessions_.end();)
+    {
+        auto&    session = it->first;
+        auto&    pending = it->second;
+        size_t   idx     = 0;
+        // 按原顺序逐条重投：任一失败即停止本轮，剩余消息下一轮继续
+        while (idx < pending.size() && pending[idx]())
+            ++idx;
+
+        if (idx == pending.size())
+        {
+            auto session_copy = session;
+            it = paused_sessions_.erase(it);
+            session_copy->ResumeReceive();
+            ++resumed;
+        }
+        else
+        {
+            pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(idx));
+            ++it;
+        }
+    }
+    gb::metrics::Registry::Instance().SetGauge(
+        "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+    if (resumed > 0)
+        LOG_INFO("Backpressure released: {} session(s) resumed, {} still pending", resumed, paused_sessions_.size());
 }
 
 void NetworkManager::Freeze()
@@ -318,10 +420,14 @@ NetworkManager::~NetworkManager()
 
 void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size)
 {
-	gb::Meta meta;
+    gb::Meta meta;
     if (!ReadMeta(buffer.get(), meta, meta_size))
     {
-        LOG_ERROR("read meta failed!");
+        gb::metrics::Registry::Instance().Inc(
+            "gb_messages_dropped_total", {{"reason", "invalid_meta"}});
+        LOG_ERROR("read meta failed! meta_size={}", meta_size);
+        if (session)
+            session->ShutDown();
         return;
     }
 	Dispatch(session, buffer, meta, meta_size, data_size);

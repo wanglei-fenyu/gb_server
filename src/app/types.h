@@ -2,6 +2,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include "misc/config_loader.h"
 #include "misc/singleton.h"
 
 enum APP_TYPE
@@ -26,22 +27,25 @@ enum APP_TYPE
 };
 
 
-enum UIR_TYPE
-{
-    UT_None=0,
-    UT_WIN_TCP=1,
-    UT_LINUX_TCP,
-    UT_WIN_HTTP,
-    UT_LINUX_HTTP
-};
 class AppTypeMgr : public Singleton<AppTypeMgr>
 {
 public:
     AppTypeMgr();
 	std::string GetAppName(APP_TYPE appType);
-    std::pair<std::string, std::string> GetServerIpPort(APP_TYPE app_type = APP_Global, int os_type = UIR_TYPE::UT_None);
+    std::pair<std::string, std::string> GetServerIpPort(
+        APP_TYPE app_type = APP_Global,
+        gb::config::EndpointKind kind = gb::config::EndpointKind::Tcp);
 
-	
+    /// 按 (app_type, kind, 当前实例号) 从 config.yml 端口表取 endpoint。
+    /// 失败返回 false 并把原因写入 err（含 yml 路径 / 端点信息）。
+    bool TryGetServerIpPort(APP_TYPE app_type,
+                            gb::config::EndpointKind kind,
+                            std::pair<std::string, std::string>& out,
+                            std::string& err);
+
+	/// 当前进程的 APP_TYPE 是否为已知合法类型（非 0 且仅含合法位）。
+	static bool IsValidAppType(int value);
+
 private:
 	std::map<APP_TYPE, std::string> _names;
 };

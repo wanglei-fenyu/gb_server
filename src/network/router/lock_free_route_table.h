@@ -38,19 +38,13 @@ public:
 
 public:
     LockFreeRouteTable()
-        : pending_(new Table())
-        , retired_(nullptr)
+        : pending_(std::make_unique<Table>())
         , main_thread_id_(std::this_thread::get_id())
     {
         current_.store(nullptr, std::memory_order_release);
     }
 
-    ~LockFreeRouteTable()
-    {
-        delete current_.load(std::memory_order_relaxed);
-        delete pending_;
-        delete retired_;
-    }
+    ~LockFreeRouteTable() = default;
 
     // ── 写端（必须在主线程调用） ──────────────────────────────
 
@@ -163,7 +157,7 @@ public:
         std::sort(pending_->begin(), pending_->end(),
             [](const Entry& a, const Entry& b) { return a.begin < b.begin; });
 
-        auto* snapshot = new Table();
+        auto snapshot = std::make_shared<Table>();
         for (auto& e : *pending_)
         {
             if (!snapshot->empty() && snapshot->back().end > e.begin)
@@ -179,12 +173,9 @@ public:
             }
         }
 
-        // 原子 swap
-        auto* old = current_.exchange(snapshot, std::memory_order_acq_rel);
-
-        // 延迟回收：retired_ 保证上一个快照在两次 swap 后安全释放
-        delete retired_;
-        retired_ = old;
+        // 原子发布新快照：仍在读旧快照的线程持有 shared_ptr 局部副本，旧表自动延迟回收，
+        // 不再依赖“延迟一代”假设（读线程被抢占超过两帧也不会 UAF）。
+        current_.store(std::move(snapshot), std::memory_order_release);
     }
 
     // ── 读端（任意线程，无锁） ──────────────────────────────────
@@ -193,7 +184,8 @@ public:
     /// 返回 kInvalidWorker 表示未找到。
     uint32_t Lookup(uint64_t entity_id) const noexcept
     {
-        auto* table = current_.load(std::memory_order_acquire);
+        // 持有 shared_ptr 局部副本，保证整个查找期间快照不被释放
+        std::shared_ptr<Table> table = current_.load(std::memory_order_acquire);
         if (!table || table->empty())
             return kInvalidWorker;
 
@@ -214,15 +206,14 @@ public:
     /// 当前快照是否为空（读端辅助，非线程安全 — 仅用于调试/监控）
     bool IsEmpty() const noexcept
     {
-        auto* table = current_.load(std::memory_order_relaxed);
+        std::shared_ptr<Table> table = current_.load(std::memory_order_acquire);
         return !table || table->empty();
     }
 
 private:
-    Table*                    pending_;              // 写缓冲区（主线程独占）
-    std::atomic<Table*>       current_;              // 只读快照（任意线程读）
-    Table*                    retired_;              // 待回收的快照
-    std::thread::id           main_thread_id_;       // 主线程 ID（断言用）
+    std::unique_ptr<Table>                 pending_;        // 写缓冲区（主线程独占）
+    std::atomic<std::shared_ptr<Table>>    current_{nullptr}; // 只读快照（任意线程安全读取）
+    std::thread::id                        main_thread_id_; // 主线程 ID（断言用）
 };
 
 }

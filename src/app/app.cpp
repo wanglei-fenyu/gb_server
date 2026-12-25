@@ -7,6 +7,7 @@
 #include "network/manager/network_manager.h"
 #include "worker/thread_pool_scheduler.h"
 #include <thread>
+#include <cstdio>
 #include "misc/res_path.h"
 
 #ifdef _WIN32
@@ -55,14 +56,29 @@ void App::SetFrameRate(int fps)
 }
 
 
+GbLogOptions App::BuildLogOptions()
+{
+    GbLogOptions opts;
+    opts.file_path = ResPath::Instance()->FindResPath("log4/test.log");
+    opts.level     = "info";
+    opts.console   = true;
+    opts.async     = true;
+    return opts;
+}
+
 int App::Init()
 {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
-	log.Init(ResPath::Instance()->FindResPath("log4/test.log").c_str(), 1024 * 1024 * 1000, 10,
-             GbLog::ASYNC, GbLog::CONSOLE_AND_FILE, GbLog::LEVEL_INFO);
+    GbLogOptions log_opts = BuildLogOptions();
+    if (!log.Init(log_opts))
+    {
+        fprintf(stderr, "Log initialization failed: file=%s level=%s\n",
+                log_opts.file_path.c_str(), log_opts.level.c_str());
+        return -1;
+    }
 
     gb::WorkerManager::Instance()->InitMainWorker();
 
@@ -80,15 +96,34 @@ int App::Init()
     );
 
     signal_handler_ = std::make_unique<gb::SignalHandler>();
+    // 初始化失败（或 OnInit 失败）时的统一回滚：逆序停止信号处理器、线程池与 worker 线程，
+    // 避免 main 直接 return 后进程退出时仍有后台线程访问已析构的静态对象。
+    auto rollback_init = [this]() {
+        if (signal_handler_)
+        {
+            signal_handler_->Cleanup();
+            signal_handler_.reset();
+        }
+        gb::ThreadPoolScheduler::Instance()->Stop();
+        gb::WorkerManager::Instance()->StopAndJoinWorkers();
+    };
+
+    // 信号处理函数只允许置原子标志/唤醒主线程，禁止在信号上下文里做清理或加锁；
+    // 主循环检测到标志后退出，再由主线程按阶段完成优雅关闭。
     if (!signal_handler_->Initialize([this](gb::SignalHandler::SignalType) {
         Stop();
-        if (shutdown_manager_)
-            shutdown_manager_->Shutdown();
     }))
+    {
+        rollback_init();
         return -1;
+    }
     gb::ThreadPoolScheduler::Instance()->Init();
 
-    if (OnInit() != 0) return -1;
+    if (OnInit() != 0)
+    {
+        rollback_init();
+        return -1;
+    }
     runding_ = true;
     return 0;
 }
@@ -104,13 +139,40 @@ void App::Stop()
 
 void App::OnPhaseStoppingIO(gb::ShutdownManager::ShutdownPhase phase)
 {
-    LOG_INFO("=== Phase 1: Stopping IO threads ===");
-    if (io_service_pool_)
+    LOG_INFO("=== Phase 1: Stopping network IO ===");
+    try
     {
-        io_service_pool_->GracefulStop();
+        OnStopNetwork();
     }
-    LOG_INFO("IO threads stopped, proceeding to next phase");
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    catch (const std::exception& e)
+    {
+        LOG_ERROR("OnStopNetwork exception: {}", e.what());
+    }
+    if (io_service_pool_)
+        io_service_pool_->GracefulStop();
+    LOG_INFO("Network IO stopped, proceeding to next phase");
+    if (shutdown_manager_)
+        shutdown_manager_->NextPhase();
+}
+
+void App::OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase)
+{
+    LOG_INFO("=== Phase 2: Stopping workers ===");
+
+    // 阻止新任务进入 worker；普通 worker 线程会排干队列、在自身线程执行 OnCleanup 后退出
+    auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
+    if (main_worker)
+        main_worker->EnterShutdownMode();
+    for (auto& worker : gb::WorkerManager::Instance()->GetWorkers())
+    {
+        if (worker)
+            worker->EnterShutdownMode();
+    }
+
+    // 停止并 join 所有普通 worker（必须在本线程之外完成 join，避免主线程直接操作 worker 状态）
+    gb::WorkerManager::Instance()->StopAndJoinWorkers();
+
+    LOG_INFO("All worker threads stopped");
     if (shutdown_manager_)
         shutdown_manager_->NextPhase();
 }
@@ -123,76 +185,17 @@ void App::OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase)
     gb::ThreadPoolScheduler::Instance()->Stop();
     LOG_INFO("ThreadPool drained");
 
-    // 所有 Worker 进入关闭模式
+    // 普通 worker 已在阶段 2 于各自线程中排干任务；此处仅主 worker 由主线程安全排干
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
     if (main_worker)
-        main_worker->EnterShutdownMode();
-    auto workers = gb::WorkerManager::Instance()->GetWorkers();
-    for (auto& worker : workers)
     {
-        if (worker)
-            worker->EnterShutdownMode();
-    }
-
-    // 等待所有 Worker 待处理任务完毕（最长 5 秒）
-    auto start_time = std::chrono::steady_clock::now();
-    bool all_empty = false;
-
-    while (std::chrono::steady_clock::now() - start_time < std::chrono::seconds(5))
-    {
-        all_empty = true;
-        if (main_worker && main_worker->GetPendingTaskCount() > 0)
-            all_empty = false;
-        for (auto& worker : workers)
+        std::function<void()> task;
+        while (main_worker->TryDequeueEvent(task))
         {
-            if (worker && worker->GetPendingTaskCount() > 0)
-            {
-                all_empty = false;
-                break;
-            }
+            if (task)
+                task();
         }
-
-        if (all_empty)
-            break;
-
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-
-    if (all_empty)
-        LOG_INFO("All pending tasks processed");
-    else
-        LOG_WARN("Task processing timeout, moving to next phase");
-
-    if (shutdown_manager_)
-        shutdown_manager_->NextPhase();
-}
-
-void App::OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase)
-{
-    LOG_INFO("=== Phase 2: Completing current timer frame ===");
-
-    auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
-
-    // 所有 Worker 定时器进入关闭模式
-    if (main_worker && main_worker->GetTimerManager())
-        main_worker->GetTimerManager()->EnterShutdownMode();
-    auto workers = gb::WorkerManager::Instance()->GetWorkers();
-    for (auto& worker : workers)
-    {
-        if (worker && worker->GetTimerManager())
-            worker->GetTimerManager()->EnterShutdownMode();
-    }
-
-    // 所有 Worker 执行最后一次 ProcessFrame（定时器回调 + 剩余任务）
-    LOG_INFO("Executing final timer frame");
-    if (main_worker)
-        main_worker->ProcessFrame(0.0f);
-    for (auto& worker : workers)
-    {
-        if (worker)
-            worker->ProcessFrame(0.0f);
-    }
-    LOG_INFO("Current timer frame completed");
 
     if (shutdown_manager_)
         shutdown_manager_->NextPhase();
@@ -202,28 +205,18 @@ void App::OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase)
 {
     LOG_INFO("=== Phase 4: Cleaning up resources ===");
 
-    if (0 != OnCleanup())
+    if (cleanup_done_)
     {
-        LOG_ERROR("OnCleanup failed");
+        LOG_WARN("Cleanup already executed, skip duplicate call");
     }
-
-    gb::ThreadPoolScheduler::Instance()->Stop();
+    else
+    {
+        cleanup_done_ = true;
+        if (0 != OnCleanup())
+            LOG_ERROR("OnCleanup failed");
+    }
 
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
-    LOG_INFO("Cleaning up worker threads");
-    auto workers = gb::WorkerManager::Instance()->GetWorkers();
-    for (auto& worker : workers)
-    {
-        if (!worker)
-            continue;
-        if (!worker->CleanupInWorkerThread(5000))
-        {
-            LOG_WARN("Worker {} cleanup timeout, forcing stop", worker->GetIndex());
-            worker->Stop();
-        }
-    }
-
-    // 清理 main_worker（由 WorkerManager 析构时 join）
     if (main_worker)
         main_worker->OnCleanup();
 
@@ -231,6 +224,8 @@ void App::OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase)
 
     if (signal_handler_)
         signal_handler_->Cleanup();
+
+    gb::ThreadPoolScheduler::Instance()->Stop();
 
     LOG_INFO("All resources cleaned up, shutdown complete");
 

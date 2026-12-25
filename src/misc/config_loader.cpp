@@ -1,0 +1,504 @@
+#include "misc/config_loader.h"
+
+#include "misc/res_path.h"
+#include "misc/util_string.h"
+
+#include <yaml-cpp/yaml.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace gb::config
+{
+
+namespace
+{
+
+constexpr int kMaxExpandDepth = 8;
+
+const char* ToString(EndpointKind kind)
+{
+    switch (kind)
+    {
+        case EndpointKind::Tcp:    return "tcp";
+        case EndpointKind::Http:   return "http";
+        case EndpointKind::Admin:  return "admin";
+        case EndpointKind::GoHttp: return "go_http";
+    }
+    return "unknown";
+}
+
+bool KindFromName(const std::string& name, EndpointKind& out)
+{
+    if (name == "tcp")            { out = EndpointKind::Tcp;    return true; }
+    if (name == "http")           { out = EndpointKind::Http;   return true; }
+    if (name == "admin")          { out = EndpointKind::Admin;  return true; }
+    if (name == "go_http")        { out = EndpointKind::GoHttp; return true; }
+    return false;
+}
+
+/// 取值优先级：进程环境变量 > .env。进程 env 存在即覆盖（含空值，由后续字段校验判空）。
+bool Lookup(const EnvMap& env_file, const std::string& key, std::string& out)
+{
+    const char* v = std::getenv(key.c_str());
+    if (v)
+    {
+        out = v;
+        return true;
+    }
+    const auto it = env_file.find(key);
+    if (it == env_file.end())
+        return false;
+    out = it->second; // .env 兜底；即使为空也算"已定义"
+    return true;
+}
+
+bool StartsWith(const std::string& s, const std::string& prefix)
+{
+    return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
+}
+
+/// 展开 ${KEY}，可递归（值里仍含 ${} 时继续），带深度与自引用保护。
+bool ExpandValue(const std::string& raw, const std::string& path,
+                 const EnvMap& env_file, std::string& out, std::string& err)
+{
+    std::string cur = raw;
+    for (int depth = 0; depth < kMaxExpandDepth; ++depth)
+    {
+        bool replaced = false;
+        std::string next;
+        std::size_t pos = 0;
+        while (pos < cur.size())
+        {
+            const std::size_t begin = cur.find("${", pos);
+            if (begin == std::string::npos)
+            {
+                next += cur.substr(pos);
+                break;
+            }
+            next += cur.substr(pos, begin - pos);
+            const std::size_t end = cur.find('}', begin + 2);
+            if (end == std::string::npos)
+            {
+                err = "config.yml: " + path + " 的 ${ 未闭合";
+                return false;
+            }
+            const std::string key = cur.substr(begin + 2, end - begin - 2);
+            std::string       value;
+            if (!Lookup(env_file, key, value))
+            {
+                err = "config.yml: " + path + " 引用了未定义的键 ${" + key +
+                      "}（请在 .env 中定义，或注入同名进程环境变量；进程 env 优先）";
+                return false;
+            }
+            next += value;
+            replaced = true;
+            pos = end + 1;
+        }
+        if (!replaced)
+        {
+            out = cur;
+            return true;
+        }
+        if (next == cur)
+        {
+            err = "config.yml: " + path + " 存在自引用循环: " + cur;
+            return false;
+        }
+        cur = std::move(next);
+    }
+    err = "config.yml: " + path + " 的变量展开超过 " + std::to_string(kMaxExpandDepth) +
+          " 层（疑似循环引用）: " + cur;
+    return false;
+}
+
+void Flatten(const YAML::Node& node, const std::string& prefix,
+             std::map<std::string, std::string>& out)
+{
+    if (node.IsScalar())
+    {
+        out[prefix] = node.as<std::string>();
+        return;
+    }
+    if (node.IsMap())
+    {
+        for (auto it = node.begin(); it != node.end(); ++it)
+        {
+            const std::string key   = it->first.as<std::string>();
+            const std::string child = prefix.empty() ? key : (prefix + "." + key);
+            Flatten(it->second, child, out);
+        }
+    }
+    else if (node.IsSequence())
+    {
+        std::size_t i = 0;
+        for (auto it = node.begin(); it != node.end(); ++it)
+            Flatten(*it, prefix + "." + std::to_string(i++), out);
+    }
+}
+
+struct ServiceType
+{
+    int         app_type = 0;
+    std::string name;
+    std::string kind;
+    int         bases[4] = {-1, -1, -1, -1};
+};
+
+std::string Describe(const Endpoint& e)
+{
+    return e.service + "[" + std::to_string(e.instance_id) + "]." + ToString(e.kind) +
+           " (app_type=" + std::to_string(e.app_type) + ", port=" +
+           std::to_string(e.port) + ")";
+}
+
+} // namespace
+
+const char* EndpointKindName(EndpointKind kind)
+{
+    return ToString(kind);
+}
+
+void ConfigLoader::SetPaths(std::string yml_path, std::string env_path)
+{
+    Reset();
+    yml_path_ = std::move(yml_path);
+    env_path_ = std::move(env_path);
+}
+
+void ConfigLoader::SetInstanceId(int id)
+{
+    instance_id_     = id;
+    instance_id_set_ = true;
+}
+
+void ConfigLoader::Reset()
+{
+    env_file_.clear();
+    flat_.clear();
+    endpoints_.clear();
+    loaded_ = false;
+}
+
+bool ConfigLoader::LookupEnv(const std::string& key, std::string& out) const
+{
+    return Lookup(env_file_, key, out);
+}
+
+bool ConfigLoader::Has(const std::string& path) const
+{
+    return flat_.find(path) != flat_.end();
+}
+
+bool ConfigLoader::GetString(const std::string& path, std::string& out,
+                             std::string& err, bool required) const
+{
+    err.clear();
+    const auto it = flat_.find(path);
+    if (it == flat_.end())
+    {
+        if (!required)
+            return true;
+        err = "config.yml 缺少配置项: " + path;
+        return false;
+    }
+    out = it->second;
+    return true;
+}
+
+bool ConfigLoader::GetInt(const std::string& path, int& out, int lo, int hi,
+                          std::string& err, bool required) const
+{
+    std::string raw;
+    if (!GetString(path, raw, err, required))
+        return false;
+    if (raw.empty())
+        return true;
+    int v = 0;
+    if (!strutil::parse_int(raw, v) || v < lo || v > hi)
+    {
+        err = "config.yml: " + path + " 非法: \"" + raw + "\"（应为 " +
+              std::to_string(lo) + ".." + std::to_string(hi) + " 的整数）";
+        return false;
+    }
+    out = v;
+    return true;
+}
+
+bool ConfigLoader::GetBool(const std::string& path, bool& out,
+                           std::string& err, bool required) const
+{
+    std::string raw;
+    if (!GetString(path, raw, err, required))
+        return false;
+    if (raw.empty())
+        return true;
+    const std::string v = std::string(strutil::trim_view(raw));
+    if (v == "true" || v == "1" || v == "yes")       { out = true;  return true; }
+    if (v == "false" || v == "0" || v == "no")       { out = false; return true; }
+    err = "config.yml: " + path + " 非法: \"" + raw + "\"（应为 true/false）";
+    return false;
+}
+
+bool ConfigLoader::GetPort(const std::string& path, uint16_t& out,
+                           std::string& err, bool required) const
+{
+    std::string raw;
+    if (!GetString(path, raw, err, required))
+        return false;
+    if (raw.empty())
+        return true;
+    if (!strutil::parse_port(raw, out))
+    {
+        err = "config.yml: " + path + " 非法: \"" + raw + "\"（应为 1..65535）";
+        return false;
+    }
+    return true;
+}
+
+bool ConfigLoader::Load(std::string& err)
+{
+    if (loaded_)
+        return true;
+    return LoadInternal(err);
+}
+
+bool ConfigLoader::LoadInternal(std::string& err)
+{
+    // ---- 1. 路径解析 ----
+    if (yml_path_.empty())
+        yml_path_ = ResPath::Instance()->FindResPath("config/config.yml");
+    if (env_path_.empty())
+    {
+        // GB_ENV_FILE 是元配置，只从进程环境读取（部署生成器用它在实例目录里指定专属 .env）
+        const char* custom = std::getenv("GB_ENV_FILE");
+        env_path_ = (custom && *custom) ? std::string(custom)
+                                        : ResPath::Instance()->FindResPath("config/.env");
+    }
+
+    // ---- 2. .env（可选；缺失不直接失败，由 ${KEY} 的 fail-fast 精确报出缺哪个键）----
+    std::error_code ec;
+    if (std::filesystem::exists(env_path_, ec) && !ec)
+    {
+        EnvMap      parsed;
+        std::string env_err;
+        if (!ReadEnvFile(env_path_, parsed, env_err))
+        {
+            err = ".env 解析失败: " + env_err;
+            return false;
+        }
+        env_file_ = std::move(parsed);
+    }
+
+    // ---- 3. 实例号：CLI 显式设置 > 进程 env/.env 的 GB_INSTANCE_ID > 0 ----
+    if (!instance_id_set_)
+    {
+        std::string raw;
+        if (LookupEnv("GB_INSTANCE_ID", raw) && !std::string(strutil::trim_view(raw)).empty())
+        {
+            int id = 0;
+            if (!strutil::parse_int(raw, id) || id < 0 || id > 1000)
+            {
+                err = "GB_INSTANCE_ID 非法: \"" + raw + "\"（应为 0..1000）";
+                return false;
+            }
+            instance_id_ = id;
+        }
+    }
+
+    // ---- 4. YAML + ${KEY} 展开 ----
+    YAML::Node root;
+    try
+    {
+        root = YAML::LoadFile(yml_path_);
+    }
+    catch (const YAML::Exception& e)
+    {
+        err = "加载配置失败: " + yml_path_ + " (" + e.what() + ")";
+        return false;
+    }
+    if (!root || !root.IsMap())
+    {
+        err = "配置文件缺少映射根节点: " + yml_path_;
+        return false;
+    }
+
+    std::map<std::string, std::string> raw_flat;
+    Flatten(root, "", raw_flat);
+    flat_.clear();
+    for (const auto& [path, raw] : raw_flat)
+    {
+        std::string value;
+        if (!ExpandValue(raw, path, env_file_, value, err))
+        {
+            flat_.clear();
+            return false;
+        }
+        flat_[path] = std::move(value);
+    }
+
+    // ---- 5. 端口表与校验 ----
+    if (!BuildEndpoints(err))
+    {
+        flat_.clear();
+        endpoints_.clear();
+        return false;
+    }
+
+    loaded_ = true;
+    return true;
+}
+
+bool ConfigLoader::BuildEndpoints(std::string& err)
+{
+    endpoints_.clear();
+
+    std::map<int, ServiceType> types;
+    for (const auto& [path, value] : flat_)
+    {
+        if (!StartsWith(path, "service_types."))
+            continue;
+        const std::size_t dot = path.find('.', sizeof("service_types.") - 1);
+        if (dot == std::string::npos)
+            continue;
+        const std::string type_str = path.substr(sizeof("service_types.") - 1,
+                                                 dot - (sizeof("service_types.") - 1));
+        const std::string field    = path.substr(dot + 1);
+        int               app_type = 0;
+        if (!strutil::parse_int(type_str, app_type) || app_type <= 0)
+        {
+            err = "config.yml: service_types 的键必须是正整数 APP_TYPE，实际 \"" + type_str + "\"";
+            return false;
+        }
+        ServiceType& st = types[app_type];
+        st.app_type     = app_type;
+        if (field == "name")
+            st.name = value;
+        else if (field == "kind")
+            st.kind = value;
+        else
+        {
+            EndpointKind kind{};
+            if (!KindFromName(field, kind))
+                continue;
+            int base = 0;
+            if (!strutil::parse_int(value, base) || base < 1 || base > 65535)
+            {
+                err = "config.yml: " + path + " 非法: \"" + value + "\"（基准端口应为 1..65535）";
+                return false;
+            }
+            st.bases[static_cast<int>(kind)] = base;
+        }
+    }
+    if (types.empty())
+    {
+        err = "config.yml 缺少 service_types 端口表";
+        return false;
+    }
+
+    std::string bind_ip;
+    if (!GetString("bind_ip", bind_ip, err))
+        return false;
+    if (std::string(strutil::trim_view(bind_ip)).empty())
+    {
+        err = "config.yml: bind_ip 为空（应引用 .env 中的 GB_BIND_IP）";
+        return false;
+    }
+
+    // instances.<service>.<index> = instance_id
+    std::map<std::string, std::vector<int>> instances;
+    for (const auto& [path, value] : flat_)
+    {
+        if (!StartsWith(path, "instances."))
+            continue;
+        const std::string rest = path.substr(sizeof("instances.") - 1);
+        const std::size_t dot  = rest.find('.');
+        const std::string name = (dot == std::string::npos) ? rest : rest.substr(0, dot);
+        int               id   = 0;
+        if (!strutil::parse_int(value, id) || id < 0 || id > 1000)
+        {
+            err = "config.yml: " + path + " 非法: \"" + value + "\"（实例号应为 0..1000）";
+            return false;
+        }
+        instances[name].push_back(id);
+    }
+
+    std::map<std::string, int> name_to_type;
+    for (const auto& [app_type, st] : types)
+        if (!st.name.empty())
+            name_to_type[st.name] = app_type;
+
+    std::map<uint16_t, Endpoint> used;
+    for (const auto& [name, ids] : instances)
+    {
+        const auto it = name_to_type.find(name);
+        if (it == name_to_type.end())
+        {
+            err = "config.yml: instances." + name + " 未在 service_types 中登记（未知的 app_type）";
+            return false;
+        }
+        const ServiceType& st = types.at(it->second);
+        for (int id : ids)
+        {
+            for (int k = 0; k < 4; ++k)
+            {
+                const int base = st.bases[k];
+                if (base < 0)
+                    continue;
+                const int port = base + id;
+                if (port < 1 || port > 65535)
+                {
+                    err = "config.yml: " + name + "[" + std::to_string(id) + "]." +
+                          ToString(static_cast<EndpointKind>(k)) + " 端口越界: " +
+                          std::to_string(port);
+                    return false;
+                }
+                Endpoint e;
+                e.app_type    = st.app_type;
+                e.service     = name;
+                e.kind        = static_cast<EndpointKind>(k);
+                e.instance_id = id;
+                e.ip          = bind_ip;
+                e.port        = static_cast<uint16_t>(port);
+                const auto prev = used.find(e.port);
+                if (prev != used.end())
+                {
+                    err = "config.yml: 端口冲突 " + std::to_string(e.port) + " — " +
+                          Describe(prev->second) + " 与 " + Describe(e) +
+                          "（请调整 instances 中的实例号）";
+                    return false;
+                }
+                used[e.port] = e;
+                endpoints_.push_back(e);
+            }
+        }
+    }
+    return true;
+}
+
+bool ConfigLoader::GetEndpoint(int app_type, EndpointKind kind, int instance_id,
+                               std::string& ip, uint16_t& port, std::string& err)
+{
+    if (!loaded_)
+    {
+        if (!Load(err))
+            return false;
+    }
+    for (const auto& e : endpoints_)
+    {
+        if (e.app_type == app_type && e.kind == kind && e.instance_id == instance_id)
+        {
+            ip   = e.ip;
+            port = e.port;
+            return true;
+        }
+    }
+    err = "config.yml 未找到端点: app_type=" + std::to_string(app_type) +
+          ", kind=" + ToString(kind) + ", instance_id=" + std::to_string(instance_id) +
+          "（检查 service_types 与 instances）";
+    return false;
+}
+
+} // namespace gb::config

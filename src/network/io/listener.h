@@ -29,6 +29,8 @@ public:
 private:
     void async_accept();
     void on_accept(const SessionPtr& session, const Error_code& ec);
+    /// accept 发生瞬时错误时的退避重试（不关闭监听器）
+    void schedule_accept_retry(std::chrono::milliseconds delay);
 
 private:
     IoService& _ios;
@@ -36,6 +38,7 @@ private:
     Endpoint   _endpoint;
     Acceptor   _acceptor;
     TRANSPORT_TYPE _transport_type;
+    Asio::steady_timer _retry_timer;
 
     callback_t _create_callback;
     callback_t _accept_callback;

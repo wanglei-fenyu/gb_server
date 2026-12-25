@@ -29,3 +29,22 @@ CMakeUserPresets.json
 
 #log
 log4/
+
+# Local secrets — .env 不入库（只提交 .env.example 模板），C++ 与 Go 共用
+.env
+!**/.env.example
+
+# Secrets / certificates — 禁止提交私钥与证书，开发证书用 tools/gen_dev_certs.* 生成
+res/ssl/*.key
+res/ssl/*.crt
+res/ssl/*.csr
+res/ssl/*.srl
+res/ssl/*.pem
+*.p12
+*.pfx
+
+# Prometheus monitoring secrets（Bearer token 文件禁止入库）
+deploy/prometheus/secrets/
+
+# WorkBuddy 会话数据与临时产物（本地辅助脚本、日志、同步包，禁止入库）
+.workbuddy/

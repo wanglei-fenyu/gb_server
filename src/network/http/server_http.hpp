@@ -9,6 +9,7 @@
 //   - ssl::rfc2818_verification   -> ssl::host_name_verification
 
 #include "utility.hpp"
+#include "observability/trace.h"
 #include <atomic>
 #include <functional>
 #include <iostream>
@@ -71,6 +72,8 @@ namespace gb::http {
       /// 异步 handler 模式标记（set_async 置位）。
       /// 语义：handler 返回时不自动发送，由调用方持有 Response 稍后手动 send()。
       std::atomic<bool> async_mode_{false};
+      /// 本次请求的 trace_id（由 ServerBase 设置，write_header 自动回写到响应头）。
+      std::string trace_id_;
 
       Response(std::shared_ptr<Session> session, long timeout_content) noexcept : std::ostream(&streambuf), session(std::move(session)), timeout_content(timeout_content) {}
 
@@ -78,14 +81,20 @@ namespace gb::http {
       void write_header(const CaseInsensitiveMultimap &header, size_type size) {
         bool content_length_written = false;
         bool chunked_transfer_encoding = false;
+        bool trace_header_written = false;
         for(auto &field : header) {
           if(!content_length_written && case_insensitive_equal(field.first, "content-length"))
             content_length_written = true;
           else if(!chunked_transfer_encoding && case_insensitive_equal(field.first, "transfer-encoding") && case_insensitive_equal(field.second, "chunked"))
             chunked_transfer_encoding = true;
+          else if(!trace_header_written && case_insensitive_equal(field.first, gb::trace::kHeaderName))
+            trace_header_written = true;
 
           *this << field.first << ": " << field.second << "\r\n";
         }
+        // 自动回写 trace_id（handler 已显式指定时不重复添加）
+        if(!trace_header_written && !trace_id_.empty())
+          *this << gb::trace::kHeaderName << ": " << trace_id_ << "\r\n";
         if(!content_length_written && !chunked_transfer_encoding && !close_connection_after_response)
           *this << "Content-Length: " << size << "\r\n\r\n";
         else
@@ -237,6 +246,14 @@ namespace gb::http {
       CaseInsensitiveMultimap parse_query_string() noexcept {
         return gb::http::QueryString::parse(query_string);
       }
+
+      /// 当前请求的 trace_id（由 ServerBase 从 X-Trace-Id 头归一化或自动生成）。
+      const std::string& trace_id() const noexcept {
+        return trace_id_;
+      }
+
+    private:
+      std::string trace_id_;
     };
 
   protected:
@@ -734,6 +751,16 @@ namespace gb::http {
             this->on_error(response->session->request, ec);
         });
       });
+
+      // trace_id：优先沿用请求头 X-Trace-Id（合法十六进制），否则生成新的；
+      // 同步写入请求与响应对象，handler 及其异步回调发送时都能读取/回写。
+      std::string trace_id = gb::trace::Generate();
+      auto trace_it = session->request->header.find(gb::trace::kHeaderName);
+      if(trace_it != session->request->header.end())
+        trace_id = gb::trace::NormalizeOrGenerate(trace_it->second);
+      session->request->trace_id_ = trace_id;
+      response->trace_id_ = trace_id;
+      gb::trace::ScopedTrace trace_scope(trace_id);
 
       try {
         resource_function(response, session->request);

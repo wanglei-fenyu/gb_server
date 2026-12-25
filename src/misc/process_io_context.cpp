@@ -9,6 +9,11 @@ void ProcessIoContext::Set(const std::shared_ptr<IoServicePool>& pool)
     Storage() = pool;
 }
 
+void ProcessIoContext::Clear()
+{
+    Storage().reset();
+}
+
 std::shared_ptr<IoServicePool>& ProcessIoContext::Storage()
 {
     static std::shared_ptr<IoServicePool> s_pool;

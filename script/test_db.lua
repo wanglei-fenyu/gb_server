@@ -456,7 +456,7 @@ local function run_pg_tests()
     log_section("PostgreSQL Lua Async Callback Tests")
 
     local pg_cfg = {
-        host     = "192.168.31.186",
+        host     = "127.0.0.1",
         port     = 5432,
         user     = "fys",
         password = "fengyu",

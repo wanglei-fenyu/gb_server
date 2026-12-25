@@ -4,6 +4,7 @@
 
 #include "utility.hpp"
 #include "http_coro.h"
+#include "observability/trace.h"
 #include <limits>
 #include <mutex>
 #include <random>
@@ -450,8 +451,15 @@ namespace gb::http {
       if(port != default_port)
         write_stream << ':' << std::to_string(port);
       write_stream << "\r\n";
-      for(auto &h : header)
+      bool has_trace_header = false;
+      for(auto &h : header) {
+        if(case_insensitive_equal(h.first, gb::trace::kHeaderName))
+          has_trace_header = true;
         write_stream << h.first << ": " << h.second << "\r\n";
+      }
+      // 调用方未显式指定 X-Trace-Id 时，自动附带当前 trace 上下文（跨服务串联）
+      if(!has_trace_header && gb::trace::HasCurrent())
+        write_stream << gb::trace::kHeaderName << ": " << gb::trace::Current() << "\r\n";
       return streambuf;
     }
 

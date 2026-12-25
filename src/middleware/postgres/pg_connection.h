@@ -6,6 +6,8 @@
 #include <async_simple/Future.h>
 #include <async_simple/Promise.h>
 #include <libpq-fe.h>
+#include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <queue>
@@ -34,6 +36,11 @@ public:
     // ── DbConnection 接口 ─────────────────────────────────────────────────
 
     DbType type() const noexcept override { return DbType::POSTGRESQL; }
+
+    /// 启用/禁用断线自动重连（默认关闭）。
+    /// 启用后：连接失败或运行中断线时，在后台按指数退避（300ms 起，上限 5s）自动重连。
+    void SetAutoReconnect(bool enabled);
+    bool IsAutoReconnectEnabled() const { return auto_reconnect_.load(); }
 
     async_simple::coro::Lazy<bool>          Connect(const DbConfig& cfg) override;
     async_simple::coro::Lazy<void>          Close() override;
@@ -103,6 +110,15 @@ private:
     /// 完成当前操作，启动队列中下一个。
     void StartNext();
 
+    // ── 自动重连（*OnIo 方法仅允许在连接所属 io_context 线程执行）──
+    bool IsOnIoThread() const;
+    void ScheduleReconnectOnIo();
+    void CancelReconnectOnIo();
+    void TryReconnectOnIo();
+    void MarkBrokenOnIo();
+    /// 更新 connected_ 并同步 gb_pg_connected 指标；返回旧值。
+    bool SetConnectedState(bool value);
+
     /// 将 PGresult 解析为 DbResult。
     static DbResult ParseResult(PGresult* res);
     /// 将 libpq 文本值转为 DbValue。
@@ -111,10 +127,18 @@ private:
     std::string BuildConnString(const DbConfig& cfg);
 
 private:
+    static constexpr int kReconnectInitialDelayMs = 300;
+    static constexpr int kReconnectMaxDelayMs     = 5000;
+
     Asio::io_context&           io_ctx_;
     PGconn*                            conn_        = nullptr;
     DbConfig                           config_;
-    bool                               connected_   = false;
+    std::atomic<bool>                  connected_{false};
+    std::atomic<bool>                  auto_reconnect_{false};
+    std::atomic<bool>                  closed_{false};      // Close/Cleanup 主动关闭后禁止重连
+    Asio::steady_timer                 reconnect_timer_;
+    bool                               reconnect_pending_{false}; // 仅 IO 线程
+    uint32_t                           reconnect_attempt_{0};     // 仅 IO 线程
 
     /// 操作队列（确保同一连接上串行执行）。
     std::queue<std::shared_ptr<AsyncOp>> pending_ops_;

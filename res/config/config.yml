@@ -1,0 +1,82 @@
+# ============================================================================
+# res/config/config.yml — 结构配置（入库）
+#
+# 敏感信息（口令 / IP / 密钥 / URL）一律放在同目录 .env，这里只用 ${KEY} 引用。
+# 规则：进程环境变量优先、.env 兜底；缺 key 立即启动失败并报出 yml 路径 + key 名。
+# 端口：port = service_types[app_type][kind] + instance_id
+#       app_type 为 APP_TYPE 位掩码；kind = tcp / http / admin / go_http
+#       展开后全部端口必须全局唯一，冲突直接 fail-fast。
+# ============================================================================
+
+bind_ip: "${GB_BIND_IP}"
+
+# ---- 端口基准表（键 = APP_TYPE 位掩码；Go 服务用 256 保留位）----
+service_types:
+  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
+  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
+  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
+  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
+  256: { name: template, kind: go, go_http: 18001 }
+
+# ---- 每类服务要启动的实例号（与 ConnectId::Make(type, id) 的 id 语义一致）----
+instances:
+  login:    [0]
+  gateway:  [0]
+  space:    [0]
+  dbmgr:    [0]
+  template: [0]
+
+# ---- 运维管理面 ----
+admin:
+  token: "${GB_ADMIN_TOKEN}"
+
+# ---- PostgreSQL ----
+pgsql:
+  host: "${GB_PG_HOST}"
+  port: "${GB_PG_PORT}"
+  user: "${GB_PG_USER}"
+  password: "${GB_PG_PASSWORD}"
+  database: "${GB_PG_DATABASE}"
+  use_ssl: false
+  connect_timeout: 5
+
+# ---- Redis ----
+redis:
+  host: "${GB_REDIS_HOST}"
+  port: "${GB_REDIS_PORT}"
+  password: "${GB_REDIS_PASSWORD}"
+  db: 0
+  pool_size: 2
+  timeout: 5000
+
+# ---- NATS / etcd ----
+nats:
+  url: "${GB_NATS_URL}"
+  connect_timeout_ms: 5000
+  reconnect_wait_ms: 2000
+  max_reconnect_attempts: 60
+  ping_interval_sec: 30
+
+etcd:
+  url: "${GB_ETCD_URL}"
+
+# ---- 会话 ----
+session:
+  ttl_sec: 86400
+
+# ---- 日志 ----
+log:
+  level: info
+  dir: log4
+  console: true
+  async: true
+  max_size_mb: 100
+  max_files: 10
+
+# ---- Lua 沙箱 / 热重载 ----
+lua:
+  watch: false
+  debug: false
+  watch_interval_ms: 500
+  debounce_ms: 400
+  dir: ../script

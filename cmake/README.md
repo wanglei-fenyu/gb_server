@@ -1,0 +1,57 @@
+# 构建脚本（cmake）
+
+一句话：**CMake 的公共函数与编译选项**，`CMakeLists.txt` 会 include 这里两个文件。
+改编译选项、加新目标时看这里。
+
+## 目录里有什么
+
+| 文件 | 作用 |
+|---|---|
+| `base.cmake` | 源文件收集与 DLL 拷贝：`collectHeadFiles`、`collectSrcFiles`、`collectAllSrcFiles`、`copy_dlls_to_target` |
+| `def.cmake` | 编译配置：`CMAKE_CXX_STANDARD 23`、MSVC 的 `/utf-8` `/EHa` `/bigobj`、Linux/Clang/GCC 选项、`conan_link_libraries` 宏 |
+
+## 构建流程（Quick start）
+
+```bat
+:: Windows（需在 VS 的命令行环境，VS2026 默认不在 PATH）
+install_deps.bat
+conan install . -pr=profiles/msvc_debug_pr --build=missing
+cmake --preset conan-debug
+cmake --build --preset conan-debug --parallel
+```
+
+```bash
+# Linux（务必带 profile，绕开 Conan 的一些问题）
+conan install . -pr=profiles/clang_debug_pr --build=missing
+cmake --preset conan-debug
+cmake --build --preset conan-debug --parallel
+```
+
+产物在 `build/<config>/<config>/bin/`，库在 `lib/`。
+
+## 每个可执行目标的标准套路
+
+1. include `cmake/base.cmake` 与 `cmake/def.cmake`；
+2. `collectAllSrcFiles` 收集 `src/` 下**全部** `.h/.cpp`；
+3. `collectAllSrcFiles` 收集 `protobuf/` 生成代码；
+4. `collectSrcFiles` + `collectHeadFiles` 收集目标自身目录；
+5. `conan_link_libraries(target)`；
+6. `copy_dlls_to_target(target)`（Windows 拷 DLL）。
+
+产出的可执行文件：`gb_tests`（统一测试）与 `login_server`、`gateway_server`、
+`scene_server`、`db_server` 四个服务进程；旧 `test/` 目录及其 6 个目标已删除。
+
+## 几个必须知道的坑
+
+- **`CMakePresets.json` 由 Conan 生成**到 `build/<config>/generators/`，`CMakeUserPresets.json` 只是 include 它。
+  **不要把生成的 preset 提交进仓库**；没跑 `conan install` 前 preset 不存在。
+- **C++23 必需**，无编译器扩展；MSVC 需要 `/EHa` 和 `/utf-8`。
+- **protobuf 在 Windows 用 DLL**：`PROTOBUF_USE_DLLS` 必须定义（各目标用 `add_definitions(-DPROTOBUF_USE_DLLS)`）。
+- 所有二进制都会 glob 收集 `src/` 全部源码，**新增源文件后要重新跑 `cmake --preset`** 才会被纳入。
+- Conan 依赖清单在 `conanfile.py`，profile 在 `profiles/`，见 [Conan profiles](../profiles/README.md)。
+
+## 相关文档
+
+- [项目快速开始与架构](../README.md)、[AGENTS.md](../AGENTS.md)
+- [测试构建与运行](../tests/README.md)
+- [运维手册（发布流程）](../docs/operations/README.md)

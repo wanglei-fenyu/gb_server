@@ -1,0 +1,105 @@
+#pragma once
+// ============================================================================
+// src/misc/config_loader.h — 统一配置加载器
+//
+// 配置体系（C++ 与 Go 模板语义一致）：
+//   res/config/.env        敏感信息：口令 / IP / 密钥 / URL，仅此一份，不入库
+//   res/config/config.yml  结构配置：值用 ${KEY} 引用 .env 中的键
+//
+// 规则：
+//   1. 进程环境变量优先于 .env（容器/CI 注入同名变量即可覆盖文件中的值），.env 兜底
+//   2. ${KEY} 递归展开；缺 key 立即 fail-fast，错误信息带 yml 路径 + key 名
+//   3. file:PATH 仍可作为 Docker secrets 通道（见 config_value.h）
+//   4. 端口 = service_types[app_type][kind] + instance_id
+//      app_type 为 APP_TYPE 位掩码，kind ∈ tcp/http/admin/go_http
+//      展开后校验端口全局唯一、app_type 必须是已知键
+//   5. 单例缓存，进程内只解析一次；Reset() 供测试重载
+// ============================================================================
+#include "misc/env_file.h"
+#include "misc/singleton.h"
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace gb::config
+{
+
+/// 端点类别（取代旧 UIR_TYPE 的 win/linux × tcp/http 组合）。
+enum class EndpointKind
+{
+    Tcp,
+    Http,
+    Admin,
+    GoHttp,
+};
+
+const char* EndpointKindName(EndpointKind kind);
+
+struct Endpoint
+{
+    int          app_type    = 0;
+    std::string  service;
+    EndpointKind kind        = EndpointKind::Tcp;
+    int          instance_id = 0;
+    std::string  ip;
+    uint16_t     port        = 0;
+};
+
+class ConfigLoader : public Singleton<ConfigLoader>
+{
+public:
+    ConfigLoader() = default;
+
+    /// 显式指定 yml / .env 路径（必须在 Load 之前调用；测试与部署生成器使用）。
+    void SetPaths(std::string yml_path, std::string env_path);
+    /// 当前进程实例号（默认 0；-i/--instance 或 .env 的 GB_INSTANCE_ID）。
+    void SetInstanceId(int id);
+    int  InstanceId() const { return instance_id_; }
+
+    /// 幂等加载：读 .env → 读 config.yml → 展开 ${KEY} → 构建端口表 → 校验。
+    /// 失败返回 false，err 含具体原因（yml 路径 + 键名 / 冲突的两组端点）。
+    bool Load(std::string& err);
+    bool IsLoaded() const { return loaded_; }
+    /// 清空缓存（测试用；下一次 Load 重新解析）。
+    void Reset();
+
+    /// 进程 env 优先、.env 兜底的键值查询。可在 Load 之前调用。
+    bool LookupEnv(const std::string& key, std::string& out) const;
+
+    // ---- 扁平化配置读取，path 形如 "pgsql.host" ----
+    bool Has(const std::string& path) const;
+    bool GetString(const std::string& path, std::string& out, std::string& err,
+                   bool required = true) const;
+    bool GetInt(const std::string& path, int& out, int lo, int hi,
+                std::string& err, bool required = true) const;
+    bool GetBool(const std::string& path, bool& out, std::string& err,
+                 bool required = true) const;
+    bool GetPort(const std::string& path, uint16_t& out, std::string& err,
+                 bool required = true) const;
+
+    /// 按 (app_type, kind, instance_id) 取端点 ip + 端口。
+    bool GetEndpoint(int app_type, EndpointKind kind, int instance_id,
+                     std::string& ip, uint16_t& port, std::string& err);
+
+    const std::vector<Endpoint>& Endpoints() const { return endpoints_; }
+    const std::string&           YmlPath() const { return yml_path_; }
+    const std::string&           EnvPath() const { return env_path_; }
+    const EnvMap&                EnvValues() const { return env_file_; }
+
+private:
+    bool LoadInternal(std::string& err);
+    bool BuildEndpoints(std::string& err);
+
+    std::string          yml_path_;
+    std::string          env_path_;
+    EnvMap               env_file_;
+    std::map<std::string, std::string> flat_; ///< 展开后的扁平配置
+    std::vector<Endpoint> endpoints_;
+    int                  instance_id_     = 0;
+    bool                 instance_id_set_ = false;
+    bool                 loaded_          = false;
+};
+
+} // namespace gb::config

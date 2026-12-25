@@ -1,5 +1,6 @@
 #include "server.h"
 #include "misc/endpoint_help.h"
+#include "observability/metrics.h"
 
 namespace gb
 {
@@ -125,8 +126,9 @@ void ServerImpl::Stop()
     _listener.reset();
     _kcp_listener.reset();
     ClearSession();
-    _io_service_pool.reset();
-    _maintain_thread.reset();
+    // 注意：_io_service_pool / _maintain_thread 故意保留到 ServerImpl 析构再释放。
+    // 子类（LoginApp/DbServer 的 HTTP、Redis、PG 等）持有其中 io_context 的引用，
+    // 若在此处销毁会在清理阶段产生悬垂引用（已导致退出时卡死/崩溃）。
     _flow_controller.reset();
 }
 
@@ -226,9 +228,13 @@ bool ServerImpl::IsListening()
 bool ServerImpl::ReStartListen()
 {
     std::lock_guard<std::mutex> _lock(_start_stop_mutex);
-    if (!_is_runing)
+    if (!_is_runing.load())
         return false;
+    return ReStartListenLocked();
+}
 
+bool ServerImpl::ReStartListenLocked()
+{
     if (_options.transport_type == TRANSPORT_TYPE::KCP)
     {
         if (_kcp_listener)
@@ -247,19 +253,19 @@ bool ServerImpl::ReStartListen()
         return true;
     }
 
-    _listener->close();
-    _listener.reset(new Listener(_io_service_pool,_listen_endpoint, _options.transport_type));
-    _listener->set_create_callback(asio_bind(&ServerImpl::OnCreated,shared_from_this(),_(1)));
-    _listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted,shared_from_this(),_(1)));
-    _listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed,shared_from_this(),_(1),_(2)));
+    if (_listener)
+        _listener->close();
+    _listener.reset(new Listener(_io_service_pool, _listen_endpoint, _options.transport_type));
+    _listener->set_create_callback(asio_bind(&ServerImpl::OnCreated, shared_from_this(), _(1)));
+    _listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted, shared_from_this(), _(1)));
+    _listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), _(1), _(2)));
     if (!_listener->start_listen())
     {
         NETWORK_LOG("Start(): listen failed");
         return false;
     }
-	NETWORK_LOG("Start(): listen succeed");
+    NETWORK_LOG("Start(): listen succeed");
     return true;
-
 }
 
 gb::IoServicePoolPtr ServerImpl::GetIoServicePool()
@@ -320,6 +326,9 @@ void ServerImpl::OnAccepted(const SessionPtr& session)
     {
         std::lock_guard<std::mutex> _lock(_session_set_mutex);
         _session_set.insert(session);
+        auto& reg = gb::metrics::Registry::Instance();
+        reg.Inc("gb_connections_total");
+        reg.SetGauge("gb_connections_current", static_cast<double>(_session_set.size()));
     }
 
     if (_connected_callback)
@@ -337,6 +346,11 @@ void ServerImpl::OnReceived(const SessionPtr& session, const ReadBufferPtr& buff
     if (!_is_runing)
         return;
 
+    auto& reg = gb::metrics::Registry::Instance();
+    reg.Inc("gb_messages_received_total");
+    if (meta_size > 0 || data_size > 0)
+        reg.Inc("gb_messages_bytes_received_total", static_cast<double>(meta_size + data_size));
+
     if (_received_callback)
         _received_callback(session, buffer, meta_size, data_size);
 }
@@ -351,6 +365,8 @@ void ServerImpl::OnClosed(const SessionPtr& session)
 
     std::lock_guard<std::mutex> _lock(_session_set_mutex);
     _session_set.erase(session);
+    gb::metrics::Registry::Instance().SetGauge(
+        "gb_connections_current", static_cast<double>(_session_set.size()));
 }
 
 void ServerImpl::StopSession()
@@ -366,16 +382,27 @@ void ServerImpl::ClearSession()
 {
     std::lock_guard<std::mutex> _lock(_session_set_mutex);
     _session_set.clear();
+    gb::metrics::Registry::Instance().SetGauge("gb_connections_current", 0);
 }
 
 void ServerImpl::TimerMaintain(const time_point_t& now)
 {
     int64_t now_ticks =  std::chrono::duration_cast<std::chrono::seconds>(now - _start_time).count();
-    bool listener_closed = _options.transport_type == TRANSPORT_TYPE::KCP ? _kcp_listener->is_close() : _listener->is_close();
-    if (listener_closed && now_ticks - _last_restart_listen_ticks >= _restart_listen_interval_ticks)
     {
-        _last_restart_listen_ticks = now_ticks;
-        ReStartListen();
+        // 使用 try_lock：Stop() 会持锁等待维护线程 join，若此处阻塞会形成死锁；
+        // 拿不到锁说明正在启动/停止/重建监听，本轮跳过监听维护即可
+        std::unique_lock<std::mutex> lock(_start_stop_mutex, std::try_to_lock);
+        if (lock.owns_lock() && _is_runing.load())
+        {
+            bool listener_closed = _options.transport_type == TRANSPORT_TYPE::KCP
+                ? (!_kcp_listener || _kcp_listener->is_close())
+                : (!_listener || _listener->is_close());
+            if (listener_closed && now_ticks - _last_restart_listen_ticks >= _restart_listen_interval_ticks)
+            {
+                _last_restart_listen_ticks = now_ticks;
+                ReStartListenLocked();
+            }
+        }
     }
 
     if (_keep_alive_ticks != -1 || _slice_quota_in != -1 || _slice_quota_out != -1)

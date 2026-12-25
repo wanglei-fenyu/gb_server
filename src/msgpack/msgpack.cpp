@@ -54,6 +54,8 @@ sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, cons
 	{
 		unpacker(state);
 		i++;
+		if (unpacker.ec)
+			break;
 	}
 	ec = unpacker.ec;
 	sol::variadic_args ret(state.lua_state(),-i);
@@ -68,6 +70,8 @@ sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, cons
 	{
 		unpacker(state);
 		i++;
+		if (unpacker.ec)
+			break;
 	}
 	sol::variadic_args ret(state.lua_state(),-i);
 	return ret;
@@ -81,6 +85,8 @@ sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& da
 	{
 		unpacker(state);
 		i++;
+		if (unpacker.ec)
+			break;
 	}
 	ec = unpacker.ec;
 	sol::variadic_args ret(state.lua_state(),-i);
@@ -96,6 +102,8 @@ sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& da
 	{
 		unpacker(state);
 		i++;
+		if (unpacker.ec)
+			break;
 	}
 	sol::variadic_args ret(state.lua_state(),-i);
 	return ret;

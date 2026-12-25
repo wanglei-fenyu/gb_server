@@ -1,0 +1,153 @@
+# 运维手册（operations）
+
+面向部署、值守与排障：启动前置、端口、配置项、发布与回滚流程。安全细节见
+[安全模块](../../src/security/README.md)，监控指标见 [可观测模块](../../src/observability/README.md)。
+
+## 1. 启动前置
+
+启动任一进程（`login` / `gateway` / `scene` / `db`）前必须设置：
+
+```bat
+:: Windows（建议在 cmd 会话内先设置，勿写进仓库）
+set GB_ADMIN_TOKEN=<至少 16 字符的随机字符串>
+set GB_PG_PASSWORD=<PG 口令>
+set GB_REDIS_PASSWORD=<Redis 口令>
+```
+
+```bash
+# Linux
+export GB_ADMIN_TOKEN=<至少 16 字符的随机字符串>
+export GB_PG_PASSWORD=<PG 口令>
+export GB_REDIS_PASSWORD=<Redis 口令>
+```
+
+- `GB_ADMIN_TOKEN`：所有进程必填，admin 管理面 Bearer 鉴权使用（`<admin><token>env:GB_ADMIN_TOKEN</token>`）。
+- `GB_PG_PASSWORD` / `GB_REDIS_PASSWORD`：`db_server` 必填；PG 必须配置口令，Redis 非本机（非 `127.0.0.1/localhost/::1`）必须配置口令。
+- 缺失或长度不足时进程 **fail-fast**，日志写明原因并以退出码 `1` 结束。`start_process.bat/.sh` 启动前也会检查这些环境变量。
+- 口令/密钥只支持 `env:` / `file:` 注入，配置文件中禁止明文（详见 [安全模块](../../src/security/README.md)）。
+
+启动命令示例（构建产物在 `build/<config>/<config>/bin/`）：
+
+| 进程 | 预设 | APP_TYPE | 业务 TCP | 业务 HTTP | admin |
+|---|---|---|---|---|---|
+| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 10001 | 20001 | **127.0.0.1:20091** |
+| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 10002 | — | **127.0.0.1:20092** |
+| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 10003 | — | **127.0.0.1:20093** |
+| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 10004 | 20004 | **127.0.0.1:20094** |
+
+> admin 只监听回环地址，外部访问通过 SSH 隧道或本机反向代理；不要把它暴露到公网。
+
+## 2. 配置参考（`config.yml` + `.env`）
+
+敏感信息只在 `res/config/.env`（不入库，模板 `.env.example`），`res/config/config.yml` 用 `${KEY}` 引用；
+进程环境变量优先、`.env` 兜底（注入同名变量即可覆盖文件中的值），缺 key 立即 fail-fast 并报出 yml 路径 + key 名。C++ 与 Go 共用这一份。
+
+### 2.1 密钥与认证
+
+```yaml
+pgsql:
+  host: "${GB_PG_HOST}"
+  port: "${GB_PG_PORT}"
+  user: "${GB_PG_USER}"
+  password: "${GB_PG_PASSWORD}"
+  database: "${GB_PG_DATABASE}"
+redis:
+  host: "${GB_REDIS_HOST}"
+  password: "${GB_REDIS_PASSWORD}"
+admin:
+  token: "${GB_ADMIN_TOKEN}"    # 至少 16 字符
+session:
+  ttl_sec: 86400               # token 有效期，范围 60..2592000
+```
+
+### 2.2 端口公式
+
+`port = service_types[app_type][kind] + instance_id`，`app_type` 为 `APP_TYPE` 位掩码，
+`kind` ∈ `tcp / http / admin / go_http`，实例号从 0 起，与 `ConnectId::Make(type, id)` 语义一致。
+加载器展开全部端点并校验端口全局唯一、app_type 已知、服务名已登记，冲突直接启动失败。
+
+```yaml
+service_types:
+  1:   { name: dbmgr,   tcp: 10004, http: 20004, admin: 20094 }
+  8:   { name: login,   tcp: 10001, http: 20001, admin: 20091 }
+  32:  { name: space,   tcp: 10003, admin: 20093 }
+  128: { name: gateway, tcp: 10002, admin: 20092 }
+  256: { name: template, kind: go, go_http: 18001 }
+instances:
+  login: [0]
+  gateway: [0]
+  space: [0]
+  dbmgr: [0]
+  template: [0]
+```
+
+多实例用 `tools/gen_deploy.py --login 3` 生成 `login1/ login2/ login3/`（每个目录含 exe 与专属 `.env`），
+脚本按「端口全局唯一」自动分配实例号并重写 `instances:` 段。启动参数新增
+`-i <实例号>` 与 `-e <实例 .env>`；Go 服务用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。
+
+### 2.3 日志与 Lua
+
+```yaml
+log:
+  level: info
+  dir: log4
+  console: true
+  async: true
+  max_size_mb: 100
+  max_files: 10
+lua:
+  watch: false
+  debug: false
+  watch_interval_ms: 500
+  debounce_ms: 400
+  dir: ../script
+```
+
+## 3. 发布与回滚
+
+### 3.1 常规二进制发布
+
+1. 全量构建：`cmake --preset conan-debug` + `cmake --build --preset conan-debug --parallel`（Linux 用 `clang_debug_pr`）。
+2. 停止旧进程（SIGTERM/`taskkill` → 四阶段优雅关闭，退出码 0），替换二进制与 `res/`（`res/config`、`res/proto` 等）。
+3. 启动前确认环境变量已设置；查看日志与 admin 探针：
+   - `GET http://127.0.0.1:<admin_port>/healthz`（进程存活）
+   - `GET .../livez` / `GET .../readyz`（逐项就绪，未就绪 503）
+   - `GET .../metrics`（带 token）
+4. 失败时回退旧二进制/配置重启。旧证书、旧口令需按安全流程轮换（见 [安全模块](../../src/security/README.md)）。
+
+### 3.2 Lua 脚本热更新（不重启进程）
+
+脚本以 `script/` 源文件为唯一来源，无版本目录/manifest：
+
+- **开发**：`watch=true`，保存文件约 1 秒自动生效。
+- **线上**：`watch=false`，改完线上脚本后执行 GM 命令：
+  1. `POST /admin/lua/reload` `{"dry_run":true}` —— 只预检编译；
+  2. `POST /admin/lua/reload` `{"workers":[0]}` —— 灰度单 Worker；
+  3. `POST /admin/lua/reload` `{}` —— 全量；
+  4. 异常时 `POST /admin/lua/rollback` `{}` 切回上一次成功快照（内存 last-good）；
+  5. `GET /admin/lua/status` 查看当前/上次版本与最近结果。
+- 每个进程的 admin 端口不同（20091–20094），需逐进程下发；多机逐台执行。
+- 钩子 `OnHotLeave()` / `OnHotEnter()` 用于保存/恢复 Lua 状态。完整流程与边界见 [Lua 与热重载](../../src/script/README.md)。
+
+### 3.3 告警阈值与抓取
+
+Prometheus 抓取配置与告警规则在 `deploy/prometheus/`，说明见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
+
+## 4. 排障 FAQ
+
+| 现象 | 排查 |
+|---|---|
+| 启动即退出，退出码 1 | 看日志：缺 `GB_ADMIN_TOKEN`/`GB_PG_PASSWORD`/`GB_REDIS_PASSWORD`、admin token 短于 16 字符、`<log>`/`<lua>`/地址配置非法，或 CLI `-t`/`-r` 非法 |
+| `/readyz` 返回 503 | 响应体逐项列出未就绪项（如 `server` 未启动完成）；看启动日志中的 `[Server]`/admin 日志 |
+| `/metrics` 401 | 缺少或错误的 `Authorization: Bearer <GB_ADMIN_TOKEN>`；Prometheus 检查 `secrets/admin_token` 文件内容与进程 token 一致 |
+| db_server 认证接口 429 | 触发了限流：登录 IP 30/min、用户名 10/min、注册 IP 10/min；等待窗口过期或调整配置后重试 |
+| db_server 500 / Redis 不可用 | 检查 `GB_REDIS_PASSWORD`、Redis 是否监听；进程内 Redis 连接池会自动重连（指标 `gb_redis_connected`、`gb_redis_reconnect_*`） |
+| Lua 热更新没生效 | `GET /admin/lua/status` 看 `watch` 与 `current`；检查是否打到了对应的 admin 端口；语法错误会被预检拦截（`compile failed`） |
+| 日志没有 `tid=` | 请求未带 `X-Trace-Id` 且不在带上下文的异步回调内；HTTP 入口会自动生成并回写响应头 |
+| 连接/消息指标不出现 | 指标按首次使用出现，启动后需有对应流量（连接、收发、RPC、重连等）才会注册 |
+
+## 5. 定时轮换与合规提醒
+
+- `GB_ADMIN_TOKEN`、`GB_PG_PASSWORD`、`GB_REDIS_PASSWORD` 由部署系统注入并定期轮换，禁止写入仓库/镜像。
+- `res/ssl/` 下的 `*.key/*.crt/*.csr/*.srl/*.pem` 已被 `.gitignore` 忽略，开发证书用 `tools/gen_dev_certs.sh`（或 `.bat`）生成，生产证书部署期注入。
+- 旧的口令 `fengyu` 与旧证书曾进入过 Git 历史，需人工轮换；`script/*.lua` 中仍有写死的旧口令，建议随口令轮换一并清理（旧 `test/` 目录已删除，其中写死口令随之清除）。

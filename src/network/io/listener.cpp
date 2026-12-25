@@ -9,6 +9,7 @@ Listener::Listener(IoService& io, IoServicePoolPtr& io_service_pool, const Endpo
 	 , _transport_type(transport_type)
 	// , _ios(io_service_pool->GetIoService().second)
 	 , _acceptor(_ios)
+	 , _retry_timer(_ios)
 	 , _is_closed(false)
 {
 }
@@ -18,6 +19,7 @@ Listener::Listener(IoServicePoolPtr& io_service_pool, const Endpoint& endpoint, 
 	 , _transport_type(transport_type)
 	 , _ios(io_service_pool->GetIoService().second)
 	 , _acceptor(_ios)
+	 , _retry_timer(_ios)
 	 , _is_closed(false)
 {
     RESOURCE_COUNTER_INC(Listener);
@@ -45,6 +47,7 @@ void Listener::close()
      _is_closed.store(true);
 
 	 Error_code ec;
+     _retry_timer.cancel();
      _acceptor.cancel(ec);
      _acceptor.close(ec);
 	 
@@ -122,6 +125,18 @@ void Listener::async_accept()
     _acceptor.async_accept(session->socket(), asio_bind(&Listener::on_accept, shared_from_this(), session, _(1)));
 }
 
+void Listener::schedule_accept_retry(std::chrono::milliseconds delay)
+{
+    std::weak_ptr<Listener> weak_self = shared_from_this();
+    _retry_timer.expires_after(delay);
+    _retry_timer.async_wait([weak_self](const Error_code& error) {
+        auto self = weak_self.lock();
+        if (!self || error || self->_is_closed.load())
+            return;
+        self->async_accept();
+    });
+}
+
 void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
 {
     if (_is_closed.load())
@@ -129,28 +144,35 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
 
     if (ec)
     {
-		NETWORK_LOG("on_accept(): accept error at: {} : {}", EndpointToString(_endpoint),ec.message());
-        close();
+		NETWORK_LOG("on_accept(): accept error at: {} : {}", EndpointToString(_endpoint), ec.message());
         if (_accept_fail_callback)
         {
             NET_ErrorCode net_ec = ec == Asio::error::no_descriptors ? NET_ERROR_TOO_MANY_OPEN_FILES : NET_ERROR_UNKNOWN;
             _accept_fail_callback(net_ec, ec.message());
         }
+        // 瞬时错误（如 fd 耗尽、连接被中断）不应关闭监听器：
+        // 退避后继续 accept，避免一次失败导致服务永久停止接入
+        if (!_is_closed.load())
+            schedule_accept_retry(ec == Asio::error::no_descriptors ? std::chrono::milliseconds(500) : std::chrono::milliseconds(100));
     }
     else
     {
+        session->update_remote_endpoint();
         if (session->is_ssl_socket())
         {
             auto ssl_sock = session->ssl_socket();
             if (ssl_sock)
             {
-				session->update_remote_endpoint();
-                ssl_sock->async_handshake(Asio::ssl::stream_base::server, [this, session](const Error_code& error) {
+                std::weak_ptr<Listener> weak_self = shared_from_this();
+                ssl_sock->async_handshake(Asio::ssl::stream_base::server, [weak_self, session](const Error_code& error) {
+                    auto self = weak_self.lock();
+                    if (!self)
+                        return;
                     if (!error)
                     {
-                        if (!session->is_closed() && _accept_callback)
+                        if (!session->is_closed() && self->_accept_callback)
                         {
-                            _accept_callback(session);
+                            self->_accept_callback(session);
                         }
 
                         if (!session->is_closed())
@@ -159,11 +181,11 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
                         }
 
                         if (!session->is_closed())
-                            NETWORK_LOG("on_accept(): accept connection at: {} : {}", EndpointToString(_endpoint), EndpointToString(session->remote_endpoint()));
+                            NETWORK_LOG("on_accept(): accept connection at: {} : {}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()));
                     }
                     else
                     {
-                        NET_LOG_ERROR("handshake: {} : {} error:{}", EndpointToString(_endpoint), EndpointToString(session->remote_endpoint()), error.message());
+                        NET_LOG_ERROR("handshake: {} : {} error:{}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()), error.message());
                     }
                 });
             }

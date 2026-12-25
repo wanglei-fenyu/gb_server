@@ -332,6 +332,12 @@ public:
     }
 
 private:
+    // 连接状态回调（cnats 自动重连由库内线程驱动）
+    static void OnNatsDisconnected(natsConnection* nc, void* closure);
+    static void OnNatsReconnected(natsConnection* nc, void* closure);
+    static void OnNatsClosed(natsConnection* nc, void* closure);
+
+private:
     // nats.c 回调（静态 —— 在 nats.c 的 IO 线程上触发）
     static void OnNatsSubMsg(natsConnection* nc, natsSubscription* sub,
                              natsMsg* msg, void* closure);

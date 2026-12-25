@@ -6,6 +6,7 @@
 #include "network/rpc/rpc_timer_pool.h"
 #include "network/rpc/register_rpc.h"
 #include <atomic>
+#include <chrono>
 #include <type_traits>
 #include <memory>
 #include <functional>
@@ -98,6 +99,8 @@ private:
     RpcTimerPool::TimerHandlePtr timer_handle_;
     std::chrono::steady_clock::duration timeout_;
     std::atomic<RpcState>     state_;
+    /// 本次调用的发起时刻（Call 中记录，用于完成时观测耗时直方图）。
+    std::chrono::steady_clock::time_point start_time_{};
     std::shared_ptr<Session>  session_;
     rpc_result_callback       result_callback_;
 };

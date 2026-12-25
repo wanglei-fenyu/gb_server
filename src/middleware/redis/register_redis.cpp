@@ -41,15 +41,26 @@ Asio::io_context& GetRedisIoContext()
 // 程序退出时由 OS 回收，连接在受控关闭阶段通过 CloseRedisPool() 提前关闭。
 // ═════════════════════════════════════════════════════════════════════════════
 
+static RedisConnectionPool* g_redis_pool_ptr = nullptr;
+
 static RedisConnectionPool& GetRedisPool()
 {
-    static RedisConnectionPool* pool = new RedisConnectionPool(GetRedisIoContext());
-    return *pool;
+    if (!g_redis_pool_ptr)
+        g_redis_pool_ptr = new RedisConnectionPool(GetRedisIoContext());
+    return *g_redis_pool_ptr;
 }
 
 void CloseRedisPool()
 {
-    GetRedisPool().CloseAll();
+    if (g_redis_pool_ptr)
+        g_redis_pool_ptr->CloseAll();
+    // 回退模式（非服务器进程）自建的 IO 线程：停止事件循环并允许后续重建
+    if (g_redis_thread_started)
+    {
+        g_redis_work_guard.reset();
+        g_redis_io_ctx.stop();
+        g_redis_thread_started = false;
+    }
 }
 
 /// 确保 Redis IO 上下文在运行。服务器进程共享池已由 ServerApp 启动，无需自建线程。
@@ -91,35 +102,12 @@ static auto RedisValueToLua(lua_State* L, const RedisValue& v) -> sol::object
         return sol::make_object(L, v.str_val);
     if (v.is_array())
     {
+        // 统一按数组返回，避免把任意偶数长度字符串数组（如 LRANGE 结果）
+        // 误判为 ZRANGE WITHSCORES 的 {member, score} 结构；
+        // 需要 pair 结构的接口（AsyncZRangeWithScores 等）走专用转换路径。
         sol::table t = sol::state_view(L).create_table();
         for (size_t i = 0; i < v.array_val->size(); ++i)
             t[i + 1] = RedisValueToLua(L, (*v.array_val)[i]);
-        // 检查是否为扁平 [member, score, member, score, ...] 数组
-        // （RESP2 ZRANGE WITHSCORES）—— 转为 {member, score} 对组成的表
-        if (v.array_val->size() >= 2 && v.array_val->size() % 2 == 0)
-        {
-            bool is_flat_pairs = true;
-            for (size_t i = 0; i < v.array_val->size(); i += 2)
-            {
-                if (!(*v.array_val)[i].is_str())
-                {
-                    is_flat_pairs = false;
-                    break;
-                }
-            }
-            if (is_flat_pairs)
-            {
-                sol::table pairs_tbl = sol::state_view(L).create_table();
-                for (size_t i = 0; i < v.array_val->size(); i += 2)
-                {
-                    sol::table entry = sol::state_view(L).create_table();
-                    entry["member"] = (*v.array_val)[i].as_str();
-                    entry["score"]  = (*v.array_val)[i + 1].as_double();
-                    pairs_tbl[i / 2 + 1] = std::move(entry);
-                }
-                return pairs_tbl;
-            }
-        }
         return t;
     }
     if (v.is_map())
@@ -139,25 +127,92 @@ static std::once_flag& GetRedisInitFlag()
     return flag;
 }
 
-/// 从 Lua config table 解析 RedisConfig。
-static RedisConfig ParseConfig(const sol::table& cfg)
+/// 从 Lua config table 解析并校验 RedisConfig。
+/// 校验项：host 非空、port 1..65535、db 0..15、pool_size 1..64、timeout 100..600000ms。
+static bool ParseConfig(const sol::table& cfg, RedisConfig& config, std::string& err)
 {
-    RedisConfig config;
+    config = RedisConfig{};
 
-    auto read = [&](const char* key, auto& val) {
+    auto read_str = [&](const char* key, std::string& val) -> bool {
         sol::object obj = cfg.get<sol::object>(key);
-        if (obj != sol::lua_nil && obj.is<decltype(val)>())
-            val = obj.as<decltype(val)>();
+        if (obj == sol::lua_nil)
+            return true;
+        if (!obj.is<std::string>())
+        {
+            err = std::string(key) + " 必须是字符串";
+            return false;
+        }
+        val = obj.as<std::string>();
+        return true;
     };
 
-    read("host",       config.host);
-    read("port",       config.port);
-    read("password",   config.password);
-    read("db",         config.db_index);
-    read("pool_size",  config.pool_size);
-    read("timeout",    config.timeout_ms);
+    auto read_int = [&](const char* key, int64_t& val) -> bool {
+        sol::object obj = cfg.get<sol::object>(key);
+        if (obj == sol::lua_nil)
+            return true;
+        if (obj.is<int64_t>())
+        {
+            val = obj.as<int64_t>();
+            return true;
+        }
+        if (obj.is<double>())
+        {
+            const double d = obj.as<double>();
+            if (d == std::floor(d))
+            {
+                val = static_cast<int64_t>(d);
+                return true;
+            }
+        }
+        err = std::string(key) + " 必须是整数";
+        return false;
+    };
 
-    return config;
+    std::string host;
+    std::string password;
+    int64_t     port      = 6379;
+    int64_t     db        = 0;
+    int64_t     pool_size = 4;
+    int64_t     timeout   = 5000;
+
+    if (!read_str("host", host) || !read_str("password", password) ||
+        !read_int("port", port) || !read_int("db", db) ||
+        !read_int("pool_size", pool_size) || !read_int("timeout", timeout))
+        return false;
+
+    if (host.empty())
+    {
+        err = "host 不能为空";
+        return false;
+    }
+    if (port < 1 || port > 65535)
+    {
+        err = "port 超出范围 1..65535: " + std::to_string(port);
+        return false;
+    }
+    if (db < 0 || db > 15)
+    {
+        err = "db 超出范围 0..15: " + std::to_string(db);
+        return false;
+    }
+    if (pool_size < 1 || pool_size > 64)
+    {
+        err = "pool_size 超出范围 1..64: " + std::to_string(pool_size);
+        return false;
+    }
+    if (timeout < 100 || timeout > 600000)
+    {
+        err = "timeout 超出范围 100..600000(ms): " + std::to_string(timeout);
+        return false;
+    }
+
+    config.host       = host;
+    config.port       = static_cast<uint16_t>(port);
+    config.password   = password;
+    config.db_index   = static_cast<int>(db);
+    config.pool_size  = static_cast<int>(pool_size);
+    config.timeout_ms = static_cast<int>(timeout);
+    return true;
 }
 
 /// 从 Lua 获取连接（内部辅助）。
@@ -249,14 +304,14 @@ public:
         auto w = worker_.lock();
         if (!w) { LOG_WARN("[PostCbBool] worker expired"); return; }
         auto cb_ptr = cb_;
-        w->Post([cb_ptr, ec]() {
+        w->Post([cb_ptr, ec, val]() {
             if (cb_ptr->valid())
             {
                 sol::protected_function_result result;
                 if (ec)
-                    result = (*cb_ptr)(ec.message, "");
+                    result = (*cb_ptr)(ec.message, val);
                 else
-                    result = (*cb_ptr)("", true);
+                    result = (*cb_ptr)("", val);
                 if (!result.valid())
                 {
                     sol::error err = result;
@@ -362,9 +417,15 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     ///                 pool_size=4, timeout=5000})
     /// @return boolean 是否连接成功（第一次调用后忽略后续参数）
     redis["Connect"] = [](sol::table cfg) -> bool {
+        RedisConfig config;
+        std::string err;
+        if (!ParseConfig(cfg, config, err))
+        {
+            LOG_ERROR("redis.Connect config invalid: {}", err);
+            return false;
+        }
         EnsureRedisIoThread();
-        RedisConfig config = ParseConfig(cfg);
-        bool        ok     = false;
+        bool        ok = false;
         std::call_once(GetRedisInitFlag(), [&]() {
             ok = GetRedisPool().Init(config);
         });

@@ -65,7 +65,7 @@ static void register_net(std::shared_ptr<Script>& scriptPtr)
     );
 
 
-	network["Listen"]	= [](uint32_t type, sol::function  f,std::string protoName = "") {  gb::NetworkManager::Instance()->Listen(type, f, protoName); };
+	network["Listen"]	= [](uint32_t type, sol::function  f, sol::optional<std::string> protoName) {  gb::NetworkManager::Instance()->Listen(type, f, protoName.value_or("")); };
 	network["UnListen"] = [](uint32_t type,  std::string signal, int level = 0) { gb::NetworkManager::Instance()->UnListen(type, signal, level); };
     network["Send"]     = sol::overload(
                                     [](Session* session, uint32_t type, uint64_t id, sol::object lua_msg) {
@@ -163,37 +163,39 @@ static void register_log(std::shared_ptr<Script>& scriptPtr)
         return;
     static thread_local LuaSourceCache lua_files;
 
+    // 注意：按值捕获 scriptPtr（不要捕获栈上引用），重载热更新时新 state 共用同一绑定实现；
+    // 同时兼容生产沙箱关闭 debug 库的情况：无 debug.getinfo 时退化为普通日志。
+    auto write_log = [scriptPtr, logger](spdlog::level::level_enum lvl, const std::string& str) {
+        sol::state_view lua(scriptPtr->lua_state());
+        sol::object dbg_obj = lua["debug"];
+        if (dbg_obj.valid() && dbg_obj.is<sol::table>())
+        {
+            sol::table debug_tbl = dbg_obj.as<sol::table>();
+            sol::protected_function getinfo = debug_tbl["getinfo"];
+            if (getinfo.valid())
+            {
+                sol::protected_function_result info_res = getinfo(2, "Sl");
+                if (info_res.valid() && info_res.return_count() > 0 && info_res.get_type(0) == sol::type::table)
+                {
+                    sol::table debug_info = info_res.get<sol::table>(0);
+                    sol::object ss_obj = debug_info["short_src"];
+                    std::string file_path = (ss_obj.valid() && ss_obj.is<std::string>()) ? ss_obj.as<std::string>() : "";
+                    std::string file_name = std::filesystem::path(file_path).filename().string();
+                    sol::object line_obj = debug_info["currentline"];
+                    int line = (line_obj.valid() && line_obj.is<int>()) ? line_obj.as<int>() : 0;
+                    spdlog::source_loc loc(lua_files.Intern(file_name), line, nullptr);
+                    logger->log(loc, lvl, str);
+                    return;
+                }
+            }
+        }
+        logger->log(lvl, str);
+    };
+
     auto log    = scriptPtr->create_table("log");
-    log["Info"] = [&scriptPtr,logger](std::string str) {
-		sol::state_view lua(scriptPtr->lua_state());
-        sol::table debug_info = lua["debug"]["getinfo"](2, "Sl");
-		std::string file_path = debug_info["short_src"];
-		std::string file_name = std::filesystem::path(file_path).filename().string();
-        int line = debug_info["currentline"];
-        spdlog::source_loc loc(lua_files.Intern(file_name),line, nullptr);
-        logger->log(loc, spdlog::level::info, str);
-    };
-    log["Error"] = [&scriptPtr,logger](std::string str) {
-		sol::state_view lua(scriptPtr->lua_state());
-        sol::table debug_info = lua["debug"]["getinfo"](2, "Sl");
-		std::string file_path = debug_info["short_src"];
-		std::string file_name = std::filesystem::path(file_path).filename().string();
-        int line = debug_info["currentline"];
-        spdlog::source_loc loc(lua_files.Intern(file_name),line, nullptr);
-        logger->log(loc, spdlog::level::err, str);
-    };
-    log["Warning"] = [&scriptPtr,logger](std::string str) {
-		sol::state_view lua(scriptPtr->lua_state());
-        sol::table debug_info = lua["debug"]["getinfo"](2, "Sl");
-		std::string file_path = debug_info["short_src"];
-		std::string file_name = std::filesystem::path(file_path).filename().string();
-        int line = debug_info["currentline"];
-        spdlog::source_loc loc(lua_files.Intern(file_name),line, nullptr);
-        logger->log(loc, spdlog::level::warn, str);
-    };
-
-
-
+    log["Info"]    = [write_log](std::string str) { write_log(spdlog::level::info, str); };
+    log["Error"]   = [write_log](std::string str) { write_log(spdlog::level::err, str); };
+    log["Warning"] = [write_log](std::string str) { write_log(spdlog::level::warn, str); };
 }
 
 

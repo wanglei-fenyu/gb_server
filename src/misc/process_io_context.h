@@ -23,6 +23,9 @@ class ProcessIoContext
 public:
     static void Set(const std::shared_ptr<IoServicePool>& pool);
 
+    /// 清除注册（关闭阶段调用，释放对 IO 池的额外持有）
+    static void Clear();
+
     /// 轮询获取池中一个 io_context；未注册时返回 nullptr。
     static Asio::io_context* TryGet();
 

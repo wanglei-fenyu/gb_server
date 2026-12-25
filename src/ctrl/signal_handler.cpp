@@ -63,9 +63,9 @@ BOOL WINAPI SignalHandler::ConsoleCtrlHandler(DWORD ctrl_type)
 {
     if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT || ctrl_type == CTRL_CLOSE_EVENT)
     {
+        // 信号/控制台处理上下文禁止执行清理、加锁、日志或 Lua；
+        // 只置原子标志，由主线程主循环感知后完成优雅关闭。
         signal_received_.store(true);
-        if (callback_)
-            callback_(SignalType::SigInt);
         return TRUE;
     }
     return FALSE;
@@ -73,13 +73,9 @@ BOOL WINAPI SignalHandler::ConsoleCtrlHandler(DWORD ctrl_type)
 #else
 void SignalHandler::HandleSignal(int signal_num)
 {
+    (void)signal_num;
+    // POSIX 信号处理函数只允许 async-signal-safe 操作：仅置原子标志
     signal_received_.store(true);
-    if (!callback_)
-        return;
-    if (signal_num == SIGTERM)
-        callback_(SignalType::SigTerm);
-    else
-        callback_(SignalType::SigInt);
 }
 #endif
 

@@ -40,7 +40,10 @@ void KcpListener::close()
     Error_code ec;
     _socket->cancel(ec);
     _socket->close(ec);
-    _kcp_map.clear();
+    {
+        std::lock_guard<std::mutex> lock(_kcp_map_mutex);
+        _kcp_map.clear();
+    }
 
     NETWORK_LOG("kcp listener closed: {}", EndpointToString(_endpoint));
 }
@@ -122,10 +125,34 @@ void KcpListener::OnReceive(const Error_code& ec,
     if (!ec && bytes_transferred > 0)
     {
         uint32_t conv = ikcp_getconv(buf->data());
-        auto it = _kcp_map.find(conv);
-        if (it != _kcp_map.end())
+
+        // 先在锁内完成查表/建表，后续回调均在锁外执行
+        SessionPtr session;
+        bool is_new = false;
         {
-            SessionPtr session = it->second;
+            std::lock_guard<std::mutex> lock(_kcp_map_mutex);
+            auto it = _kcp_map.find(conv);
+            if (it != _kcp_map.end())
+            {
+                session = it->second;
+                if (!session || session->is_closed())
+                {
+                    // 连接已关闭:清除表项并按新连接处理
+                    _kcp_map.erase(it);
+                    session.reset();
+                }
+            }
+            if (!session)
+            {
+                auto [io_index, ios] = _io_service_pool->GetIoService();
+                session = std::make_shared<Session>(NET_TYPE::NT_SERVER, ios, Endpoint(), TRANSPORT_TYPE::KCP);
+                _kcp_map[conv] = session;
+                is_new = true;
+            }
+        }
+
+        if (!is_new)
+        {
             if (session && !session->is_closed())
             {
                 auto data = buf;
@@ -134,23 +161,14 @@ void KcpListener::OnReceive(const Error_code& ec,
                     session->HandleKcpInput(data->data(), static_cast<int>(n));
                 });
             }
-            else
-            {
-                // 连接已关闭:清除表项并按新连接处理
-                _kcp_map.erase(it);
-            }
         }
         else
         {
-            auto [io_index, ios] = _io_service_pool->GetIoService();
-            SessionPtr session = std::make_shared<Session>(NET_TYPE::NT_SERVER, ios, Endpoint(), TRANSPORT_TYPE::KCP);
-            _kcp_map[conv] = session;
-
             auto self = shared_from_this();
             auto sender = _sender_endpoint;
             auto data = buf;
             auto n = bytes_transferred;
-            Asio::post(ios, [self, session, sender, conv, data, n]() {
+            Asio::post(session->ioservice(), [self, session, sender, conv, data, n]() {
                 // 提前应用流控:与 TCP/SSL 一致,确保首个 trigger_receive 时已有限流配置
                 if (self->_flow_controller)
                     session->set_flow_controller(self->_flow_controller);

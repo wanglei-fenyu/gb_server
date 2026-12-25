@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 #include <atomic>
+#include <mutex>
 
 /// Redis 连接池（线程安全，round-robin）。
 ///
@@ -29,9 +30,13 @@ public:
     RedisConnectionPool(const RedisConnectionPool&) = delete;
     RedisConnectionPool& operator=(const RedisConnectionPool&) = delete;
 
-    /// 初始化连接池。创建 pool_size 条连接并全部连接。
-    /// @return true 表示全部连接成功（允许部分失败）。
+    /// 初始化连接池（同步建立全部连接）。创建 pool_size 条连接并全部尝试连接。
+    /// 每条连接启用自动重连：失败/断线后在后台指数退避重试直到连上。
+    /// @return true 表示至少有一条连接立即连接成功（失败时池仍会在后台自愈）。
     bool Init(const RedisConfig& cfg);
+
+    /// 异步初始化连接池：立即返回，每条连接后台建连，失败自动重试（GetConnection 仅在已连接时返回）。
+    void InitAsync(const RedisConfig& cfg);
 
     /// 关闭所有连接并清空池。
     void CloseAll();
@@ -52,6 +57,7 @@ public:
 private:
     Asio::io_context&                           io_ctx_;
     std::vector<std::unique_ptr<RedisConnection>> connections_;
+    mutable std::recursive_mutex                  connections_mutex_;
     std::atomic<size_t>                           next_index_{0};
     RedisConfig                                   config_;
 };

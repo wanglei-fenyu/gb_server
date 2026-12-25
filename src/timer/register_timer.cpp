@@ -1,6 +1,7 @@
 #include "script/script.h"
 #include "timer/timer_manager.h"
 #include "worker/worker_manager.h"
+#include "worker/worker.h"
 #include "log/log.h"
 
 using namespace gb;
@@ -33,7 +34,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
                 sol::error err = result;
                 LOG_ERROR("[Lua] timer callback error: {}", err.what());
             }
-        }, loop);
+        }, loop, worker->GetLuaGeneration());
 
         *id_holder = timer_id;
         return static_cast<long long>(timer_id);
@@ -61,7 +62,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
                 sol::error err = result;
                 LOG_ERROR("[Lua] timer callback error: {}", err.what());
             }
-        }, loop);
+        }, loop, worker->GetLuaGeneration());
 
         *id_holder = timer_id;
         return static_cast<long long>(timer_id);

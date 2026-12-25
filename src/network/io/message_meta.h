@@ -38,13 +38,24 @@ struct Meta
 
 
 inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& meta, size_t meta_size) {
+    // meta 必须是完整且精确的 Meta 结构，禁止按报文声明长度越界拷贝
+    if (input == nullptr || meta_size != sizeof(Meta))
+    {
+        LOG_ERROR("ReadMeta: invalid meta_size={} (expected {})", meta_size, sizeof(Meta));
+        return false;
+    }
+
     const void* data = nullptr;
     int size = 0;
 
     // 获取数据块
-    input->Next(&data, &size);
+    if (!input->Next(&data, &size) || data == nullptr || size < 0 || static_cast<size_t>(size) < meta_size)
+    {
+        LOG_ERROR("ReadMeta: insufficient data, size={}, need={}", size, meta_size);
+        return false;
+    }
 
-    std::memcpy(&meta, data, meta_size);
+    std::memcpy(&meta, data, sizeof(Meta));
 
     // 退回未使用的数据
     if (size > static_cast<int>(meta_size))

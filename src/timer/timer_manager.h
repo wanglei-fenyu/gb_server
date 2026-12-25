@@ -16,11 +16,13 @@ public:
     TimerManager() = default;
     
     void Update();
-    int64_t RegisterTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false);
-    int64_t RegisterTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop = false);
-    int64_t RegisterSystemTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false);
-    int64_t RegisterSystemTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop = false);
+    int64_t RegisterTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
+    int64_t RegisterTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
+    int64_t RegisterSystemTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
+    int64_t RegisterSystemTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
     void    UnRegisterTimer(int64_t timerId);
+    /// 取消指定归属标签的全部定时器（Lua 热重载时清理旧脚本代定时器）
+    size_t  UnRegisterTimersByOwner(uint64_t owner);
     Timer*  GetTimer(int64_t timerId);
 
 public:

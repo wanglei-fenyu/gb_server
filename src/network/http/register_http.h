@@ -158,7 +158,11 @@ private:
             // 异步模式：handler 返回时不自动发送，由 Lua 侧（或 Response 析构兜底）发送
             res->set_async();
 
-            executor.Dispatch([this, res, req, path, method]() {
+            // trace 上下文跨 Worker 线程传播（Request 已在 IO 线程解析 X-Trace-Id）
+            const std::string trace_id = req->trace_id();
+
+            executor.Dispatch([this, res, req, path, method, trace_id]() {
+                gb::trace::ScopedTrace trace_scope(trace_id);
                 sol::function func;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);

@@ -3,20 +3,29 @@
 #include "network/http/server_http.hpp"
 #include "middleware/redis/redis_pool.h"
 #include "middleware/postgres/pg_connection.h"
+#include "security/rate_limiter.h"
+#include <cstdint>
 #include <memory>
 #include <string>
 
-/// DB 服务器：对外提供 HTTP 注册/登录接口。
+/// DB 服务器：对外提供 HTTP 注册/登录/会话校验接口。
 ///
 /// 架构（见 server/db_server/CMakeLists.txt）：
-///   db_server      → HTTP 注册/登录 → PostgreSQL(凭证) + Redis(网关地址)
+///   db_server      → HTTP 注册/登录 → PostgreSQL(凭证) + Redis(网关地址/会话)
 ///   login_server   → 查询 db_server → 验证登录 → 返回 gateway 地址
 ///   gateway_server → 转发消息到 scene_server
 ///
 /// 客户端流程：
-///   1. POST /api/register → 创建用户（PG 存密码哈希 + Redis 写默认网关）
-///   2. POST /api/login    → 校验密码（PG）+ 返回网关地址（Redis）
-///   3. 客户端连接 gateway_server 进入游戏
+///   1. POST /api/register → 创建用户（PG 存 Argon2id 哈希 + Redis 写默认网关）
+///   2. POST /api/login    → 校验密码（PG，兼容旧 MD5 并渐进升级）→ 返回网关地址 + 会话 token
+///   3. POST /api/session/verify → 校验 token（网关/登录服调用；顶号/登出/过期均失败）
+///   4. POST /api/logout   → 注销当前会话
+///   5. 客户端携带 token 连接 gateway_server 进入游戏
+///
+/// 安全约束：
+///   - 登录/注册按 IP 与用户名限流（固定 1 分钟窗口，超限 429）；
+///   - 请求体仅接受 JSON（上限 8 KiB），不再支持 query string 传密码；
+///   - Redis 只存 token 的 SHA-256 哈希，TTL 由 <session><ttl_sec> 配置。
 class DbServer : public ServerApp
 {
 public:
@@ -27,6 +36,7 @@ public:
 
 protected:
     int OnServerInit() override;
+    void OnStopNetwork() override;
     int OnCleanup() override;
 
 private:
@@ -36,21 +46,23 @@ private:
                      std::string username, std::string password);
     void HandleRegister(const std::shared_ptr<HttpServer::Response>& res,
                         std::string username, std::string password);
-
-    /// 从请求体解析账号密码：优先 JSON body，兜底 query_string。
-    static std::pair<std::string, std::string> ParseCredentials(
-        const std::shared_ptr<HttpServer::Request>& req);
-
-    /// 以 JSON 内容类型回写响应并发送。
-    static void SendJson(const std::shared_ptr<HttpServer::Response>& res,
-                         gb::http::StatusCode status, const std::string& json);
+    /// 登录成功后：取网关地址、生成 token、写入 Redis 会话并返回 LoginData。
+    void IssueSession(const std::shared_ptr<HttpServer::Response>& res, std::string username);
+    /// 校验 token：session:<hash> 存在且与 session_user:<username> 一致才通过。
+    void HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& res, std::string token);
+    /// 注销会话（幂等）。
+    void HandleLogout(const std::shared_ptr<HttpServer::Response>& res, std::string token);
 
 private:
     HttpServer http_server_;
     /// 登录凭证库（PG）。shared_ptr：PgConnection 内部基于 enable_shared_from_this。
     std::shared_ptr<gb::PgConnection> auth_db_;
-    /// Redis 网关地址池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
+    /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
     std::unique_ptr<RedisConnectionPool> redis_pool_;
     /// 注册时写入 Redis 的默认网关地址（ip:port）。
     std::string default_gateway_;
+    /// 会话 token 有效期（秒），来自 <session><ttl_sec>，默认 86400。
+    int64_t session_ttl_sec_{86400};
+    /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
+    gb::security::FixedWindowLimiter rate_limiter_;
 };

@@ -1,8 +1,11 @@
 #include "pg_connection.h"
 #include "define/define.h"
 #include "log/log.h"
+#include "observability/metrics.h"
+#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
+#include <algorithm>
 #include <cstring>
 #include <sstream>
 
@@ -32,6 +35,7 @@ using AsyncOpCallback = std::function<void(DbResult)>;
 
 PgConnection::PgConnection(Asio::io_context& io_ctx)
     : io_ctx_(io_ctx)
+    , reconnect_timer_(io_ctx_)
 {
 }
 
@@ -69,6 +73,7 @@ void PgConnection::StartSend(AsyncOpSendFn send_fn, AsyncOpCallback callback)
 
     if (!conn_ || PQstatus(conn_) != CONNECTION_OK) {
         callback(DbResult::Error("Connection not available"));
+        MarkBrokenOnIo();
         StartNext();
         return;
     }
@@ -79,6 +84,7 @@ void PgConnection::StartSend(AsyncOpSendFn send_fn, AsyncOpCallback callback)
 
     if (!send_fn(conn_)) {
         op->callback(DbResult::Error(PQerrorMessage(conn_)));
+        MarkBrokenOnIo();
         StartNext();
         return;
     }
@@ -95,6 +101,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
         int status = PQflush(conn_);
         if (status == -1) {
             op->callback(DbResult::Error(PQerrorMessage(conn_)));
+            MarkBrokenOnIo();
             StartNext();
             return;
         }
@@ -103,6 +110,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
             auto sock = WrapPgSocket();
             if (!sock) {
                 op->callback(DbResult::Error("PQsocket failed"));
+                MarkBrokenOnIo();
                 StartNext();
                 return;
             }
@@ -112,6 +120,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
                     if (ec) {
                         op->callback(DbResult::Error(
                             "socket write: " + ec.message()));
+                        MarkBrokenOnIo();
                         StartNext();
                         return;
                     }
@@ -126,6 +135,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
     // ── 阶段 2：消费输入 ──────────────────────────────────────────────
     if (PQconsumeInput(conn_) == 0) {
         op->callback(DbResult::Error(PQerrorMessage(conn_)));
+        MarkBrokenOnIo();
         StartNext();
         return;
     }
@@ -135,6 +145,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
         auto sock = WrapPgSocket();
         if (!sock) {
             op->callback(DbResult::Error("PQsocket failed"));
+            MarkBrokenOnIo();
             StartNext();
             return;
         }
@@ -144,6 +155,7 @@ void PgConnection::ContinueOp(std::shared_ptr<AsyncOp> op)
                 if (ec) {
                     op->callback(DbResult::Error(
                         "socket read: " + ec.message()));
+                    MarkBrokenOnIo();
                     StartNext();
                     return;
                 }
@@ -200,6 +212,10 @@ void PgConnection::StartNext()
 bool PgConnection::ConnectSync(const DbConfig& cfg)
 {
     config_ = cfg;
+    closed_.store(false);
+    if (IsOnIoThread())
+        CancelReconnectOnIo();
+
     if (conn_) {
         PQfinish(conn_);
         conn_ = nullptr;
@@ -210,15 +226,124 @@ bool PgConnection::ConnectSync(const DbConfig& cfg)
     if (!conn_ || PQstatus(conn_) != CONNECTION_OK) {
         LOG_ERROR("[PgConnection] connect failed: {}",
                   conn_ ? PQerrorMessage(conn_) : "PQconnectdb returned null");
-        connected_ = false;
+        SetConnectedState(false);
         return false;
     }
 
     PQsetnonblocking(conn_, 1);
-    connected_ = true;
+    SetConnectedState(true);
+    reconnect_attempt_ = 0;
     LOG_INFO("[PgConnection] connected to {}:{}/{}",
              config_.host, config_.port, config_.database);
     return true;
+}
+
+void PgConnection::SetAutoReconnect(bool enabled)
+{
+    auto_reconnect_.store(enabled);
+    auto weak = weak_from_this();
+    Asio::post(io_ctx_, [weak, enabled]() {
+        auto self = weak.lock();
+        if (!self)
+            return;
+        auto* p = static_cast<PgConnection*>(self.get());
+        if (!enabled)
+        {
+            p->CancelReconnectOnIo();
+            p->reconnect_attempt_ = 0;
+            return;
+        }
+        p->closed_.store(false);
+        if (!p->IsConnected())
+            p->ScheduleReconnectOnIo();
+    });
+}
+
+bool PgConnection::IsOnIoThread() const
+{
+    return io_ctx_.get_executor().running_in_this_thread();
+}
+
+bool PgConnection::SetConnectedState(bool value)
+{
+    const bool prev = connected_.exchange(value);
+    if (prev != value)
+    {
+        static std::atomic<int64_t> connected_count{0};
+        const int64_t now = value
+            ? connected_count.fetch_add(1, std::memory_order_relaxed) + 1
+            : connected_count.fetch_sub(1, std::memory_order_relaxed) - 1;
+        gb::metrics::Registry::Instance().SetGauge("gb_pg_connected", static_cast<double>(now));
+    }
+    return prev;
+}
+
+void PgConnection::CancelReconnectOnIo()
+{
+    if (reconnect_pending_)
+        reconnect_timer_.cancel();
+    reconnect_pending_ = false;
+}
+
+void PgConnection::ScheduleReconnectOnIo()
+{
+    if (!auto_reconnect_.load() || closed_.load())
+        return;
+    if (reconnect_pending_ || IsConnected())
+        return;
+    if (config_.host.empty() || config_.port <= 0 || io_ctx_.stopped())
+        return;
+
+    const int shift = static_cast<int>(std::min<uint32_t>(reconnect_attempt_, 4));
+    const int delay = std::min(kReconnectMaxDelayMs, kReconnectInitialDelayMs << shift);
+    ++reconnect_attempt_;
+    reconnect_pending_ = true;
+    reconnect_timer_.expires_after(std::chrono::milliseconds(delay));
+
+    std::weak_ptr<DbConnection> weak = weak_from_this();
+    LOG_INFO("[PgConnection] reconnect scheduled in {}ms (attempt {}) {}:{}",
+             delay, reconnect_attempt_, config_.host, config_.port);
+    reconnect_timer_.async_wait([weak](const Asio::error_code& ec) {
+        if (ec)
+            return;
+        auto self = weak.lock();
+        if (!self)
+            return;
+        static_cast<PgConnection*>(self.get())->TryReconnectOnIo();
+    });
+}
+
+void PgConnection::TryReconnectOnIo()
+{
+    reconnect_pending_ = false;
+    if (closed_.load() || !auto_reconnect_.load() || IsConnected())
+        return;
+    if (config_.host.empty() || config_.port <= 0)
+        return;
+
+    LOG_INFO("[PgConnection] reconnecting {}:{} (attempt {})",
+             config_.host, config_.port, reconnect_attempt_);
+    gb::metrics::Registry::Instance().Inc("gb_pg_reconnect_attempts_total");
+    if (ConnectSync(config_))
+    {
+        gb::metrics::Registry::Instance().Inc("gb_pg_reconnect_success_total");
+        LOG_INFO("[PgConnection] reconnected to {}:{}/{}",
+                 config_.host, config_.port, config_.database);
+    }
+    else
+    {
+        ScheduleReconnectOnIo();
+    }
+}
+
+void PgConnection::MarkBrokenOnIo()
+{
+    const bool was_connected = SetConnectedState(false);
+    if (was_connected)
+        LOG_WARN("[PgConnection] connection lost: {}:{} (auto-reconnect={})",
+                 config_.host, config_.port, auto_reconnect_.load());
+    if (!closed_.load())
+        ScheduleReconnectOnIo();
 }
 
 async_simple::coro::Lazy<bool> PgConnection::Connect(const DbConfig& cfg)
@@ -229,7 +354,10 @@ async_simple::coro::Lazy<bool> PgConnection::Connect(const DbConfig& cfg)
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cfg,
                                 promise = std::move(promise)]() mutable {
-        promise.setValue(ConnectSync(cfg));
+        bool ok = ConnectSync(cfg);
+        if (!ok)
+            ScheduleReconnectOnIo();
+        promise.setValue(ok);
     });
 
     co_return co_await std::move(future);
@@ -251,7 +379,7 @@ async_simple::coro::Lazy<void> PgConnection::Close()
 
 bool PgConnection::IsConnected() const
 {
-    if (!conn_ || !connected_)
+    if (!conn_ || !connected_.load())
         return false;
     return PQstatus(conn_) == CONNECTION_OK;
 }
@@ -266,7 +394,10 @@ async_simple::coro::Lazy<bool> PgConnection::Reset()
     Asio::post(io_ctx_, [this, self, cfg,
                                 promise = std::move(promise)]() mutable {
         CloseSync();
-        promise.setValue(ConnectSync(cfg));
+        bool ok = ConnectSync(cfg);
+        if (!ok)
+            ScheduleReconnectOnIo();
+        promise.setValue(ok);
     });
 
     co_return co_await std::move(future);
@@ -476,14 +607,19 @@ async_simple::coro::Lazy<void> PgConnection::Rollback()
 
 void PgConnection::AsyncConnect(const DbConfig& cfg, std::function<void(bool)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cfg, cb = std::move(callback)]() mutable {
-        cb(ConnectSync(cfg));
+        bool ok = ConnectSync(cfg);
+        if (!ok)
+            ScheduleReconnectOnIo();
+        cb(ok);
     });
 }
 
 void PgConnection::AsyncClose(std::function<void()> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cb = std::move(callback)]() mutable {
         CloseSync();
@@ -493,6 +629,7 @@ void PgConnection::AsyncClose(std::function<void()> callback)
 
 void PgConnection::AsyncQuery(std::string_view sql, std::function<void(DbResult)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     std::string sql_str(sql);
     Asio::post(io_ctx_, [this, self, sql = std::move(sql_str),
@@ -510,6 +647,7 @@ void PgConnection::AsyncQuery(std::string_view sql, std::function<void(DbResult)
 void PgConnection::AsyncQuery(std::string_view sql, const std::vector<DbValue>& params,
                               std::function<void(DbResult)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     auto sql_str  = std::make_shared<std::string>(sql);
     auto params_copy = std::make_shared<std::vector<DbValue>>(params);
@@ -591,6 +729,7 @@ void PgConnection::AsyncQuery(std::string_view sql, const std::vector<DbValue>& 
 
 void PgConnection::AsyncExecute(std::string_view sql, std::function<void(uint64_t)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     std::string sql_str(sql);
     Asio::post(io_ctx_, [this, self, sql = std::move(sql_str),
@@ -607,6 +746,7 @@ void PgConnection::AsyncExecute(std::string_view sql, std::function<void(uint64_
 
 void PgConnection::AsyncBegin(std::function<void(bool)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cb = std::move(callback)]() mutable {
         StartSend(
@@ -621,6 +761,7 @@ void PgConnection::AsyncBegin(std::function<void(bool)> callback)
 
 void PgConnection::AsyncCommit(std::function<void(bool)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cb = std::move(callback)]() mutable {
         StartSend(
@@ -635,6 +776,7 @@ void PgConnection::AsyncCommit(std::function<void(bool)> callback)
 
 void PgConnection::AsyncRollback(std::function<void(bool)> callback)
 {
+    callback = gb::trace::WrapCallback(std::move(callback));
     auto self = shared_from_this();
     Asio::post(io_ctx_, [this, self, cb = std::move(callback)]() mutable {
         StartSend(
@@ -653,7 +795,10 @@ void PgConnection::AsyncRollback(std::function<void(bool)> callback)
 
 void PgConnection::CloseSync()
 {
-    connected_ = false;
+    closed_.store(true);
+    if (IsOnIoThread())
+        CancelReconnectOnIo();
+    SetConnectedState(false);
     if (conn_) {
         PQfinish(conn_);
         conn_ = nullptr;

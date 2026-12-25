@@ -24,6 +24,11 @@ void IoWorker::Run()
 	m_threadPtr_ = std::make_unique<std::thread>([this]() {
 		OnStart();
 		m_ioContext_.run();
+		{
+			std::lock_guard<std::mutex> lk(m_exit_mutex_);
+			m_exited_ = true;
+		}
+		m_exit_cv_.notify_all();
 	});
 }
 
@@ -38,13 +43,33 @@ void IoWorker::Stop()
 
 void IoWorker::GracefulStop()
 {
-    shutting_down_.store(true);
+    bool expected = false;
+    if (!shutting_down_.compare_exchange_strong(expected, true))
+    {
+        // 已在关闭流程中（避免并发重复 join）
+        return;
+    }
     LOG_INFO("IoWorker {} entering graceful shutdown", GetWorkerId());
     if (work_guard_)
         work_guard_->reset();
-    m_ioContext_.stop();
-    if (m_threadPtr_ && m_threadPtr_->joinable())
-        m_threadPtr_->join();
+    if (!m_threadPtr_ || !m_threadPtr_->joinable())
+    {
+        m_ioContext_.stop();
+        return;
+    }
+
+    // 有界排干：释放 work_guard 后等待已入队 handler 自然执行完
+    // （通过条件变量感知线程退出，不再向 io_context 挂定时器，因此不会让空载的 run() 空等超时）
+    // 仅当仍有未取消的常驻工作导致超时，才强制 stop 兜底
+    {
+        std::unique_lock<std::mutex> lk(m_exit_mutex_);
+        if (!m_exit_cv_.wait_for(lk, std::chrono::seconds(2), [this]() { return m_exited_; }))
+        {
+            LOG_WARN("IoWorker {} graceful shutdown drain timeout, force stop", GetWorkerId());
+            m_ioContext_.stop();
+        }
+    }
+    m_threadPtr_->join();
     LOG_INFO("IoWorker {} shutdown complete", GetWorkerId());
 }
 
@@ -91,7 +116,7 @@ void IoServicePool::GracefulStop()
 
 IoWorkerPtr IoServicePool::GetWorker(int index)
 {
-    if (index > GetWorkerCount() || index < 0)
+    if (index < 0 || static_cast<size_t>(index) >= m_workers.size())
         return nullptr;
     return m_workers.at(index);
 }

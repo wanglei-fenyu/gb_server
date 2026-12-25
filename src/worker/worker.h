@@ -11,7 +11,10 @@
 #include <mutex>
 #include <chrono>
 #include <future>
+#include <string>
 #include <unordered_map>
+#include <map>
+#include <vector>
 
 #include "worker_logic_interface.h"
 #include "network/router/service_worker_type.h"
@@ -62,10 +65,15 @@ public:
     virtual int OnTick(float elapsed);
     virtual int OnCleanup();
 public:
-	void Post(const std::function<void(void)>& handler);
-    void Post(std::function<void(void)>&& handler);
+	bool Post(const std::function<void(void)>& handler);
+    bool Post(std::function<void(void)>&& handler);
 public:
 	ScriptPtr GetScript() { return scriptPtr_; }
+	/// 当前 Lua 脚本代（每次成功热重载 +1），用于标记本代脚本注册的定时器
+	uint64_t GetLuaGeneration() const { return lua_generation_; }
+	/// 热重载（必须在所属 Worker 线程执行，由 LuaReloadManager 调度）。
+	/// 成功返回 true 并切换到新脚本；失败保持旧脚本继续服务并写 err。
+	bool ReloadLua(const std::string& fingerprint, const std::map<std::string, std::string>& files, std::string& err);
 	uint32_t GetWorkerId();
     uint32_t GetIndex();
 	WorkerType GetType() const { return worker_type_; }
@@ -122,18 +130,35 @@ public:
 
 private:
     void InitLua();
+    /// 按运行模式初始化 Lua 状态（沙箱/完整库）、绑定 C++ 桥并执行 main.lua 内容
+    bool SetupScript(const std::shared_ptr<Script>& target, const std::string& main_content, std::string& err);
+    /// 调用 Lua 可选钩子（OnHotLeave / OnHotEnter）；不存在返回 true
+    static bool RunLuaHook(Script& script, const char* hook_name, std::string* err);
     bool EnqueueTask(std::function<void(void)>&& handler, bool force);
 
 private:
 	ScriptPtr	scriptPtr_;
+	/// 保留退役的旧 Lua 状态，避免异步回调/注册残留出现悬空 lua_State（最多保留 kMaxRetiredScripts 个）
+	struct RetiredScript
+	{
+		std::shared_ptr<Script> script;
+		std::chrono::steady_clock::time_point retired_at;
+	};
+	std::vector<RetiredScript> retired_scripts_;
+	static constexpr size_t kMaxRetiredScripts = 8;
+	/// Lua 脚本代：初始 1；热重载成功切换后 +1
+	uint64_t    lua_generation_ = 1;
 	WorkerType worker_type_;
     ServiceWorkerType service_type_{SWT_Normal};
     uint32_t index_ = 0;
     uint32_t thread_id_ = 0;
+    /// index_ 的字符串形式（Init 时生成，供 worker 维度指标标签复用，避免每帧分配）
+    std::string index_label_;
 	moodycamel::ConcurrentQueue<std::function<void(void)>> events_;
     std::unique_ptr<TimerManager> timer_manager_;
 	std::atomic<bool> runing_ = false;
     std::atomic<bool> shutting_down_ = false;
+    std::atomic<bool> cleanup_done_{false};
     std::mutex event_mutex_;
     std::condition_variable event_cv_;
     /// 入队标志：EnqueueTask 在 enqueue 后置位（release），

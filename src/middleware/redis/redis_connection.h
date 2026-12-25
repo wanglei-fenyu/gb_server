@@ -7,9 +7,11 @@
 #include <hiredis/async.h>
 #include <memory>
 #include <atomic>
+#include <cmath>
 #include <string>
 #include <vector>
 #include <functional>
+#include <unordered_map>
 
 #include <async_simple/Future.h>
 #include <async_simple/Promise.h>
@@ -64,6 +66,14 @@ public:
 
     /// 连接 Redis 服务器（含 AUTH/SELECT/HELLO 3/PING 握手）。返回 true 表示连接成功。
     bool Connect(const RedisConfig& cfg);
+
+    /// 异步连接：不阻塞调用线程，连接完成（或失败）后在 Redis IO 线程回调 on_done。
+    void ConnectAsync(const RedisConfig& cfg, std::function<void(bool)> on_done);
+
+    /// 启用/禁用断线自动重连（默认关闭，连接池会启用）。
+    /// 启用后：连接失败或发生非预期断线时，按指数退避（200ms 起，上限 5s）在后台自动重连。
+    void SetAutoReconnect(bool enabled);
+    bool IsAutoReconnectEnabled() const { return auto_reconnect_.load(); }
 
     /// 断开连接。
     void Disconnect();
@@ -247,25 +257,54 @@ private:
     void OnCleanupEv();
     void OnConnectStatus(const redisAsyncContext* ac, int status);
     void OnDisconnectStatus(const redisAsyncContext* ac, int status);
+    /// 更新 connected_ 并同步 gb_redis_connected 指标；返回旧值。
+    bool SetConnectedState(bool value);
 
     // ── 连接握手链（AUTH → SELECT → HELLO 3 → PING）──
     struct ConnectChain;
+    struct LifeToken
+    {
+        std::atomic<bool> alive{true};
+    };
     void StartConnectChain(const std::shared_ptr<ConnectChain>& chain);
     void OnConnectStep(const std::shared_ptr<ConnectChain>& chain, RedisValue v);
+    void CompleteConnectChain(const std::shared_ptr<ConnectChain>& chain, bool ok, bool allow_reconnect = true);
+    void PostCommandOnIo(uint64_t id, std::vector<std::string> argv, std::function<void(RedisValue)> on_reply);
     void FailConnect();
     void DisconnectInternal();
 
+    // ── 自动重连（以下 *OnIo 方法只在连接所属 io_context 线程执行）──
+    void MaybeScheduleReconnectOnIo();
+    void TryReconnectOnIo();
+    void CancelReconnectOnIo();
+    void OnSocketError(const char* reason);
+
 private:
+    static constexpr int kReconnectInitialDelayMs = 200;
+    static constexpr int kReconnectMaxDelayMs     = 5000;
+
     Asio::io_context&                                        io_ctx_;
     redisAsyncContext*                                                async_ctx_{nullptr};
     RedisIoHandle                                                     descriptor_;
+    Asio::steady_timer                                                reconnect_timer_;
     std::atomic<bool>                                                 connected_{false};
-    bool                                                              ctx_alive_{false};
+    std::atomic<bool>                                                 ctx_alive_{false};
+    std::atomic<bool>                                                 auto_reconnect_{false};
+    std::atomic<bool>                                                 manual_close_{false}; // Disconnect() 主动断开，禁止重连
+    bool                                                              reconnect_pending_{false}; // 仅 IO 线程
+    uint32_t                                                          reconnect_attempt_{0};     // 仅 IO 线程
+    /// 连接纪元：每次建连/断连自增。异步等待回调捕获旧纪元，避免上一连接的
+    /// operation_aborted 回调在新连接已重新 ctx_alive_=true 时误杀新连接。
+    uint64_t                                                          io_epoch_{0};              // 仅 IO 线程
     bool                                                              read_requested_{false};
     bool                                                              write_requested_{false};
     bool                                                              read_in_progress_{false};
     bool                                                              write_in_progress_{false};
     RedisConfig                                                       config_;
     std::shared_ptr<ConnectChain>                                     connect_state_;
-    std::function<void(RedisValue)>                                   pending_cb_;
+    /// 每个命令独立回调：key 为自增命令 id，仅由 Redis IO 线程读写
+    std::unordered_map<uint64_t, std::function<void(RedisValue)>>    pending_cbs_;
+    std::atomic<uint64_t>                                             next_cmd_id_{0};
+    /// 生命周期令牌：异步投递的 lambda 捕获它，对象析构后不再解引用 this
+    std::shared_ptr<LifeToken>                                        life_;
 };

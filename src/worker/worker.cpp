@@ -1,9 +1,16 @@
 #include "worker.h"
 #include "log/log.h"
+#include "observability/metrics.h"
 #include "script/register_script.h"
+#include "script/lua_sandbox.h"
+#include "script/lua_reload.h"
 #include "misc/res_path.h"
+#include <fstream>
+#include <sstream>
+#include <filesystem>
 #include "network/rpc/executor.h"
 #include "network/rpc/rpc_call.h"
+#include "worker/worker_manager.h"
 
 namespace gb
 {
@@ -25,6 +32,7 @@ void Worker::Init(uint32_t id, size_t index)
 {
     thread_id_ = id;
     index_     = index;
+    index_label_ = std::to_string(index);
     executor_  = std::make_shared<WorkerExecutor>(weak_from_this(), false);
     async_executor_ = std::make_shared<GbAsyncExecutor>(executor_);
 }
@@ -87,6 +95,9 @@ void Worker::Run()
             });
         }
     }
+
+    // 退出循环前：在所属线程内完成必要清理（OnCleanup 幂等，只会执行一次）
+    OnCleanup();
 }
 
 void Worker::ProcessFrame(float elapsed)
@@ -115,6 +126,18 @@ void Worker::ProcessFrame(float elapsed)
     }
     if (ticks >= kMaxTicksPerFrame)
         tick_accum_ms_ = 0.0f; // spiral 保护：丢弃积压，防死亡螺旋
+
+    // 队列/过载/RPC 挂起指标（每帧采样一次，开销可忽略）
+    if (!index_label_.empty())
+    {
+        auto& reg = gb::metrics::Registry::Instance();
+        reg.SetGauge("gb_worker_queue_depth", {{"worker", index_label_}},
+                     static_cast<double>(events_.size_approx()));
+        reg.SetGauge("gb_worker_overloaded", {{"worker", index_label_}},
+                     overloaded_.load(std::memory_order_acquire) ? 1.0 : 0.0);
+        reg.SetGauge("gb_worker_pending_rpcs", {{"worker", index_label_}},
+                     static_cast<double>(pending_rpcs_.size()));
+    }
 }
 
 void Worker::SetFrameRate(int fps)
@@ -213,21 +236,24 @@ int Worker::OnTick(float elapsed)
 
 int Worker::OnCleanup()
 {
+    // 保证只清理一次（普通 worker 由 Run 退出时调用，主 worker 由 App 关闭阶段调用）
+    if (cleanup_done_.exchange(true))
+        return 0;
     if (worker_logic_)
 		worker_logic_->OnCleanup();
     Stop();
 	return 0;
 }
 
-void Worker::Post(const std::function<void(void)>& handler)
+bool Worker::Post(const std::function<void(void)>& handler)
 {
     std::function<void(void)> task = handler;
-    EnqueueTask(std::move(task), false);
+    return EnqueueTask(std::move(task), false);
 }
 
-void Worker::Post(std::function<void(void)>&& handler)
+bool Worker::Post(std::function<void(void)>&& handler)
 {
-    EnqueueTask(std::move(handler), false);
+    return EnqueueTask(std::move(handler), false);
 }
 
 uint32_t Worker::GetWorkerId()
@@ -278,42 +304,192 @@ async_simple::Executor* Worker::getAsyncSimpleExecutor() const
 
 void Worker::InitLua()
 {
-	using sol::lib;
-	if (!scriptPtr_)
-		return;
-	scriptPtr_->open_libraries(lib::base, lib::package, lib::string, lib::table, lib::os, lib::bit32, lib::coroutine, lib::count, lib::debug, lib::ffi, lib::io, lib::jit, lib::math, lib::utf8);
-	_lua_(scriptPtr_);
-	sol::function require = (*scriptPtr_)["require"];
-#ifdef MY_DEBUG_MODE
-	std::string _lua_socket = ResPath::Instance()->GetCurrentExeDirectory();
-#else
-	std::string _lua_socket = ResPath::Instance()->FindResPath("../Release/bin/");
-#endif
+    const auto  cfg = gb::lua_reload::GetConfig();
+    std::string root = cfg.script_root;
+    for (char& c : root)
+    {
+        if (c == '\\')
+            c = '/';
+    }
+    while (root.size() > 1 && root.back() == '/')
+        root.pop_back();
 
+    std::string main_content;
+    std::ifstream in(root + "/main.lua", std::ios::binary);
+    if (in)
+    {
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        main_content = ss.str();
+    }
+    else
+    {
+        LOG_WARN("[Lua] main.lua not found under {}", root);
+    }
+
+    std::string err;
+    if (!SetupScript(scriptPtr_, main_content, err))
+        LOG_ERROR("[Lua] init failed root={}: {}", root, err);
+    else
+        LOG_INFO("[Lua] initialized worker={} root={} mode={}", index_, root,
+                 cfg.debug ? "debug" : "sandbox");
+}
+
+bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::string& main_content, std::string& err)
+{
+    const auto  cfg     = gb::lua_reload::GetConfig();
+    const bool  legacy  = cfg.debug || gb::lua_sandbox::TestCompat();
+    std::string root    = cfg.script_root;
+    for (char& c : root)
+    {
+        if (c == '\\')
+            c = '/';
+    }
+    while (root.size() > 1 && root.back() == '/')
+        root.pop_back();
+
+    std::shared_ptr<Script> sp = target;
+
+    // 1. 标准库：生产收紧（沙箱），开发/测试保持旧行为（全量库）
+    gb::lua_sandbox::OpenLibraries(*sp, cfg.debug);
+    if (!legacy)
+    {
+        if (!gb::lua_sandbox::ConfigureRequire(*sp, root, err))
+            return false;
+    }
+
+    // 2. C++ 绑定（log/msgpack/proto/net/rpc/redis/pg/nats/etcd/timer/http）
+    _lua_(sp);
+
+    // 3. 开发/测试模式：保留 LuaPanda 调试器与 socket.core 加载
+    if (legacy)
+    {
+#if MY_DEBUG_MODE
+        std::string lua_socket = ResPath::Instance()->GetCurrentExeDirectory();
+#else
+        std::string lua_socket = ResPath::Instance()->FindResPath("../Release/bin/");
+#endif
 #if ENGINE_PLATFORM != PLATFORM_WIN32
-	_lua_socket += "?.so";
+        lua_socket += "?.so";
 #else
-	_lua_socket += "?.dll";
+        lua_socket += "?.dll";
 #endif
-	std::string package_cpath = (*scriptPtr_)["package"]["cpath"].get<std::string>();
-	(*scriptPtr_)["package"]["cpath"] = package_cpath + ";" + _lua_socket;
-	require("socket.core");
+        try
+        {
+            sol::function require = (*sp)["require"];
+            if (require.valid())
+            {
+                std::string package_cpath = (*sp)["package"]["cpath"].get<std::string>();
+                (*sp)["package"]["cpath"] = package_cpath + ";" + lua_socket;
+                require("socket.core");
+            }
+        }
+        catch (const std::exception& e)
+        {
+            LOG_WARN("[Lua] require(\"socket.core\") skipped: {}", e.what());
+        }
 
-	std::string script_path = ResPath::Instance()->FindResPath("../script");
-	std::string package_path = (*scriptPtr_)["package"]["path"];
-	package_path += ";" + script_path + "/?.lua";
-	(*scriptPtr_)["package"]["path"] = package_path;
-	scriptPtr_->safe_script_file(script_path + "/start_debug.lua", [](lua_State*, sol::protected_function_result pfr) {
-		if (!pfr.valid())
-		{
-			sol::error err = pfr;
-			LOG_ERROR("Start Lua Debug Fail {}", err.what());
-		}
-		return pfr;
-	});
+        std::string package_path = (*sp)["package"]["path"].get<std::string>();
+        (*sp)["package"]["path"] = package_path + ";" + root + "/?.lua";
+        sp->safe_script_file(root + "/start_debug.lua", [](lua_State*, sol::protected_function_result pfr) {
+            if (!pfr.valid())
+            {
+                sol::error e = pfr;
+                LOG_ERROR("Start Lua Debug Fail {}", e.what());
+            }
+            return pfr;
+        });
+    }
 
-	std::string scriptRootPath = ResPath::Instance()->FindResPath("../script/main.lua");
-	scriptPtr_->Load(scriptRootPath);
+    // 4. 执行入口脚本 main.lua（内容来自快照/磁盘，chunk 名保留真实路径便于定位）
+    return sp->LoadFromMemory(root + "/main.lua", main_content, err);
+}
+
+bool Worker::RunLuaHook(Script& script, const char* hook_name, std::string* err)
+{
+    sol::object fn_obj = script[hook_name];
+    if (!fn_obj.valid() || fn_obj.get_type() == sol::type::nil)
+        return true;
+    if (fn_obj.get_type() != sol::type::function)
+        return true;
+
+    sol::protected_function fn = fn_obj.as<sol::protected_function>();
+    sol::protected_function_result result = fn();
+    if (!result.valid())
+    {
+        sol::error e = result;
+        if (err)
+            *err = e.what();
+        LOG_ERROR("[LuaReload] hook {} failed: {}", hook_name, e.what());
+        return false;
+    }
+    return true;
+}
+
+bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::string, std::string>& files, std::string& err)
+{
+    auto cur = WorkerManager::Instance()->GetCurWorker();
+    if (cur.get() != this)
+    {
+        err = "ReloadLua must be called on the owning worker thread";
+        return false;
+    }
+    auto it = files.find("main.lua");
+    if (it == files.end())
+    {
+        err = "main.lua missing from script snapshot";
+        return false;
+    }
+    const std::string version = "src#" + fingerprint.substr(0, 8);
+
+    auto old = scriptPtr_;
+    if (old)
+    {
+        std::string hook_err;
+        if (!RunLuaHook(*old, "OnHotLeave", &hook_err))
+            LOG_WARN("[LuaReload] worker={} OnHotLeave error: {}", index_, hook_err);
+    }
+
+    auto fresh = std::make_shared<Script>();
+    const uint64_t prev_gen = lua_generation_;
+    const uint64_t new_gen  = prev_gen + 1;
+    lua_generation_ = new_gen;
+
+    std::string setup_err;
+    if (!SetupScript(fresh, it->second, setup_err))
+    {
+        if (timer_manager_)
+            timer_manager_->UnRegisterTimersByOwner(new_gen);
+        lua_generation_ = prev_gen;
+        err = "main.lua load failed: " + setup_err;
+        // 新状态中可能已有部分注册（网络/HTTP 回调/异步在途），保留而不是立即销毁避免悬空
+        retired_scripts_.push_back({fresh, std::chrono::steady_clock::now()});
+        if (retired_scripts_.size() > kMaxRetiredScripts)
+            retired_scripts_.erase(retired_scripts_.begin());
+        return false;
+    }
+
+    // OnHotEnter 在新状态执行；钩子报错不回滚（main.lua 的注册已生效），仅记录
+    std::string hook_err;
+    if (!RunLuaHook(*fresh, "OnHotEnter", &hook_err))
+        LOG_WARN("[LuaReload] worker={} OnHotEnter error: {}", index_, hook_err);
+
+    // 取消旧脚本代创建的定时器（C++ 侧 owner=0 定时器不受影响）
+    size_t cancelled = 0;
+    if (timer_manager_)
+        cancelled = timer_manager_->UnRegisterTimersByOwner(prev_gen);
+
+    scriptPtr_ = fresh;
+    if (old)
+    {
+        retired_scripts_.push_back({old, std::chrono::steady_clock::now()});
+        if (retired_scripts_.size() > kMaxRetiredScripts)
+            retired_scripts_.erase(retired_scripts_.begin());
+    }
+
+    LOG_INFO("[LuaReload] worker={} switched to {} (cancelled_old_timers={} retired={})",
+             index_, version, cancelled, retired_scripts_.size());
+    return true;
 }
 
 bool Worker::EnqueueTask(std::function<void(void)>&& handler, bool force)

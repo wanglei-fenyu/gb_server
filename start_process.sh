@@ -13,7 +13,7 @@ show_help() {
     echo "Usage: $0 [OPTIONS]"
     echo "Options:"
     echo "  -t, --type TYPE    Build type: Debug or Release (default: prompt if missing)"
-    echo "  -n, --name NAME    Executable name, e.g., server_test (default: prompt if missing)"
+    echo "  -n, --name NAME    Executable name, e.g., login_server (default: prompt if missing)"
     echo "  -h, --help         Show this help message"
     exit 0
 }
@@ -59,7 +59,7 @@ fi
 # 交互式获取可执行文件名（如果未通过参数提供）
 if [ -z "$EXE_NAME" ]; then
     echo "Executable name not specified."
-    printf "Enter executable name (e.g., server_test): "
+    printf "Enter executable name (e.g., login_server): "
     read EXE_NAME
     if [ -z "$EXE_NAME" ]; then
         echo "Error: Executable name cannot be empty."
@@ -84,7 +84,13 @@ if [ ! -f "$CLIENT_EXE" ]; then
     exit 1
 fi
 
-# 运行客户端
+# 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
+if [ ! -f "$RES_PATH/config/.env" ]; then
+    echo "ERROR: $RES_PATH/config/.env not found."
+    echo "       Copy res/config/.env.example to .env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc."
+    exit 1
+fi
+
 "$CLIENT_EXE" -t 1 -r "$RES_PATH"
 
 read -p "Press any key to continue..."

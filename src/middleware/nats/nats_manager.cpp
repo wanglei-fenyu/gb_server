@@ -1,5 +1,7 @@
 #include "middleware/nats/nats_manager.h"
 #include "log/log.h"
+#include "observability/metrics.h"
+#include "observability/trace.h"
 #include "worker/worker_manager.h"
 #include "worker/worker.h"
 #include "timer/timer_manager.h"
@@ -24,6 +26,59 @@ inline std::vector<uint8_t> BuildPayload(const Meta& meta,
     if (!body.empty())
         payload.insert(payload.end(), body.begin(), body.end());
     return payload;
+}
+
+/// 统一发布入口：当前线程存在 trace 上下文时，把 X-Trace-Id 写入 NATS 消息头
+/// （不改动 30 字节 Meta 线协议，Go 模板/C++ 订阅端均可透明兼容）。
+inline natsStatus PublishMessage(natsConnection*            conn,
+                                 const std::string&         subject,
+                                 const std::string&         reply_to,
+                                 const std::vector<uint8_t>& payload)
+{
+    natsStatus s = NATS_OK;
+    const std::string& tid = gb::trace::Current();
+    if (tid.empty())
+    {
+        if (reply_to.empty())
+            s = natsConnection_Publish(conn, subject.c_str(),
+                payload.data(), static_cast<int>(payload.size()));
+        else
+            s = natsConnection_PublishRequest(conn, subject.c_str(), reply_to.c_str(),
+                payload.data(), static_cast<int>(payload.size()));
+    }
+    else
+    {
+        natsMsg* msg = nullptr;
+        s = natsMsg_Create(&msg, subject.c_str(),
+            reply_to.empty() ? nullptr : reply_to.c_str(),
+            payload.empty() ? nullptr : reinterpret_cast<const char*>(payload.data()),
+            static_cast<int>(payload.size()));
+        if (s == NATS_OK)
+        {
+            s = natsMsgHeader_Set(msg, gb::trace::kHeaderName, tid.c_str());
+            if (s == NATS_OK)
+                s = natsConnection_PublishMsg(conn, msg);
+            natsMsg_Destroy(msg);
+        }
+    }
+
+    auto& reg = gb::metrics::Registry::Instance();
+    if (s == NATS_OK)
+        reg.Inc("gb_nats_messages_published_total");
+    else
+        reg.Inc("gb_nats_messages_dropped_total");
+    return s;
+}
+
+/// 在销毁 natsMsg 之前取出 X-Trace-Id 头；非法/缺失返回空串。
+inline std::string ExtractTraceId(natsMsg* msg)
+{
+    const char* value = nullptr;
+    if (natsMsgHeader_Get(msg, gb::trace::kHeaderName, &value) != NATS_OK || value == nullptr)
+        return {};
+    if (!gb::trace::IsValid(value))
+        return {};
+    return gb::trace::NormalizeOrGenerate(value);
 }
 
 } // namespace detail
@@ -184,9 +239,7 @@ void NatsManager::AsyncRequest(const std::string&          subject,
 
     // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus pub_status = natsConnection_PublishRequest(
-        conn_, subject.c_str(), inbox.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus pub_status = detail::PublishMessage(conn_, subject, inbox, payload);
     if (pub_status != NATS_OK)
     {
         auto& tls = tlsNats();
@@ -241,9 +294,30 @@ void NatsManager::AsyncRequest(const std::string&          subject,
     }
 }
 
-int NatsManager::Connect(const std::string& url)
+void NatsManager::OnNatsDisconnected(natsConnection* /*nc*/, void* /*closure*/)
 {
-    if (connected_.load(std::memory_order_acquire))
+    LOG_WARN("[NatsManager] connection lost, auto-reconnecting...");
+    auto& reg = gb::metrics::Registry::Instance();
+    reg.SetGauge("gb_nats_connected", 0);
+    reg.Inc("gb_nats_disconnects_total");
+}
+
+void NatsManager::OnNatsReconnected(natsConnection* /*nc*/, void* /*closure*/)
+{
+    LOG_INFO("[NatsManager] reconnected");
+    auto& reg = gb::metrics::Registry::Instance();
+    reg.SetGauge("gb_nats_connected", 1);
+    reg.Inc("gb_nats_reconnects_total");
+}
+
+void NatsManager::OnNatsClosed(natsConnection* /*nc*/, void* /*closure*/)
+{
+    LOG_ERROR("[NatsManager] connection closed");
+    gb::metrics::Registry::Instance().SetGauge("gb_nats_connected", 0);
+}
+
+int NatsManager::Connect(const std::string& url)
+{    if (connected_.load(std::memory_order_acquire))
     {
         LOG_WARN("[NatsManager] already connected");
         return 0;
@@ -262,6 +336,15 @@ int NatsManager::Connect(const std::string& url)
         return -1;
     }
 
+    // 启用 cnats 内置自动重连：无限重试、2s 基础退避 + 抖动，断线期间发布由库缓冲
+    natsOptions_SetAllowReconnect(opts_, true);
+    natsOptions_SetMaxReconnect(opts_, -1);
+    natsOptions_SetReconnectWait(opts_, 2000);
+    natsOptions_SetReconnectJitter(opts_, 500, 2000);
+    natsOptions_SetDisconnectedCB(opts_, &NatsManager::OnNatsDisconnected, this);
+    natsOptions_SetReconnectedCB(opts_, &NatsManager::OnNatsReconnected, this);
+    natsOptions_SetClosedCB(opts_, &NatsManager::OnNatsClosed, this);
+
     natsStatus s = natsConnection_Connect(&conn_, opts_);
     if (s != NATS_OK)
     {
@@ -274,6 +357,7 @@ int NatsManager::Connect(const std::string& url)
     }
 
     connected_.store(true, std::memory_order_release);
+    gb::metrics::Registry::Instance().SetGauge("gb_nats_connected", 1);
     LOG_INFO("[NatsManager] connected to {}", url);
     return 0;
 }
@@ -284,6 +368,7 @@ void NatsManager::Disconnect()
         return;
 
     connected_.store(false, std::memory_order_release);
+    gb::metrics::Registry::Instance().SetGauge("gb_nats_connected", 0);
 
     // 关闭 nats 连接。这会停止所有内部 IO 线程并
     // 自动取消所有订阅。返回后不再有任何回调触发
@@ -327,14 +412,13 @@ void NatsManager::Publish(const std::string&       subject,
     if (!connected_.load(std::memory_order_acquire))
     {
         LOG_WARN("[NatsManager] Publish while disconnected, dropping");
+        gb::metrics::Registry::Instance().Inc("gb_nats_messages_dropped_total");
         return;
     }
 
     auto payload = detail::BuildPayload(meta, data);
 
-    natsStatus s = natsConnection_Publish(
-        conn_, subject.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
 
     if (s != NATS_OK)
         LOG_ERROR("[NatsManager] Publish '{}' failed: {}", subject,
@@ -348,6 +432,7 @@ void NatsManager::Publish(const std::string&       subject,
     if (!connected_.load(std::memory_order_acquire))
     {
         LOG_WARN("[NatsManager] Publish while disconnected, dropping");
+        gb::metrics::Registry::Instance().Inc("gb_nats_messages_dropped_total");
         return;
     }
 
@@ -360,9 +445,7 @@ void NatsManager::Publish(const std::string&       subject,
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
     auto payload = detail::BuildPayload(meta, body);
 
-    natsStatus s = natsConnection_Publish(
-        conn_, subject.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
 
     if (s != NATS_OK)
         LOG_ERROR("[NatsManager] Publish proto '{}' failed: {}", subject,
@@ -445,6 +528,7 @@ NatsManager::RequestRaw(const std::string&          subject,
     if (!connected_.load(std::memory_order_acquire))
     {
         LOG_WARN("[NatsManager] Request while disconnected");
+        gb::metrics::Registry::Instance().Inc("gb_nats_messages_dropped_total");
         co_return NatsResult<std::vector<uint8_t>>{NatsError::Disconnected};
     }
 
@@ -479,9 +563,7 @@ NatsManager::RequestRaw(const std::string&          subject,
 
     // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus pubStatus = natsConnection_PublishRequest(
-        conn_, subject.c_str(), inbox.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus pubStatus = detail::PublishMessage(conn_, subject, inbox, payload);
     if (pubStatus != NATS_OK)
     {
         LOG_ERROR("[NatsManager] PublishRequest failed: {}",
@@ -546,9 +628,7 @@ void NatsManager::Reply(const std::string&       reply_to,
     }
 
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus s = natsConnection_Publish(
-        conn_, reply_to.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
 
     if (s != NATS_OK)
         LOG_ERROR("[NatsManager] Reply to '{}' failed: {}", reply_to,
@@ -574,9 +654,7 @@ void NatsManager::Reply(const std::string&       reply_to,
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
     auto payload = detail::BuildPayload(meta, body);
 
-    natsStatus s = natsConnection_Publish(
-        conn_, reply_to.c_str(),
-        payload.data(), static_cast<int>(payload.size()));
+    natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
 
     if (s != NATS_OK)
         LOG_ERROR("[NatsManager] Reply proto to '{}' failed: {}", reply_to,
@@ -618,13 +696,16 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
 
     const char* reply_cstr = natsMsg_GetReply(msg);
     std::string reply_to = reply_cstr ? reply_cstr : "";
+    std::string trace_id = detail::ExtractTraceId(msg);
 
     natsMsg_Destroy(msg);
 
     // 路由到订阅所在的 Worker 线程
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
-        [subject, reply_to, payload]() {
+        [subject, reply_to, payload, trace_id]() {
+            // 还原发布方 trace 上下文，处理器及其嵌套发布/日志自动继承
+            gb::trace::ScopedTrace trace_scope(trace_id);
             auto& tls = tlsNats();
             auto it = tls.subs.find(subject);
             if (it != tls.subs.end())
@@ -690,7 +771,7 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
     // 应将其视为错误，而非成功回复。
     const bool no_responders = natsMsg_IsNoResponders(msg) != 0;
 
-    // 在销毁 msg 前取出载荷
+    // 在销毁 msg 前取出载荷与 trace 头
     const char* data_cstr = natsMsg_GetData(msg);
     int         data_len  = natsMsg_GetDataLength(msg);
     std::vector<uint8_t> payload;
@@ -698,13 +779,15 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
         payload.assign(
             reinterpret_cast<const uint8_t*>(data_cstr),
             reinterpret_cast<const uint8_t*>(data_cstr) + data_len);
+    std::string trace_id = detail::ExtractTraceId(msg);
 
     natsMsg_Destroy(msg);
 
     // 路由回发起请求的 Worker 线程
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
-        [inbox, payload, no_responders]() {
+        [inbox, payload, no_responders, trace_id]() {
+            gb::trace::ScopedTrace trace_scope(trace_id);
             auto& tls = tlsNats();
             auto it = tls.pending.find(inbox);
             if (it == tls.pending.end())

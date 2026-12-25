@@ -2,7 +2,7 @@
 -- unit_tests/pgsql_test.lua
 --
 -- PostgreSQL Lua 绑定测试（回调风格 + Await 协程风格）。
--- 被 test/unit_tests/pgsql_test.cpp 以绝对路径加载。
+-- 历史遗留脚本：原由旧 test/ 目标以绝对路径加载，现保留作参考。
 --
 -- 约定：
 --   pg_state 表汇报结果（.done / .ok / .msg）
@@ -22,7 +22,7 @@ end
 function test_pg_connect()
     reset_pg()
     pg.AsyncConnect({
-        host            = "192.168.31.186",
+        host            = "127.0.0.1",
         port            = 5432,
         database        = "mydb",
         user            = "fys",
@@ -209,7 +209,7 @@ function test_pg_await()
     reset_pg()
     local co = coroutine.create(function()
         local err, ok = pg.Await("Connect", {
-            host            = "192.168.31.186",
+            host            = "127.0.0.1",
             port            = 5432,
             database        = "mydb",
             user            = "fys",

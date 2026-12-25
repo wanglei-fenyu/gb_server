@@ -2,9 +2,13 @@
 #include "define/define.h"
 #include "redis_value.h"
 #include "log/log.h"
+#include "observability/metrics.h"
+#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <future>
 #include <memory>
 
 // ════════════════════════════════════════════════════════════════════════
@@ -149,69 +153,276 @@ std::string ToString(const RedisValue& v)
 RedisConnection::RedisConnection(Asio::io_context& io_ctx)
     : io_ctx_(io_ctx)
     , descriptor_(io_ctx_)
+    , reconnect_timer_(io_ctx_)
+    , life_(std::make_shared<LifeToken>())
 {
 }
 
 RedisConnection::~RedisConnection()
 {
-    // 强制释放 hiredis 上下文（若仍存活）。
-    // 注意：我们不拥有 io_context，不应在析构中 join 线程或重置 work_guard。
-    if (ctx_alive_ || async_ctx_ != nullptr)
+    if (life_)
+        life_->alive.store(false);
+    SetConnectedState(false);
+    manual_close_.store(true);
+
+    // 关键：Disconnect() 与 IO 线程上已投递的任务都可能仍持有 this。
+    // 析构前必须等待 IO 线程把已入队的任务跑完（io_context 为单线程驱动，
+    // 一个 barrier 即可保证此前的 handler 全部结束），否则会与析构并发访问
+    // 本对象成员导致 UAF / 段错误（实测 Redis C++ API 用例在 Disconnect 后
+    // 立即析构连接时崩溃）。
+    bool drained = true;
+    const bool on_io_thread = io_ctx_.get_executor().running_in_this_thread();
+    if (on_io_thread)
     {
-        Asio::post(io_ctx_, [this]() {
-            ctx_alive_ = false;
-            auto* ac  = async_ctx_;
-            async_ctx_ = nullptr;
-            if (ac)
-                redisAsyncFree(ac);
-        });
+        CancelReconnectOnIo();
     }
+    else if (!io_ctx_.stopped())
+    {
+        auto done = std::make_shared<std::promise<void>>();
+        auto fut  = done->get_future();
+        Asio::post(io_ctx_, [this, done]() {
+            CancelReconnectOnIo();
+            done->set_value();
+        });
+        if (fut.wait_for(std::chrono::milliseconds(2000)) != std::future_status::ready)
+        {
+            drained = false;
+            LOG_WARN("[Redis] destructor barrier timeout for {}:{}", config_.host, config_.port);
+        }
+    }
+
+    if (!drained)
+    {
+        // 超时兜底：IO 线程可能仍在运行 handler，不能释放 hiredis 上下文，
+        // 只解除与本对象的关联，避免回调解引用已析构对象。
+        if (async_ctx_ != nullptr)
+        {
+            async_ctx_->data    = nullptr;
+            async_ctx_->ev.data = nullptr;
+            async_ctx_          = nullptr;
+        }
+        ctx_alive_.store(false);
+        return;
+    }
+
+    // IO 线程已静止：直接在析构线程完成释放（hiredis 已解除关联，descriptor_ 统一关 fd）。
+    DisconnectInternal();
 }
 
 struct RedisConnection::ConnectChain
 {
-    std::promise<bool> promise;
-    std::atomic<bool> done{false};
-    int step{0};
+    std::promise<bool>         promise;
+    std::atomic<bool>          done{false};
+    int                        step{0};
+    std::function<void(bool)>  on_done;
 };
+
+void RedisConnection::CompleteConnectChain(const std::shared_ptr<ConnectChain>& chain, bool ok, bool allow_reconnect)
+{
+    if (!chain || chain->done.exchange(true))
+        return;
+    SetConnectedState(ok);
+    if (connect_state_ == chain)
+        connect_state_.reset();
+    if (ok)
+    {
+        if (reconnect_attempt_ > 0)
+            gb::metrics::Registry::Instance().Inc("gb_redis_reconnect_success_total");
+        reconnect_attempt_ = 0;
+        CancelReconnectOnIo();
+    }
+    try
+    {
+        chain->promise.set_value(ok);
+    }
+    catch (...)
+    {
+    }
+    if (chain->on_done)
+    {
+        auto cb = std::move(chain->on_done);
+        chain->on_done = nullptr;
+        cb(ok);
+    }
+    if (!ok && allow_reconnect)
+        MaybeScheduleReconnectOnIo();
+}
 
 bool RedisConnection::Connect(const RedisConfig& cfg)
 {
-    config_ = cfg;
-    connected_ = false;
-
-    if (ctx_alive_)
-    {
-        LOG_WARN("RedisConnection::Connect called while a context is alive; disconnecting first");
-        Disconnect();
-    }
-
     auto chain = std::make_shared<ConnectChain>();
-    connect_state_ = chain;
-    auto fut = chain->promise.get_future();
+    auto fut   = chain->promise.get_future();
+    auto life  = life_;
+    config_    = cfg;
+    manual_close_.store(false);
+    SetConnectedState(false);
 
-    Asio::post(io_ctx_, [this, chain]() { StartConnectChain(chain); });
+    Asio::post(io_ctx_, [this, life, chain]() {
+        if (!life->alive.load())
+            return;
+        CancelReconnectOnIo();
+        reconnect_attempt_ = 0;
+        if (ctx_alive_.load())
+            DisconnectInternal();
+        connect_state_ = chain;
+        StartConnectChain(chain);
+    });
 
     int timeout_ms = cfg.timeout_ms + 2000;
     if (fut.wait_for(std::chrono::milliseconds(timeout_ms)) == std::future_status::ready)
     {
-        bool ok = fut.get();
-        connected_ = ok;
-        return ok;
+        return fut.get();
     }
 
-    // 超时 — FailConnect 会 post 到 IO 线程清理上下文
     LOG_ERROR("[Redis] Connect timeout after {}ms (fd never became writable)", timeout_ms);
+    chain->done.store(true);
     FailConnect();
     return false;
 }
 
+void RedisConnection::ConnectAsync(const RedisConfig& cfg, std::function<void(bool)> on_done)
+{
+    auto chain = std::make_shared<ConnectChain>();
+    chain->on_done = std::move(on_done);
+    auto life  = life_;
+    config_    = cfg;
+    manual_close_.store(false);
+    SetConnectedState(false);
+
+    Asio::post(io_ctx_, [this, life, chain]() {
+        if (!life->alive.load())
+            return;
+        CancelReconnectOnIo();
+        reconnect_attempt_ = 0;
+        if (ctx_alive_.load())
+            DisconnectInternal();
+        connect_state_ = chain;
+        StartConnectChain(chain);
+    });
+}
+
+void RedisConnection::SetAutoReconnect(bool enabled)
+{
+    auto_reconnect_.store(enabled);
+    auto life = life_;
+    Asio::post(io_ctx_, [this, life, enabled]() {
+        if (!life || !life->alive.load())
+            return;
+        if (enabled)
+        {
+            if (!connected_.load())
+                MaybeScheduleReconnectOnIo();
+        }
+        else
+        {
+            CancelReconnectOnIo();
+            reconnect_attempt_ = 0;
+        }
+    });
+}
+
 void RedisConnection::Disconnect()
 {
-    bool was_connected = connected_.exchange(false);
-    Asio::post(io_ctx_, [this]() { DisconnectInternal(); });
+    manual_close_.store(true);
+    bool was_connected = SetConnectedState(false);
+    if (io_ctx_.get_executor().running_in_this_thread())
+    {
+        // 已在连接所属 IO 线程（例如命令回调内主动断开）：直接同步清理
+        CancelReconnectOnIo();
+        DisconnectInternal();
+    }
+    else
+    {
+        auto life = life_;
+        auto done = std::make_shared<std::promise<void>>();
+        auto fut  = done->get_future();
+        Asio::post(io_ctx_, [this, life, done]() {
+            if (life && life->alive.load())
+            {
+                CancelReconnectOnIo();
+                DisconnectInternal();
+            }
+            done->set_value();
+        });
+        // 同步等待清理完成：保证 Disconnect() 返回后连接已真正关闭，
+        // 调用方紧接着析构对象或复用时不会与 IO 线程竞争。
+        if (fut.wait_for(std::chrono::milliseconds(1000)) != std::future_status::ready)
+        {
+            LOG_WARN("[Redis] Disconnect barrier timeout for {}:{}", config_.host, config_.port);
+        }
+    }
     if (was_connected)
         LOG_INFO("Redis disconnected: {}:{}", config_.host, config_.port);
+}
+
+// ════════════════════════════════════════════════════════════════════════
+// 自动重连（仅在连接所属 IO 线程执行）
+// ════════════════════════════════════════════════════════════════════════
+
+bool RedisConnection::SetConnectedState(bool value)
+{
+    const bool prev = connected_.exchange(value);
+    if (prev != value)
+    {
+        // 进程内已连接 Redis 连接总数（连接池可能持有多个连接）
+        static std::atomic<int64_t> connected_count{0};
+        const int64_t now = value
+            ? connected_count.fetch_add(1, std::memory_order_relaxed) + 1
+            : connected_count.fetch_sub(1, std::memory_order_relaxed) - 1;
+        gb::metrics::Registry::Instance().SetGauge("gb_redis_connected", static_cast<double>(now));
+    }
+    return prev;
+}
+
+void RedisConnection::CancelReconnectOnIo()
+{
+    if (reconnect_pending_)
+        reconnect_timer_.cancel();
+    reconnect_pending_ = false;
+}
+
+void RedisConnection::MaybeScheduleReconnectOnIo()
+{
+    if (!auto_reconnect_.load() || manual_close_.load() || connected_.load())
+        return;
+    if (reconnect_pending_ || connect_state_)
+        return;
+    if (!life_ || !life_->alive.load() || io_ctx_.stopped())
+        return;
+
+    const int shift = static_cast<int>(std::min<uint32_t>(reconnect_attempt_, 5));
+    const int delay = std::min(kReconnectMaxDelayMs, kReconnectInitialDelayMs << shift);
+    ++reconnect_attempt_;
+    reconnect_pending_ = true;
+    reconnect_timer_.expires_after(std::chrono::milliseconds(delay));
+
+    auto life = life_;
+    LOG_INFO("[Redis] reconnect scheduled in {}ms (attempt {}) {}:{}",
+             delay, reconnect_attempt_, config_.host, config_.port);
+    reconnect_timer_.async_wait([this, life](const Asio::error_code& ec) {
+        if (ec || !life || !life->alive.load())
+            return;
+        TryReconnectOnIo();
+    });
+}
+
+void RedisConnection::TryReconnectOnIo()
+{
+    reconnect_pending_ = false;
+    if (!life_ || !life_->alive.load() || !auto_reconnect_.load() || manual_close_.load())
+        return;
+    if (connected_.load() || connect_state_)
+        return;
+
+    gb::metrics::Registry::Instance().Inc("gb_redis_reconnect_attempts_total");
+    LOG_INFO("[Redis] reconnecting {}:{} (attempt {})",
+             config_.host, config_.port, reconnect_attempt_);
+    if (ctx_alive_.load() || async_ctx_ != nullptr)
+        DisconnectInternal();
+
+    auto chain = std::make_shared<ConnectChain>();
+    connect_state_ = chain;
+    StartConnectChain(chain);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -614,7 +825,10 @@ void RedisConnection::AsyncCall(const std::string& cmd,
         argv.push_back(a);
     PostCommand(std::move(argv),
                 [cb = std::move(cb)](RedisValue v) {
-                    cb(v.is_error() ? v.err() : RedisError{}, std::move(v));
+                    // 先取出错误再移动/传出 v：函数实参求值顺序未指定，
+                    // 若先 move(v) 会把 error_msg 移走导致错误信息丢失。
+                    RedisError ec = v.err();
+                    cb(std::move(ec), std::move(v));
                 });
 }
 
@@ -1007,15 +1221,36 @@ async_simple::coro::Lazy<bool> RedisConnection::CoPing()
 void RedisConnection::PostCommand(std::vector<std::string> argv,
                                    std::function<void(RedisValue)> on_reply)
 {
-    // 注意：连接握手链（OnConnectStep）在 connected_ 置位前就会 PostCommand，
-    // 因此这里不能检查 connected_ —— 断开后 async_ctx_ 会被清空，足以拒绝命令。
-    if (!async_ctx_)
+    // trace 上下文跨线程传播：在调用线程捕获 trace_id，回调执行时还原
+    if (on_reply)
+        on_reply = gb::trace::WrapCallback(std::move(on_reply));
+
+    // 所有 hiredis/连接状态操作都必须在所属 io_context 线程执行。
+    // 调用方可能来自任意 Worker 线程，这里统一投递并携带生命周期令牌。
+    uint64_t id   = next_cmd_id_.fetch_add(1, std::memory_order_relaxed) + 1;
+    auto     life = life_;
+    Asio::post(io_ctx_, [this, life, id, argv = std::move(argv),
+                         on_reply = std::move(on_reply)]() mutable {
+        if (!life || !life->alive.load())
+            return;
+        PostCommandOnIo(id, std::move(argv), std::move(on_reply));
+    });
+}
+
+void RedisConnection::PostCommandOnIo(uint64_t id,
+                                      std::vector<std::string> argv,
+                                      std::function<void(RedisValue)> on_reply)
+{
+    // 注意：连接握手链（OnConnectStep）在 connected_ 置位前就会调用本函数，
+    // 因此这里不能检查 connected_ —— 断开后 async_ctx_ 为空，足以拒绝命令。
+    if (!async_ctx_ || !ctx_alive_.load())
     {
-        on_reply(RedisValue::MakeError("not connected"));
+        if (on_reply)
+            on_reply(RedisValue::MakeError("not connected"));
         return;
     }
 
-    pending_cb_ = std::move(on_reply);
+    pending_cbs_[id] = std::move(on_reply);
 
     std::vector<const char*> cargv;
     std::vector<size_t>      argvlen;
@@ -1029,42 +1264,48 @@ void RedisConnection::PostCommand(std::vector<std::string> argv,
 
     int rc = redisAsyncCommandArgv(async_ctx_,
                                       CommandCallback,
-                                      this,
+                                      reinterpret_cast<void*>(static_cast<uintptr_t>(id)),
                                       static_cast<int>(cargv.size()),
                                       cargv.data(),
                                       argvlen.data());
     if (rc != REDIS_OK)
     {
-        LOG_ERROR("redisAsyncCommandArgv failed: {}", async_ctx_->errstr);
-        pending_cb_ = nullptr;
+        std::string err = async_ctx_ ? async_ctx_->errstr : "unknown redis error";
+        LOG_ERROR("redisAsyncCommandArgv failed: {}", err);
+        auto it = pending_cbs_.find(id);
+        if (it != pending_cbs_.end())
+        {
+            auto cb = std::move(it->second);
+            pending_cbs_.erase(it);
+            if (cb)
+                cb(RedisValue::MakeError(err));
+        }
     }
 }
 
 void RedisConnection::CommandCallback(redisAsyncContext* ac, void* r, void* privdata)
 {
-    auto* self = static_cast<RedisConnection*>(privdata);
+    auto* self = static_cast<RedisConnection*>(ac->data);
     if (!self)
         return;
 
-    // 先取走并清空回调，再调用：回调内可能立即 PostCommand 下一个命令（连接握手链），
-    // 重新赋值 pending_cb_。若先调用后清空，会覆盖新命令的回调（历史 bug：
-    // HELLO 回复到达时 pending_cb_ 已被清空 → bad_function_call → IO 线程终止）。
-    std::function<void(RedisValue)> cb;
+    const uint64_t id = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(privdata));
+    auto it = self->pending_cbs_.find(id);
+    if (it == self->pending_cbs_.end())
+        return;
+    auto cb = std::move(it->second);
+    self->pending_cbs_.erase(it);
+    if (!cb)
+        return;
+
     if (!r)
     {
-        cb = std::move(self->pending_cb_);
-        self->pending_cb_ = nullptr;
-        if (cb)
-            cb(RedisValue::MakeError("connection closed"));
+        cb(RedisValue::MakeError("connection closed"));
         return;
     }
 
     auto* reply = static_cast<redisReply*>(r);
-    RedisValue val = RedisValue::FromReply(reply);
-    cb = std::move(self->pending_cb_);
-    self->pending_cb_ = nullptr;
-    if (cb)
-        cb(std::move(val));
+    cb(RedisValue::FromReply(reply));
 }
 
 void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& chain)
@@ -1074,7 +1315,12 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
     {
         LOG_ERROR("Redis async connect failed: {}",
                   async_ctx_ ? async_ctx_->errstr : "unknown error");
-        chain->promise.set_value(false);
+        if (async_ctx_)
+        {
+            redisAsyncFree(async_ctx_);
+            async_ctx_ = nullptr;
+        }
+        CompleteConnectChain(chain, false);
         return;
     }
 
@@ -1095,11 +1341,12 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
         LOG_ERROR("Redis async get fd failed");
         redisAsyncFree(async_ctx_);
         async_ctx_ = nullptr;
-        chain->promise.set_value(false);
+        CompleteConnectChain(chain, false);
         return;
     }
 
-    ctx_alive_ = true;
+    ctx_alive_.store(true);
+    ++io_epoch_;
     // 注意：同一 fd 只能 assign 给一个 asio socket 对象——Windows 上对同一
     // 非 OVERLAPPED socket 第二次 CreateIoCompletionPort 会返回
     // ERROR_INVALID_PARAMETER，asio 的 assign() 会抛异常（历史死锁/崩溃根因）。
@@ -1114,33 +1361,83 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
 
 void RedisConnection::FailConnect()
 {
-    Asio::post(io_ctx_, [this]() {
+    auto life = life_;
+    Asio::post(io_ctx_, [this, life]() {
+        if (!life->alive.load())
+            return;
+        if (connect_state_)
+        {
+            auto chain = connect_state_;
+            CompleteConnectChain(chain, false, false);
+        }
         if (async_ctx_)
         {
-            redisAsyncFree(async_ctx_);
+            auto* ac   = async_ctx_;
             async_ctx_ = nullptr;
+            ctx_alive_.store(false);
+            if (descriptor_.is_open())
+                ac->c.fd = REDIS_INVALID_FD;
+            redisAsyncFree(ac);
+            Asio::error_code ec;
+            descriptor_.close(ec);
         }
-        ctx_alive_ = false;
+        else
+        {
+            ctx_alive_.store(false);
+        }
         connect_state_.reset();
+        auto cbs = std::move(pending_cbs_);
+        pending_cbs_.clear();
+        for (auto& kv : cbs)
+        {
+            if (kv.second)
+                kv.second(RedisValue::MakeError("connection failed"));
+        }
+        // 同步 Connect 超时路径下 chain->done 已被置位，CompleteConnectChain 不会再次调度
+        MaybeScheduleReconnectOnIo();
     });
 }
 
 void RedisConnection::DisconnectInternal()
 {
-    if (async_ctx_)
+    SetConnectedState(false);
+    ctx_alive_.store(false);
+    ++io_epoch_;
+
+    auto* ac   = async_ctx_;
+    async_ctx_ = nullptr;
+    if (ac)
     {
-        redisAsyncFree(async_ctx_);
-        async_ctx_ = nullptr;
+        // socket 句柄由 descriptor_（asio）统一关闭；先置无效，避免 hiredis
+        // redisFree→redisNetClose 与 asio 双重 closesocket（句柄可能已被复用）。
+        if (descriptor_.is_open())
+            ac->c.fd = REDIS_INVALID_FD;
+        redisAsyncFree(ac);
     }
-    ctx_alive_ = false;
+
     read_requested_  = false;
     write_requested_ = false;
     // 复用本连接对象前必须复位 in_progress，否则旧等待已取消后标志卡死，
     // 重连时 OnAddRead/OnAddWrite 会因 in_progress_ 残留而不再武装。
     read_in_progress_  = false;
     write_in_progress_ = false;
+
+    if (connect_state_)
+    {
+        auto chain = connect_state_;
+        CompleteConnectChain(chain, false, false);
+    }
     connect_state_.reset();
-    connected_ = false;
+
+    // 兜底：hiredis 释放时未触发回调的挂起命令统一报错，避免调用方永久等待
+    auto cbs = std::move(pending_cbs_);
+    pending_cbs_.clear();
+    for (auto& kv : cbs)
+    {
+        if (kv.second)
+            kv.second(RedisValue::MakeError("connection closed"));
+    }
+
     // 用 close() 而非 cancel()：close() 只做 reactor 反注册 + closesocket，
     // 不调用 CancelIoEx，不会触发 select_reactor 线程死锁（见 OnCleanupEv 注释）。
     Asio::error_code ec;
@@ -1208,21 +1505,30 @@ void RedisConnection::OnAddRead()
     if (read_in_progress_)
         return;
     read_in_progress_ = true;
+    auto life  = life_;
+    uint64_t epoch = io_epoch_;
     descriptor_.async_wait(RedisIoHandle::wait_read,
-        [this](const Asio::error_code& ec) {
+        [this, life, epoch](const Asio::error_code& ec) {
+            if (!life || !life->alive.load())
+                return;
+            // 旧纪元（上一连接的 close 回调延迟到达）直接丢弃，否则会误杀新连接。
+            if (epoch != io_epoch_)
+                return;
             read_in_progress_ = false;
             // 断开/关闭后（close() 反注册触发 operation_aborted）async_ctx_ 已为空，
             // 必须直接返回，否则会向已释放的 hiredis 上下文读数据。
             if (!async_ctx_ || !ctx_alive_)
                 return;
-            if (!ec)
-            {
-                redisAsyncHandleRead(async_ctx_);
-                // 电平触发：仅当 hiredis 仍请求读且未被 handle 内 addRead 重新武装时补武装。
-                // （hiredis 的 redisAsyncRead 每次处理完都会 addRead，这里只是兜底）
-                if (read_requested_ && !read_in_progress_)
-                    OnAddRead();
-            }
+            // 等待阶段错误（如 Windows 非阻塞 connect 期间读等待返回 WSAENOTCONN）
+            // 直接忽略：真正的对端断线/读写错误由 hiredis 在 handleRead/Write 内
+            // 通过 errno/EOF 检测并触发 onDisconnect 回调。
+            if (ec)
+                return;
+            redisAsyncHandleRead(async_ctx_);
+            // 电平触发：仅当 hiredis 仍请求读且未被 handle 内 addRead 重新武装时补武装。
+            // （hiredis 的 redisAsyncRead 每次处理完都会 addRead，这里只是兜底）
+            if (read_requested_ && !read_in_progress_ && async_ctx_ && ctx_alive_)
+                OnAddRead();
         });
 }
 
@@ -1241,22 +1547,27 @@ void RedisConnection::OnAddWrite()
     write_in_progress_ = true;
     // 电平触发：socket 空闲时可写，等待触发后必须按 hiredis 的 addWrite/delWrite
     // 请求状态决定是否重新武装，否则会忙循环。
+    auto life  = life_;
+    uint64_t epoch = io_epoch_;
     descriptor_.async_wait(RedisIoHandle::wait_write,
-        [this](const Asio::error_code& ec) {
+        [this, life, epoch](const Asio::error_code& ec) {
+            if (!life || !life->alive.load())
+                return;
+            if (epoch != io_epoch_)
+                return;
             write_in_progress_ = false;
             // 断开/关闭后（close() 反注册触发 operation_aborted）async_ctx_ 已为空，
             // 必须直接返回，否则会向已释放的 hiredis 上下文写数据。
             if (!async_ctx_ || !ctx_alive_)
                 return;
-            if (!ec)
-            {
-                redisAsyncHandleWrite(async_ctx_);
-                // 电平触发兜底：hiredis 在 redisAsyncHandleWrite 内部会自行
-                // addWrite（未写完）/ delWrite（写完）。只有 hiredis 既没重新武装
-                // 也没撤销时才补一次，避免无条件重武装导致的每命令多余写等待。
-                if (write_requested_ && !write_in_progress_)
-                    OnAddWrite();
-            }
+            if (ec)
+                return;
+            redisAsyncHandleWrite(async_ctx_);
+            // 电平触发兜底：hiredis 在 redisAsyncHandleWrite 内部会自行
+            // addWrite（未写完）/ delWrite（写完）。只有 hiredis 既没重新武装
+            // 也没撤销时才补一次，避免无条件重武装导致的每命令多余写等待。
+            if (write_requested_ && !write_in_progress_ && async_ctx_ && ctx_alive_)
+                OnAddWrite();
         });
 }
 
@@ -1276,13 +1587,30 @@ void RedisConnection::OnCleanupEv()
     write_requested_ = false;
 }
 
+void RedisConnection::OnSocketError(const char* reason)
+{
+    if (!async_ctx_ || !ctx_alive_.load())
+        return;
+    LOG_WARN("[Redis] socket error ({}): {}:{}", reason, config_.host, config_.port);
+    // 不能仅依赖 redisAsyncFree 触发 onDisconnect：连接尚未建立（REDIS_CONNECTED
+    // 未置位）时 hiredis 不会回调 onDisconnect，async_ctx_ 会悬空。这里统一走
+    // DisconnectInternal 完成清理/释放，再按配置调度自动重连。
+    const bool reconnect = auto_reconnect_.load() && !manual_close_.load();
+    DisconnectInternal();
+    if (reconnect)
+        MaybeScheduleReconnectOnIo();
+}
+
 void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
 {
     if (status != REDIS_OK)
     {
         LOG_ERROR("Redis connect failed: {}", ac->errstr);
         if (connect_state_)
-            connect_state_->promise.set_value(false);
+        {
+            auto chain = connect_state_;
+            CompleteConnectChain(chain, false);
+        }
         return;
     }
 
@@ -1294,14 +1622,45 @@ void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
 
 void RedisConnection::OnDisconnectStatus(const redisAsyncContext* ac, int status)
 {
+    // 主动 DisconnectInternal() 在 redisAsyncFree 前已置空 async_ctx_，
+    // 此时 hiredis 释放回调里的 ac 与当前上下文不一致，直接忽略。
+    if (ac != async_ctx_)
+        return;
+
     LOG_WARN("Redis disconnected: {}:{}", config_.host, config_.port);
-    connected_ = false;
-    ctx_alive_ = false;
-    if (connect_state_ && !connect_state_->done.load())
+    SetConnectedState(false);
+    ctx_alive_.store(false);
+    ++io_epoch_;
+
+    // 统一由 descriptor_ 关闭底层句柄：先置无效，避免 hiredis 释放时二次 close。
+    const_cast<redisAsyncContext*>(ac)->c.fd = REDIS_INVALID_FD;
+    async_ctx_ = nullptr;
+    read_requested_    = false;
+    write_requested_   = false;
+    read_in_progress_  = false;
+    write_in_progress_ = false;
     {
-        connect_state_->promise.set_value(false);
-        connect_state_->done = true;
+        Asio::error_code ec;
+        descriptor_.close(ec);
     }
+
+    if (connect_state_)
+    {
+        auto chain = connect_state_;
+        CompleteConnectChain(chain, false, false);
+    }
+    connect_state_.reset();
+
+    // 断线时尚未收到回包的挂起命令统一报错，避免调用方永久等待
+    auto cbs = std::move(pending_cbs_);
+    pending_cbs_.clear();
+    for (auto& kv : cbs)
+    {
+        if (kv.second)
+            kv.second(RedisValue::MakeError("connection closed"));
+    }
+
+    MaybeScheduleReconnectOnIo();
 }
 
 void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
@@ -1321,8 +1680,7 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
                 if (r.is_error())
                 {
                     LOG_ERROR("Redis AUTH failed: {}", r.err().message);
-                    chain->promise.set_value(false);
-                    chain->done = true;
+                    CompleteConnectChain(chain, false);
                     return;
                 }
                 chain->step = 1;
@@ -1340,8 +1698,7 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
         PostCommand({"PING"}, [chain, this](RedisValue r) {
             if (r.is_error())
             {
-                chain->promise.set_value(false);
-                chain->done = true;
+                CompleteConnectChain(chain, false);
                 return;
             }
             chain->step = 2;
@@ -1363,27 +1720,20 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
                         [chain, this](RedisValue r) {
                             if (r.is_error())
                             {
-                                chain->promise.set_value(false);
-                                chain->done = true;
+                                CompleteConnectChain(chain, false);
                                 return;
                             }
-                            chain->promise.set_value(true);
-                            chain->done = true;
-                            connected_ = true;
+                            CompleteConnectChain(chain, true);
                         });
         }
         else
         {
-            chain->promise.set_value(true);
-            chain->done = true;
-            connected_ = true;
+            CompleteConnectChain(chain, true);
         }
         break;
 
     default:
-        chain->promise.set_value(true);
-        chain->done = true;
-        connected_ = true;
+        CompleteConnectChain(chain, true);
         break;
     }
 }

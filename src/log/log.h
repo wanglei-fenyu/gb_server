@@ -1,16 +1,52 @@
 #pragma once
 #include <spdlog/spdlog.h>
 #include <stdarg.h>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include "observability/trace.h"
 
 //日志名称
 #define LOG_NAME "multi_sink"
-#define LOGGER_INSTANCE() spdlog::get(LOG_NAME)
-#define LOG_TRACE(...)    SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::trace, __VA_ARGS__)
-#define LOG_DEBUG(...)    SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::debug, __VA_ARGS__)
-#define LOG_INFO(...)     SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::info, __VA_ARGS__)
-#define LOG_WARN(...)     SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::warn, __VA_ARGS__)
-#define LOG_ERROR(...)    SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::err, __VA_ARGS__)
-#define LOG_CRITI(...)    SPDLOG_LOGGER_CALL(LOGGER_INSTANCE(), spdlog::level::critical, __VA_ARGS__)
+// 命名 logger 尚未由 GbLog::Init 创建时（如单测无头子进程、启动早期日志）
+// 回退到 spdlog 默认 logger，避免空指针解引用崩溃
+inline std::shared_ptr<spdlog::logger> GbGetLoggerInstance()
+{
+    auto logger = spdlog::get(LOG_NAME);
+    return logger ? logger : spdlog::default_logger();
+}
+#define LOGGER_INSTANCE() GbGetLoggerInstance()
+
+// 统一的日志调用入口：存在 trace 上下文时在消息前加 "tid=<id>| " 前缀。
+// 前缀在调用线程完成格式化，异步 logger 切到后台线程写盘后仍保留正确的 trace_id。
+namespace gb::log_detail
+{
+template <typename... Args>
+inline void LogCall(const std::shared_ptr<spdlog::logger>& logger,
+                    spdlog::level::level_enum lvl,
+                    const spdlog::source_loc& loc,
+                    spdlog::format_string_t<Args...> fmt,
+                    Args&&... args)
+{
+    if (!logger)
+        return;
+    const std::string& tid = gb::trace::Current();
+    if (tid.empty())
+        logger->log(loc, lvl, fmt, std::forward<Args>(args)...);
+    else
+        logger->log(loc, lvl, "tid={}| {}", tid, spdlog::fmt_lib::format(fmt, std::forward<Args>(args)...));
+}
+} // namespace gb::log_detail
+
+#define GB_LOG_CALL(lvl, ...) \
+    ::gb::log_detail::LogCall(LOGGER_INSTANCE(), lvl, ::spdlog::source_loc{__FILE__, __LINE__, SPDLOG_FUNCTION}, __VA_ARGS__)
+
+#define LOG_TRACE(...)    GB_LOG_CALL(spdlog::level::trace, __VA_ARGS__)
+#define LOG_DEBUG(...)    GB_LOG_CALL(spdlog::level::debug, __VA_ARGS__)
+#define LOG_INFO(...)     GB_LOG_CALL(spdlog::level::info, __VA_ARGS__)
+#define LOG_WARN(...)     GB_LOG_CALL(spdlog::level::warn, __VA_ARGS__)
+#define LOG_ERROR(...)    GB_LOG_CALL(spdlog::level::err, __VA_ARGS__)
+#define LOG_CRITI(...)    GB_LOG_CALL(spdlog::level::critical, __VA_ARGS__)
 
 #define LOG_IF(condition, ...)                 \
     do {                                       \
@@ -29,6 +65,18 @@
 #define CHECK_LE(a, b) LOG_IF((a) > (b), "CHECK_LE failed: {} >  {}", (a), (b))
 #define CHECK_GT(a, b) LOG_IF((a) <= (b), "CHECK_GT failed: {} <= {}", (a), (b))
 #define CHECK_GE(a, b) LOG_IF((a) < (b), "CHECK_GE failed: {} <  {}", (a), (b))
+
+/// 日志初始化选项（来自 server_config.xml <log .../> 或程序默认值）。
+struct GbLogOptions
+{
+	std::string      file_path      = "log4/test.log";                  ///< 日志文件路径（支持相对/绝对）
+	std::string      level          = "info";                           ///< trace/debug/info/warn/error/critical/off
+	bool             console        = true;                            ///< 是否同时输出到控制台
+	bool             write_file     = true;                            ///< 是否写文件
+	bool             async          = true;                            ///< 异步写日志
+	std::size_t      max_size_bytes = 100ull * 1024ull * 1024ull;      ///< 单文件大小上限（轮转）
+	std::size_t      max_files      = 10;                              ///< 轮转文件保留数量（不含当前文件）
+};
 
 class GbLog
 {
@@ -60,7 +108,10 @@ public:
 	GbLog();
 	~GbLog();
 
-	/* 功能: 初始化日志通道
+	/// 推荐入口：按结构化选项初始化（级别非法时回退 info 并返回 false）。
+	bool Init(const GbLogOptions& opts);
+
+	/* 功能: 初始化日志通道（兼容旧签名）
 	* @para[in] nFileName    : 日志存储路径			（支持相对路径和绝对路径）
 	* @para[in] nMaxFileSize : 日志文件最大存储大小	（默认1024*1024*10）
 	* @para[in] nMaxFile     : 最多存储多少个日志文件	（默认10，超过最大值则循环覆盖）

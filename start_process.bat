@@ -45,16 +45,13 @@ if defined SERVER_PRESET (
         set "APP_TYPE_VALUE=8"
     ) else if /i "!SERVER_PRESET!"=="gateway" (
         set "EXE_NAME=gateway_server.exe"
-        set "APP_TYPE_VALUE=64"
+        set "APP_TYPE_VALUE=128"
     ) else if /i "!SERVER_PRESET!"=="scene" (
         set "EXE_NAME=scene_server.exe"
         set "APP_TYPE_VALUE=32"
-    ) else if /i "!SERVER_PRESET!"=="server_test" (
-        set "EXE_NAME=server_test.exe"
-        set "APP_TYPE_VALUE=1"
     ) else (
         echo Unknown server preset: !SERVER_PRESET!
-        echo Available: db, login, gateway, scene, server_test
+        echo Available: db, login, gateway, scene
         pause
         exit /b 1
     )
@@ -63,7 +60,7 @@ if defined SERVER_PRESET (
 :: Fallback: prompt for EXE_NAME if still empty
 if "%EXE_NAME%"=="" (
     echo Executable name not specified.
-    set /p "EXE_NAME=Enter executable name (e.g., server_test.exe): "
+    set /p "EXE_NAME=Enter executable name (e.g., login_server.exe): "
     if "!EXE_NAME!"=="" (
         echo Error: Executable name cannot be empty.
         pause
@@ -88,6 +85,14 @@ if not exist "%CLIENT_EXE%" (
     exit /b 1
 )
 
+:: 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
+if not exist "%RES_PATH%\config\.env" (
+    echo ERROR: %RES_PATH%\config\.env not found.
+    echo        Copy res/config/.env.example to .env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
+    pause
+    exit /b 1
+)
+
 "%CLIENT_EXE%" -t %APP_TYPE_VALUE% -r "%RES_PATH%"
 pause
 exit /b 0
@@ -96,15 +101,15 @@ exit /b 0
 echo Usage: %~nx0 [OPTIONS]
 echo.
 echo Options:
-echo   -s, --server NAME   Server preset: login, gateway, scene, server_test
+echo   -s, --server NAME   Server preset: db, login, gateway, scene
 echo   -t, --type TYPE     Build type: Debug or Release
-echo   -n, --name NAME     Executable name (e.g., server_test.exe)
+echo   -n, --name NAME     Executable name (e.g., login_server.exe)
 echo   -h, --help          Show this help message
 echo.
 echo Examples:
 echo   %~nx0 -s login -t Debug
 echo   %~nx0 -s gateway -t Debug
 echo   %~nx0 -s scene -t Debug
-echo   %~nx0 -n client_test.exe -t Debug
+echo   %~nx0 -n login_server.exe -t Debug
 pause
 exit /b 0

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <charconv>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cstdarg>
 
@@ -8,28 +11,78 @@
 
 namespace strutil {
 
+    /// 去除首尾空白（空格/制表符/换行）。
+    inline std::string_view trim_view(std::string_view s) {
+        auto is_space = [](char c) {
+            return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v';
+        };
+        while (!s.empty() && is_space(s.front()))
+            s.remove_prefix(1);
+        while (!s.empty() && is_space(s.back()))
+            s.remove_suffix(1);
+        return s;
+    }
+
+    /// 严格解析端口号：仅接受十进制数字，范围 1..65535。
+    /// 失败（含空串、非数字、尾部杂字符、越界）返回 false 且不修改 out。
+    inline bool parse_port(std::string_view s, uint16_t& out) {
+        s = trim_view(s);
+        if (s.empty())
+            return false;
+        // from_chars 不接受前导 '+'，也不接受空白，正好符合严格校验
+        uint32_t value = 0;
+        const char* begin = s.data();
+        const char* end   = begin + s.size();
+        auto [ptr, ec] = std::from_chars(begin, end, value);
+        if (ec != std::errc() || ptr != end)
+            return false;
+        if (value == 0 || value > 65535)
+            return false;
+        out = static_cast<uint16_t>(value);
+        return true;
+    }
+
+    /// 严格解析有符号整数（可选前导 -），要求整串匹配。
+    inline bool parse_int(std::string_view s, int& out) {
+        s = trim_view(s);
+        if (s.empty())
+            return false;
+        int value = 0;
+        const char* begin = s.data();
+        const char* end   = begin + s.size();
+        auto [ptr, ec] = std::from_chars(begin, end, value);
+        if (ec != std::errc() || ptr != end)
+            return false;
+        out = value;
+        return true;
+    }
+
     //inline int stricmp( char const* c1, char const* c2 ) {
     //    return engine_stricmp( c1, c2 );
     //}
 
     inline std::string format( const char * _format, ... ) {
-        std::string str;
         va_list args1;
         va_start( args1, _format );
 
         va_list args2;
         va_copy( args2, args1 );
 
-        const size_t num_of_chars = std::vsnprintf( nullptr, 0, _format, args1 );
-        if ( num_of_chars > str.capacity( ) ) {
-            str.resize( num_of_chars + 1 );
+        // 先测量所需长度；注意结果可能短于 SSO capacity，
+        // 必须按实际长度 resize 后再写入，否则返回的 string size 为 0
+        const int num_of_chars = std::vsnprintf( nullptr, 0, _format, args1 );
+        va_end( args1 );
+
+        if ( num_of_chars <= 0 ) {
+            va_end( args2 );
+            return {};
         }
 
-        std::vsnprintf( const_cast<char *>( str.data( ) ), str.capacity( ), _format, args2 );
-
-        va_end( args1 );
+        std::string str( static_cast<size_t>( num_of_chars ) + 1, '\0' );
+        std::vsnprintf( str.data( ), str.size( ), _format, args2 );
         va_end( args2 );
 
+        str.resize( static_cast<size_t>( num_of_chars ) );
         return str;
     }
 

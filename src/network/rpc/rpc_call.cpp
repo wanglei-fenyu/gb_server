@@ -2,6 +2,7 @@
 #include "rpc_timer_pool.h"
 #include "misc/timer_help.h"
 #include "log/log.h"
+#include "observability/metrics.h"
 #include "worker/worker.h"
 
 namespace gb
@@ -49,6 +50,7 @@ void RpcCall::BindCurrentExecutor()
 void RpcCall::Call(Meta& meta, const ReadBufferPtr buffer /*= nullptr*/)
 {
     state_.store(RpcState::Pending, std::memory_order_release);
+    start_time_ = std::chrono::steady_clock::now();
     StartTimer();
     if (session_)
     {
@@ -66,6 +68,8 @@ void RpcCall::Cancel()
     RpcState expected = RpcState::Pending;
     if (!state_.compare_exchange_strong(expected, RpcState::Cancelled, std::memory_order_acq_rel, std::memory_order_acquire))
         return;
+
+    gb::metrics::Registry::Instance().Inc("gb_rpc_cancelled_total");
 
     // 从所属Worker的挂起映射中移除
     auto _worker = WorkerManager::Instance()->GetWorker(worker_index_);
@@ -91,6 +95,11 @@ void RpcCall::Done(const SessionPtr& session, const ReadBufferPtr& buffer, Meta&
     RpcState expected = RpcState::Pending;
     if (!state_.compare_exchange_strong(expected, RpcState::Completed, std::memory_order_acq_rel, std::memory_order_acquire))
         return;
+
+    auto& reg = gb::metrics::Registry::Instance();
+    reg.Inc("gb_rpc_completed_total");
+    reg.Observe("gb_rpc_duration_seconds",
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count());
 
     StopTimer();
     if (result_callback_)
@@ -120,6 +129,7 @@ void RpcCall::StartTimer()
         RpcState expected = RpcState::Pending;
         if (!state_.compare_exchange_strong(expected, RpcState::InvalidRequest, std::memory_order_acq_rel, std::memory_order_acquire))
             return;
+        gb::metrics::Registry::Instance().Inc("gb_rpc_failed_total");
         // 清理：从所属Worker的挂起映射中移除
         auto _w = WorkerManager::Instance()->GetWorker(worker_index_);
         if (_w) _w->TakePendingRpc(local_seq_);
@@ -151,6 +161,7 @@ void RpcCall::StartTimer()
             auto w = WorkerManager::Instance()->GetWorker(self->worker_index_);
             if (w) w->TakePendingRpc(self->local_seq_);
 
+            gb::metrics::Registry::Instance().Inc("gb_rpc_timeout_total");
             self->StopTimer();
             Meta dummy_meta{};
             if (self->result_callback_)

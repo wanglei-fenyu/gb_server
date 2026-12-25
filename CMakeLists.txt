@@ -6,6 +6,17 @@ include(cmake/base.cmake)
 project(GBServer)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND CMAKE_PREFIX_PATH "${CMAKE_BINARY_DIR}/generators")
+
+# 构建元信息：git 短哈希（/version 端点输出；取不到时为 unknown）
+execute_process(COMMAND git rev-parse --short HEAD
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE GB_GIT_SHA
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+if(NOT GB_GIT_SHA)
+    set(GB_GIT_SHA "unknown")
+endif()
+add_compile_definitions(GB_GIT_SHA="${GB_GIT_SHA}")
 # 包含自定义函数和配置
 
 # 引入 Conan toolchain
@@ -39,6 +50,8 @@ find_package(cnats REQUIRED)
 find_package(hiredis REQUIRED)
 find_package(etcd-cpp-apiv3 REQUIRED)
 find_package(gRPC REQUIRED)
+find_package(argon2 REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 if(MSVC)
     # cmake_minimum_required < 3.25 → CMP0141 OLD → MSVC Debug 默认无 /Zi /DEBUG
@@ -77,13 +90,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>/bin)
 #tools
 add_subdirectory(tools/luasocket)
 
-#test
-add_subdirectory(test/server_test)
-add_subdirectory(test/client_test)
-add_subdirectory(test/db_test)
-add_subdirectory(test/unit_test)
-add_subdirectory(test/unit_tests)
-add_subdirectory(test/kcp_listener_test)
+# 独立测试与基准目录（单元测试 / 微基准 / 宏基准 / Lua 绑定测试）
+add_subdirectory(tests)
 
 # Game server processes
 add_subdirectory(server/db_server)

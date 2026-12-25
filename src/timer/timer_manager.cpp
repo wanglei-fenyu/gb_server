@@ -18,7 +18,14 @@ void TimerManager::Update()
 
         if (timer->IsExpired()) {
             steady_timers_.pop();
-            (*timer)();
+            // 回调异常不能逃逸到 worker 帧循环（否则线程 terminate），记录后继续
+            try {
+                (*timer)();
+            } catch (const std::exception& e) {
+                LOG_ERROR("steady timer {} callback exception: {}", timer->Id(), e.what());
+            } catch (...) {
+                LOG_ERROR("steady timer {} callback unknown exception", timer->Id());
+            }
             if (timer->IsLoop()) {
                 timer->Reset();
                 steady_timers_.push(timer); // 重新加入循环定时器
@@ -42,7 +49,13 @@ void TimerManager::Update()
 
         if (timer->IsExpired()) {
             system_timers_.pop();
-            (*timer)();
+            try {
+                (*timer)();
+            } catch (const std::exception& e) {
+                LOG_ERROR("system timer {} callback exception: {}", timer->Id(), e.what());
+            } catch (...) {
+                LOG_ERROR("system timer {} callback unknown exception", timer->Id());
+            }
             if (timer->IsLoop()) {
                 timer->Reset();
                 system_timers_.push(timer); // 重新加入循环定时器
@@ -56,12 +69,12 @@ void TimerManager::Update()
      }
 }
 
-int64_t TimerManager::RegisterTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop /*= false*/)
+int64_t TimerManager::RegisterTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop /*= false*/, uint64_t owner /*= 0*/)
 {
-    return RegisterTimer(std::chrono::milliseconds(milliseconds), std::move(callFunc), loop);
+    return RegisterTimer(std::chrono::milliseconds(milliseconds), std::move(callFunc), loop, owner);
 }
 
-int64_t TimerManager::RegisterTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop /*= false*/)
+int64_t TimerManager::RegisterTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop /*= false*/, uint64_t owner /*= 0*/)
 {
     // 关闭期间拒绝新的定时器注册
     if (shutting_down_.load())
@@ -70,18 +83,18 @@ int64_t TimerManager::RegisterTimer(std::chrono::milliseconds time, std::functio
     }
     
 	auto id = ++generate_timer_id_;
-	auto timer = std::make_unique<SteadyTimer>(time, id, loop, std::move(callFunc));
+	auto timer = std::make_unique<SteadyTimer>(time, id, loop, std::move(callFunc), owner);
 	steady_timers_.push(timer.get());
 	all_timers_.emplace(id, std::move(timer));
 	return id;
 }
 
-int64_t TimerManager::RegisterSystemTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop /*= false*/)
+int64_t TimerManager::RegisterSystemTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop /*= false*/, uint64_t owner /*= 0*/)
 {
-	return RegisterSystemTimer(std::chrono::milliseconds(milliseconds), std::move(callFunc), loop);
+	return RegisterSystemTimer(std::chrono::milliseconds(milliseconds), std::move(callFunc), loop, owner);
 }
 
-int64_t TimerManager::RegisterSystemTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop /*= false*/)
+int64_t TimerManager::RegisterSystemTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop /*= false*/, uint64_t owner /*= 0*/)
 {
     // 关闭期间拒绝新的定时器注册
     if (shutting_down_.load())
@@ -90,7 +103,7 @@ int64_t TimerManager::RegisterSystemTimer(std::chrono::milliseconds time, std::f
     }
     
 	auto id = ++generate_timer_id_;
-	auto timer = std::make_unique<SystemTimer>(time, id, loop, std::move(callFunc));
+	auto timer = std::make_unique<SystemTimer>(time, id, loop, std::move(callFunc), owner);
 	system_timers_.push(timer.get());
 	all_timers_.emplace(id, std::move(timer));
 	return id;
@@ -103,6 +116,22 @@ void TimerManager::UnRegisterTimer(int64_t timerId)
             it->second->Cancel(); //先标记为失效
             //all_timers_.erase(it);
         }
+}
+
+size_t TimerManager::UnRegisterTimersByOwner(uint64_t owner)
+{
+    if (owner == 0)
+        return 0;
+    size_t count = 0;
+    for (auto& [id, timer] : all_timers_)
+    {
+        if (timer && timer->Owner() == owner && timer->active_)
+        {
+            timer->Cancel();
+            ++count;
+        }
+    }
+    return count;
 }
 
 Timer* TimerManager::GetTimer(int64_t timerId)

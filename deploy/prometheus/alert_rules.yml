@@ -1,0 +1,36 @@
+# ============================================================================
+# gb_server 告警规则（Prometheus 原生规则，由 alertmanager 发送通知）
+#
+# 当前 /metrics 已导出的自定义指标有限（gb_uptime_seconds、gb_build_info、
+# gb_auth_* 等）；可观测一期补齐连接/消息/中间件指标后在此继续追加规则。
+# ============================================================================
+
+groups:
+  - name: gb_server
+    rules:
+      - alert: GbServerTargetDown
+        expr: up{job="gb_server"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "gb_server {{ $labels.app }} 无法抓取"
+          description: "{{ $labels.instance }} 已超过 1 分钟无法抓取 /metrics：进程退出、admin 端口不可达或 token 配置不一致。"
+
+      - alert: GbServerLoginFailedBurst
+        expr: increase(gb_auth_login_failed_total[5m]) > 100
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.app }} 登录失败激增"
+          description: "5 分钟内登录失败超过 100 次，可能存在撞库/暴力破解，请结合 gb_auth_rate_limited_total 排查。"
+
+      - alert: GbServerRateLimitBurst
+        expr: increase(gb_auth_rate_limited_total[5m]) > 20
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.app }} 限流频繁触发"
+          description: "5 分钟内触发限流超过 20 次，请确认来源 IP 分布或调整限流阈值。"

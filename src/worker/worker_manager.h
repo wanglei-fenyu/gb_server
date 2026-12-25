@@ -30,6 +30,10 @@ namespace gb
         bool                      PostToMain(std::function<void()>&& handler) const;
         bool                      IsMainThread() const;
         void                      BroadcastToWorkers(const std::function<void(const WorkerPtr&)>& dispatcher);
+
+        /// 停止所有普通 worker 并等待线程退出（worker 线程内排干队列并执行 OnCleanup）。
+        /// 主 worker 运行在主线程，不在此 join；可重复调用。
+        void                      StopAndJoinWorkers();
     private:
         WorkerPtr                                     main_worker_;
         std::vector<WorkerPtr>                        workers;

@@ -1,12 +1,14 @@
 #include "middleware/etcd/etcd_manager.h"
 
 #include "log/log.h"
+#include "observability/metrics.h"
 
 #include <etcd/KeepAlive.hpp>
 #include <etcd/Response.hpp>
 #include <etcd/SyncClient.hpp>
 #include <etcd/Value.hpp>
 #include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
 
 #include <async_simple/coro/FutureAwaiter.h>
 #include <async_simple/Promise.h>
@@ -257,6 +259,7 @@ int EtcdManager::Connect(const std::string& url)
         client_         = client;
         connected_url_  = url;
         connected_.store(true, std::memory_order_release);
+        gb::metrics::Registry::Instance().SetGauge("gb_etcd_connected", 1);
         LOG_INFO("[EtcdManager] connected to {}", url);
         return 0;
     }
@@ -266,6 +269,9 @@ int EtcdManager::Connect(const std::string& url)
         client_.reset();
         connected_url_.clear();
         connected_.store(false, std::memory_order_release);
+        auto& reg = gb::metrics::Registry::Instance();
+        reg.SetGauge("gb_etcd_connected", 0);
+        reg.Inc("gb_etcd_connect_failures_total");
         return -1;
     }
 }
@@ -325,6 +331,7 @@ void EtcdManager::Disconnect()
         client_.reset();
         connected_url_.clear();
         connected_.store(false, std::memory_order_release);
+        gb::metrics::Registry::Instance().SetGauge("gb_etcd_connected", 0);
     }
     LOG_INFO("[EtcdManager] disconnected");
 }
@@ -371,12 +378,29 @@ void EtcdManager::AsyncPut(const std::string& key, const std::string& value, int
 void EtcdManager::AsyncAdd(const std::string& key, const std::string& value, CbVoid cb)
 {
     auto client = GetClient();
-    auto op     = [key, value](etcd::SyncClient& c) -> etcd::Response { return c.add(key, value); };
-    auto conv   = [](const etcd::Response&) -> EtcdResult<void> { return {}; };
+    // etcd-cpp-apiv3 的 SyncClient::add 在比较失败分支里仍会写入 value
+    // （见 AsyncSetAction 的 failure_put），导致"已存在时失败但仍覆盖原值"。
+    // 这里改用显式事务：create_revision == 0 才写入，失败分支不写任何值。
+    auto op = [key, value](etcd::SyncClient& c) -> etcd::Response {
+        etcdv3::Transaction txn;
+        txn.add_compare_create(key, 0 /* 键不存在 */);
+        txn.add_success_put(key, value);
+        return c.txn(txn);
+    };
+    auto conv = [](const etcd::Response&) -> EtcdResult<void> { return {}; };
     RunOpResult<void>(client, op, conv).start(
         [cb = std::move(cb)](async_simple::Try<EtcdResult<void>> result) {
-            if (cb)
-                cb(result.hasError() ? EtcdError::RequestFailed : result.value().error_code);
+            if (!cb)
+                return;
+            if (result.hasError())
+            {
+                cb(EtcdError::RequestFailed);
+                return;
+            }
+            int ec = result.value().error_code;
+            if (ec == EtcdError::CompareFailed)
+                ec = EtcdError::KeyAlreadyExists;
+            cb(ec);
         });
 }
 

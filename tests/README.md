@@ -1,0 +1,221 @@
+# tests/ — 单元测试 / Lua 绑定测试 / 微基准 / 宏基准
+
+项目唯一的测试体系，产出单个可执行文件 **`gb_tests`**，基于 Catch2 v3。
+旧 `test/` 目录已删除，其中 97 个细粒度用例与 KCP 多连接测试均已迁入本目录。
+`[unit]` / `[microbench]` / `[macrobench]` / `[lua-unit]` 进程内自包含；
+`[lua-integration]` 需要外部 Redis / PostgreSQL / NATS / ETCD 服务。
+
+> 📖 想看"这个模块是干什么的、平时怎么用"，请从 [项目手册总索引](../docs/README.md) 进入各模块目录下的 README；
+> 本文件只讲测试体系本身。
+
+## 目录结构
+
+```
+tests/
+├── CMakeLists.txt             # gb_tests 目标（根 CMakeLists 已 add_subdirectory(tests)）
+├── common/                    # 公共测试设施
+│   ├── test_common.h          # 断言宏兼容、等待工具、报文构造、RawTcpClient
+│   ├── loopback_server.h      # 真实 Server/Listener/Session 栈的回环服务器（echo）
+│   ├── echo_client.h          # 基于真实 MessageStream 的客户端
+│   ├── bench_util.h           # 微基准计时与输出工具
+│   └── test_main.cpp          # Catch2 入口：静默日志（GB_TEST_LOG_LEVEL 可开启）
+├── unit/                      # 单元测试（tag: [unit]）
+├── microbench/                # 微基准   （tag: [microbench]）
+├── macrobench/                # 宏基准   （tag: [macrobench]）
+├── lua/                       # Lua 绑定测试
+│   ├── framework.lua          # 极简 Lua 测试框架（断言 / wait_until / 协程驱动）
+│   ├── lua_runner.h/.cpp      # C++ 驱动：初始化 Worker+Lua、加载脚本、泵帧循环、超时中止
+│   ├── lua_test_cases.cpp     # Catch2 入口：[lua-unit] / [lua-integration]
+│   ├── lib/env.lua            # 集成测试连接配置（环境变量可覆盖）与 key 生成
+│   ├── unit/                  # Lua 单元测试（tag: [lua-unit]）
+│   └── integration/           # Lua 集成测试（tag: [lua-integration]）
+└── scripts/
+    ├── run_tests.py           # 一键运行脚本（跨平台）
+    └── run_tests.bat          # Windows 包装
+```
+
+## 构建
+
+```bash
+cmake --preset conan-debug
+cmake --build --preset conan-debug --target gb_tests --parallel
+```
+
+产物位于 `build/<config>/<config>/bin/gb_tests(.exe)`。
+
+## 运行
+
+```bash
+# 直接运行
+gb_tests.exe [unit]              # 仅单元测试
+gb_tests.exe [microbench]        # 仅微基准
+gb_tests.exe [macrobench]        # 仅宏基准
+gb_tests.exe [lua-unit]          # 仅 Lua 单元测试（不需要外部服务）
+gb_tests.exe [lua-integration]   # 仅 Lua 集成测试（需要外部中间件）
+gb_tests.exe                     # 全部（按套件分进程依次运行）
+
+# 或使用脚本（自动定位可执行文件）
+python tests/scripts/run_tests.py unit
+python tests/scripts/run_tests.py lua-unit lua-integration
+python tests/scripts/run_tests.py all
+python tests/scripts/run_tests.py unit --extra -s        # 透传 Catch2 参数
+```
+
+**"全部"为什么分进程**：`[unit]` 里的 `[noworker]` 用例要求"无 Worker 上下文"
+（`WorkerManager::GetCurWorker()` 为空），而 Lua 套件会 `InitMainWorker()` 设置这个
+thread_local 状态；两者在同一进程里互斥。旧 `test/unit_test` 用"正常模式 / headless
+子进程"两套进程规避，合并成单一可执行文件后由入口按套件分进程保持隔离
+（Windows 用 `_spawnv`、Linux 用 `system`），与 `run_tests.py all` 完全一致。
+命令行里只要出现 `[...]` 筛选表达式或 `--list*`，就走 Catch2 原生单进程模式。
+
+Lua 集成测试默认连接 `res/config/.env` 中的地址（由 `lua_runner.cpp` 注入 `_gb_test_env`），
+可用 `GB_TEST_*` 环境变量覆盖（**口令不写死在仓库里，运行 `[lua-integration]` 前须在 `.env` 或环境中提供**）：
+
+```bash
+export GB_TEST_REDIS_PASSWORD=<Redis 口令>
+export GB_TEST_PG_PASSWORD=<PG 口令>
+
+GB_TEST_REDIS_HOST / GB_TEST_REDIS_PORT / GB_TEST_REDIS_PASSWORD / GB_TEST_REDIS_DB
+GB_TEST_PG_HOST / GB_TEST_PG_PORT / GB_TEST_PG_USER / GB_TEST_PG_PASSWORD / GB_TEST_PG_DATABASE
+GB_TEST_NATS_URL
+GB_TEST_ETCD_URL
+```
+
+常用 Catch2 参数：`-s` 打印每条断言、`--success` 显示通过详情、`"[unit][protocol]"` 精确筛选、
+`--reporter xml` 输出 XML。
+
+默认日志完全静音；如需排查可设置环境变量：
+
+```bash
+GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
+```
+
+## 用例清单
+
+### 单元测试 `[unit]`
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `unit/protocol_test.cpp` | `ValidateMessageHeader` 合法/非法（魔数、负数、零长度、超上限、溢出、长度不一致）、`ReadMeta` 合法读取与 6 类非法输入、Meta/Header 的紧凑布局 |
+| `unit/framing_test.cpp` | 真实 TCP 栈端到端：合法帧投递、分片重组、粘包顺序、`meta_size=0` 纯数据帧、5 类畸形帧断链、半帧断开恢复、8 客户端并发收发 |
+| `unit/route_table_test.cpp` | `LockFreeRouteTable` Bind/Unbind/Freeze/Lookup、覆盖与拆分、快照隔离、4 读线程 + 200 轮改写并发不崩溃 |
+| `unit/flow_controller_test.cpp` | 无限制模式、配额扣减/耗尽/充值欠债语义、`pause_read`/`resume_read` 保存还原、并发扣减不超发 |
+| `unit/buffer_test.cpp` | `WriteBuffer`/`ReadBuffer` 往返、空缓冲、跨多块扩展、Reserve/SetData、Next/BackUp/Skip/ByteCount、`Append(ReadBuffer*)` |
+| `unit/compression_test.cpp` | LZ4 / Gzip / Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型返回空指针 |
+| `unit/timer_test.cpp` | 一次性定时器、循环定时器、系统定时器、到期顺序、回调异常隔离、关闭模式拒绝新注册并取消未到期、剩余时间查询 |
+| `unit/thread_pool_test.cpp` | 初始化/任务执行/`IsThreadPoolThread`、停止后丢弃任务、重复启停、4 线程并发投递 1000 任务 |
+| `unit/redis_value_test.cpp` | 所有类型工厂与 `as_*` 容错转换、数组/键值对、`FromReply` 覆盖 NIL/INT/DOUBLE/BOOL/STATUS/ERROR/ARRAY/MAP |
+| `unit/db_value_test.cpp` | `DbValue` 全标量类型构造读取、可空、自定义类型标签、`DbFieldTypeName` 全枚举覆盖 |
+| `unit/msgpack_test.cpp` | 标量/容器/多参数往返、截断数据返回错误码不崩溃、200 轮随机字节不崩溃 |
+| `unit/misc_test.cpp` | MD5 已知向量（含 640 字节多块输入）、端点格式化与解析、`strutil` 工具、`ResPath` 路径规范化 |
+| `unit/shutdown_test.cpp` | `ShutdownManager` 初始状态、四阶段回调顺序与重入推进、手动 `NextPhase`、`ForceShutdown`、幂等与带超时等待 |
+| `unit/config_validate_test.cpp` | `strutil::parse_port`/`parse_int` 边界与整串校验、`AppTypeMgr::TryGetServerIpPort` 正常读取及缺失节点/非法字段/语法错误/文件缺失的明确报错 |
+| `unit/redis_reconnect_test.cpp` | 内嵌假 Redis 服务端：`SetAutoReconnect` 启用后服务端主动断线 → 指数退避自动重连 → `AsyncPing` 恢复；主动 `Disconnect()` 后不再重连；重连尝试/成功计数与 `gb_redis_connected` 变化 |
+| `unit/json_response_test.cpp` | `gb::http::ToJson`/`ApiResponse`/`DataResponse<EmptyData>` 字段与顺序；含引号/反斜杠/换行的字符串经 glaze 转义后可反解；错误应答可反序列化 |
+| `unit/config_value_test.cpp` | `gb::config::ResolveValue`/`ResolveSecret`：字面量 trim 与空口令拒绝、`env:` 注入（存在/未设置/空串/缺名）、`file:` 注入（去 CR/LF/空文件/文件不存在/缺路径） |
+| `unit/log_config_test.cpp` | `logcfg::ParseLevel`/`LevelName`；`LoadOptions` 缺省与 `<log>` 全属性、非法级别/布尔/大小/路径穿越/坏 XML 报错；运行时 `SetRuntimeLevel` 切换与恢复 |
+| `unit/admin_config_test.cpp` | `ops::LoadAdminConfig`：文件/XML/服务节点缺失、未配置端点时 enabled=false、token 缺失/过短/env 未设置/合法注入、ip 为空、port 越界 |
+| `unit/admin_server_test.cpp` | 真实回环 HTTP：`/healthz` `/livez` `/readyz`（200/503 与逐项检查）、Bearer 鉴权 401、`/metrics` Prometheus 文本与注册表指标、`/version`、`/admin/log/level`（JSON/query/400）、404、Stop 幂等 |
+| `unit/metrics_test.cpp` | `metrics::Registry` Counter/Gauge 读写与 Prometheus 渲染格式、负增量/空名忽略、4 线程并发递增不丢计数；标签隔离与转义渲染；Histogram 累积分桶/`_sum`/`_count`（含带标签）；`# HELP` 输出、类型冲突忽略与 `Reset` |
+| `unit/metrics_instrumentation_test.cpp` | 真实 LoopbackServer：连接计数 `gb_connections_total/current`、消息收发计数与字节数、断链后连接数回落；`RpcCall` 无会话时 `gb_rpc_failed_total` 递增；NATS 未连接发布计入 `gb_nats_messages_dropped_total` |
+| `unit/password_hasher_test.cpp` | `PasswordHasher`：Argon2id PHC 格式前缀与校验、随机盐（同密码两次哈希不同）、错误密码/空输入失败、历史 MD5 兼容并返回 `OkNeedsRehash`、旧参数 Argon2id 标记需重算、非法格式失败、`DummyHash` 合法且不接受任意密码；`ValidateUsername`/`ValidatePassword` 规则与通用错误文案 |
+| `unit/session_token_test.cpp` | `GenerateSessionToken` 64 位小写十六进制且每次不同、格式校验拒绝非法输入、SHA-256 标准向量与 `HashSessionToken`、`ConstantTimeEquals` 语义、`RandomHex` 长度/上限 |
+| `unit/rate_limiter_test.cpp` | `FixedWindowLimiter`：窗口内放行 limit 次后拒绝、窗口滚动重置、不同 key 隔离、`Prune` 清理过期、`max_keys` 超限时有界、非法参数拒绝、`Reset` |
+| `unit/lua_sandbox_reload_test.cpp` | Lua 生产沙箱（io/debug/ffi/jit 关闭、os 白名单、load/dofile/string.dump 禁用、package.loadlib 剥离）；require 仅允许脚本根目录模块并拒绝 `../` 与绝对路径；脚本快照 sha256 指纹随修改变化；预检编译定位语法错误且不执行脚本；`LuaReloadManager` dry_run 成功/失败与无 last-good 时回滚拒绝 |
+| `unit/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`LOG_*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
+| `unit/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
+| `unit/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
+| `unit/scheduler_test.cpp` | **迁自旧 `test/unit_test`**：`ThreadPool` Init/Stop/重复 Init/嵌套 Execute/PendingCount/drain、`ThreadPoolScheduler` Execute/schedule/stat 与无 Worker 回退、`WorkerExecutor` 自定义 dispatch/拷贝移动/静态工厂，30 用例 |
+| `unit/kcp_listener_test.cpp` | **迁自旧 `test/kcp_listener_test/main.cpp`**：KCP 分支 + 多连接分发，4 客户端 × 20 轮回显（100B/4KB/64KB，跨 1376B 分段）、keep_alive(2s) 超时后会话关闭与重建，原独立程序改为 Catch2 用例 |
+
+### 微基准 `[microbench]`
+
+| 文件 | 指标 |
+|---|---|
+| `microbench/protocol_bench.cpp` | `ValidateMessageHeader`、`ReadMeta`、帧头长度计算 ns/op |
+| `microbench/buffer_bench.cpp` | `WriteBuffer` 64B/4KB/1MB 写入、`ReadBuffer` `ToString`/`Next` 吞吐、LZ4/Gzip 压缩与解压 MB/s |
+| `microbench/route_hash_msgpack_bench.cpp` | 路由表 Lookup（100 / 10000 项）、MD5 16B/1KB/64KB、msgpack pack/unpack map 与 4KB 字符串 |
+
+### 宏基准 `[macrobench]`
+
+`macrobench/echo_bench.cpp` 通过回环 TCP 全栈（真实 `Server`/`Listener`/`Session`/`MessageStream`）测量：
+
+- ping-pong RTT（64B / 1KB payload 的 avg / p50 / p95 / p99）
+- 流水线吞吐（64B / 1KB / 16KB / 64KB payload 的 MB/s、msg/s）
+- 多连接并发（8 连接 × 50 RTT、32 连接 × 20 RTT 的 req/s）
+
+### Lua 单元测试 `[lua-unit]`
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `lua/unit/msgpack_test.lua` | 整数（含 ±2^53 边界）、浮点、字符串（空串/UTF-8/NUL 字节/31/32/255/256/70000 分段长度）、布尔、多参数、20 参数、表/嵌套表、多次 unpack |
+| `lua/unit/meta_test.lua` | `net.BuildMeta` / `net.ParseMeta` 全字段往返、空表默认值、枚举值、64 位字段、短数据不越界、多次解析隔离 |
+| `lua/unit/proto_test.lua` | `TestMsg.new()` 默认值、setter/getter、索引边界、重复字段 `add_person`/`person_size`、`clear_*`、`create_msg` 与未知类型 |
+| `lua/unit/timer_test.lua` | 一次性/循环定时器、取消与幂等、到期顺序、`RegisterSystem`、回调异常隔离 |
+| `lua/unit/log_test.lua` | Info/Warning/Error 调用、空串/中文/长串/多行、连续输出 |
+| `lua/unit/registration_test.lua` | `net.Listen`/`UnListen`（2 参/3 参）、重复覆盖、注销未注册、`http`/`https` 路由注册 |
+| `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)` |
+
+### Lua 集成测试 `[lua-integration]`
+
+依赖外部服务（默认 `192.168.31.186`，环境变量可覆盖），覆盖旧 `script/unit_tests/*.lua` 全部场景并扩展：
+
+| 文件 | 覆盖内容 |
+|---|---|
+| `lua/integration/redis_test.lua` | Connect/Ping/Exists 缺失键、Set/Get/Del、SetEx/Expire/TTL、Incr/IncrBy 及错误值、Hash（HSet/HGet/HLen/HKeys/HVals/HDel）、List（LPush/RPush/LPop/RPop/LLen）、ZSet（ZAdd/ZRange/ZScore/ZRank/ZRevRank/ZCount/ZIncrBy/ZRangeWithScores/ZRem/ZCard/ZRemRangeByRank）、AsyncCall、AsyncEval、Await 协程 |
+| `lua/integration/pg_test.lua` | AsyncConnect、SELECT、DDL/参数化 Execute/Query、NULL 参数与错误 SQL、事务 Commit/Rollback、REAL/DOUBLE/TIMESTAMP/NULL 类型映射、Await（Execute/Query/Begin/Rollback）、`pg_terminate_backend` 后连接级自动重连恢复并继续查询 |
+| `lua/integration/nats_test.lua` | Connect/IsConnected、原始字节 Pub/Sub + Meta 往返、Subscribe/Reply + AsyncRequest、msgpack 模式、请求超时错误、Await Request |
+| `lua/integration/etcd_test.lua` | Connect/IsConnected、KV Put/Get/Modify/Rm 与键不存在错误、Add 重复拒绝、Ls/Rmdir、LeaseGrant/LeaseRevoke、Watch 事件与 CancelWatch、Await 协程 |
+
+## 按模块找测试（速查）
+
+改了某个模块的代码，想知道该跑哪些用例，看这张表就够了：
+
+| 改动模块 | 建议运行的用例 |
+|---|---|
+| 协议 / 帧 / 传输层 | `[unit]` 中 `protocol`、`framing`、`flow_controller`；宏基准 `echo_bench` |
+| 路由 / RPC / 连接指标 | `route_table`、`metrics_instrumentation`、`metrics` |
+| 定时器 / 线程池 / 关闭流程 | `timer`、`thread_pool`、`shutdown` |
+| Lua 沙箱 / 热重载 | `lua_sandbox_reload`、`timer`（按 owner 清理）、`[lua-unit]` 全套 |
+| 认证 / 密钥 / 限流 | `password_hasher`、`session_token`、`rate_limiter`、`config_value`、`admin_config`、`admin_server` |
+| 日志 / 链路追踪 / 指标 | `log_config`、`trace`、`metrics`、`metrics_instrumentation` |
+| HTTP / JSON 应答 | `json_response`、`trace`（HTTP 头部分）、`admin_server` |
+| Redis / PG 重连 | `redis_reconnect`；`[lua-integration]` 中 `pg_test`（强杀连接后自动恢复） |
+| 外部中间件整体 | `[lua-integration]` 全套（需要外部服务与口令环境变量） |
+
+最省事的做法是全跑一遍：`python tests/scripts/run_tests.py all`。
+
+## 基线结果
+
+以下为 **Debug（未优化）** 构建下的一次实测，仅用于相对比较与回归判断；
+Release 构建请重新运行基准获取数值。
+
+- 单元测试：`[unit]` 224 test cases / 1574 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 多连接测试）。
+- Lua 单元测试：7 files / 40 cases；Lua 集成测试：4 files / 30 cases，全部通过。
+- 微基准（示例）：
+  - `ValidateMessageHeader` ≈ 11.6 ns/op
+  - LZ4 压缩 64KB 可压缩数据 ≈ 1.2 GB/s；Gzip ≈ 168 MB/s
+  - 路由 Lookup（100 项）≈ 0.86 µs/op
+- 宏基准（示例）：
+  - ping-pong RTT：64B avg ≈ 44 µs（p50 ≈ 42 µs）
+  - 流水线吞吐：64KB payload 可达 ≈ 320 MB/s；32 并发连接 ≈ 4.0 万 req/s
+
+## 约定与注意事项
+
+- 用例文件必须先 `#include "common/test_common.h"`（内部先引入 Catch2 再引入项目头，避免
+  Catch2 `CHECK` 与 `log.h` 的 `CHECK` 冲突）。**例外**：迁自旧 `test/unit_test` 的
+  `msgpack_codec_test.cpp` / `route_test.cpp` / `scheduler_test.cpp` 保留自带的
+  `<catch2/catch_test_macros.hpp>` + `#ifdef CHECK / #undef CHECK`，效果等价；
+  新增用例请统一用 `test_common.h`。
+- `RawTcpClient` 用于精确控制字节流（逐字节分片、粘包、畸形包）；`EchoClient` 使用真实
+  `MessageStream` 收发。
+- `LoopbackServer` 使用真实网络栈与随机空闲端口，每个用例结束后必须 `Stop()`；端口探测存在
+  极小概率竞争，`Start()` 内部最多重试 5 次。
+- `[macrobench]` 依赖本机回环网络与 CPU 性能，耗时较长（秒级），CI 中可按需单独运行。
+- `ThreadPool` 为进程级单例，各用例自行 `Init/Stop`，不依赖 `App`。
+- Lua 测试脚本在文件顶层调用 `luatest.test(name, fn, { timeout_ms = ... })` 注册用例；
+  异步用例可用 `luatest.wait_until(pred, ms, label)` 轮询回调结果，或直接在用例函数内
+  使用 `redis.Await` / `pg.Await` / `nats.Await` / `etcd.Await` 协程风格。
+- `[lua]` 用例首次运行时懒初始化 main worker 与 Lua 绑定（不启动完整服务器），
+  进程退出前由 `luatest::ShutdownEnv()` 关闭中间件连接。
+- 旧 `script/unit_tests/*.lua` 仍保留作参考，但已被本目录的 Lua 集成测试取代；旧 `test/` 目录已删除。

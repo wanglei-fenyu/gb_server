@@ -26,11 +26,24 @@ std::unique_ptr<WorkGuard> g_pg_work_guard;
 std::thread             g_pg_io_thread;
 bool                    g_pg_thread_started = false;
 
+/// 回退模式（非服务器进程）按需启动后台 IO 线程，避免注册阶段空转线程泄漏
+void EnsurePgIoThread()
+{
+    if (g_pg_thread_started)
+        return;
+    g_pg_thread_started = true;
+    g_pg_work_guard = std::make_unique<WorkGuard>(
+        Asio::make_work_guard(g_pg_io_ctx));
+    g_pg_io_thread = std::thread([]() { g_pg_io_ctx.run(); });
+    g_pg_io_thread.detach();
+}
+
 /// 中间件使用的 io_context：轮询服务器共享池（每次取下一个 worker），回退到自有上下文。
 Asio::io_context& GetPgIoContext()
 {
     if (Asio::io_context* shared = gb::ProcessIoContext::TryGet())
         return *shared;
+    EnsurePgIoThread();
     return g_pg_io_ctx;
 }
 
@@ -45,11 +58,19 @@ std::shared_ptr<gb::PgConnection> g_pg_conn;
 /// 受控关闭：异步关闭全局 PG 连接（与 CloseRedisPool 对称，必须在共享 IO 池销毁前调用）。
 void ClosePgConnection()
 {
-    std::lock_guard<std::mutex> lock(g_pg_mutex);
-    if (g_pg_conn)
     {
-        auto conn = std::move(g_pg_conn);
-        conn->AsyncClose([]() {});
+        std::lock_guard<std::mutex> lock(g_pg_mutex);
+        if (g_pg_conn)
+        {
+            auto conn = std::move(g_pg_conn);
+            conn->AsyncClose([]() {});
+        }
+    }
+    if (g_pg_thread_started)
+    {
+        g_pg_work_guard.reset();
+        g_pg_io_ctx.stop();
+        g_pg_thread_started = false;
     }
 }
 
@@ -173,16 +194,7 @@ static auto BridgeCallback(gb::WorkerPtr w, sol::main_function cb)
 
 void register_postgresql(std::shared_ptr<Script>& scriptPtr)
 {
-    // ── 启动全局 PG IO 线程（服务器进程共享池已由 ServerApp 启动，无需自建）──
-    if (!gb::ProcessIoContext::HasPool() && !g_pg_thread_started)
-    {
-        g_pg_thread_started = true;
-        g_pg_work_guard = std::make_unique<WorkGuard>(
-            Asio::make_work_guard(g_pg_io_ctx));
-        g_pg_io_thread = std::thread([]() { g_pg_io_ctx.run(); });
-        g_pg_io_thread.detach();
-    }
-
+    // PG IO 上下文在真正使用时按需初始化（共享池优先，内部线程懒创建）
     auto pg = scriptPtr->create_table("pg");
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -211,25 +223,98 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
-        // 解析 Lua 配置表 → DbConfig
-        gb::DbConfig config;
-        auto read = [&](const char* key, auto& val) {
-            sol::object obj = cfg.get<sol::object>(key);
-            if (obj != sol::lua_nil && obj.is<decltype(val)>())
-                val = obj.as<decltype(val)>();
-        };
-        read("host",             config.host);
-        read("port",             config.port);
-        read("user",             config.user);
-        read("password",         config.password);
-        read("database",         config.database);
-        read("use_ssl",          config.use_ssl);
-        read("connect_timeout",  config.connect_timeout_sec);
+        auto cb_ptr = BridgeCallback(w, std::move(cb));
 
-        auto cb_ptr   = BridgeCallback(w, std::move(cb));
+        // 解析并校验 Lua 配置表 → DbConfig
+        gb::DbConfig config;
+        auto fail = [&](const std::string& msg) {
+            LOG_ERROR("[PostgreSQL] AsyncConnect config invalid: {}", msg);
+            try {
+                (*cb_ptr)(msg, false);
+            } catch (const sol::error& e) {
+                LOG_ERROR("[PostgreSQL] error callback sol::error: {}", e.what());
+            } catch (const std::exception& e) {
+                LOG_ERROR("[PostgreSQL] error callback std::exception: {}", e.what());
+            } catch (...) {
+                LOG_ERROR("[PostgreSQL] error callback unknown exception");
+            }
+        };
+
+        auto read_str = [&](const char* key, std::string& val) -> bool {
+            sol::object obj = cfg.get<sol::object>(key);
+            if (obj == sol::lua_nil)
+                return true;
+            if (!obj.is<std::string>())
+            {
+                fail(std::string(key) + " 必须是字符串");
+                return false;
+            }
+            val = obj.as<std::string>();
+            return true;
+        };
+        auto read_int = [&](const char* key, int64_t& val, bool& has) -> bool {
+            sol::object obj = cfg.get<sol::object>(key);
+            if (obj == sol::lua_nil)
+                return true;
+            if (obj.is<int64_t>())
+            {
+                val = obj.as<int64_t>();
+                has = true;
+                return true;
+            }
+            if (obj.is<double>())
+            {
+                const double d = obj.as<double>();
+                if (d == std::floor(d))
+                {
+                    val = static_cast<int64_t>(d);
+                    has = true;
+                    return true;
+                }
+            }
+            fail(std::string(key) + " 必须是整数");
+            return false;
+        };
+
+        int64_t port = 5432, timeout_sec = 5;
+        bool    has_port = false, has_timeout = false;
+        if (!read_str("host", config.host) || !read_str("user", config.user) ||
+            !read_str("password", config.password) || !read_str("database", config.database) ||
+            !read_int("port", port, has_port) || !read_int("connect_timeout", timeout_sec, has_timeout))
+            return;
+
+        if (config.host.empty() || config.user.empty() || config.database.empty())
+        {
+            fail("host / user / database 均不能为空");
+            return;
+        }
+        if (has_port && (port < 1 || port > 65535))
+        {
+            fail("port 超出范围 1..65535: " + std::to_string(port));
+            return;
+        }
+        if (has_timeout && (timeout_sec < 1 || timeout_sec > 600))
+        {
+            fail("connect_timeout 超出范围 1..600 秒: " + std::to_string(timeout_sec));
+            return;
+        }
+        config.port               = static_cast<uint16_t>(has_port ? port : 5432);
+        config.connect_timeout_sec = static_cast<int>(has_timeout ? timeout_sec : 5);
+        if (sol::object ssl_obj = cfg.get<sol::object>("use_ssl"); ssl_obj != sol::lua_nil)
+        {
+            if (!ssl_obj.is<bool>())
+            {
+                fail("use_ssl 必须是布尔值");
+                return;
+            }
+            config.use_ssl = ssl_obj.as<bool>();
+        }
+
         auto weak_w   = std::weak_ptr<gb::Worker>(w);
         auto conn_ptr = std::make_shared<std::shared_ptr<gb::PgConnection>>(
             std::make_shared<gb::PgConnection>(GetPgIoContext()));
+        // 连接级自动重连：断线后后台指数退避重试，恢复后 pg.IsConnected()/后续查询自动可用
+        (*conn_ptr)->SetAutoReconnect(true);
 
         // 异步连接
         (*conn_ptr)->AsyncConnect(config, [cb_ptr, weak_w, conn_ptr](bool ok) {
@@ -428,36 +513,24 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto cb_ptr = BridgeCallback(w, std::move(cb));
         auto weak_w = std::weak_ptr<gb::Worker>(w);
 
+        // 统一走 AsyncQuery 拿完整 DbResult：PgConnection::AsyncExecute 的
+        // 回调签名只有 uint64_t（丢弃错误信息），失败时会误报 err=""。
+        auto post_result = [cb_ptr, weak_w](gb::DbResult res) {
+            auto w = weak_w.lock();
+            if (!w || !cb_ptr->valid()) return;
+            w->Post([cb_ptr, res = std::move(res)]() {
+                if (!cb_ptr->valid()) return;
+                if (res.is_error())
+                    (*cb_ptr)(res.error().message, 0);
+                else
+                    (*cb_ptr)("", static_cast<uint64_t>(res.affected_rows()));
+            });
+        };
+
         if (!has_params)
-        {
-            // 简单 SQL → AsyncExecute
-            conn->AsyncExecute(sql,
-                [cb_ptr, weak_w](uint64_t n) {
-                    auto w = weak_w.lock();
-                    if (!w || !cb_ptr->valid()) return;
-                    w->Post([cb_ptr, n]() {
-                        if (cb_ptr->valid())
-                            (*cb_ptr)("", n);
-                    });
-                });
-        }
+            conn->AsyncQuery(sql, std::move(post_result));
         else
-        {
-            // 参数化 → 走 AsyncQuery + 取 affected_rows
-            // PgConnection 的 Execute 只支持无参数版本，参数化查询使用 Query
-            conn->AsyncQuery(sql, *params,
-                [cb_ptr, weak_w](gb::DbResult res) {
-                    auto w = weak_w.lock();
-                    if (!w || !cb_ptr->valid()) return;
-                    w->Post([cb_ptr, res = std::move(res)]() {
-                        if (!cb_ptr->valid()) return;
-                        if (res.is_error())
-                            (*cb_ptr)(res.error().message, 0);
-                        else
-                            (*cb_ptr)("", static_cast<uint64_t>(res.affected_rows()));
-                    });
-                });
-        }
+            conn->AsyncQuery(sql, *params, std::move(post_result));
     };
 
     // ── 异步事务 ──────────────────────────────────────────────────────────

@@ -177,6 +177,31 @@ void Script::Load(std::string filename)
 	});
 }
 
+bool Script::LoadFromMemory(const std::string& chunk_name, const std::string& content, std::string& err)
+{
+	lua_State* L   = this->lua_state();
+	const std::string chunk = "@" + chunk_name;
+	const int         top   = lua_gettop(L);
+	int rc = luaL_loadbufferx(L, content.data(), content.size(), chunk.c_str(), "t");
+	if (rc != LUA_OK)
+	{
+		const char* msg = lua_tostring(L, -1);
+		err = msg ? msg : "luaL_loadbufferx failed";
+		lua_settop(L, top);
+		return false;
+	}
+	rc = lua_pcall(L, 0, 0, 0);
+	if (rc != LUA_OK)
+	{
+		const char* msg = lua_tostring(L, -1);
+		err = msg ? msg : "lua_pcall failed";
+		lua_settop(L, top);
+		return false;
+	}
+	lua_settop(L, top);
+	return true;
+}
+
 void OnScriptError(sol::error&& err)
 {
 	LOG_ERROR("[script error]: {}", err.what());

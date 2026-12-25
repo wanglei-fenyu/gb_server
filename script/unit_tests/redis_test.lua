@@ -2,7 +2,7 @@
 -- unit_tests/redis_test.lua
 --
 -- Redis Lua 绑定测试（回调风格 + Await 协程风格）。
--- 被 test/unit_tests/redis_test.cpp 以绝对路径加载。
+-- 历史遗留脚本：原由旧 test/ 目标以绝对路径加载，现保留作参考。
 --
 -- 约定（与 db_test_lua_redis_pg.lua 一致）：
 --   每个 test_* 函数使用全局 redis_state 表汇报结果：
@@ -16,7 +16,7 @@ redis_state = { done = false, ok = false, msg = "" }
 
 -- 初始化 Redis 连接池（必须在任意 Async* 之前调用）
 local connect_ok = redis.Connect({
-    host      = "192.168.31.186",
+    host      = "127.0.0.1",
     port      = 6379,
     password  = "fengyu",
     db        = 0,

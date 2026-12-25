@@ -183,7 +183,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 handler = [handler_fn](const Meta& meta,
                                        const std::vector<uint8_t>& body,
                                        const std::string& reply_to) {
-                    sol::state_view lua(handler_fn.lua_state());
+                    lua_State* L = handler_fn.lua_state();
+                    sol::state_view lua(L);
 
                     sol::table meta_tbl = lua.create_table();
                     meta_tbl["mode"]          = static_cast<int>(meta.mode);
@@ -193,11 +194,19 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                     meta_tbl["sequence"]      = meta.sequence;
                     meta_tbl["compress_type"] = static_cast<int>(meta.compress_type);
 
+                    // 解包 msgpack 数据到 values 表。
+                    // 注意：unpack 会把解出的值压到 Lua 栈上，必须记录旧栈顶并在
+                    // 填充完成后恢复，否则每条消息都会泄漏栈空间。
+                    const int stack_top_before = lua_gettop(L);
                     sol::variadic_args unpacked = gb::msgpack::unpack(lua, body);
+                    const int count = static_cast<int>(unpacked.size());
                     sol::table values_tbl = lua.create_table();
-                    int idx = 1;
-                    for (auto it = unpacked.begin(); it != unpacked.end(); ++it, ++idx)
-                        values_tbl[idx] = *it;
+                    for (int i = 0; i < count; ++i)
+                    {
+                        sol::object v = unpacked.get<sol::object>(i);
+                        values_tbl[i + 1] = std::move(v);
+                    }
+                    lua_settop(L, stack_top_before);
 
                     handler_fn(meta_tbl, values_tbl, reply_to);
                 };

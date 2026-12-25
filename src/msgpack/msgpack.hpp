@@ -1024,8 +1024,10 @@ private:
         else if (byte == (uint8_t)format_t::array32)
         {
             safe_incremen();
-            std::size_t array_size = 0;
+            uint32_t array_size = 0;
             read_be_unsigned(array_size);
+            if (ec)
+                return;
             if constexpr (requires { array.reserve(std::size_t{}); })
                 if (array_size)
                     array.reserve(array_size);
@@ -1033,14 +1035,18 @@ private:
             {
                 ValueType val{};
                 unpack_type(val);
+                if (ec)
+                    return;
                 array.emplace_back(val);
             }
         }
         else if (byte == (uint8_t)format_t::array16)
         {
             safe_incremen();
-            std::size_t array_size = 0;
+            uint16_t array_size = 0;
             read_be_unsigned(array_size);
+            if (ec)
+                return;
             if constexpr (requires { array.reserve(std::size_t{}); })
                 if (array_size)
                     array.reserve(array_size);
@@ -1048,14 +1054,18 @@ private:
             {
                 ValueType val{};
                 unpack_type(val);
+                if (ec)
+                    return;
                 array.emplace_back(val);
             }
         }
         else if (byte == (uint8_t)format_t::table)
         {
             safe_incremen();
-            std::size_t table_size = 0;
+            uint32_t table_size = 0;
             read_be_unsigned(table_size);
+            if (ec)
+                return;
             if constexpr (requires { std::declval<T &>()[std::declval<int64_t>()]; })
             {
                 if (table_size > 0)
@@ -1065,7 +1075,11 @@ private:
                     int64_t key{};
                     ValueType val{};
                     unpack_type(key);
+                    if (ec)
+                        return;
                     unpack_type(val);
+                    if (ec)
+                        return;
                     array[key - 1] = std::move(val);
                 }
             }
@@ -1111,8 +1125,10 @@ private:
         else if (byte == (uint8_t)format_t::map32 || byte == (uint8_t)format_t::table)
         {
             safe_incremen();
-            std::size_t map_size = 0;
+            uint32_t map_size = 0;
             read_be_unsigned(map_size);
+            if (ec)
+                return;
             if constexpr (requires { map.reserve(std::size_t{}); })
                 if (map_size)
                     map.reserve(map_size);
@@ -1121,15 +1137,21 @@ private:
                 KeyType key{};
                 MappedType val{};
                 unpack_type(key);
+                if (ec)
+                    return;
                 unpack_type(val);
+                if (ec)
+                    return;
                 map.insert_or_assign(key, val);
             }
         }
         else if (byte == (uint8_t)format_t::map16)
         {
             safe_incremen();
-            std::size_t map_size = 0;
+            uint16_t map_size = 0;
             read_be_unsigned(map_size);
+            if (ec)
+                return;
             if constexpr (requires { map.reserve(std::size_t{}); })
                 if (map_size)
                     map.reserve(map_size);
@@ -1138,7 +1160,11 @@ private:
                 KeyType key{};
                 MappedType val{};
                 unpack_type(key);
+                if (ec)
+                    return;
                 unpack_type(val);
+                if (ec)
+                    return;
                 map.insert_or_assign(key, val);
             }
         }
@@ -1260,7 +1286,7 @@ private:
                 // fixstr
                 std::size_t strSize = byte & 0b00011111;
                 safe_incremen();
-                if (dataPointer_ + strSize <= dataEnd_)
+                if (strSize <= static_cast<std::size_t>(dataEnd_ - dataPointer_))
                 {
                     lua_pushlstring(state.lua_state(), (char *)(dataPointer_), strSize);
                     safe_incremen(strSize);
@@ -1294,9 +1320,16 @@ private:
                 array_size += uint32_t(safe_data()) << 8 * (i - 1);
                 safe_incremen();
             }
+            if (ec || array_size > static_cast<std::size_t>(dataEnd_ - dataPointer_))
+            {
+                ec = make_error_code(UnPackErrorType::eOutRange);
+                return;
+            }
             for (std::size_t i = 0; i < array_size; ++i)
             {
                 unpack_stack_proxy(state);
+                if (ec)
+                    return;
                 lua_rawseti(state.lua_state(), -2, i + 1);
             }
         }
@@ -1310,9 +1343,16 @@ private:
                 array_size += uint16_t(safe_data()) << 8 * (i - 1);
                 safe_incremen();
             }
+            if (ec || array_size > static_cast<std::size_t>(dataEnd_ - dataPointer_))
+            {
+                ec = make_error_code(UnPackErrorType::eOutRange);
+                return;
+            }
             for (std::size_t i = 0; i < array_size; ++i)
             {
                 unpack_stack_proxy(state);
+                if (ec)
+                    return;
                 lua_rawseti(state.lua_state(), -2, i + 1);
             }
         }
@@ -1326,10 +1366,23 @@ private:
                 map_size += uint32_t(safe_data()) << 8 * (i - 1);
                 safe_incremen();
             }
+            // 每个键值对至少占 2 字节（key 1 字节 + value 1 字节）
+            if (ec || map_size > static_cast<std::size_t>(dataEnd_ - dataPointer_) / 2)
+            {
+                ec = make_error_code(UnPackErrorType::eOutRange);
+                return;
+            }
             for (std::size_t i = 0; i < map_size; ++i)
             {
                 unpack_stack_proxy(state);
+                if (ec)
+                    return;
                 unpack_stack_proxy(state);
+                if (ec)
+                {
+                    lua_pop(state.lua_state(), 1);
+                    return;
+                }
                 lua_rawset(state.lua_state(), -3);
             }
         }
@@ -1343,10 +1396,22 @@ private:
                 map_size += uint16_t(safe_data()) << 8 * (i - 1);
                 safe_incremen();
             }
+            if (ec || map_size > static_cast<std::size_t>(dataEnd_ - dataPointer_) / 2)
+            {
+                ec = make_error_code(UnPackErrorType::eOutRange);
+                return;
+            }
             for (std::size_t i = 0; i < map_size; ++i)
             {
                 unpack_stack_proxy(state);
+                if (ec)
+                    return;
                 unpack_stack_proxy(state);
+                if (ec)
+                {
+                    lua_pop(state.lua_state(), 1);
+                    return;
+                }
                 lua_rawset(state.lua_state(), -3);
             }
         }
@@ -1465,6 +1530,11 @@ private:
             else if (byte == (uint8_t)format_t::float32)
             {
                 safe_incremen();
+                if (static_cast<std::size_t>(dataEnd_ - dataPointer_) < sizeof(float))
+                {
+                    ec = make_error_code(UnPackErrorType::eOutRange);
+                    return;
+                }
                 float f;
                 // 从流中快速 memcpy
                 std::memcpy(&f, dataPointer_, sizeof(float));
@@ -1474,6 +1544,11 @@ private:
             else if (byte == (uint8_t)format_t::float64)
             {
                 safe_incremen();
+                if (static_cast<std::size_t>(dataEnd_ - dataPointer_) < sizeof(double))
+                {
+                    ec = make_error_code(UnPackErrorType::eOutRange);
+                    return;
+                }
                 double d;
                 std::memcpy(&d, dataPointer_, sizeof(double));
                 safe_incremen(sizeof(double));
@@ -1580,12 +1655,16 @@ inline void Unpacker::unpack_type(std::string &value)
     else if (byte == (uint8_t)format_t::str32)
     {
         safe_incremen();
-        read_be_unsigned(strSize);
+        uint32_t len32 = 0;
+        read_be_unsigned(len32);
+        strSize = len32;
     }
     else if (byte == (uint8_t)format_t::str16)
     {
         safe_incremen();
-        read_be_unsigned(strSize);
+        uint16_t len16 = 0;
+        read_be_unsigned(len16);
+        strSize = len16;
     }
     else if (byte == (uint8_t)format_t::str8)
     {
@@ -1600,7 +1679,9 @@ inline void Unpacker::unpack_type(std::string &value)
         return;
     }
 
-    if (dataPointer_ + strSize <= dataEnd_)
+    if (ec)
+        return;
+    if (strSize <= static_cast<std::size_t>(dataEnd_ - dataPointer_))
     {
         value = std::string{dataPointer_, dataPointer_ + strSize};
         safe_incremen(strSize);
@@ -1619,12 +1700,16 @@ inline void Unpacker::unpack_type(std::vector<uint8_t> &value)
     if (byte == (uint8_t)format_t::bin32)
     {
         safe_incremen();
-        read_be_unsigned(binSize);
+        uint32_t len32 = 0;
+        read_be_unsigned(len32);
+        binSize = len32;
     }
     else if (byte == (uint8_t)format_t::bin16)
     {
         safe_incremen();
-        read_be_unsigned(binSize);
+        uint16_t len16 = 0;
+        read_be_unsigned(len16);
+        binSize = len16;
     }
     else if (byte == (uint8_t)format_t::bin8)
     {
@@ -1639,7 +1724,9 @@ inline void Unpacker::unpack_type(std::vector<uint8_t> &value)
         return;
     }
 
-    if (dataPointer_ + binSize <= dataEnd_)
+    if (ec)
+        return;
+    if (binSize <= static_cast<std::size_t>(dataEnd_ - dataPointer_))
     {
         value = std::vector<uint8_t>{dataPointer_, dataPointer_ + binSize};
         safe_incremen(binSize);

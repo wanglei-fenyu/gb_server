@@ -15,6 +15,9 @@ public:
     sol::table ProtoDecode(const char* proto, const gb::ReadBufferPtr& buffer);
 public:
 	void Load(std::string filename);
+	/// 从内存内容加载并执行一个 chunk（$chunk_name$ 用于错误定位如 @script/main.lua）。
+	/// 失败返回 false 并把 Lua 错误信息写入 err。
+	bool LoadFromMemory(const std::string& chunk_name, const std::string& content, std::string& err);
 public:
 	sol::table ProtobufTransTable(const google::protobuf::Message&& msg);
 	google::protobuf::Message* TableTransProtobuf(const char* protoName,sol::table& table);

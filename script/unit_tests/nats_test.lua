@@ -2,7 +2,7 @@
 -- unit_tests/nats_test.lua
 --
 -- NATS Lua 绑定测试（发布订阅 + 请求响应 + Await 协程）。
--- 被 test/unit_tests/nats_test.cpp 以绝对路径加载。
+-- 历史遗留脚本：原由旧 test/ 目标以绝对路径加载，现保留作参考。
 --
 -- 约定：
 --   nats_state 表汇报结果（.done / .ok / .msg）
@@ -21,7 +21,7 @@ end
 -- ── 1. Connect + IsConnected ───────────────────────────────────────
 function test_nats_connect()
     reset_nats()
-    local ret = nats.Connect("nats://192.168.31.186:4222")
+    local ret = nats.Connect("nats://127.0.0.1:4222")
     nats_state.done = true
     if ret ~= 0 then
         nats_state.msg = "Connect returned " .. tostring(ret)

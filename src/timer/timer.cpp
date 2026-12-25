@@ -3,12 +3,13 @@
 #include <iostream>
 namespace gb
 {
-Timer::Timer(int64_t id, bool is_loop, std::chrono::milliseconds duration, TimerCallBack func) 
+Timer::Timer(int64_t id, bool is_loop, std::chrono::milliseconds duration, TimerCallBack func, uint64_t owner) 
     : active_(true)
     , id_(id)
     , loop_(is_loop)
     , duration_(duration)
     , call_func_(func) 
+    , owner_(owner)
 {
 }
 
@@ -27,6 +28,11 @@ void Timer::Cancel()
     active_ = false;
 }
 
+uint64_t Timer::Owner() const
+{
+    return owner_;
+}
+
 
 int64_t Timer::DurationTime() const
 {
@@ -41,11 +47,10 @@ void Timer::operator()() const
     }
 }
 
- SteadyTimer::SteadyTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc)
-     : Timer(id, loop, time, std::move(callFunc))
+ SteadyTimer::SteadyTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc, uint64_t owner)
+     : Timer(id, loop, time, std::move(callFunc), owner)
      , end_time_point_(std::chrono::steady_clock::now() + time)
 {
-     std::cout << end_time_point_.time_since_epoch() << std::endl;
  }
 
 bool SteadyTimer::IsExpired() const
@@ -65,8 +70,8 @@ void SteadyTimer::Reset()
      end_time_point_ = std::chrono::steady_clock::now() + duration_;
 }
 
- SystemTimer::SystemTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc) 
-     : Timer(id, loop, time, std::move(callFunc))
+ SystemTimer::SystemTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc, uint64_t owner) 
+     : Timer(id, loop, time, std::move(callFunc), owner)
      , end_time_point_(std::chrono::system_clock::now() + time)
 {
     

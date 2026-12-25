@@ -6,6 +6,8 @@
 #include <concurrentqueue.h>
 #include <map>
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 
 namespace gb
@@ -38,6 +40,9 @@ private:
 	
 	ThreadPtr    m_threadPtr_;
 	std::atomic<bool> shutting_down_{false};
+	bool              m_exited_{false};
+	std::mutex        m_exit_mutex_;
+	std::condition_variable m_exit_cv_;
     std::optional<Asio::executor_work_guard<IoService::executor_type>> work_guard_;
 };
 

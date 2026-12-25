@@ -64,13 +64,12 @@ Every executable (test or server) follows the same pattern:
 5. `conan_link_libraries(target)` — links via the macro in `def.cmake`
 6. `copy_dlls_to_target(target)` — copies DLLs on Windows
 
-Binaries produced: `server_test`, `client_test`, `db_test`, `login_server`, `gateway_server`, `scene_server`.
+Binaries produced: `gb_tests`, `login_server`, `gateway_server`, `scene_server`, `db_server`.
 
 ## Architecture overview
 
 ```
-test/server_test/main.cpp     ← test entrypoint (MyApp extends App)
-test/client_test/main.cpp     ← test entrypoint (MyApp extends App)
+tests/common/test_main.cpp    ← unified test entrypoint (Catch2 v3)
 server/login_server/main.cpp  ← login server (LoginApp extends ServerApp)
 server/gateway_server/main.cpp← gateway server (GatewayApp extends ServerApp)
 server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
@@ -78,7 +77,7 @@ server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
        ├─ ServerApp (src/app/server_app.h)  ← base for game server processes
        │    ├─ CLI parsing (-t <type> -r <res> via cxxopts)
        │    ├─ Auto-creates Worker + Router registration
-       │    ├─ Starts TCP Server (ip:port from server_config.xml by APP_TYPE)
+       │    ├─ Starts TCP Server (ip:port from config.yml by APP_TYPE + instance id)
        │    └─ OnServerInit() hook for subclasses
        ├─ Worker (src/worker/)  ← N normal workers + 1 main worker
        │    ├─ concurrentqueue message passing
@@ -123,7 +122,7 @@ App (src/app/app.h)
       └─ SceneApp  (server/scene_server/) — scene server
 ```
 
-**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>`), auto-creates a NormalWorker, starts a TCP `gb::Server` on the IP/port from `res/config/server_config.xml` (looked up by `APP_TYPE`), and offers `OnServerInit()` for subclass hook.
+**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>`), auto-creates a NormalWorker, starts a TCP `gb::Server` on the IP/port from `res/config/config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for subclass hook.
 
 ### APP_TYPE enum (src/app/types.h)
 
@@ -143,12 +142,12 @@ Server presets in `start_process.bat`: login=8, scene=32, gateway=64.
 
 **Key architectural facts:**
 - All binaries include **every source file** from `src/` via glob — no per-file selection.
-- There are **6 executables**: `server_test`, `client_test`, `db_test`, `login_server`, `gateway_server`, `scene_server`.
+- There are **5 executable targets**: `gb_tests`, `login_server`, `gateway_server`, `scene_server`, `db_server`.
 - Each worker has its own Lua state (sol::state). Main worker runs the frame loop; normal workers process posted tasks.
 - Router assigns messages to workers by `MessageType % 10000` → `ServiceWorkerType` (Normal=0, AI=1, Navigation=2).
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
-- App entrypoints: `test/server_test/main.cpp`, `test/client_test/main.cpp`, `server/*/main.cpp`.
-- Server config: IP/port comes from `res/config/server_config.xml` and is selected by OS type (win_tcp vs linux_tcp) and `APP_TYPE`.
+- App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
+- Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `service_types[app_type][kind] + instance_id`; no OS-specific IP or win/linux tags.
 
 ## Code conventions
 
@@ -279,13 +278,8 @@ src/
     thread_pool.h           — ThreadPool (preemptive thread pool)
     thread_pool_scheduler.h — ThreadPoolScheduler (heavy-compute thread pool, async_simple::Executor)
 
-test/
-  server_test/        — server binary (MyApp extends App directly)
-    main.cpp, MyApp.h/.cpp, test.h/.cpp
-  client_test/        — client binary (MyApp extends App directly)
-    main.cpp, MyApp.h/.cpp, test.h/.cpp
-  db_test/            — standalone DB/Redis integration test (no App/Worker)
-    main.cpp, lua_test.h/.cpp, redis_test.h/.cpp, pg_test.h/.cpp, report.h
+tests/                — unified test suite (single gb_tests binary, Catch2 v3)
+  common/, unit/, microbench/, macrobench/, lua/
 
 server/               — **NEW** dedicated game server processes
   login_server/       — LoginApp extends ServerApp, includes HttpServer
@@ -298,7 +292,7 @@ tools/
   utf8.py             — utf8 utility
 
 res/
-  config/             — server_config.xml (IP/port per platform per APP_TYPE)
+  config/             — .env.example / .env (secrets, gitignored), config.yml (structure + port table)
   proto/              — .proto files + proto.bat codegen
     meta.proto        — Meta (MsgMode, MsgCompressType)
     msg.proto         — TestMsg (msg, index, person)
@@ -313,8 +307,8 @@ script/               — **NEW at top level** (moved from res/script/)
   start_debug.lua     — LuaPanda debugger starter (127.0.0.1:8828)
   test.lua            — RPC call test script
   test_db.lua         — Redis + PostgreSQL Lua integration test suite (coroutine + callback)
-  db_test_lua_redis_pg.lua — full Redis/PG binding test (loaded by db_test)
-  db_test_lua_test.lua     — basic Lua-C++ binding test (loaded by db_test)
+  db_test_lua_redis_pg.lua — legacy full Redis/PG Lua binding test
+  db_test_lua_test.lua     — legacy basic Lua-C++ binding test
   LuaPanda.lua        — LuaPanda debugger
 
 protobuf/             — **NEW at root**: generated .pb.h/.pb.cc output directory
@@ -343,10 +337,11 @@ The current `src/` layout has been restructured from an older layout:
 
 ## Testing
 
-- **6 executable targets**: `server_test`, `client_test`, `db_test`, `login_server`, `gateway_server`, `scene_server`.
+- **5 executable targets**: `gb_tests`, `login_server`, `gateway_server`, `scene_server`, `db_server`.
 - All include **every source file** from `src/` via glob — no per-file selection.
 - To add a new server binary, copy the `server/*/CMakeLists.txt` pattern and add it to root `CMakeLists.txt`.
-- Run: after building, `start_process.bat -s <preset> -t Debug` (presets: login, gateway, scene, server_test).
+- Run: after building, `start_process.bat -s <preset> -t Debug` (presets: db, login, gateway, scene).
+- Tests: `python tests/scripts/run_tests.py all` (five suites, each in its own process).
 - RPC registration happens inside `Worker::Post()` callbacks — **must be on the correct worker thread**.
 
 ## Protobuf codegen
@@ -388,35 +383,30 @@ Also available:
 | `RpcCall:SetCallBack(func)` | Set RPC response callback |
 | `RpcReply:Invoke(...)` | Return RPC response |
 
-## Server config (`res/config/server_config.xml`)
+## Server config (`res/config/config.yml` + `.env`)
 
-```xml
-<root>
-    <!-- default/legacy entry (for server_test) -->
-    <win_tcp ip="127.0.0.1" port="99899" />
-    <linux_tcp ip="127.0.0.1" port="99899"/>
+Secrets live only in `res/config/.env` (gitignored; template `.env.example` is committed).
+`config.yml` references them with `${KEY}`; `.env` wins over process environment variables.
+Both C++ and Go services read the same files.
 
-    <!-- Login Server -->
-    <login>
-        <win_tcp ip="127.0.0.1" port="10001"/>
-        <linux_tcp ip="127.0.0.1" port="10001"/>
-        <win_http ip="127.0.0.1" port="20001"/>
-        <linux_http ip="127.0.0.1" port="20001"/>
-    </login>
-
-    <!-- Gateway Server -->
-    <gateway>
-        <win_tcp ip="127.0.0.1" port="10002"/>
-        <linux_tcp ip="127.0.0.1" port="10002"/>
-    </gateway>
-
-    <!-- Scene Server -->
-    <scene>
-        <win_tcp ip="127.0.0.1" port="10003"/>
-        <linux_tcp ip="127.0.0.1" port="10003"/>
-    </scene>
-</root>
+```yaml
+bind_ip: "${GB_BIND_IP}"
+service_types:                 # key = APP_TYPE bitmask; 256 is reserved for Go services
+  1:   { name: dbmgr,   tcp: 10004, http: 20004, admin: 20094 }
+  8:   { name: login,   tcp: 10001, http: 20001, admin: 20091 }
+  32:  { name: space,   tcp: 10003, admin: 20093 }
+  128: { name: gateway, tcp: 10002, admin: 20092 }
+  256: { name: template, kind: go, go_http: 18001 }
+instances:
+  login: [0]
+admin: { token: "${GB_ADMIN_TOKEN}" }
+pgsql: { host: "${GB_PG_HOST}", password: "${GB_PG_PASSWORD}" }
 ```
+
+`port = service_types[app_type][kind] + instance_id`. The loader expands every
+`(app_type, kind, instance_id)`, fail-fasts on undefined `${KEY}`, unknown app_type,
+out-of-range or duplicate ports. `tools/gen_deploy.py` generates multi-instance
+directories (e.g. `--login 3` → login1/login2/login3, each with an exe and its own `.env`).
 
 ## Thread model
 
