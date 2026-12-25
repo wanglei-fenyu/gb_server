@@ -3,28 +3,37 @@
 #
 # 敏感信息（口令 / IP / 密钥 / URL）一律放在同目录 .env，这里只用 ${KEY} 引用。
 # 规则：进程环境变量优先、.env 兜底；缺 key 立即启动失败并报出 yml 路径 + key 名。
-# 端口：port = service_types[app_type][kind] + instance_id
-#       app_type 为 APP_TYPE 位掩码；kind = tcp / http / admin / go_http
-#       展开后全部端口必须全局唯一，冲突直接 fail-fast。
+# 端口：port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+#       type_slot(app_type) = APP_TYPE 中唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+#       instance_id ∈ [1, 100]，每一类服务都从 1 开始，按类型自动分块，互不冲突
+#       展开后全部端口仍校验全局唯一，冲突直接 fail-fast。
 # ============================================================================
 
 bind_ip: "${GB_BIND_IP}"
 
-# ---- 端口基准表（键 = APP_TYPE 位掩码；Go 服务用 256 保留位）----
-service_types:
-  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
-  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+# ---- 端口分块参数（按服务类型自动算块，无需手工排端口）----
+port_stride: 100
+port_bases:
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 
-# ---- 每类服务要启动的实例号（与 ConnectId::Make(type, id) 的 id 语义一致）----
+# ---- 服务类型表（键 = APP_TYPE 位掩码；kinds = 该类服务监听的端点类别）----
+service_types:
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
+
+# ---- 每类服务要启动的实例号（每类都从 1 开始；与 ConnectId::Make(type, id) 语义一致）----
 instances:
-  login:    [0]
-  gateway:  [0]
-  space:    [0]
-  dbmgr:    [0]
-  template: [0]
+  login:    [1]
+  gateway:  [1]
+  space:    [1]
+  dbmgr:    [1]
+  template: [1]
 
 # ---- 运维管理面 ----
 admin:

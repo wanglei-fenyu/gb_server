@@ -31,7 +31,7 @@ docker:
 # 生成单实例部署目录（含实例 .env、config.yml、启动脚本）；--out 相对项目根解析
 DEPLOY_OUT ?= deploy/template
 deploy: build
-	python3 ../../tools/gen_deploy.py --template 1 --out $(DEPLOY_OUT) --bin-dir $(CURDIR)/bin --platform auto --force
+	python3 ../../tools/gen_deploy.py --template 1 --out $(DEPLOY_OUT) --go-bin-dir $(CURDIR)/bin --platform auto --force
 
 clean:
 	rm -rf bin

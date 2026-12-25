@@ -34,7 +34,7 @@ int main(int argc, char* argv[]) {
 ```
 
 命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 128 -r "../res"`。
-可选 `-i <实例号>`（端口 = 基准 + 实例号）、`-e <.env 路径>`（实例专属敏感信息）。
+可选 `-i <实例号>`（1..100，端口 = `port_bases[kind] + type_slot(app_type) * port_stride + (实例号 - 1)`）、`-e <.env 路径>`（实例专属敏感信息）。
 `ServerApp` 用 cxxopts 解析，按 `APP_TYPE` 与实例号去 `res/config/config.yml` 的端口表找 IP/端口启动 TCP 服务，
 并自动创建 Worker、注册路由；配置值来自 `.env` 的 `${KEY}` 展开。
 
@@ -52,12 +52,12 @@ int main(int argc, char* argv[]) {
 
 ## APP_TYPE 对照
 
-| 值 | 常量 | 进程 | admin 端口 |
+| 值 | 常量 | 进程 | admin 端口（instance_id=1） |
 |---|---|---|---|
-| 1 | `APP_DB_MGR` | db_server | 20094 |
-| 8 | `APP_LOGIN` | login_server | 20091 |
-| 32 | `APP_SPACE` | scene_server | 20093 |
-| 128 | `APP_GATEWAY` | gateway_server | 20092 |
+| 1 | `APP_DB_MGR` | db_server | 30000 |
+| 8 | `APP_LOGIN` | login_server | 30300 |
+| 32 | `APP_SPACE` | scene_server | 30500 |
+| 128 | `APP_GATEWAY` | gateway_server | 30700 |
 
 （`start_process.bat` 里的预设：login=8、scene=32、gateway=64 是历史值，实际以 `types.h` 为准。）
 

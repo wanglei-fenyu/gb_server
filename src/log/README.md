@@ -51,7 +51,7 @@ log:/n  level: info
 ## 运行时改级别（不用重启）
 
 ```bash
-curl -X POST http://127.0.0.1:20092/admin/log/level \
+curl -X POST http://127.0.0.1:30700/admin/log/level \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"level":"debug"}'
 ```

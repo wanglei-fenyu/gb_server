@@ -4,23 +4,30 @@
 
 与 C++ / Go 的配置体系完全对齐：
   - 敏感信息只在 .env，config.yml 用 ${KEY} 引用
-  - 端口 = service_types[app_type][kind] + instance_id
-  - 实例号由本脚本按「端口全局唯一」规则自动分配，避免多实例撞车
+  - 端口按 (服务类型, 实例号) 自动分块：
+      port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+    type_slot 为 APP_TYPE 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+    每一类服务的实例号都从 1 开始，无需手工排端口
+  - 生成后仍校验端口全局唯一
 
 示例：启动 3 个 login
   python tools/gen_deploy.py --login 3
-  python tools/gen_deploy.py --service login:3 --service gateway:1 --platform linux
+  python tools/gen_deploy.py --service login:3 --service gateway:2 --platform linux
+  # C++ 与 Go 的 exe 目录不同时，分别指定，一次生成全部服务
+  python tools/gen_deploy.py --login 3 --template 1 \
+      --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
 
 输出（默认 out = deploy/）：
   deploy/
-    res/config/config.yml        # 按实例数量生成的 yml（instances 段）
+    res/config/config.yml        # instances: 段按实例数生成的 yml
     res/config/.env              # 共用敏感信息（从源 .env 拷贝）
     login1/  login_server(.exe)  .env  start.sh / start.bat
     login2/  ...
     login3/  ...
     gateway1/ ...
-    start_all.sh / start_all.bat
-    README.md                    # 端口清单与启动说明
+    start_all.sh / start_all.bat  # 一键全启（带 TERM 转发）
+    stop_all.sh / stop_all.bat    # 一键优雅关闭
+    README.md                    # 端口清单与启停说明
 """
 from __future__ import annotations
 
@@ -31,22 +38,109 @@ import shutil
 import sys
 from pathlib import Path
 
-# service name -> (app_type, exe 名, kind, 基准端口表)
-# 基准端口必须与 res/config/config.yml 的 service_types 一致。
+MAX_INSTANCE_ID = 100
+KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
+
+# service name -> (app_type, exe 名, kind, 监听端点类别)
+# app_type 与 kinds 必须与 res/config/config.yml 的 service_types 一致。
 SERVICES = {
     "login":    {"app_type": 8,   "exe": "login_server",   "kind": "cpp",
-                 "bases": {"tcp": 10001, "http": 20001, "admin": 20091}},
+                 "kinds": ["tcp", "http", "admin"]},
     "gateway":  {"app_type": 128, "exe": "gateway_server", "kind": "cpp",
-                 "bases": {"tcp": 10002, "admin": 20092}},
+                 "kinds": ["tcp", "admin"]},
     "space":    {"app_type": 32,  "exe": "scene_server",   "kind": "cpp",
-                 "bases": {"tcp": 10003, "admin": 20093}},
+                 "kinds": ["tcp", "admin"]},
     "dbmgr":    {"app_type": 1,   "exe": "db_server",      "kind": "cpp",
-                 "bases": {"tcp": 10004, "http": 20004, "admin": 20094}},
+                 "kinds": ["tcp", "http", "admin"]},
     "template": {"app_type": 256, "exe": "template-server", "kind": "go",
-                 "bases": {"go_http": 18001}},
+                 "kinds": ["go_http"]},
 }
 ORDER = ["login", "gateway", "space", "dbmgr", "template"]
-KINDS = ["tcp", "http", "admin", "go_http"]
+# 启动顺序：dbmgr 提供认证接口先起；中间件自带重连，其余顺序不敏感。
+START_ORDER = ["dbmgr", "space", "login", "gateway", "template"]
+
+
+def type_slot(app_type: int) -> int:
+    """APP_TYPE 中唯一 bit 的序号：1→0, 8→3, 32→5, 128→7, 256→8。"""
+    if app_type <= 0 or app_type > 256 or (app_type & (app_type - 1)) != 0:
+        raise SystemExit(f"非法 app_type: {app_type}（必须是 1..256 的单个 bit）")
+    return app_type.bit_length() - 1
+
+
+def read_port_config(config_path: Path) -> dict:
+    """从源 config.yml 读取 port_stride / port_bases / service_types，校验与 SERVICES 一致。
+
+    gen_deploy.py 不依赖第三方 YAML 库，这里只解析项目约定的固定写法；
+    端口公式与 C++ ConfigLoader、Go loader 保持同一份事实来源。
+    """
+    text = config_path.read_text(encoding="utf-8")
+    m = re.search(r"^port_stride:\s*(\d+)\s*$", text, re.M)
+    if not m:
+        raise SystemExit(f"{config_path} 缺少 port_stride")
+    stride = int(m.group(1))
+    if not 1 <= stride <= 1000:
+        raise SystemExit(f"{config_path}: port_stride 非法 {stride}（应为 1..1000）")
+
+    bases: dict[str, int] = {}
+    in_bases = False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("port_bases:"):
+            in_bases = True
+            continue
+        if in_bases:
+            if line and not line[0].isspace():
+                in_bases = False
+            else:
+                bm = re.match(r"\s+(tcp|http|admin|go_http):\s*(\d+)\s*$", line)
+                if bm:
+                    bases[bm.group(1)] = int(bm.group(2))
+    if not bases:
+        raise SystemExit(f"{config_path} 缺少 port_bases 端口基准表")
+
+    # service_types.<app_type>: { name: xxx, kind: cpp|go, kinds: [...] }
+    types: dict[int, dict] = {}
+    for line in text.replace("\r\n", "\n").split("\n"):
+        tm = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
+        if not tm:
+            continue
+        app_type = int(tm.group(1))
+        body = tm.group(2)
+        nm = re.search(r"name:\s*([\w-]+)", body)
+        km = re.search(r"kinds:\s*\[([^\]]*)\]", body)
+        types[app_type] = {
+            "name": nm.group(1) if nm else "",
+            "kinds": [k.strip() for k in km.group(1).split(",") if k.strip()] if km else [],
+        }
+    if not types:
+        raise SystemExit(f"{config_path} 缺少 service_types 表")
+
+    for name, spec in SERVICES.items():
+        st = types.get(spec["app_type"])
+        if st is None:
+            raise SystemExit(f"{config_path}: service_types 缺少 app_type={spec['app_type']}（{name}）")
+        if st["name"] != name:
+            raise SystemExit(f"{config_path}: service_types[{spec['app_type']}].name={st['name']}，与生成器 {name} 不一致")
+        if set(st["kinds"]) != set(spec["kinds"]):
+            raise SystemExit(
+                f"{config_path}: service_types[{spec['app_type']}].kinds={st['kinds']}，"
+                f"与生成器 {name} 的 {spec['kinds']} 不一致")
+        for kind in spec["kinds"]:
+            if kind not in bases:
+                raise SystemExit(f"{config_path}: port_bases 缺少 {kind}（{name} 需要）")
+    return {"stride": stride, "bases": bases, "types": types}
+
+
+def port_of(app_type: int, kind: str, instance_id: int, cfg: dict) -> int:
+    bases = cfg["bases"]
+    stride = cfg["stride"]
+    if kind not in bases:
+        raise SystemExit(f"未知端点类别: {kind}")
+    if not (1 <= instance_id <= MAX_INSTANCE_ID):
+        raise SystemExit(f"实例号 {instance_id} 超出范围 1..{MAX_INSTANCE_ID}")
+    port = bases[kind] + type_slot(app_type) * stride + (instance_id - 1)
+    if not (1 <= port <= 65535):
+        raise SystemExit(f"计算出的端口 {port} 超出范围")
+    return port
 
 
 def parse_env_text(text: str) -> dict[str, str]:
@@ -102,50 +196,45 @@ def replace_instances(yml_text: str, instances: dict[str, list[int]]) -> str:
     return "\n".join(lines[:start] + block + [""] + lines[end:])
 
 
-def allocate(counts: dict[str, int]) -> tuple[dict[str, list[int]], dict[str, dict[int, dict[str, int]]], dict[int, str]]:
-    """按顺序为每个实例分配 instance_id，保证展开后所有端口全局唯一。"""
-    used: dict[int, str] = {}  # port -> 描述
+def allocate(counts: dict[str, int], cfg: dict) -> tuple[dict[str, list[int]], dict[str, dict[int, dict[str, int]]], dict[int, str]]:
+    """每类服务从 1 开始按序分配实例号；端口由 (类型, 实例号) 直接计算。"""
+    used: dict[int, str] = {}
     instances: dict[str, list[int]] = {}
     ports: dict[str, dict[int, dict[str, int]]] = {}
     for name in ORDER:
         count = counts.get(name, 0)
         if count <= 0:
             continue
+        if count > MAX_INSTANCE_ID:
+            raise SystemExit(f"{name} 实例数 {count} 超过上限 {MAX_INSTANCE_ID}")
         spec = SERVICES[name]
-        instances[name] = []
+        instances[name] = list(range(1, count + 1))
         ports[name] = {}
-        for index in range(count):
-            slot = None
-            for candidate in range(0, 1001):
-                trial = {k: base + candidate for k, base in spec["bases"].items()}
-                conflict = next((f"{p} <- {desc}" for p, desc in used.items() if p in trial.values()), None)
-                if conflict:
-                    continue
-                if any(p < 1 or p > 65535 for p in trial.values()):
-                    continue
-                slot, chosen = candidate, trial
-                break
-            if slot is None:
-                raise SystemExit(f"无法为 {name}[{index}] 分配不冲突的实例号（端口已用尽）")
-            label = f"{name}{index + 1}"
+        for slot in instances[name]:
+            chosen = {kind: port_of(spec["app_type"], kind, slot, cfg)
+                      for kind in spec["kinds"]}
+            label = f"{name}{slot}"
             for kind, port in chosen.items():
+                if port in used:
+                    raise SystemExit(f"端口冲突 {port} — {label}.{kind} 与 {used[port]}")
                 used[port] = f"{label}.{kind}"
-            instances[name].append(slot)
             ports[name][slot] = chosen
     return instances, ports, used
 
 
-def copy_exe(bin_dir: Path, exe: str, platform: str, dest: Path, link: bool) -> str:
+def copy_exe(bin_dirs: list[Path], exe: str, platform: str, dest: Path, link: bool) -> str:
     name = exe + (".exe" if platform == "windows" else "")
-    src = bin_dir / name
-    if not src.exists():
-        # 允许 bin-dir 直接指向 exe 所在目录的父级或 build 根
-        alt = bin_dir / ("Debug/bin/" + name)
-        if alt.exists():
-            src = alt
-        else:
-            # exe 尚未编译：仍返回预期文件名，保证启动脚本可用，由 README 提示补齐
-            return name
+    src = None
+    for bin_dir in bin_dirs:
+        for candidate in (bin_dir / name, bin_dir / ("Debug/bin/" + name)):
+            if candidate.exists():
+                src = candidate
+                break
+        if src is not None:
+            break
+    if src is None:
+        # exe 尚未编译：仍返回预期文件名，保证启动脚本可用，由 README 提示补齐
+        return name
     target = dest / name
     if link:
         if target.exists() or target.is_symlink():
@@ -161,6 +250,118 @@ def copy_exe(bin_dir: Path, exe: str, platform: str, dest: Path, link: bool) -> 
     return name
 
 
+def write_text_exact(path: Path, text: str):
+    """精确写入文本，不做换行转换（.bat 必须恰好是 CRLF，不能变成 CRCRLF）。"""
+    with path.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def write_control_scripts(out: Path, all_starts: list[tuple[str, str]], platform: str,
+                          cfg: dict, admin_ports: list[int], exe_names: list[str]):
+    """生成 start_all / stop_all 一键启停脚本。"""
+    ordered = sorted(all_starts, key=lambda item: (START_ORDER.index(item[0].rstrip("0123456789")), item[0]))
+    ports_arg = ",".join(str(p) for p in admin_ports)
+    # 用相对项目根的路径，部署目录拷到别的机器后仍可用（check_health.py 在仓库 tools/ 下）
+    rel_health = "tools\\check_health.py" if platform == "windows" else "tools/check_health.py"
+    health_cmd = f'python3 {rel_health} --ports {ports_arg}' if ports_arg else "(无 admin 端点)"
+
+    if platform == "windows":
+        lines = ["@echo off", ":: 由 tools/gen_deploy.py 生成：一键启动全部实例（每实例一个窗口）"]
+        lines += [f'start "{label}" cmd /c ""%~dp0{label}\\{start}""' for label, start in ordered]
+        lines += [
+            "echo.",
+            'echo All windows launched. Stop all: "%~dp0stop_all.bat"',
+            f"echo Health check: {health_cmd.replace('python3 ', 'python ')}",
+            "",
+        ]
+        write_text_exact(out / "start_all.bat", "\r\n".join(lines))
+        ims = " ".join("/IM " + n for n in sorted(set(exe_names)))
+        stop = [
+            "@echo off",
+            ":: 由 tools/gen_deploy.py 生成：停止全部实例",
+            ":: Windows 控制台程序无法用 taskkill 发送优雅 TERM，只能 /F；",
+            ":: 需要四阶段优雅关闭时请在各实例窗口按 Ctrl+C。",
+            f"taskkill /F {ims} 2>nul",
+            "echo Done.",
+            "",
+        ]
+        write_text_exact(out / "stop_all.bat", "\r\n".join(stop))
+        return
+
+    start_lines = [
+        "#!/bin/sh",
+        "# 由 tools/gen_deploy.py 生成：一键启动全部实例（前台保持，Ctrl+C / TERM 优雅关闭）",
+        "set -u",
+        'DIR="$(cd "$(dirname "$0")" && pwd)"',
+        'PIDS=""',
+        'PIDS_FILE="$DIR/.pids"',
+        'echo $$ > "$DIR/.start_all.pid"',
+        "",
+        "forward_term() {",
+        '    echo "[start_all] 收到终止信号，向所有实例转发 SIGTERM ..."',
+        '    for p in $PIDS; do kill -TERM "$p" 2>/dev/null || true; done',
+        "    i=0",
+        "    while [ $i -lt 15 ]; do",
+        "        alive=0",
+        '        for p in $PIDS; do kill -0 "$p" 2>/dev/null && alive=1; done',
+        '        [ "$alive" -eq 0 ] && break',
+        "        sleep 1",
+        "        i=$((i + 1))",
+        "    done",
+        '    for p in $PIDS; do kill -KILL "$p" 2>/dev/null || true; done',
+        '    rm -f "$PIDS_FILE" "$DIR/.start_all.pid"',
+        "    exit 0",
+        "}",
+        "trap forward_term INT TERM",
+        "",
+    ]
+    for label, start in ordered:
+        start_lines.append(f'"$DIR/{label}/{start}" & PIDS="$PIDS $!"')
+    start_lines += [
+        "",
+        'printf "%s\\n" "$PIDS" > "$PIDS_FILE"',
+        'echo "[start_all] 已启动实例: $PIDS"',
+        'echo "[start_all] 停止: $DIR/stop_all.sh"',
+        f'echo "[start_all] 巡检: {health_cmd}"',
+        "wait",
+        "",
+    ]
+    (out / "start_all.sh").write_text("\n".join(start_lines), encoding="utf-8")
+    (out / "start_all.sh").chmod(0o755)
+
+    stop_lines = [
+        "#!/bin/sh",
+        "# 由 tools/gen_deploy.py 生成：一键优雅关闭全部实例",
+        'DIR="$(cd "$(dirname "$0")" && pwd)"',
+        'PIDS_FILE="$DIR/.pids"',
+        'if [ -f "$DIR/.start_all.pid" ]; then',
+        '    SPAWN="$(cat "$DIR/.start_all.pid")"',
+        '    kill -TERM "$SPAWN" 2>/dev/null || true   # 触发 start_all.sh 的 trap 转发',
+        "fi",
+        'if [ ! -f "$PIDS_FILE" ]; then',
+        '    echo "[stop_all] 未找到 $PIDS_FILE（可能已停止）。当前相关进程："',
+        '    pgrep -af "$DIR/" || true',
+        "    exit 0",
+        "fi",
+        'PIDS="$(cat "$PIDS_FILE")"',
+        'for p in $PIDS; do kill -TERM "$p" 2>/dev/null || true; done',
+        "i=0",
+        "while [ $i -lt 15 ]; do",
+        "    alive=0",
+        '    for p in $PIDS; do kill -0 "$p" 2>/dev/null && alive=1; done',
+        '    [ "$alive" -eq 0 ] && break',
+        "    sleep 1",
+        "    i=$((i + 1))",
+        "done",
+        'for p in $PIDS; do kill -KILL "$p" 2>/dev/null || true; done',
+        'rm -f "$PIDS_FILE" "$DIR/.start_all.pid"',
+        'echo "[stop_all] 已停止"',
+        "",
+    ]
+    (out / "stop_all.sh").write_text("\n".join(stop_lines), encoding="utf-8")
+    (out / "stop_all.sh").chmod(0o755)
+
+
 def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
                         slot: int, platform: str, res_dir: Path, exe_name: str):
     env_path = (dest / ".env").resolve()
@@ -170,8 +371,8 @@ def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
     if spec["kind"] == "cpp":
         args = f'-t {spec["app_type"]} -i {slot} -e "{env_arg}" -r "{res_arg}"'
         if platform == "windows":
-            (dest / "start.bat").write_text(
-                f'@echo off\r\n"%~dp0{exe_name}" {args}\r\n', encoding="utf-8")
+            write_text_exact(dest / "start.bat",
+                             f'@echo off\r\n"%~dp0{exe_name}" {args}\r\n')
         else:
             (dest / "start.sh").write_text(
                 f'#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
@@ -181,12 +382,12 @@ def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
     else:
         # Go 服务无 CLI：通过 GB_CONFIG_FILE / GB_ENV_FILE / GB_INSTANCE_ID 注入
         if platform == "windows":
-            (dest / "start.bat").write_text(
-                '@echo off\r\n'
-                f'set "GB_CONFIG_FILE={cfg_path}"\r\n'
-                f'set "GB_ENV_FILE={env_arg}"\r\n'
-                f'set "GB_INSTANCE_ID={slot}"\r\n'
-                f'"%~dp0{exe_name}"\r\n', encoding="utf-8")
+            write_text_exact(dest / "start.bat",
+                             '@echo off\r\n'
+                             f'set "GB_CONFIG_FILE={cfg_path}"\r\n'
+                             f'set "GB_ENV_FILE={env_arg}"\r\n'
+                             f'set "GB_INSTANCE_ID={slot}"\r\n'
+                             f'"%~dp0{exe_name}"\r\n')
         else:
             (dest / "start.sh").write_text(
                 '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
@@ -207,7 +408,10 @@ def main() -> int:
     parser.add_argument("--out", default="deploy", help="输出目录（默认 deploy/）")
     parser.add_argument("--config", default="res/config/config.yml", help="源 config.yml")
     parser.add_argument("--env", default="", help="源 .env（默认 <config 目录>/.env，缺失时用 .env.example）")
-    parser.add_argument("--bin-dir", default="build/Debug/Debug/bin", help="已编译可执行文件目录")
+    parser.add_argument("--bin-dir", default="build/Debug/Debug/bin",
+                        help="C++ 可执行文件目录（默认 build/Debug/Debug/bin）")
+    parser.add_argument("--go-bin-dir", default="",
+                        help="Go 可执行文件目录（默认依次查 --bin-dir 与 services/template/bin）")
     parser.add_argument("--platform", choices=["auto", "windows", "linux"], default="auto")
     parser.add_argument("--link", action="store_true", help="用符号链接代替拷贝 exe")
     parser.add_argument("--force", action="store_true", help="允许覆盖非空输出目录")
@@ -231,6 +435,7 @@ def main() -> int:
     config_src = (root / args.config).resolve() if not Path(args.config).is_absolute() else Path(args.config)
     if not config_src.exists():
         raise SystemExit(f"找不到源 config.yml: {config_src}")
+    cfg = read_port_config(config_src)
     env_src = Path(args.env) if args.env else config_src.parent / ".env"
     if not env_src.is_absolute():
         env_src = (root / env_src).resolve()
@@ -238,9 +443,18 @@ def main() -> int:
         env_src = config_src.parent / ".env.example"
     if not env_src.exists():
         raise SystemExit(f"找不到源 .env / .env.example: {env_src}")
-    bin_dir = Path(args.bin_dir)
-    if not bin_dir.is_absolute():
-        bin_dir = (root / bin_dir).resolve()
+    def resolve_dir(value: str) -> Path:
+        p = Path(value)
+        return p if p.is_absolute() else (root / p).resolve()
+
+    cpp_bin_dir = resolve_dir(args.bin_dir)
+    go_default_dir = root / "services/template/bin"
+    if args.go_bin_dir:
+        go_bin_dirs = [resolve_dir(args.go_bin_dir)]
+        go_desc = str(go_bin_dirs[0])
+    else:
+        go_bin_dirs = [cpp_bin_dir, go_default_dir]
+        go_desc = f"自动（{cpp_bin_dir} / {go_default_dir}）"
 
     out = Path(args.out)
     if not out.is_absolute():
@@ -252,7 +466,7 @@ def main() -> int:
     cfg_dir = res_dir / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
 
-    instances, ports, used = allocate(counts)
+    instances, ports, used = allocate(counts, cfg)
     yml_text = config_src.read_text(encoding="utf-8")
     (cfg_dir / "config.yml").write_text(replace_instances(yml_text, instances), encoding="utf-8")
 
@@ -266,6 +480,8 @@ def main() -> int:
     missing_exe: list[str] = []
     all_starts: list[tuple[str, str]] = []
     rows: list[str] = []
+    admin_ports: list[int] = []
+    exe_names: list[str] = []
     for name in ORDER:
         count = counts.get(name, 0)
         if count <= 0:
@@ -273,10 +489,11 @@ def main() -> int:
         spec = SERVICES[name]
         for index in range(count):
             slot = instances[name][index]
-            label = f"{name}{index + 1}"
+            label = f"{name}{slot}"
             dest = out / label
             dest.mkdir(parents=True, exist_ok=True)
-            exe_name = copy_exe(bin_dir, spec["exe"], platform, dest, args.link)
+            bin_dirs = go_bin_dirs if spec["kind"] == "go" else [cpp_bin_dir]
+            exe_name = copy_exe(bin_dirs, spec["exe"], platform, dest, args.link)
             if not (dest / exe_name).exists():
                 missing_exe.append(label + "/" + exe_name)
 
@@ -291,48 +508,55 @@ def main() -> int:
 
             start_name = "start.bat" if platform == "windows" else "start.sh"
             all_starts.append((label, start_name))
+            exe_names.append(exe_name)
+            if "admin" in ports[name][slot]:
+                admin_ports.append(ports[name][slot]["admin"])
             port_desc = " ".join(f"{k}={p}" for k, p in sorted(ports[name][slot].items()))
             rows.append(f"| {label} | {spec['app_type']} | {slot} | {port_desc} |")
 
-    if platform == "windows":
-        (out / "start_all.bat").write_text(
-            "@echo off\r\n" + "".join(
-                f'start "{label}" cmd /c "%~dp0{label}\\{start}"\r\n' for label, start in all_starts),
-            encoding="utf-8")
-    else:
-        (out / "start_all.sh").write_text(
-            '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n' +
-            "".join(f'"$DIR/{label}/{start}" &\n' for label, start in all_starts) +
-            "wait\n", encoding="utf-8")
-        (out / "start_all.sh").chmod(0o755)
+    admin_ports = sorted(set(admin_ports))
+    write_control_scripts(out, all_starts, platform, cfg, admin_ports, exe_names)
 
     readme = [
         "# 部署目录（由 tools/gen_deploy.py 生成）", "",
         f"- 平台：`{platform}`",
         f"- config.yml：`res/config/config.yml`（instances 段由脚本生成）",
         f"- 共用敏感信息：`res/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
-        f"- 端口公式：`port = service_types[app_type][kind] + instance_id`，脚本已保证全局无冲突",
+        f"- 端口公式：`port = port_bases[kind] + type_slot(app_type) * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
+        f"- 端口参数来自源 `{config_src}`（`port_stride` / `port_bases`），已校验与 `service_types` 一致",
+        f"- exe 来源：C++ `{cpp_bin_dir}`；Go `{go_desc}`",
         "", "## 实例端口清单", "",
         "| 实例 | app_type | instance_id | 端口 |", "|---|---|---|---|",
     ] + rows + [
-        "", "## 启动", "",
-        f"- 全部：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`",
+        "", "## 启动 / 停止", "",
+        f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 dbmgr → space → login → gateway → template 顺序）",
+        f"- 全部停止：`{'stop_all.bat' if platform == 'windows' else './stop_all.sh'}`",
         f"- 单个：进入 `login1/` 等目录，运行 `{'start.bat' if platform == 'windows' else './start.sh'}`",
         "- 启动脚本会带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；",
         "  Go 服务改用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量。",
+        *(["- Linux：`start_all.sh` 前台 `wait`，收到 Ctrl+C / `kill -TERM` 会向全部实例转发 SIGTERM，",
+           "  最多等待 15 秒后兜底 KILL；`.pids` / `.start_all.pid` 记录 pid，`stop_all.sh` 据此优雅关闭。"] if platform != "windows" else
+          ["- Windows：`stop_all.bat` 用 `taskkill /F`；需要四阶段优雅关闭时请在各实例窗口按 Ctrl+C。"]),
+        "", "## 启动后巡检", "",
+        "在项目根目录执行（端口按上表 admin 列）：",
+        (f"```bash\n{'python' if platform == 'windows' else 'python3'} "
+         f"{'tools/check_health.py'} --ports {','.join(str(p) for p in admin_ports)}\n```")
+        if admin_ports else "（未生成 admin 端点）",
         "",
     ]
     if missing_exe:
-        readme += ["## 注意：以下 exe 未在 --bin-dir 找到（启动脚本已生成，需自行补齐）", ""] + \
+        readme += ["## 注意：以下 exe 未在 --bin-dir / --go-bin-dir 找到（启动脚本已生成，需自行补齐）", ""] + \
                   [f"- `{m}`" for m in missing_exe] + [""]
     (out / "README.md").write_text("\n".join(readme), encoding="utf-8")
 
     print(f"生成完成: {out}")
-    print(f"平台: {platform}  实例数: {sum(counts.values())}  端口数: {len(used)}")
+    print(f"平台: {platform}  实例数: {sum(counts.values())}  端口数: {len(used)}  "
+          f"port_stride={cfg['stride']}  port_bases={cfg['bases']}")
     for label, start in all_starts:
         print(f"  {label}/{start}")
+    print(f"  {'start_all.bat + stop_all.bat' if platform == 'windows' else 'start_all.sh + stop_all.sh'}")
     if missing_exe:
-        print("缺少 exe（用 --bin-dir 指定）:")
+        print("缺少 exe（用 --bin-dir / --go-bin-dir 指定）:")
         for m in missing_exe:
             print("  " + m)
     return 0

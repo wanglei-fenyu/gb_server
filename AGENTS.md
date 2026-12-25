@@ -147,7 +147,7 @@ Server presets in `start_process.bat`: login=8, scene=32, gateway=64.
 - Router assigns messages to workers by `MessageType % 10000` → `ServiceWorkerType` (Normal=0, AI=1, Navigation=2).
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
-- Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `service_types[app_type][kind] + instance_id`; no OS-specific IP or win/linux tags.
+- Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)` (instance_id starts at 1); no OS-specific IP or win/linux tags.
 
 ## Code conventions
 
@@ -391,20 +391,28 @@ Both C++ and Go services read the same files.
 
 ```yaml
 bind_ip: "${GB_BIND_IP}"
+port_stride: 100               # 100 ports reserved per APP_TYPE bit
+port_bases:                    # per-endpoint band, non-overlapping
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 service_types:                 # key = APP_TYPE bitmask; 256 is reserved for Go services
-  1:   { name: dbmgr,   tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   tcp: 10003, admin: 20093 }
-  128: { name: gateway, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
 instances:
-  login: [0]
+  login: [1]
 admin: { token: "${GB_ADMIN_TOKEN}" }
 pgsql: { host: "${GB_PG_HOST}", password: "${GB_PG_PASSWORD}" }
 ```
 
-`port = service_types[app_type][kind] + instance_id`. The loader expands every
-`(app_type, kind, instance_id)`, fail-fasts on undefined `${KEY}`, unknown app_type,
+`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`,
+where `type_slot` is the bit index of `app_type` (1→0, 8→3, 32→5, 128→7, 256→8) and
+`instance_id` starts at 1 for every service type (1..100). The loader expands every
+`(app_type, kind, instance_id)`, fail-fasts on undefined `${KEY}`, invalid app_type,
 out-of-range or duplicate ports. `tools/gen_deploy.py` generates multi-instance
 directories (e.g. `--login 3` → login1/login2/login3, each with an exe and its own `.env`).
 

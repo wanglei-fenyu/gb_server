@@ -46,7 +46,7 @@ ServerApp::ServerApp(int argc, char* argv[])
     options.add_options()
         ("t,type", "process type (APP_TYPE bitmask)", cxxopts::value<std::string>())
         ("r,res",  "resource path", cxxopts::value<std::string>())
-        ("i,instance", "instance id, port = base + id", cxxopts::value<int>())
+        ("i,instance", "instance id (1..100), port = port_bases[kind] + type_slot * port_stride + id - 1", cxxopts::value<int>())
         ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
 
     try
@@ -87,8 +87,9 @@ ServerApp::ServerApp(int argc, char* argv[])
         if (result.count("instance"))
         {
             const int id = result["instance"].as<int>();
-            if (id < 0 || id > 1000)
-                cli_error_ = "无效的 -i/--instance 值 " + std::to_string(id) + "（应为 0..1000）";
+            if (id < 1 || id > gb::config::kMaxInstanceId)
+                cli_error_ = "无效的 -i/--instance 值 " + std::to_string(id) + "（应为 1.." +
+                             std::to_string(gb::config::kMaxInstanceId) + "）";
             else
                 gb::config::ConfigLoader::Instance()->SetInstanceId(id);
         }

@@ -50,7 +50,7 @@ docker build -t gbserver/template .
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `SVC_NAME` | `template` | 服务名，日志字段与 NATS 客户端名 |
-| `SVC_HTTP_ADDR` | `:8080` | HTTP 监听地址（**仅纯环境变量回退模式**；有 `config.yml` 时端口由 `18001 + GB_INSTANCE_ID` 决定，此项被忽略） |
+| `SVC_HTTP_ADDR` | `:8080` | HTTP 监听地址（**仅纯环境变量回退模式**；有 `config.yml` 时端口按 `(app_type=256, GB_INSTANCE_ID)` 分块计算，此项被忽略；实例 1 为 `:18800`） |
 | `SVC_NATS_URL` | `nats://127.0.0.1:4222` | NATS 地址，逗号分隔可配置多个 |
 | `SVC_NATS_QUEUE` | `template-svc` | NATS 队列组，同服务多实例共享做负载均衡 |
 | `SVC_REQUEST_TIMEOUT` | `2s` | 一次 NATS 命令请求超时 |
@@ -61,8 +61,8 @@ docker build -t gbserver/template .
 进程环境变量优先、`.env` 兜底，缺 key 立即 fail-fast 并报出 yml 路径 + key 名。
 定位方式：`GB_CONFIG_FILE` 指定 `config.yml`（否则从当前目录向上 6 层找 `res/config/config.yml`），
 `GB_ENV_FILE` 指定 `.env`（否则取 yml 同目录的 `.env`），`GB_INSTANCE_ID` 决定实例号（默认 0）。
-端口表按 `service_types[app_type][kind] + instance_id` 展开，Go 服务用 `app_type=256`、
-`go_http: 18001`，并校验端口全局唯一。找不到 config.yml 时回退到纯环境变量模式。
+端口表按 `port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)` 展开，Go 服务用 `app_type=256`（`type_slot=8`）、
+`port_bases.go_http: 18000`、`port_stride: 100`，实例 1 为 `18800`，并校验端口全局唯一。找不到 config.yml 时回退到纯环境变量模式。
 
 非法配置会在启动阶段直接失败并打印具体字段；运行期 NATS 断线由客户端后台自动重连
 （无限重试、等待 2s、抖动 0.5–2s），与 C++ 侧 cnats 配置保持一致。

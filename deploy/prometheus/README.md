@@ -6,12 +6,12 @@
 
 ## 1. 端口与端点
 
-| 进程 | admin 端口 | 说明 |
+| 进程 | admin 端口（instance_id=1） | 说明 |
 |---|---|---|
-| `login_server` | 20091 | `config.yml` `service_types[8].admin` + 实例号 |
-| `gateway_server` | 20092 | `service_types[128].admin` + 实例号 |
-| `scene_server` (APP_SPACE) | 20093 | `service_types[32].admin` + 实例号 |
-| `db_server` (APP_DB_MGR) | 20094 | `service_types[1].admin` + 实例号 |
+| `db_server` (APP_DB_MGR) | 30000 | `port_bases.admin + type_slot(1)*port_stride + (实例号 - 1)` |
+| `login_server` | 30300 | 同上，`type_slot(8)=3` |
+| `scene_server` (APP_SPACE) | 30500 | 同上，`type_slot(32)=5` |
+| `gateway_server` | 30700 | 同上，`type_slot(128)=7` |
 
 - 免鉴权：`GET /healthz`、`GET /livez`、`GET /readyz`
 - Bearer token：`GET /metrics`、`GET /version`、`POST /admin/log/level`

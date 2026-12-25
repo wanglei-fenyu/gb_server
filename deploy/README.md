@@ -10,14 +10,14 @@
 
 | 路径 | 作用 |
 |---|---|
-| `prometheus/prometheus.yml` | 抓取配置：job `gb_server`，4 个 targets `127.0.0.1:20091..20094`，带 `app` 标签，15s 间隔，`bearer_token_file` |
+| `prometheus/prometheus.yml` | 抓取配置：job `gb_server`，4 个 targets `127.0.0.1:30000/30300/30500/30700`，带 `app` 标签，15s 间隔，`bearer_token_file` |
 | `prometheus/alert_rules.yml` | 3 条告警：`TargetDown`（1m critical）、`LoginFailedBurst`（5m > 100）、`RateLimitBurst`（5m > 20） |
 | `prometheus/README.md` | 部署步骤、`promtool` 校验、Docker host 网络运行、排查 |
 | `prometheus/secrets/` | 放 `admin_token` 文件，**已被 `.gitignore` 忽略**，禁止提交真实 token |
 
 ## 接入前提
 
-1. 每个进程按 `config.yml` 端口表（`service_types[app_type].admin + 实例号`）启动 admin 端口（仅 127.0.0.1）；
+1. 每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，实例号从 1 起）启动 admin 端口（仅 127.0.0.1）；
 2. 在 `res/config/.env` 中设置 `GB_ADMIN_TOKEN`（至少 16 字符，`config.yml` 用 `${GB_ADMIN_TOKEN}` 引用）；
 3. 把同一个 token 写到 `deploy/prometheus/secrets/admin_token`，与 `prometheus.yml` 的
    `bearer_token_file: /etc/prometheus/secrets/admin_token` 对应。
@@ -33,7 +33,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 promtool check config deploy/prometheus/prometheus.yml
 
 # 手动看某个进程的指标
-curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20094/metrics | grep '^gb_'
+curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30000/metrics | grep '^gb_'
 ```
 
 > 指标按首次使用出现：刚启动没有流量时很多 `gb_*` 看不到，属正常。

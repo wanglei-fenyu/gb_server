@@ -8,6 +8,10 @@ c++ 网络游戏服务器框架
 > 常用入口：[运维手册](docs/operations/README.md) · [配置说明](res/config/README.md) ·
 > [Lua 热重载](src/script/README.md) · [可观测/指标](src/observability/README.md) ·
 > [安全](src/security/README.md) · [测试](tests/README.md)。
+>
+> **一键启停**（`Debug`、实例号 1；`-t Release` / `-i N` 可覆盖）：Windows 用 `start_all.bat` /
+> `stop_all.bat`，Linux 用 `./start_all.sh` / `./stop_all.sh`；多实例部署用
+> `tools/gen_deploy.py` 生成目录下的 `start_all.*` / `stop_all.*`。详见 [教程第 9 章](docs/DEPLOY_GUIDE.md)。
 
 # 编译
 ## windows
@@ -48,8 +52,8 @@ c++ 网络游戏服务器框架
 >
 > 未设置或长度不足时进程在启动阶段 fail-fast（退出码 1）。仓库内不保存任何明文口令/私钥。
 
-- **运维管理面**：每个进程按 `config.yml` 端口表（`service_types[app_type].admin + 实例号`）监听 `127.0.0.1`
-  （`login`:20091、`gateway`:20092、`space`:20093、`dbmgr`:20094），默认仅本机可访问，对外由反向代理/隧道暴露。
+- **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`）监听 `127.0.0.1`
+  （实例 1：`dbmgr`:30000、`login`:30300、`space`:30500、`gateway`:30700），默认仅本机可访问，对外由反向代理/隧道暴露。
   - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
   - Bearer token：`GET /metrics`（Prometheus 文本）、`GET /version`、`POST /admin/log/level`（`{"level":"debug"}` 或 `?level=debug`）、`POST /admin/lua/reload`、`POST /admin/lua/rollback`、`GET /admin/lua/status`
 - **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）；
@@ -938,17 +942,17 @@ Worker::OnStart()
   - release：`watch=false`，执行 GM 命令生效：
     ```bash
     # 预检（语法/字节码编译，不切换）
-    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{"dry_run":true}'
     # 灰度单个 worker / 全量
-    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{"workers":[0]}'
-    curl -X POST http://127.0.0.1:20092/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{}'
     # 回滚到上一次成功版本（内存 last-good 快照）
-    curl -X POST http://127.0.0.1:20092/admin/lua/rollback -H "Authorization: Bearer $GB_ADMIN_TOKEN" -d '{}'
+    curl -X POST http://127.0.0.1:30300/admin/lua/rollback -H "Authorization: Bearer $GB_ADMIN_TOKEN" -d '{}'
     # 状态
-    curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20092/admin/lua/status
+    curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30300/admin/lua/status
     ```
 - **切换流程**：全量预检编译（临时 Lua 状态，不执行）→ 逐 Worker 帧边界：`OnHotLeave()` → 新 `sol::state` + 沙箱 + 绑定 → 执行新 `main.lua` → `OnHotEnter()` →
   取消旧脚本代定时器（timer 按 worker 的 Lua 代打归属标签，C++ 定时器不受影响）→ 切换并保留旧状态（避免异步回调悬空）。

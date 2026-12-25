@@ -48,3 +48,7 @@ deploy/prometheus/secrets/
 
 # WorkBuddy 会话数据与临时产物（本地辅助脚本、日志、同步包，禁止入库）
 .workbuddy/
+
+# Python 工具脚本的字节码缓存
+__pycache__/
+*.pyc

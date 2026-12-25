@@ -36,10 +36,16 @@ cp res/config/.env.example res/config/.env
 
 ```yaml
 bind_ip: "${GB_BIND_IP}"          # 不再区分 Windows / Linux
-service_types:                    # 端口基准表，键 = APP_TYPE 位掩码
-  8: { name: login, tcp: 10001, http: 20001, admin: 20091 }
-instances:                        # 每类服务要启动的实例号
-  login: [0]
+port_stride: 100                  # 每类服务预留 100 个端口
+port_bases:                       # 按端点类别分带，彼此不重叠
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
+service_types:                    # 键 = APP_TYPE 位掩码；kinds = 该类监听的端点
+  8: { name: login, kind: cpp, kinds: [tcp, http, admin] }
+instances:                        # 每类服务要启动的实例号（从 1 开始）
+  login: [1]
 admin:    { token: "${GB_ADMIN_TOKEN}" }
 pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ... }
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
@@ -56,7 +62,7 @@ lua:      { watch: false, debug: false, dir: ../script }
 |---|---|
 | `log:` | [日志模块](../../src/log/README.md) |
 | `lua:` | [Lua 与热重载](../../src/script/README.md) |
-| `admin:` / `service_types.*.admin` | [可观测模块 admin 管理面](../../src/observability/README.md) |
+| `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../src/observability/README.md) |
 | `pgsql:` / `redis:` / `nats:` / `etcd:` | [中间件模块](../../src/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../src/security/README.md) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |
@@ -65,30 +71,34 @@ lua:      { watch: false, debug: false, dir: ../script }
 ## 端口公式
 
 ```
-port = service_types[app_type][kind] + instance_id
+port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 ```
 
-- `app_type` 为 `APP_TYPE` 位掩码；Go 服务用保留位 `256`
-- `kind` ∈ `tcp / http / admin / go_http`
-- `instance_id` **从 0 起**，与 `ConnectId::Make(type, id)` 低 32 位语义一致
+- `type_slot(app_type)` = `APP_TYPE` 中唯一 bit 的序号：`1→0, 8→3, 32→5, 128→7, 256→8`（Go 服务用保留位 `256`）
+- `kind` ∈ `tcp / http / admin / go_http`；每类服务在 `service_types.<type>.kinds` 中声明自己监听哪些端点
+- `instance_id` **从 1 开始**（1..100），每一类服务都独立编号，同类中第 N 个实例端口依次 +1；
+  因不同服务类型之间隔着 `port_stride=100`，**无需手工排端口，也不会跨类型撞车**
 - 加载器会展开全部 `(app_type, kind, instance_id)` 并校验：**端口全局唯一**、
-  `app_type` 必须是已知键、`instances` 里的服务名必须在 `service_types` 登记，冲突直接 fail-fast
+  `app_type` 必须是单个 bit、`instances` 里的服务名必须在 `service_types` 登记，冲突直接 fail-fast
 
-单实例端口（与改造前完全一致）：
+单实例（instance_id = 1）端口：
 
-| 进程 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1） |
-|---|---|---|---|---|
-| login_server | 8 | 10001 | 20001 | 20091 |
-| gateway_server | 128 | 10002 | — | 20092 |
-| scene_server (APP_SPACE) | 32 | 10003 | — | 20093 |
-| db_server (APP_DB_MGR) | 1 | 10004 | 20004 | 20094 |
-| Go template | 256 | — | 18001 (`go_http`) | — |
+| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1） |
+|---|---|---|---|---|---|
+| db_server (APP_DB_MGR) | 1 | 0 | 11000 | 20000 | 30000 |
+| login_server | 8 | 3 | 11300 | 20300 | 30300 |
+| scene_server (APP_SPACE) | 32 | 5 | 11500 | — | 30500 |
+| gateway_server | 128 | 7 | 11700 | — | 30700 |
+| Go template | 256 | 8 | — | 18800 (`go_http`) | — |
+
+例如 `login` 三个实例：`11300/20300/30300`、`11301/20301/30301`、`11302/20302/30302`；
+`gateway` 三个实例：`11700/30700`、`11701/30701`、`11702/30702`。
 
 > admin 只绑回环地址，外部访问走 SSH 隧道或本机反代，不要暴露公网。
 
 ## 多实例部署
 
-`tools/gen_deploy.py` 按「端口全局唯一」规则为每个实例分配 `instance_id`，生成：
+`tools/gen_deploy.py` 按每类服务从 1 开始的实例号生成目录与端口清单（已保证全局无冲突）：
 
 ```
 deploy/
@@ -96,17 +106,25 @@ deploy/
   res/config/.env           # 共用敏感信息
   login1/  login_server(.exe)  .env  start.sh|start.bat
   login2/  ...
-  start_all.sh|start_all.bat
-  README.md                 # 端口清单
+  start_all.sh|start_all.bat   # 一键全启（按 dbmgr → space → login → gateway → template）
+  stop_all.sh|stop_all.bat     # 一键优雅关闭
+  README.md                 # 端口清单与启停/巡检说明
 ```
 
 ```bash
 python tools/gen_deploy.py --login 3                    # 3 个 login
 python tools/gen_deploy.py --service gateway:2 --platform linux
+# C++ 与 Go exe 目录不同时分别指定，一次生成含 Go 的完整部署目录
+python tools/gen_deploy.py --login 3 --template 1 \
+    --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
 ```
 
-启动脚本带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；Go 服务改用
-`GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量。详见 [工具手册](../../tools/README.md)。
+exe 路径由 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）与 `--go-bin-dir`（Go，默认依次查 `--bin-dir` 和 `services/template/bin`）指定，
+生成器会把 exe 拷贝/链接到各实例目录。启动脚本带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；Go 服务改用
+`GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量。
+Linux 的 `start_all.sh` 会把子进程 pid 写入 `.pids`，收到 `Ctrl+C` / `SIGTERM` 时向全部实例转发 `SIGTERM`（最多等 15s 后兜底 KILL）；
+`stop_all.sh` 据此优雅关闭。端口参数由生成器从 `config.yml` 的 `port_stride` / `port_bases` 读取并校验与 `service_types` 一致，
+不与配置漂移。详见 [工具手册](../../tools/README.md)。
 
 ## 需要注意
 

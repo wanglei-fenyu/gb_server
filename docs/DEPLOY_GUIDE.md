@@ -24,7 +24,7 @@
 | 6 | 首次启动 | 单进程 | `/healthz` = 200 |
 | 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 | `/targets` 4 个 UP、巡检脚本全 OK |
 | 8 | 多实例部署 | `deploy/` 目录（生成器产物） | 端口清单无冲突 |
-| 9 | **脚本启动** | `start_all.sh` / `start_all.bat` | 一键拉起 + 一键巡检 + 优雅关闭 |
+| 9 | **脚本启动** | `start_all.*` / `stop_all.*` | 一键拉起 + 一键巡检 + 优雅关闭 |
 
 一句话架构：**`.env` 存敏感信息 → `config.yml` 用 `${KEY}` 引用并算端口 →
 `gen_deploy.py` 生成实例目录 → `start_all.sh` 拉起 → `check_health.py` + Prometheus 盯着**。
@@ -300,15 +300,22 @@ export GB_ADMIN_TOKEN=override-token-20261225-abcdef
 ```yaml
 bind_ip: "${GB_BIND_IP}"                 # 不再区分 win/linux IP
 
-service_types:                           # 端口基准表，键 = APP_TYPE 位掩码
-  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
-  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+port_stride: 100                         # 每类服务预留 100 个端口
+port_bases:                              # 按端点类别分带
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 
-instances:                               # 每类服务要启动的实例号（从 0 起）
-  login: [0]   gateway: [0]   space: [0]   dbmgr: [0]   template: [0]
+service_types:                           # 键 = APP_TYPE 位掩码；kinds = 该类监听的端点
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
+
+instances:                               # 每类服务要启动的实例号（从 1 起）
+  login: [1]   gateway: [1]   space: [1]   dbmgr: [1]   template: [1]
 
 admin:   { token: "${GB_ADMIN_TOKEN}" }   # 管理面 Bearer
 pgsql:   { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ..., password: "${GB_PG_PASSWORD}" }
@@ -336,21 +343,24 @@ lua:                                     # 沙箱 / 热重载（第 7.8 节）
 ### 5.4 端口公式（必背）
 
 ```
-port = service_types[app_type][kind] + instance_id
+port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 ```
 
-- `app_type`：`1=dbmgr, 8=login, 32=space, 128=gateway, 256=template(Go)`
-- `kind`：`tcp / http / admin / go_http`
-- `instance_id` 从 0 起，加载器会展开全部 `(app_type, kind, id)` 并校验**端口全局唯一**、
-  `app_type` 已知、`instances` 里的服务名已登记；冲突直接启动失败。
+- `type_slot(app_type)` = `APP_TYPE` 唯一 bit 的序号：`1→0, 8→3, 32→5, 128→7, 256→8`
+- `kind`：`tcp / http / admin / go_http`，各类基准见 `port_bases`
+- `instance_id` **从 1 起（1..100）**，每一类服务独立编号，`port_stride=100` 保证按类型自动分块、互不冲突；
+  加载器仍展开全部 `(app_type, kind, id)` 并校验**端口全局唯一**、`app_type` 合法、`instances` 服务名已登记；冲突直接启动失败。
 
-| 进程 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1） |
-|---|---|---|---|---|
-| login_server | 8 | 10001 | 20001 | 20091 |
-| gateway_server | 128 | 10002 | — | 20092 |
-| scene_server | 32 | 10003 | — | 20093 |
-| db_server | 1 | 10004 | 20004 | 20094 |
-| Go template | 256 | — | 18001 (`go_http`) | — |
+| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（仅 127.0.0.1，id=1） |
+|---|---|---|---|---|---|
+| db_server | 1 | 0 | 11000 | 20000 | 30000 |
+| login_server | 8 | 3 | 11300 | 20300 | 30300 |
+| scene_server | 32 | 5 | 11500 | — | 30500 |
+| gateway_server | 128 | 7 | 11700 | — | 30700 |
+| Go template | 256 | 8 | — | 18800 (`go_http`) | — |
+
+同类多实例依次 +1（如 `login1..3` 的 admin 为 `30300 / 30301 / 30302`，`gateway1..3` 为 `30700 / 30701 / 30702`），
+每类都从 1 开始，无需手工避让其它服务类型。
 
 ### 5.5 fail-fast 报错速查
 
@@ -359,7 +369,8 @@ port = service_types[app_type][kind] + instance_id
 | `引用了未定义的键 ${KEY}` | `.env` 缺 key 且进程环境没有；报错里带 yml 路径 |
 | admin token 相关失败 | `GB_ADMIN_TOKEN` 为空或 < 16 字符 |
 | PG / Redis 口令校验失败 | PG 必填口令；Redis 非回环地址必填口令 |
-| 端口冲突 / 未知 app_type | `service_types` 或 `instances` 段写错 |
+| 端口冲突 / 未知 app_type / 端点类别缺基准 | `service_types` / `port_bases` / `instances` 段写错 |
+| `GB_INSTANCE_ID 非法: "0"（应为 1..100）` | 旧版共用 `.env` 残留了 `GB_INSTANCE_ID=0`；改为 `1` 或删掉该键（实例专属，应由 `-i` 或实例 `.env` 提供） |
 | 日志/Lua 配置非法 | 非法级别、布尔、大小、路径穿越 |
 
 改 `config.yml` / `.env` **需要重启进程**；只有 Lua 脚本支持热重载。
@@ -382,7 +393,7 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 ```
 -t / --type <APP_TYPE>       必需，十进制位掩码：1 / 8 / 32 / 128
 -r / --res <资源根目录>      指向 res/，程序读 <res>/config/config.yml 与 <res>/config/.env
--i / --instance <0..1000>    实例号，端口 = 基准 + 该值
+-i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + type_slot * stride + (该值 - 1)
 -e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <res>/config/.env
 ```
 
@@ -421,8 +432,8 @@ build\Debug\Debug\bin\gateway_server.exe -t 128 -r "%CD%\res"
 ### 6.4 预期结果
 
 ```bash
-curl -s http://127.0.0.1:20092/healthz     # {"status":"ok"}
-curl -s http://127.0.0.1:20092/readyz      # {"status":"ready",...,"checks":[{"name":"server","ok":true,...}]}
+curl -s http://127.0.0.1:30300/healthz     # {"status":"ok"}（login 实例 1）
+curl -s http://127.0.0.1:30300/readyz      # {"status":"ready",...,"checks":[{"name":"server","ok":true,...}]}
 ```
 
 - 启动失败：`App::Init() != 0` → 打印原因 → 退出码 `1`（不会崩溃、不会 139）。
@@ -443,7 +454,8 @@ curl -s http://127.0.0.1:20092/readyz      # {"status":"ready",...,"checks":[{"n
 
 ### 7.1 第一层：admin 管理面
 
-每个进程独立监听 `127.0.0.1:<service_types[app_type].admin + 实例号>`，
+每个进程独立监听 `127.0.0.1:<port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)>`，
+（实例号从 1 起，见 [5.4 端口公式](#54-端口公式必背)），
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**，外部访问走 SSH 隧道 / 反代。
 
 | 方法与路径 | 鉴权 | 说明 |
@@ -463,11 +475,11 @@ token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**�
 
 ```bash
 TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
-curl -s http://127.0.0.1:20092/healthz
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:20092/version
+curl -s http://127.0.0.1:30300/healthz
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30300/version
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
      -H 'Content-Type: application/json' -d '{"level":"debug"}' \
-     http://127.0.0.1:20092/admin/log/level
+     http://127.0.0.1:30300/admin/log/level
 ```
 
 ### 7.2 探针怎么给编排用
@@ -501,13 +513,13 @@ log:
 
 ```bash
 grep 'tid=' log4/*.log | head
-curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20004/api/... -i | grep -i x-trace
+curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20000/api/... -i | grep -i x-trace
 ```
 
 ### 7.4 第三层：metrics 指标
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:20094/metrics | grep -E '^# (HELP|TYPE) gb_|^gb_'
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30000/metrics | grep -E '^# (HELP|TYPE) gb_|^gb_'
 ```
 
 指标分组（全部带 `# HELP`）：
@@ -553,13 +565,13 @@ scrape_configs:
     metrics_path: /metrics
     bearer_token_file: /etc/prometheus/secrets/admin_token
     static_configs:
-      - targets: ['127.0.0.1:20091']
+      - targets: ['127.0.0.1:30300']
         labels: { app: login }
-      - targets: ['127.0.0.1:20092']
+      - targets: ['127.0.0.1:30700']
         labels: { app: gateway }
-      - targets: ['127.0.0.1:20093']
+      - targets: ['127.0.0.1:30500']
         labels: { app: space }
-      - targets: ['127.0.0.1:20094']
+      - targets: ['127.0.0.1:30000']
         labels: { app: dbmgr }
 ```
 
@@ -622,9 +634,13 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 `gb_uptime_seconds`）、`/version`（带 token）。token 自动从 `--token` / `--token-file` /
 `GB_ADMIN_TOKEN` / `deploy/prometheus/secrets/admin_token` / `res/config/.env` 里找。
 
+默认端口**按 `res/config/config.yml` 动态展开**：读 `port_bases.admin` / `port_stride` /
+`service_types` / `instances`，按端口公式算出全部实例的 admin 端口（多实例自动覆盖），
+并用 `login1`、`gateway2` 之类标注实例名；解析不到配置才回退到单实例内置值。
+
 ```bash
-python tools/check_health.py                                   # 默认 20091..20094
-python tools/check_health.py --ports 20091,20092,20093,20094,20095
+python tools/check_health.py                                   # 默认 = config.yml 全部实例的 admin 端口
+python tools/check_health.py --ports 30300,30301,30700
 python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token --json
 ```
 
@@ -632,8 +648,8 @@ python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token 
 
 ```
 === gb_server 巡检  host=127.0.0.1  token=res/config/.env:GB_ADMIN_TOKEN ===
-  :20091  login    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
-  :20092  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30300  login    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30700  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
   ...
 === 结果: 全部通过 ===
 ```
@@ -684,19 +700,22 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 | `--service NAME:N` | 通用写法，可重复 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
 | `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
-| `--bin-dir DIR` | 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
+| `--bin-dir DIR` | **C++** 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
+| `--go-bin-dir DIR` | **Go** 已编译 exe 目录；不指定时依次查 `--bin-dir` 与 `services/template/bin` |
 | `--platform windows\|linux` | exe 后缀与启动脚本格式 |
 | `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
 
 ### 8.2 完整示例
 
 ```bash
+# C++ 与 Go exe 目录不同时显式分别指定，一次生成全部服务
 python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 \
-  --template 1 --out deploy_prod --platform linux --force
+  --template 1 --out deploy_prod --platform linux --force \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
 ```
 
 生成 `login1/ login2/ login3/ gateway1/ space1/ dbmgr1/ template1/`，
-按「端口全局唯一」分配 `instance_id`（从 0 起，与其它服务基准端口不冲突时顺延）。
+每类服务的 `instance_id` 都从 1 开始（按类型自动分块，无需跨服务避让）。
 
 ### 8.3 生成物结构
 
@@ -705,12 +724,13 @@ deploy_prod/
 ├── res/config/config.yml       # instances: 段按实例数重写
 ├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
 ├── login1/
-│   ├── login_server            # 从 --bin-dir 拷贝/链接
+│   ├── login_server            # 从 --bin-dir 拷贝/链接（Go 从 --go-bin-dir）
 │   ├── .env                    # 含 GB_INSTANCE_ID / GB_ENV_FILE / GB_CONFIG_FILE
 │   └── start.sh                # （Windows 为 start.bat）
 ├── login2/ ...
 ├── start_all.sh                # 一键全启（Windows 为 start_all.bat）
-└── README.md                   # 实例端口清单
+├── stop_all.sh                 # 一键优雅关闭（Windows 为 stop_all.bat）
+└── README.md                   # 实例端口清单、启停与巡检说明
 ```
 
 ### 8.4 启动脚本解剖
@@ -720,7 +740,7 @@ C++ 实例：
 ```sh
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$DIR/login_server" -t 8 -i 0 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
+exec "$DIR/login_server" -t 8 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
 ```
 
 Go 实例（无 CLI，用三个环境变量）：
@@ -728,33 +748,34 @@ Go 实例（无 CLI，用三个环境变量）：
 ```sh
 export GB_CONFIG_FILE="/abs/path/deploy_prod/res/config/config.yml"
 export GB_ENV_FILE="$DIR/.env"
-export GB_INSTANCE_ID=0
+export GB_INSTANCE_ID=1
 exec "$DIR/template-server"
 ```
 
 > ⚠️ `-r` / `GB_CONFIG_FILE` 写的是**生成机上的绝对路径**。若把目录拷到另一台机器，
 > 请在目标机上重新生成（推荐），或批量改脚本里的路径。
-> exe 未编译时启动脚本仍会生成（保留预期文件名），`README.md` 会列出"需自行补齐"的 exe。
+> exe 未编译时启动脚本仍会生成（保留预期文件名），`README.md` 会列出"需自行补齐"的 exe；
+> 生成目录的 `README.md` 也会记录 C++ / Go exe 的实际查找来源。
 
 ### 8.5 多实例与监控
 
-- 端口 = 基准 + `instance_id`，但 `instance_id` **不保证等于目录序号**：生成器按
-  `login → gateway → space → dbmgr → template` 顺序分配，后分配的服务会顺延避让。
-  上面 8.2 的示例实测端口清单（`deploy_prod/README.md`）：
+- 端口 = `port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`；
+  每一类服务都从 `instance_id = 1` 开始，目录序号即实例号，按类型自动分块，互不冲突。
+  上面 8.2 的示例端口清单（`deploy_prod/README.md`）：
 
   | 实例 | instance_id | admin |
   |---|---|---|
-  | login1 / login2 / login3 | 0 / 1 / 2 | 20091 / 20092 / 20093 |
-  | gateway1 | 2 | 20094 |
-  | space1 | 2 | 20095 |
-  | dbmgr1 | 2 | 20096 |
-  | template1 | 0 | 18001 (`go_http`) |
+  | login1 / login2 / login3 | 1 / 2 / 3 | 30300 / 30301 / 30302 |
+  | gateway1 | 1 | 30700 |
+  | space1 | 1 | 30500 |
+  | dbmgr1 | 1 | 30000 |
+  | template1 | 1 | 18800 (`go_http`) |
 
-  **绝不能按「基准 + 目录序号」猜端口**，一律以生成的 `README.md` 端口清单为准。
+  以生成的 `README.md` 端口清单为准（含 tcp/http/admin 全部端口）。
 - 把新 admin 端口加进 `prometheus.yml` 的 `static_configs.targets`（上例为
-  `20091,20092,20093,20094,20095,20096`），给 `app` 标签加实例区分，
+  `30300,30301,30302,30700`），给 `app` 标签加实例区分，
   再 `promtool check config` + 热加载 Prometheus 配置。
-- `python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096` 覆盖全部实例。
+- `python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000` 覆盖全部实例。
 
 ---
 
@@ -782,14 +803,18 @@ start_process.bat -s gateway -t Debug
 ```bash
 # LINUX：用生成器产物
 ./deploy_prod/start_all.sh
-# 等价于：逐个 "<dir>/start.sh" & 最后 wait（前台保持，Ctrl+C 会向进程组发信号）
+# 按 dbmgr → space → login → gateway → template 顺序逐个 "<dir>/start.sh" &，最后 wait 前台保持；
+# 子进程 pid 写入 .pids / .start_all.pid，Ctrl+C 或 kill -TERM 会向全部实例转发 SIGTERM
 ```
 
 ```bat
 :: WIN
 deploy_prod\start_all.bat
-:: 内部为 start "<label>" cmd /c "%~dp0<label>\start.bat"，每个实例一个窗口
+:: 内部为 start "<label>" cmd /c ""%~dp0<label>\start.bat""，每个实例一个窗口
 ```
+
+也可以直接用仓库根目录的 `start_all.sh` / `start_all.bat`（不带参数按 `Debug`、`instance_id=1`
+启动整套服务；`-t Release` 换构建类型，`-i N` 换实例号，端口提示按 `config.yml` 实时计算）。
 
 后台守护（Linux）：
 
@@ -801,21 +826,25 @@ echo $! > /var/run/gb_server.pid
 ### 9.4 优雅关闭
 
 ```bash
+./deploy_prod/stop_all.sh                     # 推荐：按 .pids 精确 TERM，最多等 15s 后兜底 KILL
+# 等价于向 start_all.sh 发 TERM，由它的 trap 向所有实例转发：
 kill -TERM $(cat /var/run/gb_server.pid)      # 四阶段关闭状态机，退出码 0
-# 或逐个：pkill -TERM -f 'login_server|gateway_server|scene_server|db_server'
+# 仓库根目录整套服务：./stop_all.sh
 ```
 
 ```bat
-taskkill /IM login_server.exe /IM gateway_server.exe /IM scene_server.exe /IM db_server.exe
+deploy_prod\stop_all.bat    :: 或根目录 stop_all.bat（taskkill /F）
+:: 需要四阶段优雅关闭时，请在各实例窗口按 Ctrl+C
 ```
 
-不要直接 `kill -9`，会跳过资源清理。
+`start_all.sh` 的 `trap` 会转发 `SIGTERM` 并等待最多 15 秒，超时才 `KILL`；`stop_all.sh` 在
+`.pids` 缺失时只列出相关进程、不误杀其它部署目录的同名进程。不要直接 `kill -9`，会跳过资源清理。
 
 ### 9.5 启动后验收（一条流水）
 
 ```bash
 sleep 3
-python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096   # 按生成器 README 改
+python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000   # 按生成器 README 改
 curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"' | wc -l
 tail -20 log4/gateway.log
 ```
@@ -851,11 +880,13 @@ sudo mkdir -p /etc/prometheus/secrets && printf '%s' "$TOKEN" | sudo tee /etc/pr
 sudo chmod 600 /etc/prometheus/secrets/admin_token
 promtool check config deploy/prometheus/prometheus.yml && promtool check rules deploy/prometheus/alert_rules.yml
 # 7 生成部署目录
-python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 --out deploy_prod --platform linux --force
-# 8 脚本启动
+python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 --template 1 \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin \
+  --out deploy_prod --platform linux --force
+# 8 脚本启动（停止用 ./deploy_prod/stop_all.sh）
 nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 & echo $! > /var/run/gb_server.pid
-# 9 运维检测（按 deploy_prod/README.md 的 admin 端口清单调整）
-sleep 3 && python tools/check_health.py --ports 20091,20092,20093,20094,20095,20096
+# 9 运维检测（--ports 按 deploy_prod/README.md 的 admin 端口清单调整）
+sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000
 # 10 启动 Prometheus（命令见 7.5 Step 4）
 ```
 
@@ -873,7 +904,8 @@ sleep 3 && python tools/check_health.py --ports 20091,20092,20093,20094,20095,20
 | Lua 改了不生效 | `GET /admin/lua/status` 看 `watch`；`watch=false` 需下发 reload |
 | 日志没有 `tid=` | 请求未带 `X-Trace-Id` 且不在带上下文的异步回调内 |
 | 改了 `.env` 没变化 | 配置需重启；进程 env 会覆盖 `.env`，检查是否有同名 export |
-| 端口和预期不一样 | `port = 基准 + instance_id`，看生成器 `README.md` 端口清单 |
+| 启动即报 `GB_INSTANCE_ID 非法: "0"` | 共用 `.env` 里旧实例号 0 未清；改成 `1` 或删除（新规则 1..100） |
+| 端口和预期不一样 | `port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`，看生成器 `README.md` 端口清单 |
 
 ---
 

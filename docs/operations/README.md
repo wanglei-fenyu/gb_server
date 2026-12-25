@@ -28,12 +28,12 @@ export GB_REDIS_PASSWORD=<Redis 口令>
 
 启动命令示例（构建产物在 `build/<config>/<config>/bin/`）：
 
-| 进程 | 预设 | APP_TYPE | 业务 TCP | 业务 HTTP | admin |
+| 进程 | 预设 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（instance_id=1） |
 |---|---|---|---|---|---|
-| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 10001 | 20001 | **127.0.0.1:20091** |
-| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 10002 | — | **127.0.0.1:20092** |
-| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 10003 | — | **127.0.0.1:20093** |
-| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 10004 | 20004 | **127.0.0.1:20094** |
+| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 11300 | 20300 | **127.0.0.1:30300** |
+| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 11700 | — | **127.0.0.1:30700** |
+| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 11500 | — | **127.0.0.1:30500** |
+| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 11000 | 20000 | **127.0.0.1:30000** |
 
 > admin 只监听回环地址，外部访问通过 SSH 隧道或本机反向代理；不要把它暴露到公网。
 
@@ -62,28 +62,42 @@ session:
 
 ### 2.2 端口公式
 
-`port = service_types[app_type][kind] + instance_id`，`app_type` 为 `APP_TYPE` 位掩码，
-`kind` ∈ `tcp / http / admin / go_http`，实例号从 0 起，与 `ConnectId::Make(type, id)` 语义一致。
-加载器展开全部端点并校验端口全局唯一、app_type 已知、服务名已登记，冲突直接启动失败。
+`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`，
+`type_slot` 为 `APP_TYPE` 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8），
+`kind` ∈ `tcp / http / admin / go_http`，`port_stride=100`，实例号从 **1** 起（1..100）。
+按服务类型自动分块，每一类都从 1 开始编号且互不冲突；加载器仍校验端口全局唯一、app_type 合法、服务名已登记，冲突直接启动失败。
 
 ```yaml
+port_stride: 100
+port_bases:
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 service_types:
-  1:   { name: dbmgr,   tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   tcp: 10003, admin: 20093 }
-  128: { name: gateway, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
 instances:
-  login: [0]
-  gateway: [0]
-  space: [0]
-  dbmgr: [0]
-  template: [0]
+  login: [1]
+  gateway: [1]
+  space: [1]
+  dbmgr: [1]
+  template: [1]
 ```
 
 多实例用 `tools/gen_deploy.py --login 3` 生成 `login1/ login2/ login3/`（每个目录含 exe 与专属 `.env`），
-脚本按「端口全局唯一」自动分配实例号并重写 `instances:` 段。启动参数新增
-`-i <实例号>` 与 `-e <实例 .env>`；Go 服务用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。
+脚本按每类从 1 开始的实例号重写 `instances:` 段并列出端口清单。exe 路径用 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）
+与 `--go-bin-dir`（Go，不指定时自动查 `--bin-dir` 与 `services/template/bin`）分别指定，可一次生成 C++ + Go 全套服务：
+
+```bash
+python tools/gen_deploy.py --login 3 --gateway 3 --template 1 --force \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+```
+
+启动参数新增 `-i <实例号>` 与 `-e <实例 .env>`；Go 服务用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。
 
 ### 2.3 日志与 Lua
 
@@ -126,7 +140,7 @@ lua:
   3. `POST /admin/lua/reload` `{}` —— 全量；
   4. 异常时 `POST /admin/lua/rollback` `{}` 切回上一次成功快照（内存 last-good）；
   5. `GET /admin/lua/status` 查看当前/上次版本与最近结果。
-- 每个进程的 admin 端口不同（20091–20094），需逐进程下发；多机逐台执行。
+- 每个进程的 admin 端口不同（实例 1：30000 / 30300 / 30500 / 30700），需逐进程下发；多机逐台执行。
 - 钩子 `OnHotLeave()` / `OnHotEnter()` 用于保存/恢复 Lua 状态。完整流程与边界见 [Lua 与热重载](../../src/script/README.md)。
 
 ### 3.3 告警阈值与抓取

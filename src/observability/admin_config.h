@@ -4,12 +4,14 @@
 // config.yml 约定：
 //   admin:
 //     token: "${GB_ADMIN_TOKEN}"     # 值来自 .env；也支持 file:PATH 的 secrets 通道
+//   port_stride: 100
+//   port_bases: { admin: 30000 }
 //   service_types:
-//     8: { name: login, admin: 20091 }
+//     8: { name: login, kinds: [tcp, admin] }
 //   instances:
-//     login: [0]
+//     login: [1]    # 端口 = 30000 + type_slot(8)*100 + (1 - 1) = 30300
 //
-// service_types 中没有 admin 基准端口时 admin 功能关闭（enabled=false，不算错误）。
+// service_types.kinds 未声明 admin（或 port_bases 未配 admin）时功能关闭（enabled=false，不算错误）。
 #include <cstdint>
 #include <string>
 

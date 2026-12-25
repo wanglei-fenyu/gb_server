@@ -144,8 +144,19 @@ struct ServiceType
     int         app_type = 0;
     std::string name;
     std::string kind;
-    int         bases[4] = {-1, -1, -1, -1};
+    bool        kinds[4] = {false, false, false, false};
 };
+
+/// APP_TYPE 中唯一 bit 的序号：1→0, 8→3, 32→5, 128→7, 256→8。
+bool TypeSlot(int app_type, int& slot)
+{
+    if (app_type <= 0 || app_type > 256 || (app_type & (app_type - 1)) != 0)
+        return false;
+    slot = 0;
+    for (int v = app_type; v > 1; v >>= 1)
+        ++slot;
+    return true;
+}
 
 std::string Describe(const Endpoint& e)
 {
@@ -299,9 +310,10 @@ bool ConfigLoader::LoadInternal(std::string& err)
         if (LookupEnv("GB_INSTANCE_ID", raw) && !std::string(strutil::trim_view(raw)).empty())
         {
             int id = 0;
-            if (!strutil::parse_int(raw, id) || id < 0 || id > 1000)
+            if (!strutil::parse_int(raw, id) || id < 1 || id > kMaxInstanceId)
             {
-                err = "GB_INSTANCE_ID 非法: \"" + raw + "\"（应为 0..1000）";
+                err = "GB_INSTANCE_ID 非法: \"" + raw + "\"（应为 1.." +
+                      std::to_string(kMaxInstanceId) + "）";
                 return false;
             }
             instance_id_ = id;
@@ -355,6 +367,38 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
 {
     endpoints_.clear();
 
+    // ---- 1. 端口分块参数：按类别基准 + 类型块偏移 + (实例号 - 1) ----
+    int stride = 0;
+    if (!GetInt("port_stride", stride, 1, 1000, err))
+        return false;
+
+    int bases[4] = {-1, -1, -1, -1};
+    for (const auto& [path, value] : flat_)
+    {
+        if (!StartsWith(path, "port_bases."))
+            continue;
+        const std::string field = path.substr(sizeof("port_bases.") - 1);
+        EndpointKind      kind{};
+        if (!KindFromName(field, kind))
+        {
+            err = "config.yml: 未知的 port_bases 端点类别 \"" + field + "\"";
+            return false;
+        }
+        int base = 0;
+        if (!strutil::parse_int(value, base) || base < 1 || base > 65535)
+        {
+            err = "config.yml: " + path + " 非法: \"" + value + "\"（基准端口应为 1..65535）";
+            return false;
+        }
+        bases[static_cast<int>(kind)] = base;
+    }
+    if (bases[0] < 0 && bases[1] < 0 && bases[2] < 0 && bases[3] < 0)
+    {
+        err = "config.yml 缺少 port_bases 端口基准表";
+        return false;
+    }
+
+    // ---- 2. 服务类型表：name / kind / kinds[] ----
     std::map<int, ServiceType> types;
     for (const auto& [path, value] : flat_)
     {
@@ -367,9 +411,11 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
                                                  dot - (sizeof("service_types.") - 1));
         const std::string field    = path.substr(dot + 1);
         int               app_type = 0;
-        if (!strutil::parse_int(type_str, app_type) || app_type <= 0)
+        int               slot     = 0;
+        if (!strutil::parse_int(type_str, app_type) || !TypeSlot(app_type, slot))
         {
-            err = "config.yml: service_types 的键必须是正整数 APP_TYPE，实际 \"" + type_str + "\"";
+            err = "config.yml: service_types 的键必须是单个 APP_TYPE bit（1..256），实际 \"" +
+                  type_str + "\"";
             return false;
         }
         ServiceType& st = types[app_type];
@@ -378,18 +424,25 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
             st.name = value;
         else if (field == "kind")
             st.kind = value;
-        else
+        else if (StartsWith(field, "kinds."))
         {
             EndpointKind kind{};
-            if (!KindFromName(field, kind))
-                continue;
-            int base = 0;
-            if (!strutil::parse_int(value, base) || base < 1 || base > 65535)
+            if (!KindFromName(value, kind))
             {
-                err = "config.yml: " + path + " 非法: \"" + value + "\"（基准端口应为 1..65535）";
+                err = "config.yml: " + path + " 非法端点类别 \"" + value + "\"";
                 return false;
             }
-            st.bases[static_cast<int>(kind)] = base;
+            st.kinds[static_cast<int>(kind)] = true;
+        }
+        else
+        {
+            EndpointKind legacy{};
+            if (KindFromName(field, legacy))
+            {
+                err = "config.yml: " + path +
+                      " 旧式服务级基准端口已废弃，请改用 port_bases + service_types.<type>.kinds";
+                return false;
+            }
         }
     }
     if (types.empty())
@@ -407,7 +460,7 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         return false;
     }
 
-    // instances.<service>.<index> = instance_id
+    // ---- 3. instances.<service>.<index> = instance_id（1..kMaxInstanceId）----
     std::map<std::string, std::vector<int>> instances;
     for (const auto& [path, value] : flat_)
     {
@@ -417,9 +470,10 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         const std::size_t dot  = rest.find('.');
         const std::string name = (dot == std::string::npos) ? rest : rest.substr(0, dot);
         int               id   = 0;
-        if (!strutil::parse_int(value, id) || id < 0 || id > 1000)
+        if (!strutil::parse_int(value, id) || id < 1 || id > kMaxInstanceId)
         {
-            err = "config.yml: " + path + " 非法: \"" + value + "\"（实例号应为 0..1000）";
+            err = "config.yml: " + path + " 非法: \"" + value + "\"（实例号应为 1.." +
+                  std::to_string(kMaxInstanceId) + "）";
             return false;
         }
         instances[name].push_back(id);
@@ -430,6 +484,7 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         if (!st.name.empty())
             name_to_type[st.name] = app_type;
 
+    // ---- 4. 按 (服务类型块, 实例号) 计算端口并校验全局唯一 ----
     std::map<uint16_t, Endpoint> used;
     for (const auto& [name, ids] : instances)
     {
@@ -440,14 +495,22 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
             return false;
         }
         const ServiceType& st = types.at(it->second);
+        int               slot = 0;
+        TypeSlot(st.app_type, slot);
         for (int id : ids)
         {
             for (int k = 0; k < 4; ++k)
             {
-                const int base = st.bases[k];
-                if (base < 0)
+                if (!st.kinds[k])
                     continue;
-                const int port = base + id;
+                if (bases[k] < 0)
+                {
+                    err = "config.yml: " + name + " 声明了 " +
+                          ToString(static_cast<EndpointKind>(k)) +
+                          " 端点，但 port_bases 未配置该类别基准端口";
+                    return false;
+                }
+                const int port = bases[k] + slot * stride + (id - 1);
                 if (port < 1 || port > 65535)
                 {
                     err = "config.yml: " + name + "[" + std::to_string(id) + "]." +
@@ -467,7 +530,7 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
                 {
                     err = "config.yml: 端口冲突 " + std::to_string(e.port) + " — " +
                           Describe(prev->second) + " 与 " + Describe(e) +
-                          "（请调整 instances 中的实例号）";
+                          "（请调整 port_bases / port_stride / instances）";
                     return false;
                 }
                 used[e.port] = e;

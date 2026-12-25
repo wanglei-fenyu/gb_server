@@ -33,7 +33,7 @@ public:
         WriteEnv(env);
         loader_ = gb::config::ConfigLoader::Instance();
         loader_->SetPaths(yml_path_, env_path_);
-        loader_->SetInstanceId(0);
+        loader_->SetInstanceId(1);
     }
 
     ~ConfigFixture()
@@ -41,7 +41,7 @@ public:
         // 复原到项目自带配置，避免单例残留影响其它套件
         const auto root = ProjectRoot() / "res" / "config";
         loader_->SetPaths((root / "config.yml").string(), (root / ".env").string());
-        loader_->SetInstanceId(0);
+        loader_->SetInstanceId(1);
         std::error_code ec;
         std::filesystem::remove_all(dir_, ec);
     }
@@ -70,22 +70,28 @@ private:
     gb::config::ConfigLoader*   loader_ = nullptr;
 };
 
-/// 最小可用配置：端口表 + 实例表 + 常用段；测试可整体替换或字符串追加。
+/// 最小可用配置：端口分块参数 + 服务类型表 + 实例表 + 常用段；测试可整体替换或字符串追加。
 inline std::string MinimalConfigYml()
 {
     return R"yml(bind_ip: "${GB_BIND_IP}"
+port_stride: 100
+port_bases:
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 service_types:
-  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
-  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
 instances:
-  login:    [0]
-  gateway:  [0]
-  space:    [0]
-  dbmgr:    [0]
-  template: [0]
+  login:    [1]
+  gateway:  [1]
+  space:    [1]
+  dbmgr:    [1]
+  template: [1]
 admin:
   token: "${GB_ADMIN_TOKEN}"
 pgsql:

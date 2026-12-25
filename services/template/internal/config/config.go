@@ -2,7 +2,7 @@
 //
 // 配置体系与 C++ 侧一致：res/config/.env 存敏感信息，res/config/config.yml 存结构，
 // yml 里用 ${KEY} 引用 .env；进程环境变量优先、.env 兜底，缺 key 立即 fail-fast。
-// 端口 = service_types[app_type][kind] + instance_id；Go 服务用 app_type=256。
+// 端口 = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)；Go 服务用 app_type=256。
 // 找不到 config.yml 时回退到纯环境变量模式，保证模板可独立运行。
 package config
 
@@ -19,9 +19,9 @@ import (
 type Config struct {
 	// ServiceName 服务名，用于 NATS 客户端名称、日志字段、HTTP 响应头。
 	ServiceName string
-	// ServiceID 当前实例号，HTTPAddr 的端口 = go_http 基准 + ServiceID。
+	// ServiceID 当前实例号（1..100），HTTPAddr 的端口按 (app_type=256, ServiceID) 分块计算。
 	ServiceID int
-	// HTTPAddr HTTP 监听地址，例如 ":18001"。
+	// HTTPAddr HTTP 监听地址，例如 ":18800"。
 	HTTPAddr string
 	// NatsURL NATS 服务地址，例如 "nats://127.0.0.1:4222"（支持逗号分隔多个）。
 	NatsURL string
@@ -43,8 +43,8 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.ServiceName) == "" {
 		return fmt.Errorf("SVC_NAME 不能为空")
 	}
-	if c.ServiceID < 0 || c.ServiceID > 1000 {
-		return fmt.Errorf("GB_INSTANCE_ID 非法 %d（应为 0..1000）", c.ServiceID)
+	if c.ServiceID < 1 || c.ServiceID > maxInstanceID {
+		return fmt.Errorf("GB_INSTANCE_ID 非法 %d（应为 1..%d）", c.ServiceID, maxInstanceID)
 	}
 	if strings.TrimSpace(c.HTTPAddr) == "" {
 		return fmt.Errorf("SVC_HTTP_ADDR 不能为空")

@@ -127,32 +127,32 @@ end
 
 ### 4.4 GM 命令（admin 接口）
 
-所有命令走 admin 端口（login `20091` / gateway `20092` / scene `20093` / dbmgr `20094`），
+所有命令走 admin 端口（instance_id=1：dbmgr `30000` / login `30300` / scene `30500` / gateway `30700`），
 需 `Authorization: Bearer $GB_ADMIN_TOKEN`，并写审计日志 `[Admin] op=lua.reload|rollback ...`。
 
 ```bash
 # 预检（只编译不切换）
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"dry_run":true}'
 
 # 灰度单个 Worker
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"workers":[0]}'
 
 # 全量（不传 workers 或空数组）
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{}'
 
 # 回滚到上次成功版本（可带 workers 灰度）
-curl -X POST http://127.0.0.1:20092/admin/lua/rollback \
+curl -X POST http://127.0.0.1:30700/admin/lua/rollback \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{}'
 
 # 状态
-curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20092/admin/lua/status
+curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30700/admin/lua/status
 ```
 
 | 接口 | 请求体 | 响应 |

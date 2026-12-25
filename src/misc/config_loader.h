@@ -10,9 +10,10 @@
 //   1. 进程环境变量优先于 .env（容器/CI 注入同名变量即可覆盖文件中的值），.env 兜底
 //   2. ${KEY} 递归展开；缺 key 立即 fail-fast，错误信息带 yml 路径 + key 名
 //   3. file:PATH 仍可作为 Docker secrets 通道（见 config_value.h）
-//   4. 端口 = service_types[app_type][kind] + instance_id
-//      app_type 为 APP_TYPE 位掩码，kind ∈ tcp/http/admin/go_http
-//      展开后校验端口全局唯一、app_type 必须是已知键
+//   4. 端口 = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+//      type_slot(app_type) 为 APP_TYPE 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+//      每一类服务的实例号都从 1 开始（kMaxInstanceId=100），按类型自动分块、互不冲突
+//      展开后仍校验端口全局唯一、app_type 必须是已知键
 //   5. 单例缓存，进程内只解析一次；Reset() 供测试重载
 // ============================================================================
 #include "misc/env_file.h"
@@ -37,6 +38,9 @@ enum class EndpointKind
 
 const char* EndpointKindName(EndpointKind kind);
 
+/// 实例号上限：端口块 stride=100，实例号 1..100 对应偏移 0..99。
+constexpr int kMaxInstanceId = 100;
+
 struct Endpoint
 {
     int          app_type    = 0;
@@ -54,7 +58,7 @@ public:
 
     /// 显式指定 yml / .env 路径（必须在 Load 之前调用；测试与部署生成器使用）。
     void SetPaths(std::string yml_path, std::string env_path);
-    /// 当前进程实例号（默认 0；-i/--instance 或 .env 的 GB_INSTANCE_ID）。
+    /// 当前进程实例号（默认 1；-i/--instance 或 .env 的 GB_INSTANCE_ID）。
     void SetInstanceId(int id);
     int  InstanceId() const { return instance_id_; }
 
@@ -97,7 +101,7 @@ private:
     EnvMap               env_file_;
     std::map<std::string, std::string> flat_; ///< 展开后的扁平配置
     std::vector<Endpoint> endpoints_;
-    int                  instance_id_     = 0;
+    int                  instance_id_     = 1;
     bool                 instance_id_set_ = false;
     bool                 loaded_          = false;
 };

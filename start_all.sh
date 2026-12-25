@@ -1,0 +1,132 @@
+#!/bin/sh
+# start_all.sh — 一键启动整套服务器（Linux / macOS）
+# Usage: ./start_all.sh [-t Debug|Release] [-i instance_id]
+# 默认 Debug、instance_id=1；多实例(-i >1)需先确保 config.yml 的 instances 段包含该实例号，
+# 或使用 tools/gen_deploy.py 生成部署目录后运行其中的 start_all.sh / stop_all.sh。
+# 停止用 ./stop_all.sh（按 .pids 精确 TERM），也可对本脚本发 SIGTERM 转发给全部实例。
+set -e
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+BUILD_TYPE="Debug"
+INSTANCE_ID="1"
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -t|--type)     BUILD_TYPE="$2"; shift 2 ;;
+        -i|--instance) INSTANCE_ID="$2"; shift 2 ;;
+        -h|--help)
+            echo "Usage: $0 [-t Debug|Release] [-i instance_id]"
+            echo "For multi-instance deployment, prefer tools/gen_deploy.py + deploy/start_all.sh|stop_all.sh"
+            exit 0 ;;
+        *) echo "Unknown option: $1"; exit 2 ;;
+    esac
+done
+
+case "$BUILD_TYPE" in
+    Debug|Release) ;;
+    *) echo "ERROR: Build type must be Debug or Release, got $BUILD_TYPE"; exit 2 ;;
+esac
+case "$INSTANCE_ID" in
+    ''|*[!0-9]*) echo "ERROR: Instance id must be 1..100"; exit 2 ;;
+esac
+if [ "$INSTANCE_ID" -lt 1 ] || [ "$INSTANCE_ID" -gt 100 ]; then
+    echo "ERROR: Instance id must be 1..100"; exit 2
+fi
+
+RES="$ROOT/res"
+ENV_FILE="$RES/config/.env"
+CFG_FILE="$RES/config/config.yml"
+BIN_DIR="$ROOT/build/$BUILD_TYPE/$BUILD_TYPE/bin"
+GO_EXE="$ROOT/services/template/bin/template-server"
+
+if [ ! -f "$ENV_FILE" ]; then
+    echo "ERROR: $ENV_FILE not found."
+    echo "       cp res/config/.env.example res/config/.env and fill required keys."
+    exit 1
+fi
+if [ ! -f "$CFG_FILE" ]; then
+    echo "ERROR: $CFG_FILE not found."
+    exit 1
+fi
+for exe in db_server login_server gateway_server scene_server; do
+    if [ ! -f "$BIN_DIR/$exe" ]; then
+        echo "ERROR: Missing C++ exe: $BIN_DIR/$exe"
+        echo "       Build first: ./build.sh  (or cmake --build --preset conan-debug --parallel)"
+        exit 1
+    fi
+done
+
+# admin 端口提示按 config.yml 的 port_bases.admin + type_slot * port_stride + (id - 1) 计算，
+# 不在脚本里写死基准端口，避免与配置漂移。type_slot 由 APP_TYPE 唯一 bit 决定：
+#   dbmgr(1)=0  login(8)=3  space(32)=5  gateway(128)=7  template(256)=8
+PORT_STRIDE=$(awk '/^port_stride:/ {gsub(/[^0-9]/, "", $0); print; exit}' "$CFG_FILE")
+ADMIN_BASE=$(awk '/^port_bases:/ {in_b=1; next}
+                  in_b && /^[[:space:]]+admin:/ {gsub(/[^0-9]/, "", $0); print; exit}
+                  in_b && /^[^[:space:]#]/ {in_b=0}' "$CFG_FILE")
+GO_HTTP_BASE=$(awk '/^port_bases:/ {in_b=1; next}
+                    in_b && /^[[:space:]]+go_http:/ {gsub(/[^0-9]/, "", $0); print; exit}
+                    in_b && /^[^[:space:]#]/ {in_b=0}' "$CFG_FILE")
+PORT_STRIDE=${PORT_STRIDE:-100}
+ADMIN_BASE=${ADMIN_BASE:-30000}
+GO_HTTP_BASE=${GO_HTTP_BASE:-18000}
+case "$PORT_STRIDE" in ''|*[!0-9]*) echo "ERROR: config.yml 的 port_stride 非法: $PORT_STRIDE"; exit 2 ;; esac
+case "$ADMIN_BASE" in ''|*[!0-9]*) echo "ERROR: config.yml 的 port_bases.admin 非法: $ADMIN_BASE"; exit 2 ;; esac
+
+OFFSET=$((INSTANCE_ID - 1))
+DB_ADM=$((ADMIN_BASE + 0 * PORT_STRIDE + OFFSET))
+LOGIN_ADM=$((ADMIN_BASE + 3 * PORT_STRIDE + OFFSET))
+SPACE_ADM=$((ADMIN_BASE + 5 * PORT_STRIDE + OFFSET))
+GW_ADM=$((ADMIN_BASE + 7 * PORT_STRIDE + OFFSET))
+TPL_HTTP=$((GO_HTTP_BASE + 8 * PORT_STRIDE + OFFSET))
+
+echo "Starting gb_server  [Build=$BUILD_TYPE, Instance=$INSTANCE_ID]"
+echo "  dbmgr    admin=127.0.0.1:$DB_ADM"
+echo "  login    admin=127.0.0.1:$LOGIN_ADM"
+echo "  space    admin=127.0.0.1:$SPACE_ADM"
+echo "  gateway  admin=127.0.0.1:$GW_ADM"
+echo "  template go_http=:$TPL_HTTP (if built)"
+
+PIDS=""
+"$BIN_DIR/db_server"     -t 1   -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+PIDS="$PIDS $!"
+"$BIN_DIR/login_server"  -t 8   -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+PIDS="$PIDS $!"
+"$BIN_DIR/scene_server"  -t 32  -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+PIDS="$PIDS $!"
+"$BIN_DIR/gateway_server" -t 128 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+PIDS="$PIDS $!"
+
+if [ -f "$GO_EXE" ]; then
+    (
+        export GB_CONFIG_FILE="$CFG_FILE"
+        export GB_ENV_FILE="$ENV_FILE"
+        export GB_INSTANCE_ID="$INSTANCE_ID"
+        exec "$GO_EXE"
+    ) &
+    PIDS="$PIDS $!"
+else
+    echo "[SKIP] Go template exe not found: $GO_EXE (build with: cd services/template && make build)"
+fi
+
+printf '%s\n' "$PIDS" > "$ROOT/.pids"
+echo $$ > "$ROOT/.start_all.pid"
+echo "PIDs:$PIDS"
+echo "Check health: python3 $ROOT/tools/check_health.py --ports $LOGIN_ADM,$GW_ADM,$SPACE_ADM,$DB_ADM"
+echo "Stop all: ./stop_all.sh   (or kill -TERM $PIDS)"
+forward_term() {
+    echo "[start_all] 收到终止信号，向所有实例转发 SIGTERM ..."
+    for p in $PIDS; do kill -TERM "$p" 2>/dev/null || true; done
+    i=0
+    while [ "$i" -lt 15 ]; do
+        alive=0
+        for p in $PIDS; do kill -0 "$p" 2>/dev/null && alive=1; done
+        [ "$alive" -eq 0 ] && break
+        sleep 1
+        i=$((i + 1))
+    done
+    for p in $PIDS; do kill -KILL "$p" 2>/dev/null || true; done
+    rm -f "$ROOT/.pids" "$ROOT/.start_all.pid"
+    exit 0
+}
+trap forward_term INT TERM
+wait

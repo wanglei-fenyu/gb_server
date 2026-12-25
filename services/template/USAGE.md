@@ -60,7 +60,7 @@ go build -trimpath -o bin/template-server ./cmd/server
 ```bash
 GB_CONFIG_FILE="$PWD/../../res/config/config.yml" \
 GB_ENV_FILE="$PWD/../../res/config/.env" \
-GB_INSTANCE_ID=0 \
+GB_INSTANCE_ID=1 \
 ./bin/template-server
 ```
 
@@ -69,12 +69,12 @@ Windows PowerShell：
 ```powershell
 $env:GB_CONFIG_FILE = "$PWD\..\..\res\config\config.yml"
 $env:GB_ENV_FILE    = "$PWD\..\..\res\config\.env"
-$env:GB_INSTANCE_ID = "0"
+$env:GB_INSTANCE_ID = "1"
 .\bin\template-server.exe
 ```
 
-启动日志应出现 `服务已启动 http=[::]:18001 nats=... queue=template-svc`。
-`18001` 来自 `service_types[256].go_http + GB_INSTANCE_ID`，**不是** `SVC_HTTP_ADDR`。
+启动日志应出现 `服务已启动 http=[::]:18800 nats=... queue=template-svc`。
+`18800` 来自 `port_bases.go_http + type_slot(256) * port_stride + (GB_INSTANCE_ID - 1)`，**不是** `SVC_HTTP_ADDR`。
 
 > 也可以不显式给 `GB_CONFIG_FILE`：程序会从当前目录向上最多 6 层找 `res/config/config.yml`，
 > `.env` 默认取 yml 同目录那份。显式指定更适合排障和部署。
@@ -82,9 +82,9 @@ $env:GB_INSTANCE_ID = "0"
 **步骤 4｜验证**
 
 ```bash
-curl -i http://127.0.0.1:18001/healthz                 # 200
-curl -i http://127.0.0.1:18001/readyz                  # NATS 已连上才 200
-curl -i -X POST http://127.0.0.1:18001/api/v1/echo -d 'hello'
+curl -i http://127.0.0.1:18800/healthz                 # 200
+curl -i http://127.0.0.1:18800/readyz                  # NATS 已连上才 200
+curl -i -X POST http://127.0.0.1:18800/api/v1/echo -d 'hello'
 # 200，body 回显 hello，响应头带 X-Request-ID
 ```
 
@@ -105,30 +105,38 @@ SVC_NATS_URL=nats://192.168.31.186:4222 SVC_HTTP_ADDR=127.0.0.1:18080 go run ./c
 
 ### B. 接根配置（推荐，与 C++ 一致）
 
-见第 2 节。端口 `18001 + 实例号`，NATS 地址来自 `config.yml` 的 `nats.url: "${GB_NATS_URL}"`。
+见第 2 节。端口 `18000 + 8 * port_stride + (GB_INSTANCE_ID - 1)`（实例 1 为 `18800`），NATS 地址来自 `config.yml` 的 `nats.url: "${GB_NATS_URL}"`。
 
 ### C. 多实例 / 生产：用部署生成器
 
 ```bash
 # 在项目根目录执行；生成 template1/ template2/ 两个实例
 python tools/gen_deploy.py --template 2 --platform linux \
-  --bin-dir services/template/bin --out deploy/ --force
+  --go-bin-dir services/template/bin --out deploy/ --force
 
-./deploy/template1/start.sh     # 18001
-./deploy/template2/start.sh     # 18002
+# 与 C++ 服务一起一次性生成（C++ 和 Go 的 exe 目录分开指定）
+python tools/gen_deploy.py --login 3 --template 1 --platform linux --out deploy_prod --force \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+
+./deploy/template1/start.sh     # 18800
+./deploy/template2/start.sh     # 18801
 ```
 
-生成器会做四件事：重写 `deploy/res/config/config.yml` 的 `instances:` 段（`template: [0, 1]`）、
+生成器会做四件事：重写 `deploy/res/config/config.yml` 的 `instances:` 段（`template: [1, 2]`）、
 写共用 `res/config/.env`、为每个实例写专属 `.env`（含 `GB_INSTANCE_ID` 与两个路径）、
 生成 `start.sh`（导出三个变量后 `exec`）。生成结果里还有 `README.md` 端口清单与 `start_all.sh`。
+
+> exe 路径：`--bin-dir` 指定 C++ exe（默认 `build/Debug/Debug/bin`），`--go-bin-dir` 指定 Go exe
+> （不指定时自动依次查 `--bin-dir` 与 `services/template/bin`）。生成器会把 exe 拷贝/链接到各实例目录，
+> 所以无需先手工把 `template-server` 拷进 C++ 构建目录。
 
 只跑 Go 单实例时也可以在模板目录里用封装好的目标：
 
 ```bash
-cd services/template && make deploy      # 等价于 go build + gen_deploy.py --template 1
+cd services/template && make deploy      # 等价于 go build + gen_deploy.py --template 1 --go-bin-dir <CURDIR>/bin
 ```
 
-> 若 exe 未编译，生成器仍会产出可用的启动脚本，并在生成目录的 README 里列出"缺少 exe（用 --bin-dir 指定）"，
+> 若 exe 未编译，生成器仍会产出可用的启动脚本，并在生成目录的 README 里列出"缺少 exe（用 --bin-dir / --go-bin-dir 指定）"，
 > 把二进制补进对应实例目录即可。
 
 ---
@@ -158,7 +166,7 @@ cd services/template && make deploy      # 等价于 go build + gen_deploy.py --
 |---|---|---|
 | `GB_CONFIG_FILE` | 向上 6 层找 `res/config/config.yml` | config.yml 路径 |
 | `GB_ENV_FILE` | `config.yml` 同目录 `.env` | .env 路径 |
-| `GB_INSTANCE_ID` | `0` | 实例号 0..1000 |
+| `GB_INSTANCE_ID` | `1` | 实例号 1..100（每类服务从 1 起，决定端口块内偏移） |
 
 **共用敏感键**（根 `res/config/.env`，C++/Go 同一份）：`GB_BIND_IP`、`GB_NATS_URL`、
 `GB_PG_*`、`GB_REDIS_*`、`GB_ETCD_URL`、`GB_ADMIN_TOKEN`。Go 直接用到的是 `${GB_NATS_URL}`。
@@ -178,18 +186,22 @@ cd services/template && make deploy      # 等价于 go build + gen_deploy.py --
 ### 4.3 端口公式
 
 ```
-port = service_types[app_type][kind] + instance_id
-     = service_types[256].go_http   + GB_INSTANCE_ID
-     = 18001 + 实例号
+port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+     = port_bases.go_http + type_slot(256) * port_stride + (GB_INSTANCE_ID - 1)
+     = 18000 + 8 * 100 + (GB_INSTANCE_ID - 1)
+     = 18800 + (GB_INSTANCE_ID - 1)
 ```
 
 `config.yml` 对应片段（**改基准端口改这里**）：
 
 ```yaml
+port_stride: 100
+port_bases:
+  go_http: 18000
 service_types:
-  256: { name: template, kind: go, go_http: 18001 }
+  256: { name: template, kind: go, kinds: [go_http] }
 instances:
-  template: [0]        # 加实例就加号，如 [0, 1]
+  template: [1]        # 加实例就加号，如 [1, 2]
 ```
 
 加载器会展开全部 `(app_type, kind, instance_id)` 并校验**端口全局唯一**；
@@ -246,7 +258,7 @@ body 编码由接口契约决定：对接 C++ protobuf 接口时是序列化后�
 
 ## 6. 容器部署
 
-`Dockerfile` 是多阶段静态构建、`distroless` 非 root 运行，`EXPOSE 18001`，并预设：
+`Dockerfile` 是多阶段静态构建、`distroless` 非 root 运行，`EXPOSE 18800`，并预设：
 
 ```dockerfile
 ENV GB_CONFIG_FILE=/app/res/config/config.yml
@@ -256,12 +268,12 @@ ENV GB_ENV_FILE=/app/res/config/.env
 ```bash
 cd services/template
 docker build -t gbserver/template .
-docker run --rm -p 18001:18001 \
+docker run --rm -p 18800:18800 \
   -v /path/to/res/config:/app/res/config:ro \
   gbserver/template
 ```
 
-多实例再注入 `-e GB_INSTANCE_ID=1` 并映射对应端口（18002）。
+多实例再注入 `-e GB_INSTANCE_ID=2` 并映射对应端口（18801）。
 **口令/IP 只放在挂载的 `.env` 里，不进镜像**；也可以用 `file:PATH` 走 Docker secrets。
 
 ---
@@ -292,10 +304,10 @@ grep -rl 'gbserver/services/template' . | xargs sed -i 's#gbserver/services/temp
 | `配置校验失败: config.yml: xxx 引用了未定义的键 ${KEY}` | `.env` 缺该 key，进程环境里也没有 | 注入同名进程环境变量，或在 `.env` 补 `KEY=...` |
 | 端口是 `:8080`，配置像没生效 | 没找到 `config.yml`，静默回退纯 env 模式 | 显式设 `GB_CONFIG_FILE`，看启动日志里的 `http=` |
 | `未找到端点: app_type=256, kind=go_http, instance_id=N` | `instances.template` 未含该实例号 | 在 `config.yml` 的 `instances` 段补号，或改 `GB_INSTANCE_ID` |
-| `config.yml: 端口冲突 18001 — ...` | 端口表里两个端点撞了 | 调基准端口或实例号；生成器会自动避让 |
+| `config.yml: 端口冲突 18800 — ...` | 端口表里两个端点撞了 | 调 `port_bases` / `port_stride` 或实例号 |
 | `readyz` 返回 503 | NATS 未连上 | 检查 `GB_NATS_URL` / 网络；运行期断线由客户端自动重连（等待 2s、抖动 0.5–2s） |
 | `启动失败: 配置校验失败: SVC_REQUEST_TIMEOUT 必须大于 0` | duration 写错（如 `2` 而非 `2s`） | 用 Go duration 格式：`2s` / `500ms` |
-| 生成目录里 `start.sh` 提示 exe 找不到 | 未编译或 `--bin-dir` 指错 | `make build` 后重跑生成器，或把 exe 放进实例目录 |
+| 生成目录里 `start.sh` 提示 exe 找不到 | 未编译或 `--bin-dir` / `--go-bin-dir` 指错 | `make build` 后重跑生成器（必要时显式传 `--go-bin-dir`），或把 exe 放进实例目录 |
 | Windows 上 `make deploy` 找不到 exe | Go 构建产物需带 `.exe` | Makefile 已按 `OS=Windows_NT` 自动切换 `BIN` |
 | 交叉生成时启动脚本里是 Windows 反斜杠路径 | 在 Windows 上生成了 `--platform linux` 的脚本 | 在目标平台（Linux 31.186）上执行生成，路径才正确 |
 

@@ -34,7 +34,8 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 
 ## 多实例部署生成：`gen_deploy.py`
 
-按 `port = service_types[app_type][kind] + instance_id` 自动分配**互不冲突的实例号**，
+按 `port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`
+为每一类服务从 1 开始编号（按类型自动分块、互不冲突），
 生成 `config.yml`（`instances:` 段）、共用 `.env`、每个实例目录（exe + 专属 `.env` + 启动脚本）
 和端口清单。敏感信息只在 `.env`，yml 用 `${KEY}` 引用，与 C++ / Go 加载器语义一致。
 
@@ -42,6 +43,9 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 python tools/gen_deploy.py --login 3                     # login1 / login2 / login3
 python tools/gen_deploy.py --service login:3 --service gateway:2 --platform linux
 python tools/gen_deploy.py --login 3 --out deploy_prod --bin-dir build/Debug/Debug/bin --force
+# C++ 与 Go exe 在不同目录时，分别指定，一次生成全部服务
+python tools/gen_deploy.py --login 3 --gateway 1 --template 1 \
+    --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin --out deploy_prod --force
 ```
 
 | 参数 | 说明 |
@@ -50,33 +54,46 @@ python tools/gen_deploy.py --login 3 --out deploy_prod --bin-dir build/Debug/Deb
 | `--service NAME:N` | 通用写法，可重复，覆盖同名快捷参数 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
 | `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
-| `--bin-dir DIR` | 已编译可执行文件目录（默认 `build/Debug/Debug/bin`） |
+| `--bin-dir DIR` | **C++** 可执行文件目录（默认 `build/Debug/Debug/bin`） |
+| `--go-bin-dir DIR` | **Go** 可执行文件目录；不指定时依次查 `--bin-dir` 与 `services/template/bin` |
 | `--platform windows\|linux` | 决定 exe 后缀与启动脚本格式（默认按当前系统） |
 | `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
+
+> 生成器把 exe 拷贝（或 `--link` 符号链接）到各实例目录，启动脚本使用 `%~dp0<exe>` / `$DIR/<exe>`；
+> 只要 `--bin-dir` / `--go-bin-dir` 找得到，无需手工把 Go exe 拷进 C++ 构建目录。
+> `port_stride` / `port_bases` 从源 `config.yml` 读取，并校验 `service_types` 的 `name` / `kinds`
+> 与生成器内置服务表一致，端口参数不会与配置漂移。
 
 生成物示例（`--login 3`）：
 
 ```
 deploy/
-  res/config/config.yml   # instances: login: [0, 1, 2]
+  res/config/config.yml   # instances: login: [1, 2, 3]
   res/config/.env         # 共用敏感信息
   login1/ login_server(.exe)  .env  start.sh|start.bat
   login2/ ...   login3/ ...
-  start_all.sh|start_all.bat
-  README.md               # 实例端口清单
+  start_all.sh|start_all.bat   # 一键全启（按推荐顺序）
+  stop_all.sh|stop_all.bat     # 一键优雅关闭
+  README.md               # 实例端口清单、启停与巡检说明
 ```
 
 启动脚本带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；Go 服务用
-`GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。详见 [配置说明](../res/config/README.md)。
+`GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。
+Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，收到 `Ctrl+C` / `SIGTERM`
+即向全部实例转发 `SIGTERM`（最多等 15s 后兜底 `KILL`）；`stop_all.sh` 据此精确关闭，
+不会误杀其它部署目录的同名进程。Windows 的 `stop_all.bat` 用 `taskkill /F`（控制台程序无法优雅 TERM，
+需要四阶段关闭请在各窗口按 Ctrl+C）。详见 [配置说明](../res/config/README.md)。
 
 ## 运维巡检：`check_health.py`
 
 对每个 admin 端口依次检查 `/healthz`、`/livez`、`/readyz`（免鉴权）与
-`/metrics`、`/version`（Bearer），只用 Python 标准库、跨平台：
+`/metrics`、`/version`（Bearer），只用 Python 标准库、跨平台。
+**默认端口按 `res/config/config.yml` 动态展开**（`port_bases.admin` + `type_slot*port_stride` + 实例号 - 1，
+多实例自动覆盖并标注 `login1` 等实例名），解析不到配置才回退到单实例内置值：
 
 ```bash
-python tools/check_health.py                         # 默认 20091..20094
-python tools/check_health.py --ports 20091,20092,20093,20094,20095
+python tools/check_health.py                         # 默认 = config.yml 全部实例的 admin 端口
+python tools/check_health.py --ports 30300,30301,30302,30700
 python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token --json
 ```
 

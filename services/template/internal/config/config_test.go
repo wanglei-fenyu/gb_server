@@ -9,18 +9,24 @@ import (
 )
 
 const minimalYml = `bind_ip: "${GB_BIND_IP}"
+port_stride: 100
+port_bases:
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
 service_types:
-  1:   { name: dbmgr,   kind: cpp, tcp: 10004, http: 20004, admin: 20094 }
-  8:   { name: login,   kind: cpp, tcp: 10001, http: 20001, admin: 20091 }
-  32:  { name: space,   kind: cpp, tcp: 10003, admin: 20093 }
-  128: { name: gateway, kind: cpp, tcp: 10002, admin: 20092 }
-  256: { name: template, kind: go, go_http: 18001 }
+  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
+  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
+  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
+  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
+  256: { name: template, kind: go,  kinds: [go_http] }
 instances:
-  login:    [0]
-  gateway:  [0]
-  space:    [0]
-  dbmgr:    [0]
-  template: [0]
+  login:    [1]
+  gateway:  [1]
+  space:    [1]
+  dbmgr:    [1]
+  template: [1]
 nats:
   url: "${GB_NATS_URL}"
 `
@@ -86,7 +92,7 @@ func TestLoadFromBasics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.ServiceName != "template" || cfg.HTTPAddr != ":18001" {
+	if cfg.ServiceName != "template" || cfg.HTTPAddr != ":18800" {
 		t.Errorf("unexpected cfg: %+v", cfg)
 	}
 	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "template-svc" {
@@ -146,7 +152,7 @@ func TestMissingKeyFailsFast(t *testing.T) {
 func TestRecursiveExpansion(t *testing.T) {
 	clearEnv(t)
 	yml, env := writeFiles(t,
-		"bind_ip: \"${GB_BIND_IP}\"\nservice_types:\n  256: { name: template, go_http: 18001 }\ninstances:\n  template: [0]\nnats:\n  url: \"${OUTER}\"\n",
+		"bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  go_http: 18000\nservice_types:\n  256: { name: template, kinds: [go_http] }\ninstances:\n  template: [1]\nnats:\n  url: \"${OUTER}\"\n",
 		"GB_BIND_IP=127.0.0.1\nGB_NATS_URL=nats://127.0.0.1:4222\nOUTER=\"${GB_NATS_URL}\"\n")
 	cfg, err := LoadFrom(yml, env)
 	if err != nil {
@@ -159,12 +165,12 @@ func TestRecursiveExpansion(t *testing.T) {
 
 func TestPortFormulaAndInstanceID(t *testing.T) {
 	clearEnv(t)
-	yml, env := writeFiles(t, strings.Replace(minimalYml, "template: [0]", "template: [0, 2]", 1), minimalEnv+"GB_INSTANCE_ID=2\n")
+	yml, env := writeFiles(t, strings.Replace(minimalYml, "template: [1]", "template: [1, 2]", 1), minimalEnv+"GB_INSTANCE_ID=2\n")
 	cfg, err := LoadFrom(yml, env)
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.ServiceID != 2 || cfg.HTTPAddr != ":18003" {
+	if cfg.ServiceID != 2 || cfg.HTTPAddr != ":18801" {
 		t.Errorf("port formula failed: id=%d addr=%q", cfg.ServiceID, cfg.HTTPAddr)
 	}
 }
@@ -176,9 +182,9 @@ func TestPortConflictAndUnknownService(t *testing.T) {
 		yml  string
 		want string
 	}{
-		{"port conflict", "bind_ip: \"${GB_BIND_IP}\"\nservice_types:\n  8: { name: login, tcp: 10001 }\n  128: { name: gateway, tcp: 10002 }\ninstances:\n  login: [1]\n  gateway: [0]\n", "端口冲突"},
-		{"unknown service", "bind_ip: \"${GB_BIND_IP}\"\nservice_types:\n  8: { name: login, tcp: 10001 }\ninstances:\n  ghost: [0]\n", "未在 service_types 中登记"},
-		{"bad app_type", "bind_ip: \"${GB_BIND_IP}\"\nservice_types:\n  xx: { name: login, tcp: 10001 }\ninstances:\n  login: [0]\n", "service_types 的键"},
+		{"port conflict", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  8: { name: login, kinds: [tcp] }\ninstances:\n  login: [1, 1]\n", "端口冲突"},
+		{"unknown service", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  8: { name: login, kinds: [tcp] }\ninstances:\n  ghost: [1]\n", "未在 service_types 中登记"},
+		{"bad app_type", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  xx: { name: login, kinds: [tcp] }\ninstances:\n  login: [1]\n", "service_types 的键"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,8 @@ import (
 const (
 	maxExpandDepth = 8
 	goAppType      = 256 // Go 服务在 service_types 中的保留键
+	portStride     = 100 // 每个服务类型预留 100 个端口
+	maxInstanceID  = 100 // 实例号 1..100
 )
 
 var knownKinds = map[string]bool{"tcp": true, "http": true, "admin": true, "go_http": true}
@@ -142,12 +145,20 @@ func loadFromEnvOnly() (Config, error) {
 }
 
 func instanceID(es envSource) (int, error) {
-	raw := es.Get("GB_INSTANCE_ID", "0")
+	raw := es.Get("GB_INSTANCE_ID", "1")
 	id, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || id < 0 || id > 1000 {
-		return 0, fmt.Errorf("GB_INSTANCE_ID 非法 %q（应为 0..1000）", raw)
+	if err != nil || id < 1 || id > maxInstanceID {
+		return 0, fmt.Errorf("GB_INSTANCE_ID 非法 %q（应为 1..%d）", raw, maxInstanceID)
 	}
 	return id, nil
+}
+
+// typeSlot 返回 APP_TYPE 中唯一 bit 的序号：1→0, 8→3, 32→5, 128→7, 256→8。
+func typeSlot(appType int) (int, error) {
+	if appType <= 0 || appType > 256 || (appType&(appType-1)) != 0 {
+		return 0, fmt.Errorf("config.yml: service_types 的键必须是单个 APP_TYPE bit（1..256），实际 %d", appType)
+	}
+	return bits.TrailingZeros(uint(appType)), nil
 }
 
 func durationFrom(es envSource, key string, def time.Duration) time.Duration {
@@ -260,40 +271,71 @@ func expandValue(raw, path string, es envSource) (string, error) {
 	return "", fmt.Errorf("config.yml: %s 的变量展开超过 %d 层（疑似循环引用）: %s", path, maxExpandDepth, cur)
 }
 
-// buildEndpoints 展开端口表并校验：app_type 已知、端口 1..65535、全局唯一。
+// buildEndpoints 按 (服务类型, 实例号) 分块计算端口并校验全局唯一。
+// port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 func buildEndpoints(flat map[string]string) ([]Endpoint, error) {
-	bases := make(map[int]map[string]int)
+	stride, err := strconv.Atoi(strings.TrimSpace(flat["port_stride"]))
+	if err != nil || stride < 1 || stride > 1000 {
+		return nil, fmt.Errorf("config.yml: port_stride 非法 %q（应为 1..1000）", flat["port_stride"])
+	}
+
+	portBases := make(map[string]int)
+	for path, value := range flat {
+		if !strings.HasPrefix(path, "port_bases.") {
+			continue
+		}
+		kind := strings.TrimPrefix(path, "port_bases.")
+		if !knownKinds[kind] {
+			return nil, fmt.Errorf("config.yml: 未知的 port_bases 端点类别 %q", kind)
+		}
+		base, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || base < 1 || base > 65535 {
+			return nil, fmt.Errorf("config.yml: %s 非法: %q（基准端口应为 1..65535）", path, value)
+		}
+		portBases[kind] = base
+	}
+	if len(portBases) == 0 {
+		return nil, fmt.Errorf("config.yml 缺少 port_bases 端口基准表")
+	}
+
 	names := make(map[int]string)
+	kinds := make(map[int]map[string]bool)
 	for path, value := range flat {
 		if !strings.HasPrefix(path, "service_types.") {
 			continue
 		}
 		parts := strings.Split(strings.TrimPrefix(path, "service_types."), ".")
-		if len(parts) != 2 {
+		if len(parts) < 2 {
 			continue
 		}
 		appType, err := strconv.Atoi(parts[0])
-		if err != nil || appType <= 0 {
-			return nil, fmt.Errorf("config.yml: service_types 的键必须是正整数 APP_TYPE，实际 %q", parts[0])
+		if err != nil {
+			return nil, fmt.Errorf("config.yml: service_types 的键必须是单个 APP_TYPE bit（1..256），实际 %q", parts[0])
+		}
+		if _, err := typeSlot(appType); err != nil {
+			return nil, err
 		}
 		field := parts[1]
 		if field == "name" {
 			names[appType] = value
 			continue
 		}
-		if field == "kind" || !knownKinds[field] {
+		if field == "kind" {
 			continue
 		}
-		base, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || base < 1 || base > 65535 {
-			return nil, fmt.Errorf("config.yml: %s 非法: %q（基准端口应为 1..65535）", path, value)
+		if field == "kinds" {
+			if !knownKinds[value] {
+				return nil, fmt.Errorf("config.yml: %s 非法端点类别 %q", path, value)
+			}
+			if kinds[appType] == nil {
+				kinds[appType] = make(map[string]bool)
+			}
+			kinds[appType][value] = true
+		} else if knownKinds[field] {
+			return nil, fmt.Errorf("config.yml: %s 旧式服务级基准端口已废弃，请改用 port_bases + service_types.<type>.kinds", path)
 		}
-		if bases[appType] == nil {
-			bases[appType] = make(map[string]int)
-		}
-		bases[appType][field] = base
 	}
-	if len(bases) == 0 {
+	if len(names) == 0 {
 		return nil, fmt.Errorf("config.yml 缺少 service_types 端口表")
 	}
 	if strings.TrimSpace(flat["bind_ip"]) == "" {
@@ -307,8 +349,8 @@ func buildEndpoints(flat map[string]string) ([]Endpoint, error) {
 		}
 		name := strings.Split(strings.TrimPrefix(path, "instances."), ".")[0]
 		id, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil || id < 0 || id > 1000 {
-			return nil, fmt.Errorf("config.yml: %s 非法: %q（实例号应为 0..1000）", path, value)
+		if err != nil || id < 1 || id > maxInstanceID {
+			return nil, fmt.Errorf("config.yml: %s 非法: %q（实例号应为 1..%d）", path, value, maxInstanceID)
 		}
 		instances[name] = append(instances[name], id)
 	}
@@ -325,15 +367,23 @@ func buildEndpoints(flat map[string]string) ([]Endpoint, error) {
 		if !ok {
 			return nil, fmt.Errorf("config.yml: instances.%s 未在 service_types 中登记（未知的 app_type）", name)
 		}
+		slot, err := typeSlot(appType)
+		if err != nil {
+			return nil, err
+		}
 		for _, id := range ids {
-			for kind, base := range bases[appType] {
-				port := base + id
+			for kind := range kinds[appType] {
+				base, ok := portBases[kind]
+				if !ok {
+					return nil, fmt.Errorf("config.yml: %s 声明了 %s 端点，但 port_bases 未配置该类别基准端口", name, kind)
+				}
+				port := base + slot*stride + (id - 1)
 				if port < 1 || port > 65535 {
 					return nil, fmt.Errorf("config.yml: %s[%d].%s 端口越界: %d", name, id, kind, port)
 				}
 				e := Endpoint{AppType: appType, Service: name, Kind: kind, InstanceID: id, Port: port}
 				if prev, ok := used[port]; ok {
-					return nil, fmt.Errorf("config.yml: 端口冲突 %d — %s 与 %s（请调整 instances 中的实例号）", port, prev, e)
+					return nil, fmt.Errorf("config.yml: 端口冲突 %d — %s 与 %s（请调整 port_bases / port_stride / instances）", port, prev, e)
 				}
 				used[port] = e
 				endpoints = append(endpoints, e)

@@ -20,6 +20,7 @@
 |---|---|
 | **从 0 到部署启动（完整教程）** | [**全流程教程**](DEPLOY_GUIDE.md) |
 | 第一次构建 / 跑起来 | [运维手册·启动前置](operations/README.md)、[构建配置](../cmake/README.md)、[profiles](../profiles/README.md) |
+| 一键启动 / 停止整套服务 | [全流程教程·脚本启动](DEPLOY_GUIDE.md)、根 `start_all.sh` / `stop_all.sh` / `start_all.bat` / `stop_all.bat` |
 | 接监控 / 配告警 / 一键巡检 | [全流程教程·运维检测](DEPLOY_GUIDE.md)、[Prometheus 说明](../deploy/prometheus/README.md)、[工具手册·check_health.py](../tools/README.md) |
 | 设置环境变量、端口、密钥 | [配置说明](../res/config/README.md)、[安全模块](../src/security/README.md) |
 | 生成多实例部署目录（env + yml） | [工具手册·gen_deploy.py](../tools/README.md) |
@@ -109,8 +110,8 @@
   存结构并用 `${KEY}` 引用；**进程环境变量优先于 `.env`**（容器/CI 注入同名变量即可覆盖文件中的值），
   `.env` 兜底，缺 key 立即 fail-fast。C++ 与 Go 共用一份。
   `file:<PATH>` 仍可作 Docker secrets 通道。
-- **端口**：`port = service_types[app_type][kind] + instance_id`，加载器校验全局唯一；
-  admin 固定 `127.0.0.1` —— login `20091`、gateway `20092`、space `20093`、dbmgr `20094`；
+- **端口**：`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`（每类从 1 开始、按类型自动分块），加载器校验全局唯一；
+  admin 固定 `127.0.0.1` —— 实例 1 时 dbmgr `30000`、login `30300`、space `30500`、gateway `30700`；
   业务端口与多实例生成见 [配置说明](../res/config/README.md)、[工具手册](../tools/README.md)。
 - **错误处理**：返回 `0` 成功、`-1` 失败；启动校验失败由 `main` 检测 `App::Init() != 0` 并以退出码 `1` 结束。
 - **代码风格**：C++23、`#pragma once`、`gb` 命名空间、4 空格缩进、指针对齐靠左

@@ -93,17 +93,17 @@ gb::config::ResolveSecret(raw);  // 同上，但解析结果为空时视为失�
 ### 调用示例
 
 ```bash
-curl -s -X POST http://127.0.0.1:20004/api/register \
+curl -s -X POST http://127.0.0.1:20000/api/register \
   -H 'Content-Type: application/json' -d '{"username":"alice","password":"correct-horse-8"}'
 
-curl -s -X POST http://127.0.0.1:20004/api/login \
+curl -s -X POST http://127.0.0.1:20000/api/login \
   -H 'Content-Type: application/json' -d '{"username":"alice","password":"correct-horse-8"}'
 # => {"code":0,"msg":"ok","data":{"gateway":"...","token":"<64 hex>","expires_in":86400}}
 
-curl -s -X POST http://127.0.0.1:20004/api/session/verify \
+curl -s -X POST http://127.0.0.1:20000/api/session/verify \
   -H 'Content-Type: application/json' -d '{"token":"<64 hex>"}'
 
-curl -s -X POST http://127.0.0.1:20004/api/logout \
+curl -s -X POST http://127.0.0.1:20000/api/logout \
   -H 'Content-Type: application/json' -d '{"token":"<64 hex>"}'
 ```
 

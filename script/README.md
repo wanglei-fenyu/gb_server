@@ -31,29 +31,29 @@
 
 ### 线上（Release，`watch=false`）
 
-改完线上 `script/` 里的原文件后，手动触发（admin 端口：login 20091 / gateway 20092 / scene 20093 / dbmgr 20094）：
+改完线上 `script/` 里的原文件后，手动触发（admin 端口，instance_id=1：dbmgr 30000 / login 30300 / scene 30500 / gateway 30700）：
 
 ```bash
 # ① 预检：只编译不切换
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"dry_run":true}'
 
 # ② 灰度一个 Worker
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"workers":[0]}'
 
 # ③ 全量
-curl -X POST http://127.0.0.1:20092/admin/lua/reload \
+curl -X POST http://127.0.0.1:30700/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
 # ④ 不对就回滚到上一次成功版本
-curl -X POST http://127.0.0.1:20092/admin/lua/rollback \
+curl -X POST http://127.0.0.1:30700/admin/lua/rollback \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
 # ⑤ 看当前/上次版本
-curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20092/admin/lua/status
+curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30700/admin/lua/status
 ```
 
 多进程/多机需要逐个端口、逐台下发同一条命令。

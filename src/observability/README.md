@@ -5,15 +5,15 @@
 
 ## 1. Admin 管理面
 
-每个进程独立监听 `127.0.0.1`（端口来自 `config.yml` 端口表：`service_types[app_type].admin + 实例号`；
+每个进程独立监听 `127.0.0.1`（端口 = `port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，每类从 1 开始；
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 从 `.env` 注入）：
 
-| 进程 | admin 端口 |
+| 进程 | admin 端口（instance_id=1） |
 |---|---|
-| `login_server` | 20091 |
-| `gateway_server` | 20092 |
-| `scene_server` (APP_SPACE) | 20093 |
-| `db_server` (APP_DB_MGR) | 20094 |
+| `db_server` (APP_DB_MGR) | 30000 |
+| `login_server` | 30300 |
+| `scene_server` (APP_SPACE) | 30500 |
+| `gateway_server` | 30700 |
 
 ### 端点
 
@@ -136,7 +136,7 @@ HTTP 请求日志示例：`DbServer.cpp:403|tid=aabb...| DbServer: http request 
 ### 4.3 实机核对方法
 
 ```bash
-curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:20094/metrics | grep -E "^# (HELP|TYPE) gb_|^gb_"
+curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30000/metrics | grep -E "^# (HELP|TYPE) gb_|^gb_"
 ```
 
 已实测出现：`gb_pg_connected 1`、`gb_redis_connected 2`（pool_size=2）、`gb_worker_*{worker="0"/"1"}`、
@@ -145,7 +145,7 @@ TCP 建连后 `gb_connections_total 1`、发送未注册 type 帧后 `gb_message
 
 ## 5. Prometheus 抓取与告警
 
-- 配置：`deploy/prometheus/prometheus.yml`（job `gb_server`，4 targets `127.0.0.1:20091..20094`，带 `app` 标签，`bearer_token_file: /etc/prometheus/secrets/admin_token`，15s）、`alert_rules.yml`（`TargetDown` 1m critical；`LoginFailedBurst` 5m > 100；`RateLimitBurst` 5m > 20）。
+- 配置：`deploy/prometheus/prometheus.yml`（job `gb_server`，4 targets `127.0.0.1:30000/30300/30500/30700`，带 `app` 标签，`bearer_token_file: /etc/prometheus/secrets/admin_token`，15s）、`alert_rules.yml`（`TargetDown` 1m critical；`LoginFailedBurst` 5m > 100；`RateLimitBurst` 5m > 20）。
 - 部署步骤、Docker host 网络运行、`promtool` 校验与排查见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
 - `deploy/prometheus/secrets/` 已被 `.gitignore` 忽略，禁止提交真实 token。
 

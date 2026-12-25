@@ -34,8 +34,10 @@ std::string Replace(std::string s, const std::string& from, const std::string& t
 std::string YmlWithoutAdminBase()
 {
     return "bind_ip: \"${GB_BIND_IP}\"\n"
-           "service_types:\n  8: { name: login, tcp: 10001 }\n"
-           "instances:\n  login: [0]\n"
+           "port_stride: 100\n"
+           "port_bases:\n  tcp: 11000\n"
+           "service_types:\n  8: { name: login, kinds: [tcp] }\n"
+           "instances:\n  login: [1]\n"
            "admin:\n  token: \"${GB_ADMIN_TOKEN}\"\n";
 }
 
@@ -66,10 +68,11 @@ TEST_CASE("admin_config: 配置加载与端口表异常", "[unit][admin]")
     {
         ConfigFixture fix(
             "bind_ip: \"${GB_BIND_IP}\"\n"
+            "port_stride: 100\n"
+            "port_bases:\n  admin: 30000\n"
             "service_types:\n"
-            "  8:   { name: login,   admin: 20091 }\n"
-            "  128: { name: gateway, admin: 20092 }\n"
-            "instances:\n  login: [1]\n  gateway: [0]\n"
+            "  8: { name: login, kinds: [admin] }\n"
+            "instances:\n  login: [1, 1]\n"
             "admin:\n  token: \"${GB_ADMIN_TOKEN}\"\n",
             "GB_BIND_IP=127.0.0.1\nGB_ADMIN_TOKEN=" + kValidToken + "\n");
         REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
@@ -96,8 +99,10 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
     SECTION("缺少 admin.token 段")
     {
         ConfigFixture fix("bind_ip: \"${GB_BIND_IP}\"\n"
-                          "service_types:\n  8: { name: login, admin: 20091 }\n"
-                          "instances:\n  login: [0]\n",
+                          "port_stride: 100\n"
+                          "port_bases:\n  admin: 30000\n"
+                          "service_types:\n  8: { name: login, kinds: [admin] }\n"
+                          "instances:\n  login: [1]\n",
                           "GB_BIND_IP=127.0.0.1\n");
         REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
         REQUIRE(err.find("admin.token") != std::string::npos);
@@ -137,7 +142,7 @@ TEST_CASE("admin_config: 合法配置（.env 注入）", "[unit][admin]")
     REQUIRE(err.empty());
     REQUIRE(cfg.enabled);
     REQUIRE(cfg.ip == "127.0.0.1");
-    REQUIRE(cfg.port == 20091);
+    REQUIRE(cfg.port == 30300);
     REQUIRE(cfg.token == kValidToken);
 }
 

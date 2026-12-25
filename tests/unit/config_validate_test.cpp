@@ -30,19 +30,19 @@ TEST_CASE("config: AppTypeMgr 从 config.yml 端口表读取端点", "[unit][con
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
         APP_LOGIN, gb::config::EndpointKind::Tcp, ep, err));
     REQUIRE(ep.first == "127.0.0.1");
-    REQUIRE(ep.second == "10001");
+    REQUIRE(ep.second == "11300");
 
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
         APP_LOGIN, gb::config::EndpointKind::Http, ep, err));
-    REQUIRE(ep.second == "20001");
+    REQUIRE(ep.second == "20300");
 
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
         APP_DB_MGR, gb::config::EndpointKind::Http, ep, err));
-    REQUIRE(ep.second == "20004");
+    REQUIRE(ep.second == "20000");
 
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
         APP_GATEWAY, gb::config::EndpointKind::Admin, ep, err));
-    REQUIRE(ep.second == "20092");
+    REQUIRE(ep.second == "30700");
 }
 
 TEST_CASE("config: 端点缺失时明确报错", "[unit][config]")
@@ -61,7 +61,7 @@ TEST_CASE("config: 端点缺失时明确报错", "[unit][config]")
     std::string ip;
     uint16_t    port = 0;
     REQUIRE_FALSE(gb::config::ConfigLoader::Instance()->GetEndpoint(
-        8, gb::config::EndpointKind::Tcp, 9, ip, port, err));
+        8, gb::config::EndpointKind::Tcp, 9, ip, port, err)); // 超出 kMaxInstanceId=100
 }
 
 TEST_CASE("config: yml 缺失时明确报错", "[unit][config]")

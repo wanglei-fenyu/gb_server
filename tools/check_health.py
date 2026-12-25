@@ -14,9 +14,9 @@ token 取值顺序：--token > --token-file > 环境变量 GB_ADMIN_TOKEN >
 没有 token 时跳过两个 Bearer 项并给出 WARN（不算失败）。
 
 用法：
-  python tools/check_health.py
-  python tools/check_health.py --ports 20091,20092,20093,20094 --token-file deploy/prometheus/secrets/admin_token
-  python tools/check_health.py --ports 20091,20092,20093,20094,20095 --json
+  python tools/check_health.py                      # 默认按 config.yml 展开全部实例的 admin 端口
+  python tools/check_health.py --ports 30300,30700,30500,30000 --token-file deploy/prometheus/secrets/admin_token
+  python tools/check_health.py --ports 30300,30301,30700 --json
   python tools/check_health.py --host 127.0.0.1 --timeout 2
 
 退出码：0 = 全部通过（允许 WARN）；1 = 至少一项 FAIL；2 = 参数/使用错误。
@@ -27,14 +27,91 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_PORTS = [20091, 20092, 20093, 20094]
-APP_NAMES = {20091: "login", 20092: "gateway", 20093: "space", 20094: "dbmgr"}
+FALLBACK_PORTS = [30300, 30700, 30500, 30000]
+FALLBACK_NAMES = {30300: "login1", 30700: "gateway1", 30500: "space1", 30000: "dbmgr1"}
+
+
+def load_admin_endpoints(config_path: Path) -> tuple[list[int], dict[int, str]]:
+    """按 config.yml 展开全部实例的 admin 端口，与 C++/Go 加载器同一公式。
+
+    port = port_bases.admin + type_slot(app_type) * port_stride + (instance_id - 1)
+    type_slot 为 APP_TYPE 唯一 bit 的序号（bit_length - 1）。
+    解析失败时回退到内置的「单实例默认端口」，保证脚本在只有 tools/ 时也能跑。
+    """
+    try:
+        text = config_path.read_text(encoding="utf-8")
+    except OSError:
+        return FALLBACK_PORTS, dict(FALLBACK_NAMES)
+    m = re.search(r"^port_stride:\s*(\d+)\s*$", text, re.M)
+    if not m:
+        return FALLBACK_PORTS, dict(FALLBACK_NAMES)
+    stride = int(m.group(1))
+
+    admin_base = None
+    in_bases = False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("port_bases:"):
+            in_bases = True
+            continue
+        if in_bases:
+            if line and not line[0].isspace():
+                in_bases = False
+            else:
+                bm = re.match(r"\s+admin:\s*(\d+)\s*$", line)
+                if bm:
+                    admin_base = int(bm.group(1))
+    if admin_base is None or not 1 <= stride <= 1000:
+        return FALLBACK_PORTS, dict(FALLBACK_NAMES)
+
+    # service_types.<app_type>: { name: xxx, ..., kinds: [...] }
+    by_name: dict[str, int] = {}
+    for line in text.replace("\r\n", "\n").split("\n"):
+        tm = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
+        if not tm:
+            continue
+        body = tm.group(2)
+        nm = re.search(r"name:\s*([\w-]+)", body)
+        km = re.search(r"kinds:\s*\[([^\]]*)\]", body)
+        if nm and km and "admin" in [k.strip() for k in km.group(1).split(",")]:
+            by_name[nm.group(1)] = int(tm.group(1))
+
+    ports: list[int] = []
+    names: dict[int, str] = {}
+    in_instances = False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("instances:"):
+            in_instances = True
+            continue
+        if in_instances:
+            if line and not line[0].isspace() and not line.lstrip().startswith("#"):
+                in_instances = False
+                continue
+            im = re.match(r"\s+([\w-]+):\s*\[([^\]]*)\]", line)
+            if not im:
+                continue
+            name = im.group(1)
+            if name not in by_name:
+                continue
+            slot = by_name[name].bit_length() - 1
+            for raw in im.group(2).split(","):
+                raw = raw.strip()
+                if not raw.isdigit():
+                    continue
+                iid = int(raw)
+                port = admin_base + slot * stride + (iid - 1)
+                if 1 <= port <= 65535 and port not in names:
+                    ports.append(port)
+                    names[port] = f"{name}{iid}"
+    if not ports:
+        return FALLBACK_PORTS, dict(FALLBACK_NAMES)
+    return ports, names
 
 
 def parse_env_value(path: Path, key: str) -> str:
@@ -99,10 +176,11 @@ def http_get(url: str, token: str, timeout: float) -> tuple[int, str]:
 
 
 def main() -> int:
+    default_ports, app_names = load_admin_endpoints(ROOT / "res/config/config.yml")
     ap = argparse.ArgumentParser(description="gb_server admin 端点巡检")
     ap.add_argument("--host", default="127.0.0.1", help="admin 监听地址（默认 127.0.0.1）")
-    ap.add_argument("--ports", default=",".join(str(p) for p in DEFAULT_PORTS),
-                    help="逗号分隔的 admin 端口（默认 20091,20092,20093,20094）")
+    ap.add_argument("--ports", default=",".join(str(p) for p in default_ports),
+                    help="逗号分隔的 admin 端口（默认按 config.yml 展开全部实例）")
     ap.add_argument("--token", default="", help="Bearer token（优先于其它来源）")
     ap.add_argument("--token-file", default="", help="token 文件路径")
     ap.add_argument("--timeout", type=float, default=2.0, help="单次请求超时秒数（默认 2）")
@@ -122,7 +200,7 @@ def main() -> int:
     results: list[dict] = []
     for port in ports:
         base = f"http://{args.host}:{port}"
-        item: dict = {"port": port, "app": APP_NAMES.get(port, ""), "checks": []}
+        item: dict = {"port": port, "app": app_names.get(port, ""), "checks": []}
 
         def add(name: str, path: str, want: int, need_token: bool = False,
                 must_contain: str = "", must_json: str = "") -> None:
