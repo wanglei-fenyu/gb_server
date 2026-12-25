@@ -27,7 +27,7 @@ c++ 网络游戏服务器框架
     注意*: linux下默认python环境可能不让安装conan,需要建一个虚拟环境，之后每次操作都是在这个虚拟环境下进行
     1. 设置profile（主要设置msvc工具链的路径，需要根据情况修改）
     2. conan install . -pr=profiles/clang_debug_pr --build=missing
-    3. cmake --preset conan-debug
+    3. cmake --preset conan-debug --fresh
     4. cmake --build --preset conan-debug --parallel
 
 ## 运维与安全基线（admin 端口 / 日志 / 密钥注入 / 认证与会话）
