@@ -22,6 +22,7 @@
 | 第一次构建 / 跑起来 | [运维手册·启动前置](operations/README.md)、[构建配置](../cmake/README.md)、[profiles](../profiles/README.md) |
 | 一键启动 / 停止整套服务 | [全流程教程·脚本启动](DEPLOY_GUIDE.md)、根 `start_all.sh` / `stop_all.sh` / `start_all.bat` / `stop_all.bat` |
 | 接监控 / 配告警 / 一键巡检 | [全流程教程·运维检测](DEPLOY_GUIDE.md)、[Prometheus 说明](../deploy/prometheus/README.md)、[工具手册·check_health.py](../tools/README.md) |
+| 接 Grafana 看板 / 看指标图 | [Grafana 看板接入](../deploy/prometheus/README.md#7-grafana-看板接入)、[Grafana 资源](../deploy/grafana/README.md) |
 | 设置环境变量、端口、密钥 | [配置说明](../res/config/README.md)、[安全模块](../src/security/README.md) |
 | 生成多实例部署目录（env + yml） | [工具手册·gen_deploy.py](../tools/README.md) |
 | 改 Lua 脚本并让它生效 | [脚本目录](../script/README.md)（改哪个文件、怎么触发） |
@@ -69,7 +70,8 @@
 | `script` | [Lua 业务脚本](../script/README.md) | 改哪个文件、改完怎么生效、沙箱能写什么 |
 | `server` | [服务器进程](../server/README.md) | 4 个进程、APP_TYPE、认证接口、管理面 |
 | `deploy` | [部署配置](../deploy/README.md) | 目录总览与接入前提 |
-| `deploy/prometheus` | [Prometheus 接入](../deploy/prometheus/README.md) | 抓取、告警规则、token 文件、排查 |
+| `deploy/prometheus` | [Prometheus 接入](../deploy/prometheus/README.md) | 抓取、告警规则、token 文件、Grafana 看板接入（第 7 节）、排查 |
+| `deploy/grafana` | [Grafana 看板资源](../deploy/grafana/README.md) | 预置数据源与看板《gb_server 运行总览》、compose 一键起监控栈 |
 | `tools` | [工具与第三方源码](../tools/README.md) | 证书脚本、protoc、luasocket |
 | `cmake` | [构建脚本](../cmake/README.md) | `base.cmake`/`def.cmake`、标准目标套路、构建坑 |
 | `profiles` | [Conan profiles](../profiles/README.md) | 6+1 个 profile 与构建模式的关系 |
@@ -124,8 +126,8 @@
 
 ## 五、仍需人工处理 / 已知边界
 
-- 旧口令 `fengyu` 与旧证书曾进入 Git 历史，**需要人工轮换**；`script/*.lua` 中仍有写死的旧口令，
-  见 [安全模块](../src/security/README.md)。（旧 `test/` 目录已删除，其中写死的口令随之清除。）
+- 旧口令 `fengyu` 与旧证书曾进入 Git 历史，**需要人工轮换**；仓库内脚本已无写死口令
+  （历史脚本归档到 `tests/lua/legacy/` 并改为读取环境变量，旧 `test/` 目录已删除），见 [安全模块](../src/security/README.md)。
 - `gateway_server` 仍是空壳，尚未在客户端握手中调用 `/api/session/verify`。
 - trace_id 尚未覆盖自定义 KCP/TCP 帧、RPC 调用、Worker 间普通消息投递。
 - Lua 全局/闭包状态不跨热重载保留，需用 `OnHotLeave` / `OnHotEnter` 持久化。

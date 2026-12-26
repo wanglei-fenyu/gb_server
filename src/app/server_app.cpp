@@ -103,6 +103,14 @@ ServerApp::ServerApp(int argc, char* argv[])
     {
         cli_error_ = std::string("命令行参数解析失败: ") + e.what();
     }
+
+    // Lua 入口缺省推导：server/<service>/main.lua（须在首次 GetConfig 前，即 App::Init 前）
+    if (cli_error_.empty())
+    {
+        const std::string app_name = AppTypeMgr::Instance()->GetAppName(appType_);
+        if (!app_name.empty())
+            gb::lua_reload::SetServiceName(app_name);
+    }
 }
 
 GbLogOptions ServerApp::BuildLogOptions()

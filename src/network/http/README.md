@@ -64,7 +64,7 @@ HTTP 是 trace_id 的主要入口和出口，逻辑在 `server_http.hpp` / `clie
 ## 3. Lua HTTP 桥
 
 `register_http.h/.cpp` 让 Lua 脚本能注册 HTTP 路由。请求到达后**投递到 Worker 线程**执行 Lua handler
-（不占 IO 线程），并在 Worker 内还原 trace 上下文。注册项在 Lua 热重载时会随新 `main.lua` 重新注册，
+（不占 IO 线程），并在 Worker 内还原 trace 上下文。注册项在 Lua 热重载时会随新入口脚本（默认 `server/<service>/main.lua`）重新注册，
 见 [Lua 与热重载](../../script/README.md)。
 
 ## 4. admin 管理面也用这套

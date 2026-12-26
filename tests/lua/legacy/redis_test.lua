@@ -18,7 +18,7 @@ redis_state = { done = false, ok = false, msg = "" }
 local connect_ok = redis.Connect({
     host      = "127.0.0.1",
     port      = 6379,
-    password  = "fengyu",
+    password  = os.getenv("GB_REDIS_PASSWORD") or "",
     db        = 0,
     pool_size = 2,
     timeout   = 5000

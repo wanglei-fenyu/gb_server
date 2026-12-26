@@ -21,7 +21,7 @@ redis_state = { done = false, ok = false, msg = "" }
 redis.Connect({
     host     = "127.0.0.1",
     port     = 6379,
-    password = "fengyu",
+    password = os.getenv("GB_REDIS_PASSWORD") or "",
     db       = 0,
     pool_size = 2,
     timeout  = 5000
@@ -414,7 +414,7 @@ function test_pg_connect_query()
         port     = 5432,
         database = "mydb",
         user     = "fys",
-        password = "fengyu",
+        password = os.getenv("GB_PG_PASSWORD") or "",
         connect_timeout = 5
     }, function(err, ok)
         if err ~= "" then
@@ -844,7 +844,7 @@ function test_pg_connect_query_coro()
             port     = 5432,
             database = "mydb",
             user     = "fys",
-            password = "fengyu",
+            password = os.getenv("GB_PG_PASSWORD") or "",
             connect_timeout = 5
         })
         if err ~= "" then

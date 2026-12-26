@@ -34,13 +34,33 @@ namespace fs = std::filesystem;
 std::mutex g_cfg_mutex;
 Config     g_cfg;
 bool       g_cfg_loaded = false;
+/// 当前服务名（ServerApp 构造期间写入；GetConfig 首次加载时用于推导缺省入口）
+std::string g_service_name;
 
-Config LoadConfigFromDisk()
+/// 入口脚本相对路径归一化：反斜杠转 `/`、去掉前导 `./`，空值回退 main.lua。
+std::string NormalizeEntry(std::string entry)
+{
+    for (char& c : entry)
+    {
+        if (c == '\\')
+            c = '/';
+    }
+    while (entry.rfind("./", 0) == 0)
+        entry.erase(0, 2);
+    if (entry.empty())
+        entry = "main.lua";
+    return entry;
+}
+
+Config LoadConfigFromDisk(const std::string& service_name)
 {
     Config cfg;
     cfg.debug       = (MY_DEBUG_MODE != 0);
     cfg.watch       = cfg.debug;
     cfg.script_root = ResPath::Instance()->FindResPath("../script");
+    // 缺省入口：server/<service>/main.lua；无服务上下文（测试等）时保持 Config 默认 main.lua
+    if (!service_name.empty())
+        cfg.entry = "server/" + service_name + "/main.lua";
 
     auto* loader = gb::config::ConfigLoader::Instance();
     std::string err;
@@ -57,6 +77,9 @@ Config LoadConfigFromDisk()
     std::string dir;
     if (loader->GetString("lua.dir", dir, err, false) && !dir.empty())
         cfg.script_root = ResPath::Instance()->FindResPath(dir.c_str());
+    std::string entry;
+    if (loader->GetString("lua.entry", entry, err, false) && !entry.empty())
+        cfg.entry = NormalizeEntry(entry);
     return cfg;
 }
 
@@ -95,16 +118,24 @@ const Config& GetConfig()
     std::lock_guard<std::mutex> lock(g_cfg_mutex);
     if (!g_cfg_loaded)
     {
-        g_cfg        = LoadConfigFromDisk();
+        g_cfg        = LoadConfigFromDisk(g_service_name);
         g_cfg_loaded = true;
     }
     return g_cfg;
+}
+
+void SetServiceName(const std::string& name)
+{
+    std::lock_guard<std::mutex> lock(g_cfg_mutex);
+    if (!g_cfg_loaded)
+        g_service_name = name;
 }
 
 void OverrideConfigForTest(const Config& cfg)
 {
     std::lock_guard<std::mutex> lock(g_cfg_mutex);
     g_cfg        = cfg;
+    g_cfg.entry  = NormalizeEntry(cfg.entry);
     g_cfg_loaded = true;
 }
 

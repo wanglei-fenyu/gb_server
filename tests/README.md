@@ -28,7 +28,8 @@ tests/
 │   ├── lua_test_cases.cpp     # Catch2 入口：[lua-unit] / [lua-integration]
 │   ├── lib/env.lua            # 集成测试连接配置（环境变量可覆盖）与 key 生成
 │   ├── unit/                  # Lua 单元测试（tag: [lua-unit]）
-│   └── integration/           # Lua 集成测试（tag: [lua-integration]）
+│   ├── integration/           # Lua 集成测试（tag: [lua-integration]）
+│   └── legacy/                # 归档的历史手工/旧版 Lua 测试脚本（仅参考，不被测试入口收集）
 └── scripts/
     ├── run_tests.py           # 一键运行脚本（跨平台）
     └── run_tests.bat          # Windows 包装
@@ -158,7 +159,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 
 ### Lua 集成测试 `[lua-integration]`
 
-依赖外部服务（默认 `192.168.31.186`，环境变量可覆盖），覆盖旧 `script/unit_tests/*.lua` 全部场景并扩展：
+依赖外部服务（默认 `192.168.31.186`，环境变量可覆盖），覆盖旧 `tests/lua/legacy/` 全部场景并扩展：
 
 | 文件 | 覆盖内容 |
 |---|---|
@@ -218,4 +219,5 @@ Release 构建请重新运行基准获取数值。
   使用 `redis.Await` / `pg.Await` / `nats.Await` / `etcd.Await` 协程风格。
 - `[lua]` 用例首次运行时懒初始化 main worker 与 Lua 绑定（不启动完整服务器），
   进程退出前由 `luatest::ShutdownEnv()` 关闭中间件连接。
-- 旧 `script/unit_tests/*.lua` 仍保留作参考，但已被本目录的 Lua 集成测试取代；旧 `test/` 目录已删除。
+- 旧 `script/` 下的 8 个历史测试脚本已归档到 `tests/lua/legacy/` 作参考（不参与测试收集，写死的旧口令已改为环境变量占位），
+  场景已被本目录的 Lua 集成测试覆盖；旧 `test/` 目录已删除。

@@ -5,10 +5,14 @@ set "PROJECT_ROOT=%~dp0"
 set RES_PATH=%PROJECT_ROOT%res
 set BUILD_TYPE=
 set EXE_NAME=
+set SERVER_PRESET=
 set APP_TYPE_VALUE=
+set INSTANCE_ID=1
+set ENV_FILE=
+set LUA_ENTRY=
 
-:: Server presets:  server_name -> exe_name,app_type_value
-:: Usage: start_process.bat -s <server_name> -t <Debug|Release>
+:: Server presets: server_name -> exe_name, app_type_value, lua entry
+:: Usage: start_process.bat -s <db|login|gateway|scene> -t <Debug|Release> [-i 1..100] [-e .env]
 
 :loop
 if "%~1"=="" goto :check_args
@@ -18,6 +22,12 @@ if /i "%~1"=="-n" set "EXE_NAME=%~2" & shift & shift & goto :loop
 if /i "%~1"=="--name" set "EXE_NAME=%~2" & shift & shift & goto :loop
 if /i "%~1"=="-s" set "SERVER_PRESET=%~2" & shift & shift & goto :loop
 if /i "%~1"=="--server" set "SERVER_PRESET=%~2" & shift & shift & goto :loop
+if /i "%~1"=="-i" set "INSTANCE_ID=%~2" & shift & shift & goto :loop
+if /i "%~1"=="--instance" set "INSTANCE_ID=%~2" & shift & shift & goto :loop
+if /i "%~1"=="-e" set "ENV_FILE=%~2" & shift & shift & goto :loop
+if /i "%~1"=="--env" set "ENV_FILE=%~2" & shift & shift & goto :loop
+if /i "%~1"=="-a" set "APP_TYPE_VALUE=%~2" & shift & shift & goto :loop
+if /i "%~1"=="--app-type" set "APP_TYPE_VALUE=%~2" & shift & shift & goto :loop
 if /i "%~1"=="-h" goto :show_help
 if /i "%~1"=="--help" goto :show_help
 echo Unknown option: %~1
@@ -35,25 +45,57 @@ if "%BUILD_TYPE%"=="" (
 )
 :type_ok
 
+:: Validate instance id: digits only, 1..100
+set "BAD_ID="
+if "%INSTANCE_ID%"=="" set "BAD_ID=1"
+for /f "delims=0123456789" %%A in ("%INSTANCE_ID%") do set "BAD_ID=1"
+if defined BAD_ID (
+    echo ERROR: Instance id must be 1..100, got %INSTANCE_ID%
+    pause
+    exit /b 2
+)
+if %INSTANCE_ID% LSS 1 (
+    echo ERROR: Instance id must be 1..100, got %INSTANCE_ID%
+    pause
+    exit /b 2
+)
+if %INSTANCE_ID% GTR 100 (
+    echo ERROR: Instance id must be 1..100, got %INSTANCE_ID%
+    pause
+    exit /b 2
+)
+
 :: Resolve server preset if -s was given
 if defined SERVER_PRESET (
     if /i "!SERVER_PRESET!"=="db" (
         set "EXE_NAME=db_server.exe"
-        set "APP_TYPE_VALUE=1"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=1"
+        set "LUA_ENTRY=server/dbmgr/main.lua"
+    ) else if /i "!SERVER_PRESET!"=="dbmgr" (
+        set "EXE_NAME=db_server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=1"
+        set "LUA_ENTRY=server/dbmgr/main.lua"
     ) else if /i "!SERVER_PRESET!"=="login" (
         set "EXE_NAME=login_server.exe"
-        set "APP_TYPE_VALUE=8"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=8"
+        set "LUA_ENTRY=server/login/main.lua"
     ) else if /i "!SERVER_PRESET!"=="gateway" (
         set "EXE_NAME=gateway_server.exe"
-        set "APP_TYPE_VALUE=128"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=128"
+        set "LUA_ENTRY=server/gateway/main.lua"
     ) else if /i "!SERVER_PRESET!"=="scene" (
         set "EXE_NAME=scene_server.exe"
-        set "APP_TYPE_VALUE=32"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=32"
+        set "LUA_ENTRY=server/space/main.lua"
+    ) else if /i "!SERVER_PRESET!"=="space" (
+        set "EXE_NAME=scene_server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=32"
+        set "LUA_ENTRY=server/space/main.lua"
     ) else (
         echo Unknown server preset: !SERVER_PRESET!
         echo Available: db, login, gateway, scene
         pause
-        exit /b 1
+        exit /b 2
     )
 )
 
@@ -71,12 +113,20 @@ if "%EXE_NAME%"=="" (
 :: Default app_type to 0 (global) if not resolved from preset
 if "%APP_TYPE_VALUE%"=="" set "APP_TYPE_VALUE=0"
 
+if "%ENV_FILE%"=="" set "ENV_FILE=%RES_PATH%\config\.env"
+
 set "CLIENT_EXE=%PROJECT_ROOT%build\%BUILD_TYPE%\%BUILD_TYPE%\bin\%EXE_NAME%"
 
 echo Starting server...
 echo Build type: %BUILD_TYPE%
 echo Executable: %CLIENT_EXE%
 echo Resource:   %RES_PATH%
+echo Instance:   %INSTANCE_ID%
+if defined LUA_ENTRY (
+    echo Lua entry:  script/%LUA_ENTRY%
+) else (
+    echo Lua entry:  script/^(derived from lua.entry / service name^)
+)
 echo.
 
 if not exist "%CLIENT_EXE%" (
@@ -86,14 +136,14 @@ if not exist "%CLIENT_EXE%" (
 )
 
 :: 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
-if not exist "%RES_PATH%\config\.env" (
-    echo ERROR: %RES_PATH%\config\.env not found.
-    echo        Copy res/config/.env.example to .env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
+if not exist "%ENV_FILE%" (
+    echo ERROR: %ENV_FILE% not found.
+    echo        Copy res/config/.env.example to res/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
     pause
     exit /b 1
 )
 
-"%CLIENT_EXE%" -t %APP_TYPE_VALUE% -r "%RES_PATH%"
+"%CLIENT_EXE%" -t %APP_TYPE_VALUE% -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%"
 pause
 exit /b 0
 
@@ -103,13 +153,19 @@ echo.
 echo Options:
 echo   -s, --server NAME   Server preset: db, login, gateway, scene
 echo   -t, --type TYPE     Build type: Debug or Release
+echo   -i, --instance ID   Instance id 1..100 (default: 1; port = base + slot*stride + id - 1)
+echo   -e, --env FILE      .env path (default: res\config\.env)
 echo   -n, --name NAME     Executable name (e.g., login_server.exe)
+echo   -a, --app-type N    APP_TYPE value (only meaningful with -n; preset sets it automatically)
 echo   -h, --help          Show this help message
+echo.
+echo Lua entry is derived per service (config.yml lua.entry overrides):
+echo   db -^> server/dbmgr/main.lua   login -^> server/login/main.lua
+echo   scene -^> server/space/main.lua gateway -^> server/gateway/main.lua
 echo.
 echo Examples:
 echo   %~nx0 -s login -t Debug
-echo   %~nx0 -s gateway -t Debug
-echo   %~nx0 -s scene -t Debug
-echo   %~nx0 -n login_server.exe -t Debug
+echo   %~nx0 -s gateway -t Debug -i 2
+echo   %~nx0 -n login_server.exe -t Debug -a 8
 pause
 exit /b 0

@@ -12,6 +12,12 @@ c++ 网络游戏服务器框架
 > **一键启停**（`Debug`、实例号 1；`-t Release` / `-i N` 可覆盖）：Windows 用 `start_all.bat` /
 > `stop_all.bat`，Linux 用 `./start_all.sh` / `./stop_all.sh`；多实例部署用
 > `tools/gen_deploy.py` 生成目录下的 `start_all.*` / `stop_all.*`。详见 [教程第 9 章](docs/DEPLOY_GUIDE.md)。
+>
+> **单进程启动**：Windows `start_process.bat -s login -t Debug`，Linux `./start_process.sh -s login -t Debug`
+> （`-s` 可取 `db` / `login` / `gateway` / `scene`；可选 `-i <实例号>` 默认 1、`-e <.env 路径>` 默认 `res/config/.env`；
+> 也可 `-n <exe>` 直接指定可执行文件）。Lua 入口按服务自动推导（`lua.entry` 留空时）：
+> `db→script/server/dbmgr/main.lua`、`login→script/server/login/main.lua`、
+> `scene→script/server/space/main.lua`、`gateway→script/server/gateway/main.lua`。
 
 # 编译
 ## windows
@@ -68,6 +74,9 @@ c++ 网络游戏服务器框架
   自动在消息前加 `tid=<id>| ` 前缀（无上下文时保持原格式）。跨服务排障按 tid 检索日志即可。
 - **Prometheus 抓取**：抓取配置、告警规则与部署说明见 `deploy/prometheus/`（`prometheus.yml`、`alert_rules.yml`、`README.md`；
   `/metrics` 的 Bearer token 从 `secrets/admin_token` 文件读取，该目录已被 `.gitignore` 忽略）。
+- **Grafana 看板**：`deploy/grafana/` 预置数据源（`gb-prometheus`）与《gb_server 运行总览》（7 行 21 面板，模板变量 `app`），
+  Linux 下 `docker compose -f deploy/grafana/docker-compose.yml up -d` 一次拉起 Prometheus + Grafana，访问 `http://127.0.0.1:3000`；
+  接入步骤、面板 PromQL、告警联动与排障见 `deploy/prometheus/README.md` 第 7 节。
 - **核心指标**（均带 `# HELP`，详见 `deploy/prometheus/README.md`）：TCP 连接与消息收发
   （`gb_connections_total/current`、`gb_messages_*`）、RPC 调用与耗时直方图（`gb_rpc_*`、`gb_rpc_duration_seconds`）、
   Worker 队列/过载/挂起 RPC 与背压（`gb_worker_queue_depth{worker}` 等）、中间件连接与重连
@@ -240,8 +249,8 @@ app.Run()
   │              │    ├─ register_etcd()             — etcd.*（KV + Watch + Await）
   │              │    └─ register_timer()            — timer.Register/RegisterSystem/UnRegister
   │              ├─ require("socket.core")           — LuaSocket
-  │              ├─ start_debug.lua                  — LuaPanda 调试器（可选，127.0.0.1:8828）
-  │              └─ require("main.lua")              — ★ 用户 Lua 脚本
+  │              ├─ script/debug/start_debug.lua       — LuaPanda 调试器（可选，127.0.0.1:8828）
+  │              └─ script/server/<service>/main.lua   — ★ 用户 Lua 入口（按服务名推导，lua.entry 可覆盖）
   ├─ NetworkManager::Freeze()                        — 处理器映射冻结为只读原子快照
   ├─ Router::Freeze()                                — RouteTable + 路由策略冻结
   └─ 帧循环（见下方）
@@ -920,24 +929,35 @@ Worker::OnStart()
        ├─ _lua_(scriptPtr)                    — 注册上表全部 C++ 绑定
        ├─ package.cpath += exe 目录（?.so）    — LuaSocket 所在路径
        ├─ require("socket.core")
-       ├─ package.path += ../script/?.lua
-       ├─ safe_script_file("start_debug.lua") — LuaPanda 调试器（127.0.0.1:8828，可选）
-       └─ require("main.lua")                 — 用户脚本入口
+       ├─ package.path += script/?.lua               — 脚本根（config.yml 的 lua.dir，默认 ../script）
+       ├─ safe_script_file("debug/start_debug.lua")  — LuaPanda 调试器（127.0.0.1:8828，可选）
+       └─ entry: server/<service>/main.lua           — 用户脚本入口（lua.entry 留空时按服务名推导）
 ```
 
 ## Lua 沙箱与热重载
 
 配置（`res/config/config.yml` 的 `lua:` 段，缺省值随构建模式：Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false`）：
 
-```xml
-<lua watch="true" debug="false" watch_interval_ms="500" debounce_ms="400"/>
+```yaml
+lua:
+  watch: false
+  debug: false
+  watch_interval_ms: 500
+  debounce_ms: 400
+  dir: ../script
+  # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua
+  # dbmgr -> server/dbmgr/main.lua, login -> server/login/main.lua,
+  # space -> server/space/main.lua, gateway -> server/gateway/main.lua
+  entry: ""
 ```
+
+- **脚本目录分层**：`script/common/`（共用库与引导，如 `common.bootstrap`）、`script/server/<service>/main.lua`（各服务入口）、`script/debug/`（LuaPanda）；历史测试脚本归档在 `tests/lua/legacy/`。
 
 - **沙箱（debug=false，生产默认）**：仅开 `base/package/string/table/math/bit32/coroutine/utf8`；
   `io/debug/ffi/jit` 不打开；`os` 只保留 `time/clock/date`；禁用 `load/loadstring/loadfile/dofile/string.dump`；
   `package.loadlib` 剥离且只保留 preload/Lua 两个搜索器；`require` 仅允许加载脚本根目录内的 `.lua`（拒绝 `..`、绝对路径、非法字符）。
-- **debug=true（开发）**：保持原有全量标准库、`socket.core` 与 `start_debug.lua`（LuaPanda）加载。
-- **热重载**：改 `script/*.lua` 原文件（无版本目录/无 manifest）后：
+- **debug=true（开发）**：保持原有全量标准库、`socket.core` 与 `debug/start_debug.lua`（LuaPanda）加载。
+- **热重载**：改 `script/` 下（含 `common/`、`server/<service>/`）的原文件（无版本目录/无 manifest）后：
   - debug 且 `watch=true`：watcher 轮询目录，去抖后自动预检并逐 Worker 切换；
   - release：`watch=false`，执行 GM 命令生效：
     ```bash
@@ -954,18 +974,20 @@ Worker::OnStart()
     # 状态
     curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30300/admin/lua/status
     ```
-- **切换流程**：全量预检编译（临时 Lua 状态，不执行）→ 逐 Worker 帧边界：`OnHotLeave()` → 新 `sol::state` + 沙箱 + 绑定 → 执行新 `main.lua` → `OnHotEnter()` →
+- **切换流程**：全量预检编译（临时 Lua 状态，不执行）→ 逐 Worker 帧边界：`OnHotLeave()` → 新 `sol::state` + 沙箱 + 绑定 → 执行入口脚本（`lua.entry`，默认 `server/<service>/main.lua`）→ `OnHotEnter()` →
   取消旧脚本代定时器（timer 按 worker 的 Lua 代打归属标签，C++ 定时器不受影响）→ 切换并保留旧状态（避免异步回调悬空）。
-  预检或 `main.lua` 执行失败时旧版本继续服务；`gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` 暴露指标，审计日志 `[Admin] op=lua.reload|rollback ...`。
-- **钩子**：`main.lua` 可选导出 `OnHotLeave()`（热更前保存状态/清理）与 `OnHotEnter()`（热更后恢复状态）；
+  预检或入口脚本执行失败时旧版本继续服务；`gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` 暴露指标，审计日志 `[Admin] op=lua.reload|rollback ...`。
+- **钩子**：入口脚本可选导出 `OnHotLeave()`（热更前保存状态/清理）与 `OnHotEnter()`（热更后恢复状态）；
   Lua 全局/闭包状态不跨版本保留，需要保留的状态通过钩子落盘/落库或放 C++ 侧。
 - `NetworkManager` 的监听/RPC 注册表在 `Freeze()` 后支持写时复制更新，热重载重新注册 `net.Listen` / `net.Register` 可立即生效。
 
 ## 调试
 
-- `script/start_debug.lua` — 启动 LuaPanda 调试器（默认 127.0.0.1:8828），可用 VS Code 附加调试；脚本缺失或加载失败仅告警，不影响启动。
-- `script/main.lua` — 示例：定时器注册、msgpack 自测、RPC 注册、Listen 注册。
-- `script/test.lua` — RPC 调用示例。
+- `script/debug/start_debug.lua` — 启动 LuaPanda 调试器（默认 127.0.0.1:8828），可用 VS Code 附加调试；脚本缺失或加载失败仅告警，不影响启动。
+- `script/server/login/main.lua` — login 服务入口：`require("common.bootstrap")` + HTTP Lua 路由（`/lua/ping`、`/lua/echo`、`/lua/async`、`/lua/uid`）。
+- `script/server/{dbmgr,space,gateway}/main.lua` — 其余服务入口骨架（`require("common.bootstrap")`）。
+- `script/common/bootstrap.lua` — 通用示例：定时器注册、msgpack 自测、RPC 注册、`net.Listen` 注册。
+- `tests/lua/legacy/test.lua` — RPC 调用示例（历史脚本归档）。
 
 ## protobuf ↔ Lua
 
@@ -1165,7 +1187,7 @@ local err, value = redis.Await("Get", "key")
 | ZSet | `AsyncZAdd` `AsyncZRem` `AsyncZScore` `AsyncZRank` `AsyncZRevRank` `AsyncZCount` `AsyncZCard` `AsyncZIncrBy` `AsyncZRange` `AsyncZRevRange` `AsyncZRangeByScore` `AsyncZRevRangeByScore` `AsyncZRangeWithScores` `AsyncZRevRangeWithScores` `AsyncZRemRangeByRank` `AsyncZRemRangeByScore` |
 | 脚本 | `AsyncEval` |
 
-集成测试：`tests/lua/integration/`（需外部 Redis/PG）+ `script/test_db.lua`。
+集成测试：`tests/lua/integration/`（需外部 Redis/PG）+ `tests/lua/legacy/test_db.lua`。
 
 ---
 
@@ -1191,7 +1213,7 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 | `AsyncClose` | 关闭连接 |
 | `Async(method, ...)` / `Await(method, ...)` | 通用异步 / 协程桥 |
 
-集成测试：`tests/lua/integration/` + `script/test_db.lua`。
+集成测试：`tests/lua/integration/` + `tests/lua/legacy/test_db.lua`。
 
 ---
 
@@ -1427,14 +1449,18 @@ server/
   gateway_server/          — gateway_server
   scene_server/            — scene_server
 
-script/                    — Lua 脚本
-  main.lua                 — Worker 启动加载（定时器/msgpack/RPC/Listen 示例）
-  start_debug.lua          — LuaPanda 调试器（127.0.0.1:8828）
-  test.lua                 — RPC 调用测试
-  test_db.lua              — Redis + PG 集成测试
-  db_test_lua_redis_pg.lua — db_test 加载的完整 Redis/PG 绑定测试
-  db_test_lua_test.lua     — db_test 加载的 C++ 绑定测试
-  LuaPanda.lua             — LuaPanda 调试库
+script/                    — Lua 业务脚本
+  README.md                — 业务脚本使用说明（改哪个文件、改完怎么生效）
+  common/
+    bootstrap.lua          — 通用引导示例（定时器/msgpack/RPC/Listen）
+  server/
+    dbmgr/main.lua         — db 服务入口
+    login/main.lua         — login 服务入口（含 HTTP Lua 路由）
+    space/main.lua         — scene 服务入口
+    gateway/main.lua       — gateway 服务入口
+  debug/
+    start_debug.lua        — LuaPanda 调试器启动（127.0.0.1:8828，仅 debug 模式）
+    LuaPanda.lua           — LuaPanda 调试库
 
 res/
   config/

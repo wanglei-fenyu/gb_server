@@ -32,9 +32,9 @@ IO 线程收到消息
 | 能力 | 说明 |
 |---|---|
 | `GetLuaGeneration()` | 当前脚本代（初始 1，每次成功热重载 +1），用于给脚本创建的定时器打归属标签 |
-| `ReloadLua(fingerprint, files, err)` | 执行切换：`OnHotLeave` → 新 `sol::state` + 沙箱 + 绑定 + `main.lua` → `OnHotEnter` → 取消旧代定时器 → 切换 |
+| `ReloadLua(fingerprint, files, err)` | 执行切换：`OnHotLeave` → 新 `sol::state` + 沙箱 + 绑定 + 入口脚本（`cfg.entry`，默认 `server/<service>/main.lua`）→ `OnHotEnter` → 取消旧代定时器 → 切换 |
 | `retired_scripts_` | 退役旧状态保留最近 8 个，避免在途异步回调访问已销毁的 `lua_State` |
-| `SetupScript()` | 统一初始化路径：沙箱/完整库两套 + C++ 绑定 + 执行 `main.lua` 内容 |
+| `SetupScript()` | 统一初始化路径：沙箱/完整库两套 + C++ 绑定 + 执行入口脚本内容；调试器按 `debug/start_debug.lua` 加载 |
 
 完整热重载机制见 [Lua 与热重载](../script/README.md)。
 

@@ -130,7 +130,7 @@ public:
 
 private:
     void InitLua();
-    /// 按运行模式初始化 Lua 状态（沙箱/完整库）、绑定 C++ 桥并执行 main.lua 内容
+    /// 按运行模式初始化 Lua 状态（沙箱/完整库）、绑定 C++ 桥并执行入口脚本（config.lua.entry）
     bool SetupScript(const std::shared_ptr<Script>& target, const std::string& main_content, std::string& err);
     /// 调用 Lua 可选钩子（OnHotLeave / OnHotEnter）；不存在返回 true
     static bool RunLuaHook(Script& script, const char* hook_name, std::string* err);

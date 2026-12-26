@@ -18,7 +18,7 @@ cmake --build --preset conan-debug --parallel
 start_process.bat -s login -t Debug
 start_process.bat -s gateway -t Debug
 start_process.bat -s scene -t Debug
-# The executable expects -t <app_type> -r <res_path> at minimum
+# The executable expects -t <app_type> -r <res_path> at minimum (optional: -i <instance 1..100> -e <.env path>)
 ```
 
 ## Build system
@@ -92,7 +92,7 @@ server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
        │    ├─ ThreadLocalRpcContext (per-thread RPC pending map)
        │    └─ IoServicePool → N io_service threads
        ├─ Protobuf (protobuf/)  ← generated .pb.h/.pb.cc from res/proto/*.proto
-       ├─ Lua scripting (script/main.lua, src/script/)
+       ├─ Lua scripting (entry: script/server/<service>/main.lua, src/script/)
         ├─ Middleware modules (src/middleware/redis/, src/middleware/postgres/, src/middleware/nats/, src/middleware/etcd/)
         ├─ HTTP client/server (src/network/http/)
         ├─ Ctrl (src/ctrl/) — ShutdownManager, SignalHandler
@@ -122,7 +122,7 @@ App (src/app/app.h)
       └─ SceneApp  (server/scene_server/) — scene server
 ```
 
-**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>`), auto-creates a NormalWorker, starts a TCP `gb::Server` on the IP/port from `res/config/config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for subclass hook.
+**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>` plus optional `-i <instance>` / `-e <env>`), auto-creates a NormalWorker, starts a TCP `gb::Server` on the IP/port from `res/config/config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for subclass hook. It also registers the service name via `gb::lua_reload::SetServiceName()`, so the Lua entry defaults to `server/<service>/main.lua`.
 
 ### APP_TYPE enum (src/app/types.h)
 
@@ -138,7 +138,7 @@ App (src/app/app.h)
 | 64 | 1<<6 | `APP_ROBOT` |
 | 128 | 1<<7 | `APP_GATEWAY` |
 
-Server presets in `start_process.bat`: login=8, scene=32, gateway=64.
+Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (entry `server/dbmgr/main.lua`), login=8 (`server/login/main.lua`), scene=32 (`server/space/main.lua`), gateway=128 (`server/gateway/main.lua`).
 
 **Key architectural facts:**
 - All binaries include **every source file** from `src/` via glob — no per-file selection.
@@ -302,14 +302,14 @@ res/
   ssl/                — self-signed CA, server, client certs
   log4/               — runtime logs (test_YYYY-MM-DD.log)
 
-script/               — **NEW at top level** (moved from res/script/)
-  main.lua            — loaded at worker startup: msgpack test, RPC registration, Listen
-  start_debug.lua     — LuaPanda debugger starter (127.0.0.1:8828)
-  test.lua            — RPC call test script
-  test_db.lua         — Redis + PostgreSQL Lua integration test suite (coroutine + callback)
-  db_test_lua_redis_pg.lua — legacy full Redis/PG Lua binding test
-  db_test_lua_test.lua     — legacy basic Lua-C++ binding test
-  LuaPanda.lua        — LuaPanda debugger
+script/               — Lua business scripts (top level, moved from res/script/)
+  common/bootstrap.lua  — shared bootstrap example: timer/msgpack self-tests, RPC, net.Listen
+  server/dbmgr/main.lua — db_server entry
+  server/login/main.lua — login_server entry (also HTTP Lua routes /lua/ping, /lua/echo, /lua/async, /lua/uid)
+  server/space/main.lua — scene_server entry
+  server/gateway/main.lua — gateway_server entry
+  debug/start_debug.lua   — LuaPanda debugger starter (127.0.0.1:8828, debug mode only)
+  debug/LuaPanda.lua      — LuaPanda debugger
 
 protobuf/             — **NEW at root**: generated .pb.h/.pb.cc output directory
 build/                — Build output (gitignored)
@@ -359,12 +359,13 @@ Also available:
 
 ## Lua scripting
 
-- `script/main.lua` is loaded at worker startup via `require("main.lua")`.
+- Entry script: `script/server/<service>/main.lua`, derived from the service name (or `lua.entry` in `config.yml`); Worker loads it at startup as `entry`. The script root is `script/` (`lua.dir: ../script`).
+- Shared libraries live in `script/common/` (e.g. `require("common.bootstrap")`); each service entry is a thin file under `script/server/<service>/`.
 - Each worker has its own Lua state (sol::state) with net, log, msgpack, protobuf bindings.
 - Lua can register network handlers via `net.Listen(type, func, "ProtoName")` and RPC methods via `net.Register("method", func)`.
 - Protobuf messages are accessible from Lua via the protobuf bridge (`create_msg`, field accessors).
-- `script/start_debug.lua` enables LuaPanda debugger (127.0.0.1:8828).
-- `script/test.lua` has RPC call examples.
+- `script/debug/start_debug.lua` enables LuaPanda debugger (127.0.0.1:8828, loaded only when `lua.debug=true`).
+- Legacy manual test scripts are archived under `tests/lua/legacy/`; active Lua tests are `tests/lua/unit/` and `tests/lua/integration/`.
 - Scripts live at project root `script/` directory, NOT in `res/`.
 
 ## Lua API reference

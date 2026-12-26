@@ -8,7 +8,7 @@
 // 约定：
 //   - 线上脚本仍直接修改原 script/ 目录（无版本目录/无 manifest）；
 //   - 每次加载成功后在内存保留 last-good 快照，rollback 可切回上一份成功版本；
-//   - 新版本失败（预检或 main.lua 执行出错）时不切换任何 Worker，旧版本继续服务。
+//   - 新版本失败（预检或入口脚本执行出错）时不切换任何 Worker，旧版本继续服务。
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -25,10 +25,15 @@ struct Config
     int         debounce_ms    = 400;
     bool        debug          = false; ///< 开放完整标准库 + LuaPanda 调试器（仅开发）
     std::string script_root;            ///< 脚本根目录（解析后的绝对/相对路径）
+    std::string entry = "main.lua";     ///< 入口脚本路径（相对 script_root，/ 分隔）
 };
 
-/// 进程级 Lua 配置（懒加载自 server_config.xml 的 <lua .../>；缺省按构建模式）。
+/// 进程级 Lua 配置（懒加载自 config.yml 的 lua.*；缺省按构建模式）。
 const Config& GetConfig();
+
+/// 设置当前服务名（dbmgr/login/space/gateway），用于缺省推导入口 server/<name>/main.lua。
+/// 必须在首次 GetConfig() 之前调用（ServerApp 构造期间）；配置已加载后调用不生效。
+void SetServiceName(const std::string& name);
 
 /// 测试用：覆盖配置（不触发 watcher）。
 void OverrideConfigForTest(const Config& cfg);

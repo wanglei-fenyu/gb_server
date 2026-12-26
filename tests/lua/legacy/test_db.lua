@@ -459,7 +459,7 @@ local function run_pg_tests()
         host     = "127.0.0.1",
         port     = 5432,
         user     = "fys",
-        password = "fengyu",
+        password = os.getenv("GB_PG_PASSWORD") or "",
         database = "mydb",
     }
 

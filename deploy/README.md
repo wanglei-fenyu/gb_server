@@ -1,10 +1,10 @@
 # 部署配置（deploy）
 
-一句话：**放运维侧配置的地方**，目前主要是 Prometheus 的抓取与告警规则。
-项目本身没有 Docker 编排或 CI 流水线（之前明确"先不做"）。
+一句话：**放运维侧配置的地方**：Prometheus 的抓取与告警规则，以及 Grafana 的预置数据源 / 看板。
+项目本身没有业务服务的 Docker 编排或 CI 流水线（之前明确"先不做"）；`grafana/docker-compose.yml` 只用于拉起监控栈。
 
 > 🚀 想从零把服务跑起来：看 [从 0 到部署启动 · 全流程教程](../docs/DEPLOY_GUIDE.md)，
-> 其中「模块七：运维检测怎么配置」逐步讲本目录的 Prometheus 配置、token 文件与告警规则。
+> 其中「模块七：运维检测怎么配置」逐步讲本目录的 Prometheus 配置、token 文件、告警规则与 Grafana 看板。
 
 ## 目录里有什么
 
@@ -12,8 +12,12 @@
 |---|---|
 | `prometheus/prometheus.yml` | 抓取配置：job `gb_server`，4 个 targets `127.0.0.1:30000/30300/30500/30700`，带 `app` 标签，15s 间隔，`bearer_token_file` |
 | `prometheus/alert_rules.yml` | 3 条告警：`TargetDown`（1m critical）、`LoginFailedBurst`（5m > 100）、`RateLimitBurst`（5m > 20） |
-| `prometheus/README.md` | 部署步骤、`promtool` 校验、Docker host 网络运行、排查 |
+| `prometheus/README.md` | 部署步骤、`promtool` 校验、Grafana 看板接入（第 7 节）、Docker host 网络运行、排查 |
 | `prometheus/secrets/` | 放 `admin_token` 文件，**已被 `.gitignore` 忽略**，禁止提交真实 token |
+| `grafana/docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络，仅监控栈） |
+| `grafana/provisioning/` | 预置数据源 `gb-prometheus`（uid 固定）与看板 provider（文件夹 `gb_server`，30s 重扫） |
+| `grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` |
+| `grafana/README.md` | Grafana 目录说明与快速开始 |
 
 ## 接入前提
 
@@ -21,8 +25,11 @@
 2. 在 `res/config/.env` 中设置 `GB_ADMIN_TOKEN`（至少 16 字符，`config.yml` 用 `${GB_ADMIN_TOKEN}` 引用）；
 3. 把同一个 token 写到 `deploy/prometheus/secrets/admin_token`，与 `prometheus.yml` 的
    `bearer_token_file: /etc/prometheus/secrets/admin_token` 对应。
+4. 需要看板时：`deploy/grafana/` 已带预置数据源与《gb_server 运行总览》，Grafana 本身不需要 token，
+   只需能访问 Prometheus（`docker compose -f deploy/grafana/docker-compose.yml up -d`，见 `grafana/README.md`）。
 
 抓取目标与鉴权细节见 [Prometheus 部署说明](prometheus/README.md)，
+Grafana 看板接入见 [Prometheus 说明第 7 节](prometheus/README.md#7-grafana-看板接入) 与 [Grafana 资源](grafana/README.md)，
 端点与指标清单见 [可观测模块](../src/observability/README.md)。
 
 ## 快速核对

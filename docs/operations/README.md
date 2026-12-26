@@ -115,6 +115,7 @@ lua:
   watch_interval_ms: 500
   debounce_ms: 400
   dir: ../script
+  entry: ""              # 留空按服务推导 server/<service>/main.lua
 ```
 
 ## 3. 发布与回滚
@@ -131,7 +132,8 @@ lua:
 
 ### 3.2 Lua 脚本热更新（不重启进程）
 
-脚本以 `script/` 源文件为唯一来源，无版本目录/manifest：
+脚本以 `script/` 源文件为唯一来源，无版本目录/manifest；目录分为 `common/`（共用库/引导）、
+`server/<服务>/main.lua`（各服务入口，`lua.entry` 留空时自动推导）、`debug/`（LuaPanda）：
 
 - **开发**：`watch=true`，保存文件约 1 秒自动生效。
 - **线上**：`watch=false`，改完线上脚本后执行 GM 命令：
@@ -143,9 +145,11 @@ lua:
 - 每个进程的 admin 端口不同（实例 1：30000 / 30300 / 30500 / 30700），需逐进程下发；多机逐台执行。
 - 钩子 `OnHotLeave()` / `OnHotEnter()` 用于保存/恢复 Lua 状态。完整流程与边界见 [Lua 与热重载](../../src/script/README.md)。
 
-### 3.3 告警阈值与抓取
+### 3.3 告警阈值、抓取与看板
 
-Prometheus 抓取配置与告警规则在 `deploy/prometheus/`，说明见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
+- Prometheus 抓取配置与告警规则在 `deploy/prometheus/`，说明见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
+- Grafana 看板：`deploy/grafana/` 带预置数据源（`gb-prometheus`）与《gb_server 运行总览》看板，Linux 下 `docker compose -f deploy/grafana/docker-compose.yml up -d` 后访问 `http://127.0.0.1:3000`（`admin` / `GB_GRAFANA_PASSWORD`）；接入步骤与排障见 [Prometheus 说明第 7 节](../../deploy/prometheus/README.md#7-grafana-看板接入)。
+- 看板只做可视化；告警仍由 `alert_rules.yml` 判定（通知需 Alertmanager），或在 Grafana Alerting 里直接查询同一数据源另配通知，二选一避免重复。
 
 ## 4. 排障 FAQ
 
@@ -164,4 +168,4 @@ Prometheus 抓取配置与告警规则在 `deploy/prometheus/`，说明见 [Prom
 
 - `GB_ADMIN_TOKEN`、`GB_PG_PASSWORD`、`GB_REDIS_PASSWORD` 由部署系统注入并定期轮换，禁止写入仓库/镜像。
 - `res/ssl/` 下的 `*.key/*.crt/*.csr/*.srl/*.pem` 已被 `.gitignore` 忽略，开发证书用 `tools/gen_dev_certs.sh`（或 `.bat`）生成，生产证书部署期注入。
-- 旧的口令 `fengyu` 与旧证书曾进入过 Git 历史，需人工轮换；`script/*.lua` 中仍有写死的旧口令，建议随口令轮换一并清理（旧 `test/` 目录已删除，其中写死口令随之清除）。
+- 旧的口令 `fengyu` 与旧证书曾进入过 Git 历史，需人工轮换；`script/` 中已无写死口令（历史测试脚本已归档到 `tests/lua/legacy/` 并改为读取 `GB_*` 环境变量，旧 `test/` 目录已删除）。

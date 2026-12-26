@@ -16,7 +16,7 @@
   ```
 
   生成 CA + server + client（SAN 含 `localhost/127.0.0.1`，扩展 `basicConstraints/keyUsage/EKU`，默认 825 天），说明见 [res/ssl/README.md](../../res/ssl/README.md)。生产证书由部署系统注入。
-- **遗留动作**：旧口令 `fengyu` 与旧证书曾进入 Git 历史，需要人工轮换；`script/*.lua` 仍有写死的旧口令，建议随口令轮换一并清理（旧 `test/` 目录已删除）。
+- **遗留动作**：旧口令 `fengyu` 与旧证书曾进入 Git 历史，需要人工轮换；`script/` 中已无写死口令（历史测试脚本归档到 `tests/lua/legacy/` 并改为读取 `GB_*` 环境变量，旧 `test/` 目录已删除）。
 
 ## 2. 密钥注入（`src/misc/config_value.h`）
 

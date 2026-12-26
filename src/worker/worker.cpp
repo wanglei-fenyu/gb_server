@@ -304,8 +304,8 @@ async_simple::Executor* Worker::getAsyncSimpleExecutor() const
 
 void Worker::InitLua()
 {
-    const auto  cfg = gb::lua_reload::GetConfig();
-    std::string root = cfg.script_root;
+    const auto  cfg   = gb::lua_reload::GetConfig();
+    std::string root  = cfg.script_root;
     for (char& c : root)
     {
         if (c == '\\')
@@ -313,9 +313,10 @@ void Worker::InitLua()
     }
     while (root.size() > 1 && root.back() == '/')
         root.pop_back();
+    const std::string entry = cfg.entry;
 
     std::string main_content;
-    std::ifstream in(root + "/main.lua", std::ios::binary);
+    std::ifstream in(root + "/" + entry, std::ios::binary);
     if (in)
     {
         std::ostringstream ss;
@@ -324,14 +325,14 @@ void Worker::InitLua()
     }
     else
     {
-        LOG_WARN("[Lua] main.lua not found under {}", root);
+        LOG_WARN("[Lua] entry script not found: {}/{}", root, entry);
     }
 
     std::string err;
     if (!SetupScript(scriptPtr_, main_content, err))
-        LOG_ERROR("[Lua] init failed root={}: {}", root, err);
+        LOG_ERROR("[Lua] init failed root={} entry={}: {}", root, entry, err);
     else
-        LOG_INFO("[Lua] initialized worker={} root={} mode={}", index_, root,
+        LOG_INFO("[Lua] initialized worker={} root={} entry={} mode={}", index_, root, entry,
                  cfg.debug ? "debug" : "sandbox");
 }
 
@@ -347,6 +348,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
     }
     while (root.size() > 1 && root.back() == '/')
         root.pop_back();
+    const std::string entry = cfg.entry;
 
     std::shared_ptr<Script> sp = target;
 
@@ -391,7 +393,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
 
         std::string package_path = (*sp)["package"]["path"].get<std::string>();
         (*sp)["package"]["path"] = package_path + ";" + root + "/?.lua";
-        sp->safe_script_file(root + "/start_debug.lua", [](lua_State*, sol::protected_function_result pfr) {
+        sp->safe_script_file(root + "/debug/start_debug.lua", [](lua_State*, sol::protected_function_result pfr) {
             if (!pfr.valid())
             {
                 sol::error e = pfr;
@@ -401,8 +403,8 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
         });
     }
 
-    // 4. 执行入口脚本 main.lua（内容来自快照/磁盘，chunk 名保留真实路径便于定位）
-    return sp->LoadFromMemory(root + "/main.lua", main_content, err);
+    // 4. 执行入口脚本（相对 root，默认 server/<service>/main.lua）
+    return sp->LoadFromMemory(root + "/" + entry, main_content, err);
 }
 
 bool Worker::RunLuaHook(Script& script, const char* hook_name, std::string* err)
@@ -434,10 +436,11 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
         err = "ReloadLua must be called on the owning worker thread";
         return false;
     }
-    auto it = files.find("main.lua");
+    const std::string entry = gb::lua_reload::GetConfig().entry;
+    auto it = files.find(entry);
     if (it == files.end())
     {
-        err = "main.lua missing from script snapshot";
+        err = entry + " missing from script snapshot";
         return false;
     }
     const std::string version = "src#" + fingerprint.substr(0, 8);
@@ -461,7 +464,7 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
         if (timer_manager_)
             timer_manager_->UnRegisterTimersByOwner(new_gen);
         lua_generation_ = prev_gen;
-        err = "main.lua load failed: " + setup_err;
+        err = entry + " load failed: " + setup_err;
         // 新状态中可能已有部分注册（网络/HTTP 回调/异步在途），保留而不是立即销毁避免悬空
         retired_scripts_.push_back({fresh, std::chrono::steady_clock::now()});
         if (retired_scripts_.size() > kMaxRetiredScripts)

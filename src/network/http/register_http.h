@@ -2,7 +2,7 @@
 // HTTP Lua 路由桥 —— 把 Lua 注册的 HTTP handler 接入现有网络框架
 //
 // 线程模型（与 net.Listen 同构，对齐 Router 两种路由形式）：
-//   - 注册（worker 线程，main.lua 广播执行）：sol::function 按 worker 分表存储，
+//   - 注册（worker 线程，入口脚本 main.lua 广播执行）：sol::function 按 worker 分表存储，
 //     归属各自 Lua state；路由配置（uid 提取方式）全局一份（幂等写）。
 //   - 请求到达（IO 线程）：查路由配置 → 提取 uid → Router::GetExecutor(MT_Http, uid)
 //     路由（uid==0 → main_worker / Policy::Stateful → 实体绑定 / Policy::Stateless → hash）。

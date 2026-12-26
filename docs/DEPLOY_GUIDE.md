@@ -22,7 +22,7 @@
 | 4 | 中间件准备 | PG / Redis / NATS / etcd 容器 | `docker ps` 4 个 healthy |
 | 5 | 配置 | `res/config/.env` + `config.yml` | 启动不 fail-fast |
 | 6 | 首次启动 | 单进程 | `/healthz` = 200 |
-| 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 | `/targets` 4 个 UP、巡检脚本全 OK |
+| 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 / Grafana 看板（可选） | `/targets` 4 个 UP、巡检脚本全 OK |
 | 8 | 多实例部署 | `deploy/` 目录（生成器产物） | 端口清单无冲突 |
 | 9 | **脚本启动** | `start_all.*` / `stop_all.*` | 一键拉起 + 一键巡检 + 优雅关闭 |
 
@@ -79,7 +79,7 @@ gb_server/
 ├── profiles/                          # Conan profile（编译器 / Debug|Release）
 ├── res/config/                        # ★ .env（不入库）+ config.yml（入库）
 ├── res/ssl/                           # 开发证书（不入库）
-├── script/                            # Lua 业务脚本（支持热重载）
+├── script/                            # Lua 业务脚本（common/ + server/<服务>/ + debug/，支持热重载）
 ├── src/                               # 框架源码（每个子目录有 README）
 ├── server/                            # 4 个进程入口
 ├── services/template/                 # Go 服务模板
@@ -332,12 +332,13 @@ log:                                     # 日志（第 7.3 节）
   max_size_mb: 100
   max_files: 10
 
-lua:                                     # 沙箱 / 热重载（第 7.8 节）
+lua:                                     # 沙箱 / 热重载（第 7.9 节）
   watch: false
   debug: false
   watch_interval_ms: 500
   debounce_ms: 400
   dir: ../script
+  entry: ""                              # 入口（相对 dir）；留空按服务推导 server/<service>/main.lua
 ```
 
 ### 5.4 端口公式（必背）
@@ -409,15 +410,22 @@ start_process.bat -s db      -t Debug
 
 ```bash
 # LINUX
-sh start_process.sh -t Debug -n login_server
+sh start_process.sh -s login -t Debug
+# 其他服务：-s db / -s scene / -s gateway；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）
 ```
 
-脚本会：拼出 `build/<type>/<type>/bin/<exe>` → 检查 exe 存在 → 检查 `res/config/.env` 存在 →
-带 `-t <APP_TYPE> -r <res>` 启动。
+脚本会：按自身所在目录定位项目根 → 由 `-s` 预设解析 exe 与 `APP_TYPE` → 拼出 `build/<type>/<type>/bin/<exe>` →
+检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口 → 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动。
+`-n <exe>` 可直接指定可执行文件（配合 `-a <APP_TYPE>`）。`-s` 预设与 `APP_TYPE`：
 
-> **两个已知限制**：`start_process.sh` 里 `PROJECT_ROOT=~/workspace/gb_server` 是写死的，
-> 换机器要改这行；它启动命令固定 `-t 1`（只起 dbmgr），起别的进程用 `-n` 指定 exe 或
-> 直接用 6.3 的命令行 / 第 9 章的部署生成器脚本。
+| 预设 | 可执行文件 | APP_TYPE | Lua 入口（`lua.entry` 留空时） |
+|---|---|---|---|
+| `-s db` | `db_server` | 1 | `server/dbmgr/main.lua` |
+| `-s login` | `login_server` | 8 | `server/login/main.lua` |
+| `-s scene` | `scene_server` | 32 | `server/space/main.lua` |
+| `-s gateway` | `gateway_server` | 128 | `server/gateway/main.lua` |
+
+> 多实例部署（每类实例号、各实例独立 `.env`）用第 9 章的 `tools/gen_deploy.py` 生成的 `start_all.*` / `stop_all.*`。
 
 ### 6.3 直接命令行（排障推荐）
 
@@ -450,6 +458,7 @@ curl -s http://127.0.0.1:30300/readyz      # {"status":"ready",...,"checks":[{"n
 ② 日志与 trace_id                  ← config.yml 的 log: 段
 ③ /metrics 指标                    ← 代码内置，Prometheus 来抓
 ④ Prometheus + 告警 + 巡检脚本      ← deploy/prometheus/ 与 tools/check_health.py
+   （可选）Grafana 看板             ← deploy/grafana/（预置数据源 + 运行总览看板）
 ```
 
 ### 7.1 第一层：admin 管理面
@@ -623,6 +632,50 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
 多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
 
+> 想直接看图：下一节 7.6.1 用仓库自带的 `deploy/grafana/` 把 Grafana 看板接上
+> （Linux 下与 Prometheus 一起用一条 compose 命令启动）。
+
+### 7.6.1 Grafana 看板接入（可选，预置资源开箱即用）
+
+`deploy/grafana/` 已备好预置数据源与看板，**Grafana 不需要 `GB_ADMIN_TOKEN`**（token 只由 Prometheus 抓 `/metrics` 时携带）；
+抓取序列都带 target 标签 `app`（`login/gateway/space/dbmgr`），看板顶部用模板变量 `app` 过滤。
+
+```bash
+# 1) token 文件（也可继续用 /etc/prometheus/secrets/admin_token，compose 挂载的是仓库内路径）
+mkdir -p deploy/prometheus/secrets
+printf '%s' "$GB_ADMIN_TOKEN" > deploy/prometheus/secrets/admin_token
+chmod 600 deploy/prometheus/secrets/admin_token
+
+# 2) 可选：Grafana 管理员密码（不设默认 admin，仅限本地/内网）
+export GB_GRAFANA_PASSWORD='换成你的强口令'
+
+# 3) 一键起 Prometheus + Grafana（Linux host 网络；如已按 7.5 Step 4 起过 gb-prometheus 先 docker rm -f gb-prometheus）
+docker compose -f deploy/grafana/docker-compose.yml up -d
+```
+
+打开 `http://127.0.0.1:3000`（`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
+**Dashboards → gb_server → gb_server 运行总览**：
+
+| 看板行 | 内容 |
+|---|---|
+| 概览 | 存活 `up`、运行时长、当前连接数、构建版本 |
+| 连接与消息 | 消息收发/丢弃速率、新建连接速率、当前连接数 |
+| Worker 与背压 | 队列深度、过载（0/1）、待处理 RPC、背压暂停会话 |
+| RPC | 完成/失败/超时/取消速率、耗时 P50/P95/P99 |
+| 认证与登录风控 | 登录成功/失败/限流速率；5 分钟增量对照告警阈值（100 / 20） |
+| 中间件连接 | redis/pg/nats/etcd 连接状态、重连与失败速率、NATS 发布/丢弃 |
+| Lua 热重载 | 1 小时重载次数（ok/fail）、各 Worker 生效版本 |
+
+- 验证：`curl -s http://127.0.0.1:3000/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 `/targets` 4 个 UP。
+- **No data 属正常**：指标按首次使用出现（要有连接/消息/RPC/认证等事件），把时间范围拉到 1h 或先制造流量。
+- 面板查询用 `$__rate_interval`（Grafana 按 15s 抓取间隔自动取 ≥4 个采样点），告警规则仍用固定 `[5m]`。
+- **Docker Desktop（Windows/macOS）不支持 host 网络**：按 `deploy/prometheus/README.md` 7.2 节方式 B
+  （端口映射 + `host.docker.internal`，Prometheus targets 与 Grafana 数据源 URL 都要改）；
+- 已有 Grafana / 不想用 compose：挂载 `deploy/grafana/provisioning` 与 `dashboards` 即可（免手工建数据源与导入，
+  数据源 uid 固定 `gb-prometheus`）；手工在界面建数据源再导看板时，若 uid 不一致需替换看板 JSON 中的 uid。
+- 告警仍需 Alertmanager（Prometheus 规则）或在 Grafana Alerting 里另建规则，二选一避免重复通知；完整步骤与排障见
+  [Prometheus 说明第 7 节](../deploy/prometheus/README.md#7-grafana-看板接入)、[Grafana 资源说明](../deploy/grafana/README.md)。
+
 ### 7.7 可选：探测 `/readyz`
 
 `prometheus.yml` 末尾有注释掉的 `gb_server_ready` job（blackbox_exporter + `http_2xx` 模块），
@@ -675,6 +728,8 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 
 > `lua.watch: false` 时**改源文件不会自动生效**，必须下发 GM 命令；`watch: true`（Debug 默认）
 > 保存约 1 秒自动生效。每个进程 admin 端口不同，需逐进程下发。
+> 每个服务入口由 `lua.entry`（留空按服务名推导 `server/<service>/main.lua`）决定，启动日志
+> `[Lua] initialized ... entry=server/<服务>/main.lua` 可用于核对。
 
 ### 7.10 运维检测配置清单
 
@@ -685,6 +740,7 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 - [ ] `promtool check config/rules` 通过
 - [ ] `/targets` 4 个 UP
 - [ ] Alertmanager / node_exporter 按需接入
+- [ ] Grafana 看板（可选）：`deploy/grafana/docker-compose.yml` 起栈或挂载其 provisioning，数据源 `gb-prometheus` 测试通过、《gb_server 运行总览》有数据（7.6.1）
 - [ ] `check_health.py` 全通过，并接入 cron / CI
 - [ ] 日志目录 `log4/` 可写、轮转生效、trace_id 前缀正常
 
@@ -901,7 +957,7 @@ sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30
 | `/metrics` 401 | Bearer token 与 `.env`/`admin_token` 不一致 |
 | Prometheus target DOWN + 401 / refused | token 文件末尾换行 / 容器未用 `--network host` |
 | 中间件连不上 | 第 4.3 节自检；进程内会自动重连，看 `gb_redis_connected` 等指标 |
-| Lua 改了不生效 | `GET /admin/lua/status` 看 `watch`；`watch=false` 需下发 reload |
+| Lua 改了不生效 | `GET /admin/lua/status` 看 `watch`；`watch=false` 需下发 reload；确认改的是该服务入口（`lua.entry` 或 `server/<服务>/main.lua`）及 `common/` 模块，启动日志有 `entry=` |
 | 日志没有 `tid=` | 请求未带 `X-Trace-Id` 且不在带上下文的异步回调内 |
 | 改了 `.env` 没变化 | 配置需重启；进程 env 会覆盖 `.env`，检查是否有同名 export |
 | 启动即报 `GB_INSTANCE_ID 非法: "0"` | 共用 `.env` 里旧实例号 0 未清；改成 `1` 或删除（新规则 1..100） |
@@ -918,6 +974,7 @@ sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30
 | 配置说明 | [res/config/README.md](../res/config/README.md) |
 | 部署生成器 / 巡检脚本 | [tools/README.md](../tools/README.md) |
 | Prometheus 接入 | [deploy/prometheus/README.md](../deploy/prometheus/README.md) |
+| Grafana 看板接入（预置数据源 / 看板 / compose） | [deploy/grafana/README.md](../deploy/grafana/README.md)、[deploy/prometheus/README.md 第 7 节](../deploy/prometheus/README.md#7-grafana-看板接入) |
 | admin / trace / 指标全表 | [src/observability/README.md](../src/observability/README.md) |
 | 中间件与自动重连 | [src/middleware/README.md](../src/middleware/README.md) |
 | Lua 沙箱与热重载 | [src/script/README.md](../src/script/README.md) |

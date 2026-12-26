@@ -1,32 +1,76 @@
 #!/bin/sh
+# start_process.sh — 启动单个服务进程（Linux / macOS）
+# Usage: ./start_process.sh -s <db|login|gateway|scene> [-t Debug|Release] [-i instance_id] [-e env_file]
+#        ./start_process.sh -n <exe_name> -t <Debug|Release> [-a app_type] [-i instance_id] [-e env_file]
+#
+# Lua 入口按服务自动推导（config.yml 中 lua.entry 非空时以配置为准）：
+#   db      -> script/server/dbmgr/main.lua
+#   login   -> script/server/login/main.lua
+#   scene   -> script/server/space/main.lua
+#   gateway -> script/server/gateway/main.lua
+set -e
 
-# 项目根目录
-PROJECT_ROOT=~/workspace/gb_server
-RES_PATH=$PROJECT_ROOT/res
+# 项目根目录 = 本脚本所在目录
+PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+RES_PATH="$PROJECT_ROOT/res"
+ENV_FILE=""
 
-# 初始化变量
+# 默认值
 BUILD_TYPE=""
 EXE_NAME=""
+SERVER_PRESET=""
+APP_TYPE_VALUE=""
+INSTANCE_ID="1"
 
-# 显示帮助信息
 show_help() {
     echo "Usage: $0 [OPTIONS]"
     echo "Options:"
-    echo "  -t, --type TYPE    Build type: Debug or Release (default: prompt if missing)"
-    echo "  -n, --name NAME    Executable name, e.g., login_server (default: prompt if missing)"
-    echo "  -h, --help         Show this help message"
+    echo "  -s, --server NAME    Server preset: db, login, gateway, scene"
+    echo "  -n, --name NAME      Executable name, e.g., login_server"
+    echo "  -t, --type TYPE      Build type: Debug or Release (default: prompt if missing)"
+    echo "  -i, --instance ID    Instance id 1..100 (default: 1; port = base + slot*stride + id - 1)"
+    echo "  -e, --env FILE       .env path (default: res/config/.env)"
+    echo "  -a, --app-type N     APP_TYPE value (only meaningful with -n; preset sets it automatically)"
+    echo "  -h, --help           Show this help message"
+    echo
+    echo "Examples:"
+    echo "  $0 -s login -t Debug"
+    echo "  $0 -s gateway -t Debug -i 2"
+    echo "  $0 -n login_server -t Debug -a 8"
     exit 0
 }
 
 # 解析命令行参数
 while [ $# -gt 0 ]; do
     case "$1" in
-        -t|--type)
-            BUILD_TYPE="$2"
+        -s|--server)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            SERVER_PRESET="$2"
             shift 2
             ;;
         -n|--name)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
             EXE_NAME="$2"
+            shift 2
+            ;;
+        -t|--type)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            BUILD_TYPE="$2"
+            shift 2
+            ;;
+        -i|--instance)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            INSTANCE_ID="$2"
+            shift 2
+            ;;
+        -e|--env)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            ENV_FILE="$2"
+            shift 2
+            ;;
+        -a|--app-type)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            APP_TYPE_VALUE="$2"
             shift 2
             ;;
         -h|--help)
@@ -44,53 +88,108 @@ if [ -z "$BUILD_TYPE" ]; then
     echo "Build type not specified."
     while true; do
         printf "Enter build type (Debug/Release): "
-        read BUILD_TYPE
+        read -r BUILD_TYPE
         case "$BUILD_TYPE" in
-            Debug|Release)
-                break
-                ;;
-            *)
-                echo "Invalid input. Please enter 'Debug' or 'Release'."
-                ;;
+            Debug|Release) break ;;
+            *) echo "Invalid input. Please enter 'Debug' or 'Release'." ;;
         esac
     done
+fi
+case "$BUILD_TYPE" in
+    Debug|Release) ;;
+    *) echo "ERROR: Build type must be Debug or Release, got $BUILD_TYPE"; exit 2 ;;
+esac
+
+# 校验实例号 1..100
+case "$INSTANCE_ID" in
+    ''|*[!0-9]*) echo "ERROR: Instance id must be 1..100, got $INSTANCE_ID"; exit 2 ;;
+esac
+if [ "$INSTANCE_ID" -lt 1 ] || [ "$INSTANCE_ID" -gt 100 ]; then
+    echo "ERROR: Instance id must be 1..100, got $INSTANCE_ID"; exit 2
+fi
+
+# 服务预设（server_name -> exe_name, APP_TYPE, Lua 入口）
+if [ -n "$SERVER_PRESET" ]; then
+    case "$SERVER_PRESET" in
+        db|dbmgr)
+            EXE_NAME="db_server"
+            APP_TYPE_VALUE="1"
+            LUA_ENTRY="server/dbmgr/main.lua"
+            ;;
+        login)
+            EXE_NAME="login_server"
+            APP_TYPE_VALUE="8"
+            LUA_ENTRY="server/login/main.lua"
+            ;;
+        scene|space)
+            EXE_NAME="scene_server"
+            APP_TYPE_VALUE="32"
+            LUA_ENTRY="server/space/main.lua"
+            ;;
+        gateway)
+            EXE_NAME="gateway_server"
+            APP_TYPE_VALUE="128"
+            LUA_ENTRY="server/gateway/main.lua"
+            ;;
+        *)
+            echo "ERROR: Unknown server preset: $SERVER_PRESET"
+            echo "       Available: db, login, gateway, scene"
+            exit 2
+            ;;
+    esac
 fi
 
 # 交互式获取可执行文件名（如果未通过参数提供）
 if [ -z "$EXE_NAME" ]; then
     echo "Executable name not specified."
     printf "Enter executable name (e.g., login_server): "
-    read EXE_NAME
+    read -r EXE_NAME
     if [ -z "$EXE_NAME" ]; then
-        echo "Error: Executable name cannot be empty."
-        read -p "Press any key to continue..."
+        echo "ERROR: Executable name cannot be empty."
         exit 1
     fi
 fi
 
+# 未用预设且未显式指定 APP_TYPE 时，补问（默认 0=Global）
+if [ -z "$APP_TYPE_VALUE" ] && [ -z "$SERVER_PRESET" ]; then
+    printf "APP_TYPE value (e.g., 8=login, 32=scene, 128=gateway; default 0): "
+    read -r APP_TYPE_VALUE
+    APP_TYPE_VALUE=${APP_TYPE_VALUE:-0}
+fi
+case "$APP_TYPE_VALUE" in
+    ''|*[!0-9]*) echo "ERROR: APP_TYPE must be a number, got $APP_TYPE_VALUE"; exit 2 ;;
+esac
+
+if [ -z "$ENV_FILE" ]; then
+    ENV_FILE="$RES_PATH/config/.env"
+fi
+
 # 构建可执行文件完整路径（注意路径中有两个 BUILD_TYPE）
 CLIENT_EXE="$PROJECT_ROOT/build/$BUILD_TYPE/$BUILD_TYPE/bin/$EXE_NAME"
+# 兼容 Git Bash / MSYS：二进制可能带 .exe 后缀
+if [ ! -f "$CLIENT_EXE" ] && [ -f "$CLIENT_EXE.exe" ]; then
+    CLIENT_EXE="$CLIENT_EXE.exe"
+fi
 
-echo "Starting client..."
+echo "Starting server..."
 echo "Build type: $BUILD_TYPE"
 echo "Executable: $CLIENT_EXE"
-echo "Resource: $RES_PATH"
+echo "Resource:   $RES_PATH"
+echo "Instance:   $INSTANCE_ID"
+echo "Lua entry:  script/${LUA_ENTRY:-<由 lua.entry / 服务名推导>}"
 echo
 
 # 检查可执行文件是否存在
 if [ ! -f "$CLIENT_EXE" ]; then
-    echo "ERROR: Client not found at $CLIENT_EXE"
-    read -p "Press any key to continue..."
+    echo "ERROR: Executable not found at $CLIENT_EXE"
     exit 1
 fi
 
 # 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
-if [ ! -f "$RES_PATH/config/.env" ]; then
-    echo "ERROR: $RES_PATH/config/.env not found."
-    echo "       Copy res/config/.env.example to .env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc."
+if [ ! -f "$ENV_FILE" ]; then
+    echo "ERROR: $ENV_FILE not found."
+    echo "       Copy res/config/.env.example to res/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc."
     exit 1
 fi
 
-"$CLIENT_EXE" -t 1 -r "$RES_PATH"
-
-read -p "Press any key to continue..."
+"$CLIENT_EXE" -t "$APP_TYPE_VALUE" -i "$INSTANCE_ID" -r "$RES_PATH" -e "$ENV_FILE"

@@ -120,7 +120,7 @@ bool EnsureEnv()
     // 测试兼容模式：Lua 测试脚本使用 debug.traceback / dofile 等，需要完整标准库
     gb::lua_sandbox::SetTestCompat(true);
 
-    // InitLua 内的 require("socket.core") / main.lua 可能抛异常，
+    // InitLua 内的 require("socket.core") / 入口脚本可能抛异常，
     // 但此时 _lua_() 的全部绑定已经注册完毕，main worker 仍可用。
     try
     {

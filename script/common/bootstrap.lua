@@ -1,4 +1,8 @@
-log.Info("load script ...")
+-- 通用引导脚本：所有服务共用的示例 / 自测与基础注册
+-- 由各服务入口 server/<name>/main.lua 通过 require("common.bootstrap") 加载
+-- 注意：热重载会重建整个 Lua 状态，本文件每次都会重新执行
+
+log.Info("load common bootstrap ...")
 
 local function test_msg_pack()
     local bin = msgpack.pack(19, "aaa", 100)
@@ -66,71 +70,29 @@ timer.Register(200, function()
     test_timer()
 end, false)
 
-
-function world()
+local function world()
     log.Error("xxxxxxxxx")
 end
 
-
-
-function lua_rpc_test(reply)
+local function lua_rpc_test(reply)
     log.Warning("lua_rpc_test")
 end
 
-function lua_rpc_test_args(reply,a)
+local function lua_rpc_test_args(reply, a)
     log.Warning("lua_rpc_test_args"..":"..a)
-    reply:Invoke(a..a)        
+    reply:Invoke(a..a)
 end
 
-net.Register("lua_rpc_test",lua_rpc_test)
-net.Register("lua_rpc_test_args",lua_rpc_test_args)
+net.Register("lua_rpc_test", lua_rpc_test)
+net.Register("lua_rpc_test_args", lua_rpc_test_args)
 
-
-
-function hello(session,message)
+local function hello(session, message)
     log.Error("xxxxxxxxxxxxxxxxxxxxxx")
     log.Error(message:msg())
     log.Info("msg:"..message:msg().." index:"..message:index())
     log.Warning(message:index().."")
     --net.Send(session,1,2,"TestMsg",message)
 end
-net.Listen(1,hello,"TestMsg")
+net.Listen(1, hello, "TestMsg")
 
-
--- ── HTTP Lua 路由（login_server 启用 HttpLuaBridge）────────────────────────
--- 线程模型：IO 线程收到请求 → Router::GetExecutor(MT_Http, uid) 路由
---   uid==0（未配置 uid 提取）→ main_worker 帧循环执行本 Lua 回调
---   Policy::Stateful → 实体绑定路由 / Policy::Stateless → hash(uid) 路由
-if http then
-    -- 同步 handler
-    http.Get("/lua/ping", function(res, req)
-        log.Info("[HttpLua] GET /lua/ping, path=" .. req:path())
-        res:write(200, "lua-pong " .. req:path())
-        res:send()
-    end)
-
-    -- POST body 回显
-    -- 注意：req:content() 读取后流缓冲区被消耗（一次读取，勿重复调用）
-    http.Post("/lua/echo", function(res, req)
-        local body = req:content()
-        log.Info("[HttpLua] POST /lua/echo, content=" .. body)
-        res:write(200, "echo:" .. body)
-        res:send()
-    end)
-
-    -- 异步 handler：set_async 后返回不自动发送，慢操作完成（模拟查库）手动 send
-    http.Get("/lua/async", function(res, req)
-        res:set_async()
-        timer.Register(100, function()
-            res:write(200, "lua-async-done")
-            res:send()
-        end, false)
-    end)
-
-    -- 路由键提取：?uid=10001 → Router 路由（login 默认 Stateless → hash 到业务 worker）
-    http.Get("/lua/uid", function(res, req)
-        log.Info("[HttpLua] GET /lua/uid, query=" .. req:query_string())
-        res:write(200, "uid-route")
-        res:send()
-    end, { uid = "query:uid" })
-end
+return true

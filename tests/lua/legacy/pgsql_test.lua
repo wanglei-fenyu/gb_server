@@ -26,7 +26,7 @@ function test_pg_connect()
         port            = 5432,
         database        = "mydb",
         user            = "fys",
-        password        = "fengyu",
+        password        = os.getenv("GB_PG_PASSWORD") or "",
         connect_timeout = 5
     }, function(err, ok)
         if err ~= "" then
@@ -213,7 +213,7 @@ function test_pg_await()
             port            = 5432,
             database        = "mydb",
             user            = "fys",
-            password        = "fengyu",
+            password        = os.getenv("GB_PG_PASSWORD") or "",
             connect_timeout = 5
         })
         if err ~= "" or not ok then

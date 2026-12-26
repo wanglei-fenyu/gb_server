@@ -42,7 +42,7 @@ timer.UnRegister(id)
 | `RegisterTimer(..., owner)` / `RegisterSystemTimer(..., owner)` | 注册时打标签 |
 | `UnRegisterTimersByOwner(owner)` | 取消该代全部定时器；**`owner=0` 永不批量清理**，保护 C++ 定时器 |
 
-Lua 热重载切换时，新 `main.lua` 会重新注册自己的定时器，框架随后调用
+Lua 热重载切换时，新入口脚本会重新注册自己的定时器，框架随后调用
 `UnRegisterTimersByOwner(旧脚本代)` 清理旧回调——否则旧回调会指向已销毁的 `lua_State` 直接崩溃。
 实测沙箱模式下旧脚本代 60 秒定时器在重载时被 `cancelled_old_timers=1` 取消且未触发。
 详见 [Lua 与热重载](../script/README.md)。

@@ -147,6 +147,7 @@ TCP 建连后 `gb_connections_total 1`、发送未注册 type 帧后 `gb_message
 
 - 配置：`deploy/prometheus/prometheus.yml`（job `gb_server`，4 targets `127.0.0.1:30000/30300/30500/30700`，带 `app` 标签，`bearer_token_file: /etc/prometheus/secrets/admin_token`，15s）、`alert_rules.yml`（`TargetDown` 1m critical；`LoginFailedBurst` 5m > 100；`RateLimitBurst` 5m > 20）。
 - 部署步骤、Docker host 网络运行、`promtool` 校验与排查见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
+- Grafana 看板接入（预置 compose / 数据源 / 看板 JSON、面板 PromQL、告警联动与排障）见 [Prometheus 说明](../../deploy/prometheus/README.md) 第 7 节与 [Grafana 资源说明](../../deploy/grafana/README.md)。
 - `deploy/prometheus/secrets/` 已被 `.gitignore` 忽略，禁止提交真实 token。
 
 ## 6. 测试与验证

@@ -53,7 +53,7 @@ nats:     { url: "${GB_NATS_URL}", ... }
 etcd:     { url: "${GB_ETCD_URL}" }
 session:  { ttl_sec: 86400 }
 log:      { level: info, dir: log4, ... }
-lua:      { watch: false, debug: false, dir: ../script }
+lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry 留空按服务推导 server/<service>/main.lua
 ```
 
 ### 各段详细说明去哪查
@@ -61,7 +61,7 @@ lua:      { watch: false, debug: false, dir: ../script }
 | 段 | 文档 |
 |---|---|
 | `log:` | [日志模块](../../src/log/README.md) |
-| `lua:` | [Lua 与热重载](../../src/script/README.md) |
+| `lua:` | [Lua 与热重载](../../src/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../src/observability/README.md) |
 | `pgsql:` / `redis:` / `nats:` / `etcd:` | [中间件模块](../../src/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../src/security/README.md) |

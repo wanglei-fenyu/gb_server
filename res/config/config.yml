@@ -89,3 +89,5 @@ lua:
   watch_interval_ms: 500
   debounce_ms: 400
   dir: ../script
+  # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua
+  entry: ""
