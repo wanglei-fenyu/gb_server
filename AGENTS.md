@@ -77,23 +77,26 @@ server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
   └─ App (src/app/)            ← frame loop, lifecycle hooks, graceful shutdown
        ├─ ServerApp (src/app/server_app.h)  ← base for game server processes
        │    ├─ CLI parsing (-t <type> -r <res> via cxxopts)
-       │    ├─ Auto-creates Worker + Router registration
+       │    ├─ Creates N Normal Workers from config worker.<service>, calls CreateWorkerLogic(shard, count)
+       │    ├─ Registers workers with Router; runs each worker's OnStartup in its own thread
        │    ├─ Starts TCP Server (ip:port from config.yml by APP_TYPE + instance id)
        │    └─ OnServerInit() hook for subclasses
-       ├─ Worker (src/worker/)  ← N normal workers + 1 main worker
+       ├─ Worker (src/worker/)  ← N normal workers (per-service) + 1 main worker
+       │    ├─ sharding.h: kMaxShardWorkers=64, ShardIndexOf/ShardWorkerIndex, ShardSet<T>
        │    ├─ concurrentqueue message passing
        │    ├─ TimerManager (steady + system timers)
        │    ├─ Lua Script (sol3)
        │    ├─ WorkerExecutor / GbAsyncExecutor (async_simple adapter)
        │    └─ IWorkerLogic interface (OnStartup/OnUpdate/OnTick/OnCleanup)
        ├─ NetworkManager (singleton)  ← message dispatch, RPC registry
-       │    ├─ Router → dispatches to workers by ServiceWorkerType
+       │    ├─ Router → ResolveWorkerIndex(type, uid) → per-worker-slot Listen/RPC maps (fallback slot 0)
+       │    ├─ NatsManager → RegisterShardSlot/ActivateSharded: one NATS sub per (queue,subject), dispatch by key to worker slot
        │    ├─ gbnet Server/Listener/Session  ← TCP network layer (gbnet removed, now custom kcp_listener + message_stream)
        │    ├─ RPC system (msgpack + protobuf + coroutine via async_simple)
        │    ├─ ThreadLocalRpcContext (per-thread RPC pending map)
        │    └─ IoServicePool → N io_service threads
        ├─ Protobuf (protobuf/)  ← generated .pb.h/.pb.cc from res/proto/*.proto
-       ├─ Lua scripting (entry: script/server/<service>/main.lua, src/script/)
+       ├─ Lua scripting (entry: script/server/<service>/main.lua; Main Worker entry: script/common/main_worker.lua via lua.main_entry, src/script/)
         ├─ Middleware modules (src/middleware/redis/, src/middleware/postgres/, src/middleware/nats/, src/middleware/etcd/)
         ├─ HTTP client/server (src/network/http/)
         ├─ Ctrl (src/ctrl/) — ShutdownManager, SignalHandler
@@ -124,7 +127,7 @@ App (src/app/app.h)
       └─ DbServer   (server/db_server/) — db server, includes HttpServer
 ```
 
-**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>` plus optional `-i <instance>` / `-e <env>`), auto-creates a NormalWorker, starts a TCP `gb::Server` on the IP/port from `res/config/config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for subclass hook. It also registers the service name via `gb::lua_reload::SetServiceName()`, so the Lua entry defaults to `server/<service>/main.lua`.
+**ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>` plus optional `-i <instance>` / `-e <env>`), reads `worker.<service>` from `res/config/config.yml` (1..64, default 1), creates that many Normal Workers via `CreateWorkerLogic(shard_index, shard_count)` (default `DefaultWorkerLogic`), registers each with the Router, then in `OnStartup()` runs each worker's `OnStartup()` on its own thread via `Worker::InvokeSync` (this is where per-worker TCP/NATS handlers register into their slot). It starts a TCP `gb::Server` on the IP/port from `config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for the subclass hook. It also registers the service name via `gb::lua_reload::SetServiceName()`, so the Normal Worker Lua entry defaults to `server/<service>/main.lua`. The Main Worker (worker=0) loads `lua.main_entry` (default `common/main_worker.lua`, shared by all C++ services, externally overridable in `config.yml`); `Worker::ResolveEntry()` picks `main_entry` for MAIN workers and `entry` for NORMAL workers in both init and hot reload.
 
 ### APP_TYPE enum (src/app/types.h)
 
@@ -145,8 +148,10 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 **Key architectural facts:**
 - All C++ binaries include **every source file** from `src/` via glob — no per-file selection.
 - There are **5 C++ executable targets**: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gateway_server`; plus **3 Go services**: `login-server`, `mail-server`, `chat-server`.
-- Each worker has its own Lua state (sol::state). Main worker runs the frame loop; normal workers process posted tasks.
-- Router assigns messages to workers by `MessageType % 10000` → `ServiceWorkerType` (Normal=0, AI=1, Navigation=2).
+- Each worker has its own Lua state (sol::state). Main worker (index 0, main thread) runs the frame loop and handles `uid == 0` system messages; Normal Workers (indexes 1..N) each run their own thread/frame loop/Lua state.
+- **Multi-worker sharding**: `config.yml` `worker: {db: 2, game: 4, scene: 2, gateway: 4}` sets Normal Worker count per service (1..64, default 1, restart to apply). `ShardSet<T>` in `src/worker/sharding.h` holds one state object per shard; shard = `key % N`, worker index = shard + 1. Same rule on both paths: Router Stateless `ResolveWorkerIndex(type, uid)` / `GetExecutor` and NATS `ShardIndexOf(key, N)`. `NetworkManager` keeps `ListenMap`/`RpcInterfaceMap` per worker slot (registered by current thread's worker slot; lookup falls back to slot 0, frozen per slot). NATS sharded subscription `NatsManager::RegisterShardSlot(subject, queue, worker_index, key_of, handler)` creates one NATS subscription per `(queue, subject)` per process; `ActivateSharded()` is called at the end of `ServerApp::OnStartup`; Lua uses `nats.SubscribeSharded(subject, queue, handler[, mode])`. Services split per-shard state in `server/*/ *_shard.h` (`gateway`: SessionTable/PendingReplyTable/GatewayHandlers; `game`: PlayerTable/GateSelector/GameLoginService/handlers, load report only from shard 0 aggregating atomic `PlayerTable::Size()`; `db`: RouteTable with mutex, 7 subjects queue `db-svc`, key from body player_id or `MakePlayerId(username)`; `scene`: `SceneShard` per worker, router policy `Stateful`, scene owner = `scene_id % N`, player bound via `Router::SubmitBindSingle(player_id, owner_worker, on_applied)` after enter and unbound via `SubmitUnbind` after leave; unbound `MT_Scene_ClientMsg` falls back to uid hash via `AllowUnboundTypes`, then forwarded to the scene owner worker; in-scene action broadcasts locally). TCP/NATS handlers validate `meta.user_unique_id == msg.player_id()` (TCP via 3-arg `MakeNetHandler(meta, session, proto)`). Router runtime binding APIs: `SubmitBindSingle/SubmitUnbind` (thread-safe queue drained in main-thread `FreezeEntityRoutes`, `on_applied` after snapshot publish), `AllowUnboundTypes` (Stateful unbound fallback to Stateless hash for entry message types).
+- Offline notification path: gateway detects disconnect (TCP close via `ServerApp::OnSessionClosed` hook, heartbeat miss, idle timeout) and calls `GatewayHandlers::NotifyOffline`: same-group game over TCP `MT_Game_PlayerOffline` (29) -> `RemovePlayerOnOffline` with epoch guard; scene over NATS group broadcast `gb.scene.<group>.broadcast.player.offline` (`MT_Scene_PlayerOffline`=30). scene has no group assignment (`RuntimeConfig::GroupOf` only knows game/gateway), so `ScenePlayerOfflineSubscribeSubject(group)` falls back to wildcard `gb.scene.*.broadcast.player.offline`; `SceneHandlers` shard subscription keys on `player_id`, forwards via entity route table to the owning worker, evicts with `EvictPlayer` + `SubmitUnbind` and ignores players not in a scene. Metrics: `gb_gateway_offline_notify_total`, `gb_game_player_offline_total`, `gb_scene_offline_removed_total`, `gb_scene_offline_ignored_total`.
+- Router maps `MessageType % 10000` → `ServiceWorkerType` (Normal=0, AI=1, Navigation=2), then within the Normal worker pool selects by key hash / entity route table.
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <res>` CLI; no OS-specific IP or win/linux tags.
@@ -164,7 +169,7 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 - **Singleton**: inherit `Singleton<T>`, call `T::Instance()` — lazy init, no thread safety on creation (inline static C++17)
 - **Logging**: `LOG_INFO(...)`, `LOG_ERROR(...)` etc. via spdlog (variadic fmt-style)
 - **Error handling**: return `0` for success, `-1` for failure. CHECK macros log but don't abort.
-- **RPC registration**: happens inside worker threads via `w->Post([](){ NetworkManager::Instance()->Register(...); })`.
+- **RPC registration**: happens inside the owning worker thread (normally `OnStartup`, or via `w->Post` / `w->InvokeSync`) so handlers land in that worker's slot; never register from the IO thread for a worker-owned handler.
 
 ## Dependencies (all via Conan)
 
@@ -478,13 +483,13 @@ Client → TCP → ServerImpl → Listener → Session
                  └─ NetworkManager::Dispatch
                       ├─ MsgMode::Msg      → FindListenFunction(type)
                       │                       → GetExecutor(type, id)
-                      │                          ├─ Stateful：entity_id 精确绑定，未命中回退 hash
+                      │                          ├─ Stateful：entity_id 精确绑定，未命中丢弃
                       │                          └─ Stateless：纯 hash
                       │                       → WorkerExecutor::Dispatch → Worker::Post
                       │
                       ├─ MsgMode::Request   → FindRpcFunction(method)
                       │                       → GetExecutor(type, id)
-                      │                          ├─ Stateful：entity_id 精确绑定，未命中回退 hash
+                      │                          ├─ Stateful：entity_id 精确绑定，未命中丢弃
                       │                          └─ Stateless：纯 hash
                       │                       → WorkerExecutor::Dispatch → Worker::Post
                       │

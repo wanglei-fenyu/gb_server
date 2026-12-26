@@ -2,22 +2,24 @@
 // ============================================================================
 // server/gateway_server/GatewayApp.h — gate 服务进程
 //
-// 只负责「组装」：读配置 → 构造状态/路由/链路/处理器 → 注入逻辑 Worker。
+// 只负责「组装」：读配置 → 构造共享路由/链路与各分片状态/处理器 → 注入逻辑 Worker。
 //
 // 客户端消息链路：
-//   client --TCP--> GatewayHandlers
-//      -> SessionTable（本地热玩家缓存；首包经 gb.player.route.get 校验同组）
+//   client --TCP--> GatewayHandlers（按玩家 hash 落到所属分片 Worker）
+//      -> SessionTable（本片玩家的本地热缓存；首包经 gb.player.route.get 校验同组）
 //      -> ForwardRouter（黑名单 → 段位查表 → 会话绑定）
-//      -> GameLinkManager（同组 game 的 TCP 专线）
-//   game --EchoMessage--> PendingReplyTable -> 原客户端会话
+//      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享）
+//   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable -> 原客户端会话
 //   mail/chat 段位 -> NatsManager 旁路
 // ============================================================================
 #include "GatewayWorkerLogic.h"
 #include "app/server_app.h"
+#include "worker/sharding.h"
 
 #include "game_link_manager.h"
 #include "gateway_handlers.h"
 #include "gateway_route.h"
+#include "gateway_shard.h"
 #include "gateway_state.h"
 
 #include <memory>
@@ -32,20 +34,23 @@ public:
 
 protected:
     int OnServerInit() override;
-    /// 注入 gate 自己的逻辑 Worker（框架标准扩展点）
-    std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic() override;
+    int OnCleanup() override;
+    /// IO 线程：按会话索引找到所属分片 Worker，投递到该 Worker 线程做离线通知。
+    void OnSessionClosed(const gb::SessionPtr& session) override;
+    /// 注入 gate 自己的逻辑 Worker（框架标准扩展点，按 shard 分别创建）
+    std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,
+                                                       size_t shard_count) override;
 
 private:
     /// 按 group 配置 + 端口表算出同组 game 的 TCP 地址列表。
     std::vector<gb::gateway::GameLink> GroupGameLinks(int group) const;
     gb::gateway::HeartbeatPolicy      Heartbeat() const;
 
-    // 纯状态
-    std::shared_ptr<gb::gateway::SessionTable>       sessions_;
-    std::shared_ptr<gb::gateway::PendingReplyTable>  pending_;
-    // 路由决策
-    std::shared_ptr<gb::gateway::ForwardRouter>       router_;
-    // IO 适配
-    std::shared_ptr<gb::gateway::GameLinkManager>     links_;
-    std::shared_ptr<gb::gateway::GatewayHandlers>     handlers_;
+    // 跨分片共享（只读 / 线程安全）
+    std::shared_ptr<gb::gateway::ForwardRouter>   router_;
+    std::shared_ptr<gb::gateway::GameLinkManager> links_;
+    /// 会话 -> 逻辑 Worker 索引（跨 IO 线程与分片 Worker 线程，内部加锁）
+    std::shared_ptr<gb::gateway::SessionDirectory> directory_;
+    // 每个逻辑 Worker 一片的会话/等待表/处理器
+    gb::ShardSet<gb::gateway::GatewayShard>       shards_;
 };

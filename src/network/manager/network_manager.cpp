@@ -6,6 +6,47 @@
 
 NAMESPACE_BEGIN(gb)
 
+size_t NetworkManager::CurrentWorkerSlot()
+{
+    auto cur = WorkerManager::Instance()->GetCurWorker();
+    if (!cur)
+        return 0;
+    const uint32_t idx = cur->GetIndex();
+    return idx < kMaxWorkerSlots ? idx : 0;
+}
+
+net_listen_fun NetworkManager::LookupListen(const std::array<ListenMap, kMaxWorkerSlots>& maps,
+                                            size_t worker_index, uint32_t type)
+{
+    const size_t slot = worker_index < kMaxWorkerSlots ? worker_index : 0;
+    auto         it   = maps[slot].find(type);
+    if (it != maps[slot].end())
+        return it->second;
+    if (slot != 0)
+    {
+        it = maps[0].find(type);
+        if (it != maps[0].end())
+            return it->second;
+    }
+    return {};
+}
+
+rpc_listen_fun NetworkManager::LookupRpc(const std::array<RpcInterfaceMap, kMaxWorkerSlots>& maps,
+                                         size_t worker_index, uint64_t method)
+{
+    const size_t slot = worker_index < kMaxWorkerSlots ? worker_index : 0;
+    auto         it   = maps[slot].find(method);
+    if (it != maps[slot].end())
+        return it->second;
+    if (slot != 0)
+    {
+        it = maps[0].find(method);
+        if (it != maps[0].end())
+            return it->second;
+    }
+    return {};
+}
+
 void NetworkManager::Init(HandleInterface* handleInterface)
 {
 	if (!handleInterface)
@@ -21,27 +62,21 @@ void NetworkManager::Init(HandleInterface* handleInterface)
 
 void NetworkManager::UnListen(uint32_t type, std::string signal, int level)
 {
-	// uint64_t key = (((uint64_t)type) << 32) + id;
-    uint32_t key      = type;
-    std::lock_guard<std::mutex> lock(listen_mutex_);
-	auto p_FunsIt = listen_function_map_.find(key);
-	if (listen_function_map_.end() == p_FunsIt)
-	{
-		LOG_ERROR("message don't listen type:{}", type);
-		return;
-	}
-	{
-		listen_function_map_.erase(p_FunsIt);
-	}
-	// 冻结后热重载：写时复制发布新快照（删除该监听项）
-	if (auto* old = frozen_listen_map_.load(std::memory_order_acquire))
-	{
-		std::lock_guard<std::mutex> flock(frozen_mutex_);
-		old = frozen_listen_map_.load(std::memory_order_acquire);
-		auto* snap = new ListenMap(*old);
-		snap->erase(key);
-		frozen_listen_map_.store(snap, std::memory_order_release);
-	}
+    const size_t slot = CurrentWorkerSlot();
+    uint32_t     key  = type;
+    {
+        std::lock_guard<std::mutex> lock(listen_mutex_);
+        listen_function_maps_[slot].erase(key);
+    }
+    // 冻结后热重载：写时复制发布新快照（删除当前 Worker 槽位的监听项）
+    if (auto* old = frozen_listen_tables_.load(std::memory_order_acquire))
+    {
+        std::lock_guard<std::mutex> flock(frozen_mutex_);
+        old = frozen_listen_tables_.load(std::memory_order_acquire);
+        auto* snap = new FrozenListenTables(*old);
+        snap->by_worker[slot].erase(key);
+        frozen_listen_tables_.store(snap, std::memory_order_release);
+    }
 }
 
 void NetworkManager::Send(Session* session, uint32_t type, uint64_t id, google::protobuf::Message& msg)
@@ -72,19 +107,20 @@ void NetworkManager::Send(std::shared_ptr<Session> session, const Meta& meta, go
 
 void NetworkManager::ListenOption(uint32_t type, net_listen_fun f, std::string protoName)
 {
-    uint64_t key              = type;
-    std::lock_guard<std::mutex> lock(listen_mutex_);
+    uint64_t     key  = type;
+    const size_t slot = CurrentWorkerSlot();
     // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新的只读快照
-    if (auto* old = frozen_listen_map_.load(std::memory_order_acquire))
+    if (auto* old = frozen_listen_tables_.load(std::memory_order_acquire))
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_listen_map_.load(std::memory_order_acquire);
-        auto* snap = new ListenMap(*old);
-        (*snap)[key] = f;
-        frozen_listen_map_.store(snap, std::memory_order_release);
+        old = frozen_listen_tables_.load(std::memory_order_acquire);
+        auto* snap = new FrozenListenTables(*old);
+        snap->by_worker[slot][key] = f;
+        frozen_listen_tables_.store(snap, std::memory_order_release);
         return;
     }
-	listen_function_map_[key] = f;
+    std::lock_guard<std::mutex> lock(listen_mutex_);
+    listen_function_maps_[slot][key] = f;
 }
 
 void NetworkManager::CallImpl(RpcCallPtr call, std::string method, uint64_t id, sol::variadic_args& args)
@@ -154,71 +190,67 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 void NetworkManager::RegisterOption(std::string method, rpc_listen_fun fn)
 {
 	uint64_t key = MD5::MD5Hash64(method.c_str());
-    std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
+    const size_t slot = CurrentWorkerSlot();
     // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新快照并覆盖旧处理器
-    if (auto* old = frozen_rpc_interface_map_.load(std::memory_order_acquire))
+    if (auto* old = frozen_rpc_tables_.load(std::memory_order_acquire))
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_rpc_interface_map_.load(std::memory_order_acquire);
-        auto* snap = new RpcInterfaceMap(*old);
-        (*snap)[key] = fn;
-        frozen_rpc_interface_map_.store(snap, std::memory_order_release);
+        old = frozen_rpc_tables_.load(std::memory_order_acquire);
+        auto* snap = new FrozenRpcTables(*old);
+        snap->by_worker[slot][key] = fn;
+        frozen_rpc_tables_.store(snap, std::memory_order_release);
         return;
     }
-	rpc_interface_map_[key] = fn;
+    std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
+    rpc_interface_maps_[slot][key] = fn;
 }
 
 void NetworkManager::UnRegister(std::string method)
 {
 	uint64_t key = MD5::MD5Hash64(method.c_str());
-    std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
-	rpc_interface_map_.erase(key);
-    if (auto* old = frozen_rpc_interface_map_.load(std::memory_order_acquire))
+    const size_t slot = CurrentWorkerSlot();
+    {
+        std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
+        rpc_interface_maps_[slot].erase(key);
+    }
+    if (auto* old = frozen_rpc_tables_.load(std::memory_order_acquire))
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_rpc_interface_map_.load(std::memory_order_acquire);
-        auto* snap = new RpcInterfaceMap(*old);
-        snap->erase(key);
-        frozen_rpc_interface_map_.store(snap, std::memory_order_release);
+        old = frozen_rpc_tables_.load(std::memory_order_acquire);
+        auto* snap = new FrozenRpcTables(*old);
+        snap->by_worker[slot].erase(key);
+        frozen_rpc_tables_.store(snap, std::memory_order_release);
     }
 }
 
 net_listen_fun NetworkManager::FindListenFunction(uint32_t type)
 {
+    return FindListenFunction(CurrentWorkerSlot(), type);
+}
+
+net_listen_fun NetworkManager::FindListenFunction(size_t worker_index, uint32_t type)
+{
     // 快速路径：从冻结的只读映射读取——无锁
-    auto* frozen = frozen_listen_map_.load(std::memory_order_acquire);
-    if (frozen)
-    {
-        auto it = frozen->find(type);
-        if (it != frozen->end())
-            return it->second;
-        return {};
-    }
-    // 回退：从可变映射读取（冻结前）
+    if (auto* frozen = frozen_listen_tables_.load(std::memory_order_acquire))
+        return LookupListen(frozen->by_worker, worker_index, type);
+    // 回退：冻结前走锁
     std::lock_guard<std::mutex> lock(listen_mutex_);
-    auto it = listen_function_map_.find(type);
-    if (it != listen_function_map_.end())
-        return it->second;
-    return {};
+    return LookupListen(listen_function_maps_, worker_index, type);
 }
 
 rpc_listen_fun NetworkManager::FindRpcFunction(uint64_t method)
 {
+    return FindRpcFunction(CurrentWorkerSlot(), method);
+}
+
+rpc_listen_fun NetworkManager::FindRpcFunction(size_t worker_index, uint64_t method)
+{
     // 快速路径：从冻结的只读映射读取——无锁
-    auto* frozen = frozen_rpc_interface_map_.load(std::memory_order_acquire);
-    if (frozen)
-    {
-        auto it = frozen->find(method);
-        if (it != frozen->end())
-            return it->second;
-        return {};
-    }
-    // 回退：从可变映射读取（冻结前）
+    if (auto* frozen = frozen_rpc_tables_.load(std::memory_order_acquire))
+        return LookupRpc(frozen->by_worker, worker_index, method);
+    // 回退：冻结前走锁
     std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
-    auto it = rpc_interface_map_.find(method);
-    if (it != rpc_interface_map_.end())
-        return it->second;
-    return {};
+    return LookupRpc(rpc_interface_maps_, worker_index, method);
 }
 
 void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& buffer, gb::Meta& meta, int meta_size, int64_t data_size)
@@ -230,8 +262,16 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             // 统一路由入口：根据 ServerApp::SetRouterPolicy 设定的策略自动走对应路径
             //   Stateful：按 user_unique_id 精确绑定
             //   Stateless：纯 hash 路由
+            // 先解析目标 Worker 下标，再取该 Worker 自己的处理器（未注册回退主线程槽位）
+            const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
+            if (target_worker == Router::kInvalidWorkerIndex)
+            {
+                gb::metrics::Registry::Instance().Inc(
+                    "gb_messages_dropped_total", {{"reason", "no_worker"}});
+                return;
+            }
             auto           executor    = router_.GetExecutor(meta.type, meta.user_unique_id);
-            net_listen_fun listen_func = FindListenFunction(meta.type);
+            net_listen_fun listen_func = FindListenFunction(target_worker, meta.type);
             if (!listen_func)
             {
                 gb::metrics::Registry::Instance().Inc(
@@ -250,8 +290,15 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
         }
         case MsgMode::Request:
         {
+            const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
+            if (target_worker == Router::kInvalidWorkerIndex)
+            {
+                gb::metrics::Registry::Instance().Inc(
+                    "gb_messages_dropped_total", {{"reason", "no_worker"}});
+                return;
+            }
             auto           executor  = router_.GetExecutor(meta.type, meta.user_unique_id);
-            rpc_listen_fun rpc_func = FindRpcFunction(meta.method);
+            rpc_listen_fun rpc_func  = FindRpcFunction(target_worker, meta.method);
             if (!rpc_func)
             {
                 gb::metrics::Registry::Instance().Inc(
@@ -388,34 +435,40 @@ void NetworkManager::ResumeBackpressuredSessions()
 
 void NetworkManager::Freeze()
 {
-    // 对可变映射创建冻结快照
-    // 此后，所有读取都通过原子指针进行——无锁
-    // 两个映射只分配一次，永不释放（有意为之）
-    // Freeze()之后的修改被静默忽略（写入可变映射，但
-    // 读取只看到冻结版本）
-    auto* listen_snapshot = new ListenMap();
-    auto* rpc_snapshot    = new RpcInterfaceMap();
+    // 为每个 Worker 槽位创建只读快照（此后读取走原子指针无锁路径）。
+    // 旧快照有意不释放（并发读端可能仍在引用）；Freeze 后热重载通过写时复制发布新快照。
+    auto* listen_snapshot = new FrozenListenTables();
+    auto* rpc_snapshot    = new FrozenRpcTables();
+    size_t listeners = 0, rpc_methods = 0;
     {
         std::lock_guard<std::mutex> lock(listen_mutex_);
-        *listen_snapshot = listen_function_map_;
-        listen_function_map_.clear();
+        listen_snapshot->by_worker = listen_function_maps_;
+        for (auto& m : listen_function_maps_)
+        {
+            listeners += m.size();
+            m.clear();
+        }
     }
     {
         std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
-        *rpc_snapshot = rpc_interface_map_;
-        rpc_interface_map_.clear();
+        rpc_snapshot->by_worker = rpc_interface_maps_;
+        for (auto& m : rpc_interface_maps_)
+        {
+            rpc_methods += m.size();
+            m.clear();
+        }
     }
-    frozen_listen_map_.store(listen_snapshot, std::memory_order_release);
-    frozen_rpc_interface_map_.store(rpc_snapshot, std::memory_order_release);
+    frozen_listen_tables_.store(listen_snapshot, std::memory_order_release);
+    frozen_rpc_tables_.store(rpc_snapshot, std::memory_order_release);
     router_.Freeze();
-    LOG_INFO("NetworkManager frozen: {} listeners, {} RPC methods",
-             listen_snapshot->size(), rpc_snapshot->size());
+    LOG_INFO("NetworkManager frozen: {} listeners, {} RPC methods (per-worker tables)",
+             listeners, rpc_methods);
 }
 
 NetworkManager::~NetworkManager()
 {
-    delete frozen_listen_map_.load();
-    delete frozen_rpc_interface_map_.load();
+    delete frozen_listen_tables_.load();
+    delete frozen_rpc_tables_.load();
 }
 
 void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size)

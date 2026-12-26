@@ -307,3 +307,112 @@ TEST_CASE("gateway ForwardKindName / IsInternalSegment", "[unit][gateway]")
     CHECK_FALSE(ForwardRouter::IsInternalSegment(4));
     CHECK_FALSE(ForwardRouter::IsInternalSegment(-1));
 }
+
+// ---------------------------------------------------------------------------
+// 会话索引与离线取出（gate 检测断线后按会话找到所属分片 Worker）
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway SessionDirectory bind/take/unbind and rebind", "[unit][gateway]")
+{
+    SessionDirectory dir;
+    auto s1 = FakeSession();
+    auto s2 = FakeSession();
+    auto s3 = FakeSession();
+
+    // 非法入参忽略
+    dir.Bind(0, s1.get(), 1);
+    dir.Bind(1001, nullptr, 1);
+    CHECK(dir.Size() == 0);
+
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1002, s2.get(), 2);
+    CHECK(dir.Size() == 2);
+
+    // 按会话取出路由信息并移除
+    uint64_t pid = 0;
+    size_t   wi  = 0;
+    REQUIRE(dir.TakeBySession(s1.get(), pid, wi));
+    CHECK(pid == 1001);
+    CHECK(wi == 1);
+    CHECK(dir.Size() == 1);
+    CHECK_FALSE(dir.TakeBySession(s1.get(), pid, wi)); // 已移除
+    CHECK_FALSE(dir.TakeBySession(nullptr, pid, wi));
+
+    // 玩家重绑（顶号）：旧会话条目被替换，旧连接关闭时不会误报离线
+    dir.Bind(1002, s3.get(), 3);
+    CHECK(dir.Size() == 1);
+    CHECK_FALSE(dir.TakeBySession(s2.get(), pid, wi));
+    REQUIRE(dir.TakeBySession(s3.get(), pid, wi));
+    CHECK(pid == 1002);
+    CHECK(wi == 3);
+
+    // 按玩家解绑：不影响新会话（先绑定再解绑旧玩家语义）
+    dir.Bind(1001, s1.get(), 1);
+    dir.Unbind(1001);
+    CHECK_FALSE(dir.TakeBySession(s1.get(), pid, wi));
+    dir.Unbind(1001); // 幂等
+    CHECK(dir.Size() == 0);
+
+    // 同一会话重新绑定到新玩家：旧玩家映射同步清理，旧玩家解绑不会误删新绑定
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1002, s1.get(), 2);
+    dir.Unbind(1001);
+    REQUIRE(dir.TakeBySession(s1.get(), pid, wi));
+    CHECK(pid == 1002);
+    CHECK(wi == 2);
+    CHECK(dir.Size() == 0);
+
+    // UnbindBySession 只移除与该会话匹配的绑定：旧会话不能解绑顶号后的新会话
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1001, s2.get(), 2);       // 顶号：s2 覆盖 s1
+    dir.UnbindBySession(s1.get());     // 旧连接关闭晚到的解绑
+    REQUIRE(dir.Size() == 1);
+    REQUIRE(dir.TakeBySession(s2.get(), pid, wi));
+    CHECK(pid == 1001);
+    CHECK(wi == 2);
+    dir.UnbindBySession(nullptr);
+    dir.UnbindBySession(s1.get());
+    CHECK(dir.Size() == 0);
+}
+
+TEST_CASE("gateway SessionTable Take/TakeMissed/TakeExpired carry session info", "[unit][gateway]")
+{
+    SessionTable t;
+    std::string err;
+    auto s = FakeSession();
+    ClientSession cs = MakeSession(1001);
+    cs.session = s;
+    REQUIRE(t.Bind(cs, err));
+
+    ClientSession out;
+    CHECK_FALSE(t.Take(9999, out));
+    REQUIRE(t.Take(1001, out));
+    CHECK(out.player_id == 1001);
+    CHECK(out.session == s);
+    CHECK(t.Size() == 0);
+
+    // 心跳超时取出完整会话（离线通知需要 game_instance/epoch/session）
+    HeartbeatPolicy p;
+    p.interval_sec = 10;
+    p.miss = 2;
+    p.idle_timeout_sec = 45;
+    ClientSession a = MakeSession(2001, 1, 3, 0);
+    a.epoch = 11;
+    REQUIRE(t.Bind(a, err));
+    CHECK(t.TakeMissed(10001, p).empty());
+    const auto missed = t.TakeMissed(10002, p);
+    REQUIRE(missed.size() == 1);
+    CHECK(missed[0].player_id == 2001);
+    CHECK(missed[0].game_instance == 3);
+    CHECK(missed[0].epoch == 11);
+    CHECK(missed[0].session != nullptr);
+    CHECK(t.Size() == 0);
+
+    ClientSession b = MakeSession(2002, 1, 2, 0);
+    REQUIRE(t.Bind(b, err));
+    CHECK(t.TakeExpired(45000, p).empty());
+    const auto expired = t.TakeExpired(45001, p);
+    REQUIRE(expired.size() == 1);
+    CHECK(expired[0].player_id == 2002);
+    CHECK(expired[0].game_instance == 2);
+    CHECK(t.Size() == 0);
+}

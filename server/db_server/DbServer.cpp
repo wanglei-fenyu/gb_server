@@ -317,11 +317,10 @@ int DbServer::OnServerInit()
     redis_pool_->InitAsync(redis_cfg);
     LOG_INFO("DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
 
-    // ---- 业务模块：HTTP 与 NATS 两套入口共用同一份逻辑 ----
+    // ---- 业务模块：账号/会话/花名册走共享 PG/Redis；RouteTable 按分片独立 ----
     runtime_cfg_  = std::make_shared<gb::config::RuntimeConfig>(Runtime());
     auth_service_ = std::make_shared<gb::db::AuthService>(
         auth_db_, redis_pool_.get(), default_gateway_, session_ttl_sec_);
-    route_table_  = std::make_shared<gb::db::RouteTable>();
     gb::db::RouteOptions ropts;
     ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
@@ -333,13 +332,20 @@ int DbServer::OnServerInit()
         LOG_ERROR("DbServer: player picker init failed: {}", picker_err);
         return -1;
     }
-    gb::db::DbNatsHandlers::Deps deps;
-    deps.auth    = auth_service_;
-    deps.routes  = route_store_;
-    deps.table   = route_table_;
-    deps.picker  = picker_;
-    deps.runtime = runtime_cfg_;
-    nats_handlers_ = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
+    const size_t shard_count = WorkerShardCount();
+    shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
+        auto state   = std::make_shared<gb::db::DbShard>();
+        state->table = std::make_shared<gb::db::RouteTable>();
+        gb::db::DbNatsHandlers::Deps deps;
+        deps.auth    = auth_service_;
+        deps.routes  = route_store_;
+        deps.table   = state->table;
+        deps.picker  = picker_;
+        deps.runtime = runtime_cfg_;
+        state->nats_handlers = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
+        return state;
+    });
+    LOG_INFO("DbServer: {} logic worker shard(s) for NATS handlers", shard_count);
 
     // PG 异步连接，连接成功后幂等建表
     auth_db_->AsyncConnect(db_cfg, [this, db_cfg](bool ok) {
@@ -489,9 +495,13 @@ int DbServer::OnServerInit()
     return 0;
 }
 
-std::shared_ptr<gb::IWorkerLogic> DbServer::CreateWorkerLogic()
+std::shared_ptr<gb::IWorkerLogic> DbServer::CreateWorkerLogic(size_t shard_index,
+                                                              size_t /*shard_count*/)
 {
-    return std::make_shared<DbWorkerLogic>(&nats_handlers_);
+    DbWorkerLogic::Deps deps;
+    deps.shards      = &shards_;
+    deps.shard_index = shard_index;
+    return std::make_shared<DbWorkerLogic>(std::move(deps));
 }
 
 void DbServer::OnStopNetwork()

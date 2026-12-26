@@ -37,8 +37,8 @@ bool       g_cfg_loaded = false;
 /// 当前服务名（ServerApp 构造期间写入；GetConfig 首次加载时用于推导缺省入口）
 std::string g_service_name;
 
-/// 入口脚本相对路径归一化：反斜杠转 `/`、去掉前导 `./`，空值回退 main.lua。
-std::string NormalizeEntry(std::string entry)
+/// 入口脚本相对路径归一化：反斜杠转 `/`、去掉前导 `./`，空值回退 fallback。
+std::string NormalizeEntry(std::string entry, const char* fallback = "main.lua")
 {
     for (char& c : entry)
     {
@@ -48,9 +48,11 @@ std::string NormalizeEntry(std::string entry)
     while (entry.rfind("./", 0) == 0)
         entry.erase(0, 2);
     if (entry.empty())
-        entry = "main.lua";
+        entry = fallback;
     return entry;
 }
+
+constexpr const char* kDefaultMainEntry = "common/main_worker.lua";
 
 Config LoadConfigFromDisk(const std::string& service_name)
 {
@@ -80,6 +82,11 @@ Config LoadConfigFromDisk(const std::string& service_name)
     std::string entry;
     if (loader->GetString("lua.entry", entry, err, false) && !entry.empty())
         cfg.entry = NormalizeEntry(entry);
+    // 主线程入口：lua.main_entry 留空/缺省 → common/main_worker.lua；非空可随时外部切换
+    cfg.main_entry = kDefaultMainEntry;
+    std::string main_entry;
+    if (loader->GetString("lua.main_entry", main_entry, err, false) && !main_entry.empty())
+        cfg.main_entry = NormalizeEntry(main_entry, kDefaultMainEntry);
     return cfg;
 }
 
@@ -113,6 +120,13 @@ std::string ResolveRoot()
 
 } // namespace
 
+std::string ResolveWorkerEntry(const Config& cfg, bool is_main_worker)
+{
+    if (is_main_worker)
+        return cfg.main_entry.empty() ? kDefaultMainEntry : cfg.main_entry;
+    return cfg.entry;
+}
+
 const Config& GetConfig()
 {
     std::lock_guard<std::mutex> lock(g_cfg_mutex);
@@ -134,9 +148,10 @@ void SetServiceName(const std::string& name)
 void OverrideConfigForTest(const Config& cfg)
 {
     std::lock_guard<std::mutex> lock(g_cfg_mutex);
-    g_cfg        = cfg;
-    g_cfg.entry  = NormalizeEntry(cfg.entry);
-    g_cfg_loaded = true;
+    g_cfg                = cfg;
+    g_cfg.entry          = NormalizeEntry(cfg.entry);
+    g_cfg.main_entry     = NormalizeEntry(cfg.main_entry, kDefaultMainEntry);
+    g_cfg_loaded         = true;
 }
 
 std::string Snapshot::ShortVersion() const

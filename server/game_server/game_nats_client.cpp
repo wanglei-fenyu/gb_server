@@ -102,12 +102,12 @@ void NatsRouteReporter::Report(const GamePlayer& player, Done done)
 
 bool EtcdLoadReporter::Report(std::string& err)
 {
-    if (!registry_ || !registry_->Started() || !players_)
+    if (!registry_ || !registry_->Started() || !load_)
     {
         err = "etcd load reporter not ready";
         return false;
     }
-    const int load = static_cast<int>(players_->Size());
+    const int load = static_cast<int>(load_());
     // 负载没变化就不写 etcd，避免 keepalive 期间无意义的 put 风暴。
     if (load == last_reported_)
         return true;

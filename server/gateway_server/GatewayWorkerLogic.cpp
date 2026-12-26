@@ -2,20 +2,35 @@
 
 #include "gateway_state.h"
 
+#include "define/define.h"
 #include "log/log.h"
+
+namespace
+{
+
+/// 会话是 IO 对象，踢线关闭统一投递到它自己的 io_context 执行，避免跨线程操作 socket。
+void CloseSessionAsync(const gb::SessionPtr& session)
+{
+    if (!session || session->is_closed())
+        return;
+    Asio::post(session->ioservice(), [session]() { session->ShutDown(); });
+}
+
+} // namespace
 
 int GatewayWorkerLogic::OnStartup()
 {
-    // 先注册监听（NetworkManager::Freeze 之前），再连同组 game 专线。
-    if (deps_.handlers && *deps_.handlers)
-        (*deps_.handlers)->Register();
-    if (deps_.links && *deps_.links)
+    if (deps_.shards)
+        shard_ = deps_.shards->At(deps_.shard_index);
+    if (!shard_ || !shard_->handlers)
     {
-        std::string err;
-        if (!(*deps_.links)->Start(err))
-            LOG_WARN("GatewayWorkerLogic: game links not started: {}", err);
+        LOG_ERROR("GatewayWorkerLogic: shard {} not built", deps_.shard_index);
+        return -1;
     }
-    LOG_INFO("GatewayWorkerLogic: started");
+    // 注册监听：在各自 Worker 线程内登记到本 Worker 槽位（NetworkManager::Freeze 之前）。
+    shard_->handlers->Register();
+    LOG_INFO("GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
+             deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
 
@@ -33,24 +48,38 @@ int GatewayWorkerLogic::OnTick(float elapsed)
 
 void GatewayWorkerLogic::Maintain()
 {
+    if (!shard_)
+        return;
     const int64_t now = gb::gateway::NowMs();
-    if (deps_.sessions && *deps_.sessions)
+    if (shard_->sessions)
     {
-        const auto kicked = (*deps_.sessions)->TickMiss(now, deps_.heartbeat);
-        for (uint64_t pid : kicked)
-            LOG_WARN("GatewayWorkerLogic: heartbeat miss player={} kicked", pid);
-        const auto expired = (*deps_.sessions)->Expire(now, deps_.heartbeat);
-        for (uint64_t pid : expired)
-            LOG_WARN("GatewayWorkerLogic: idle timeout player={} removed", pid);
+        // 心跳漏报：先通知同组 game / scene 玩家离线，再关闭 TCP 连接。
+        const auto kicked = shard_->sessions->TakeMissed(now, deps_.heartbeat);
+        for (const auto& cs : kicked)
+        {
+            LOG_WARN("GatewayWorkerLogic: heartbeat miss player={} shard={} kicked",
+                     cs.player_id, deps_.shard_index);
+            if (shard_->handlers)
+                shard_->handlers->NotifyOffline(cs, "heartbeat_timeout");
+            CloseSessionAsync(cs.session);
+        }
+        // 长时间无活跃（idle 超时）：同样通知并关闭连接。
+        const auto expired = shard_->sessions->TakeExpired(now, deps_.heartbeat);
+        for (const auto& cs : expired)
+        {
+            LOG_WARN("GatewayWorkerLogic: idle timeout player={} shard={} removed",
+                     cs.player_id, deps_.shard_index);
+            if (shard_->handlers)
+                shard_->handlers->NotifyOffline(cs, "idle_timeout");
+            CloseSessionAsync(cs.session);
+        }
     }
-    if (deps_.pending && *deps_.pending)
-        (*deps_.pending)->Expire(now, 30000);
+    if (shard_->pending)
+        shard_->pending->Expire(now, 30000);
 }
 
 int GatewayWorkerLogic::OnCleanup()
 {
-    if (deps_.links && *deps_.links)
-        (*deps_.links)->Stop();
-    LOG_INFO("GatewayWorkerLogic: cleanup");
+    LOG_INFO("GatewayWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

@@ -132,3 +132,47 @@ TEST_CASE("runtime_config 校验失败分支", "[unit]")
         CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
     }
 }
+
+TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
+{
+    const std::string base =
+        "message_stride: 10000\ngroups: {1: {weight: 1, game: [1], gateway: [1]}}\n";
+
+    SECTION("缺省每服务 1 个")
+    {
+        TmpYml tmp(base);
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        CHECK(cfg.workers.empty());
+        CHECK(cfg.WorkerCountOf("db") == 1);
+        CHECK(cfg.WorkerCountOf("game") == 1);
+        CHECK(cfg.WorkerCountOf("scene") == 1);
+        CHECK(cfg.WorkerCountOf("gateway") == 1);
+    }
+    SECTION("按服务名解析 1..64")
+    {
+        TmpYml tmp(base + "worker:\n  db: 2\n  game: 4\n  scene: 1\n  gateway: 64\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        CHECK(cfg.workers.size() == 4);
+        CHECK(cfg.WorkerCountOf("db") == 2);
+        CHECK(cfg.WorkerCountOf("game") == 4);
+        CHECK(cfg.WorkerCountOf("scene") == 1);
+        CHECK(cfg.WorkerCountOf("gateway") == 64);
+        CHECK(cfg.WorkerCountOf("login") == 1); // 未配置的服务缺省 1
+    }
+    SECTION("非法数量(<=0 / >64 / 非整数)拒绝加载")
+    {
+        for (const char* bad : {"0", "-1", "65", "many"})
+        {
+            const std::string yml = base + "worker:\n  game: " + bad + "\n";
+            TmpYml tmp(yml);
+            RuntimeConfig cfg;
+            std::string err;
+            CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+            CHECK(err.find("worker.game") != std::string::npos);
+        }
+    }
+}

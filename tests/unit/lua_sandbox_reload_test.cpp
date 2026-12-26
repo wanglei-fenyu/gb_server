@@ -221,3 +221,39 @@ TEST_CASE("lua reload: manager dry_run 成功/失败与无快照回滚拒绝", "
 
     gb::lua_reload::OverrideConfigForTest(old_cfg);
 }
+
+TEST_CASE("lua reload: 主线程入口默认通用脚本且可按外部配置切换", "[unit][lua][reload]")
+{
+    const auto old_cfg = gb::lua_reload::GetConfig();
+
+    // 缺省：主线程走通用脚本，普通 Worker 走业务入口
+    gb::lua_reload::Config defaults;
+    CHECK(gb::lua_reload::ResolveWorkerEntry(defaults, true) == "common/main_worker.lua");
+    CHECK(gb::lua_reload::ResolveWorkerEntry(defaults, false) == "main.lua");
+    defaults.main_entry.clear();
+    CHECK(gb::lua_reload::ResolveWorkerEntry(defaults, true) == "common/main_worker.lua");
+
+    // 业务入口与主线程入口彼此独立；外部可把主线程入口切成任意脚本（如业务脚本）
+    gb::lua_reload::Config custom;
+    custom.entry      = "server/game/main.lua";
+    custom.main_entry = "common/main_worker.lua";
+    CHECK(gb::lua_reload::ResolveWorkerEntry(custom, true) == "common/main_worker.lua");
+    CHECK(gb::lua_reload::ResolveWorkerEntry(custom, false) == "server/game/main.lua");
+    custom.main_entry = "server/game/main.lua";
+    CHECK(gb::lua_reload::ResolveWorkerEntry(custom, true) == "server/game/main.lua");
+
+    // 覆盖配置时 main_entry 归一化：反斜杠转 /、去 ./；空值回退默认通用脚本
+    custom.main_entry = ".\\common\\custom_main.lua";
+    gb::lua_reload::OverrideConfigForTest(custom);
+    CHECK(gb::lua_reload::GetConfig().main_entry == "common/custom_main.lua");
+    CHECK(gb::lua_reload::GetConfig().entry == "server/game/main.lua");
+    CHECK(gb::lua_reload::ResolveWorkerEntry(gb::lua_reload::GetConfig(), true) == "common/custom_main.lua");
+    CHECK(gb::lua_reload::ResolveWorkerEntry(gb::lua_reload::GetConfig(), false) == "server/game/main.lua");
+
+    gb::lua_reload::Config empty_main;
+    empty_main.entry = "server/x/main.lua";
+    gb::lua_reload::OverrideConfigForTest(empty_main);
+    CHECK(gb::lua_reload::GetConfig().main_entry == "common/main_worker.lua");
+
+    gb::lua_reload::OverrideConfigForTest(old_cfg);
+}

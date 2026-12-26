@@ -5,6 +5,7 @@
 //   GateSelector：从同组 gate 列表里轮询选一个地址
 // 均无 IO 依赖，可独立单测。
 // ============================================================================
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -34,12 +35,26 @@ public:
     const GamePlayer* Find(uint64_t player_id) const;
     /// 消息是否来自本实例已加载的玩家（TCP 专线入口守卫）。
     bool        IsBound(uint64_t player_id) const { return Find(player_id) != nullptr; }
-    std::size_t Size() const { return players_.size(); }
-    void        Clear() { players_.clear(); }
+    /// 原子计数：允许负载汇总线程（仅读）跨分片读取，不需要锁。
+    std::size_t Size() const { return size_.load(std::memory_order_relaxed); }
+    void        Clear();
 
 private:
     std::map<uint64_t, GamePlayer> players_;
+    std::atomic<std::size_t>       size_{0};
 };
+
+/// 玩家离线移除结果（供 handler 记指标与日志）。
+enum class OfflineOutcome
+{
+    Removed,    ///< 已在本片玩家表中并移除
+    NotFound,   ///< 玩家不在此分片（可能已清理）
+    StaleEpoch  ///< epoch 比当前玩家旧（顶号后旧连接的离线通知），忽略
+};
+
+/// 断线通知统一入口：校验 epoch 后把玩家移出 PlayerTable。
+/// epoch == 0 表示通知方未携带 epoch，不做 epoch 比较。
+OfflineOutcome RemovePlayerOnOffline(PlayerTable& players, uint64_t player_id, uint64_t epoch);
 
 class GateSelector
 {

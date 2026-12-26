@@ -36,6 +36,8 @@ message PlayerLoadResp {
 }
 
 // ---- 玩家路由花名册（get/set/del/pick 共用一对消息） ----
+// exclude_game_instance 仅 route.pick 使用：路由失效重选时排除刚失败的实例，
+// 避免一致性 hash / 组内选闲把请求又投回死实例。0 表示不排除。
 message RouteRequest {
     uint64 player_id = 1;
     string username = 2;
@@ -44,6 +46,7 @@ message RouteRequest {
     string gate_addr = 5;
     uint64 epoch = 6;
     string subject = 7;
+    int32 exclude_game_instance = 8;
 }
 message RouteReply {
     int32 code = 1;
@@ -73,6 +76,20 @@ message PlayerLoginResp {
     uint64 epoch = 7;
 }
 
+// ---- 玩家离线通知（gate 检测到客户端断线后发出）----
+// reason: connection_closed / heartbeat_timeout / idle_timeout
+//   gate -> 同组 game：TCP 专线，按 player_id 落到同一分片并移出 PlayerTable
+//   gate -> 同组 scene：NATS 组广播 gb.scene.<group>.broadcast.player.offline
+//                      （只有实际托管该玩家场景的 Worker 会清理，其他忽略）
+message PlayerOfflineNotify {
+    uint64 player_id = 1;
+    int32  group = 2;
+    int32  game_instance = 3;
+    int32  gate_instance = 4;
+    uint64 epoch = 5;
+    string reason = 6;
+}
+
 // ---- gate 转发的客户端消息与 game 回包 ----
 message ClientMessage {
     uint64 player_id = 1;
@@ -83,6 +100,29 @@ message EchoMessage {
     uint64 player_id = 1;
     string payload = 2;
     uint64 sequence = 3;
+}
+
+// ---- scene 客户端消息与回包 ----
+// 场景固定归属一个逻辑 Worker（同场景玩家同线程）：
+//   scene_id 决定场景 Owner Worker（scene_id % N）；op 表示场景操作：
+//     0 = enter（进入/切换场景，携带 scene_id 路由到目标场景）
+//     1 = leave（离开当前场景，解绑玩家路由）
+//     2 = action（场景内动作，广播给同场景所有玩家）
+message SceneClientMessage {
+    uint64 player_id = 1;
+    uint64 scene_id  = 2;
+    uint32 op        = 3;
+    string payload   = 4;
+    uint64 sequence  = 5;
+}
+message SceneReply {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 scene_id  = 4;
+    uint32 op        = 5;
+    string payload   = 6;
+    uint64 sequence  = 7;
 }
 
 // ---- Go 服务段位（mail / chat 的 NATS 旁路） ----

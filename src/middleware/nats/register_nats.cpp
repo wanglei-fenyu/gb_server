@@ -1,6 +1,9 @@
 #include "script/register_script.h"
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "worker/worker_manager.h"
+
+#include <utility>
 
 using namespace gb;
 
@@ -41,6 +44,88 @@ void NatsAsyncRequestImpl(const std::string&          subject,
             (*cb_ptr)("", body_str);
         },
         std::chrono::milliseconds(timeout_ms));
+}
+
+// 组装 Lua 侧统一的 meta 表
+sol::table MakeMetaTable(sol::state_view lua, const Meta& meta)
+{
+    sol::table meta_tbl = lua.create_table();
+    meta_tbl["mode"]          = static_cast<int>(meta.mode);
+    meta_tbl["user_unique_id"] = meta.user_unique_id;
+    meta_tbl["type"]          = meta.type;
+    meta_tbl["method"]        = meta.method;
+    meta_tbl["sequence"]      = meta.sequence;
+    meta_tbl["compress_type"] = static_cast<int>(meta.compress_type);
+    return meta_tbl;
+}
+
+// 原始字节模式：handler(meta_tbl, body_str, reply_to)
+NatsHandler MakeRawLuaHandler(sol::main_function handler_fn)
+{
+    if (!handler_fn.valid())
+        return {};
+    return [handler_fn](const Meta& meta, const std::vector<uint8_t>& body,
+                        const std::string& reply_to) {
+        sol::state_view lua(handler_fn.lua_state());
+        sol::table meta_tbl = MakeMetaTable(lua, meta);
+        std::string body_str(reinterpret_cast<const char*>(body.data()), body.size());
+        handler_fn(meta_tbl, body_str, reply_to);
+    };
+}
+
+// protobuf / msgpack 模式：handler(meta_tbl, proto_tbl / values_tbl, reply_to)
+NatsHandler MakeModeLuaHandler(sol::main_function handler_fn, const std::string& mode)
+{
+    if (!handler_fn.valid())
+        return {};
+
+    if (mode == "msgpack")
+    {
+        return [handler_fn](const Meta& meta, const std::vector<uint8_t>& body,
+                            const std::string& reply_to) {
+            lua_State* L = handler_fn.lua_state();
+            sol::state_view lua(L);
+            sol::table meta_tbl = MakeMetaTable(lua, meta);
+
+            // 解包 msgpack 数据到 values 表。
+            // 注意：unpack 会把解出的值压到 Lua 栈上，必须记录旧栈顶并在
+            // 填充完成后恢复，否则每条消息都会泄漏栈空间。
+            const int stack_top_before = lua_gettop(L);
+            sol::variadic_args unpacked = gb::msgpack::unpack(lua, body);
+            const int count = static_cast<int>(unpacked.size());
+            sol::table values_tbl = lua.create_table();
+            for (int i = 0; i < count; ++i)
+            {
+                sol::object v = unpacked.get<sol::object>(i);
+                values_tbl[i + 1] = std::move(v);
+            }
+            lua_settop(L, stack_top_before);
+
+            handler_fn(meta_tbl, values_tbl, reply_to);
+        };
+    }
+
+    // 把 mode 当作 protobuf 类型名
+    return [handler_fn, mode](const Meta& meta, const std::vector<uint8_t>& body,
+                              const std::string& reply_to) {
+        sol::state_view lua(handler_fn.lua_state());
+        sol::table meta_tbl = MakeMetaTable(lua, meta);
+
+        auto create_msg_fn = lua["create_msg"];
+        if (!create_msg_fn.valid())
+        {
+            handler_fn(meta_tbl, sol::nil, reply_to);
+            return;
+        }
+        sol::object lua_msg = create_msg_fn(mode);
+        google::protobuf::Message* msg = lua_msg.as<google::protobuf::Message*>();
+        if (!msg || !msg->ParseFromArray(body.data(), static_cast<int>(body.size())))
+        {
+            handler_fn(meta_tbl, sol::nil, reply_to);
+            return;
+        }
+        handler_fn(meta_tbl, lua_msg, reply_to);
+    };
 }
 } // namespace
 
@@ -146,106 +231,71 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
     );
 
     // ── 订阅（重载：原始字节 / protobuf / msgpack）──
-    // Subscribe(subject, handler)
-    // Subscribe(subject, handler, proto_name)
-    // Subscribe(subject, handler, "msgpack")
+    // Subscribe(subject, handler)                    → 广播（每订阅者各收一份）
+    // Subscribe(subject, handler, proto_name)        → 解码 protobuf
+    // Subscribe(subject, handler, "msgpack")         → 解码 msgpack
     nats["Subscribe"] = sol::overload(
         // 原始字节：handler(meta_tbl, body_str, reply_to)
         [](const std::string& subject, sol::main_function handler_fn) {
-            NatsHandler handler;
-            if (!handler_fn.valid()) return;
-            handler = [handler_fn](const Meta& meta,
-                                   const std::vector<uint8_t>& body,
-                                   const std::string& reply_to) {
-                sol::state_view lua(handler_fn.lua_state());
-                sol::table meta_tbl = lua.create_table();
-                meta_tbl["mode"]          = static_cast<int>(meta.mode);
-                meta_tbl["user_unique_id"]     = meta.user_unique_id;
-                meta_tbl["type"]          = meta.type;
-                meta_tbl["method"]        = meta.method;
-                meta_tbl["sequence"]      = meta.sequence;
-                meta_tbl["compress_type"] = static_cast<int>(meta.compress_type);
-
-                std::string body_str(reinterpret_cast<const char*>(body.data()),
-                                     body.size());
-                handler_fn(meta_tbl, body_str, reply_to);
-            };
-            NatsManager::Instance()->Subscribe(subject, std::move(handler));
+            if (!handler_fn.valid())
+                return;
+            NatsManager::Instance()->Subscribe(subject, MakeRawLuaHandler(std::move(handler_fn)));
         },
         // protobuf / msgpack：handler(meta_tbl, proto_tbl, reply_to)
         //             或 handler(meta_tbl, values_tbl, reply_to)
         [](const std::string& subject, sol::main_function handler_fn, const std::string& mode) {
-            NatsHandler handler;
-            if (!handler_fn.valid()) return;
+            if (!handler_fn.valid())
+                return;
+            NatsManager::Instance()->Subscribe(
+                subject, MakeModeLuaHandler(std::move(handler_fn), mode));
+        });
 
-            if (mode == "msgpack")
-            {
-                handler = [handler_fn](const Meta& meta,
-                                       const std::vector<uint8_t>& body,
-                                       const std::string& reply_to) {
-                    lua_State* L = handler_fn.lua_state();
-                    sol::state_view lua(L);
+    // ── 队列订阅（同队列组内负载均衡，每条消息只投给其中一个成员）──
+    // QueueSubscribe(subject, queue, handler)
+    // QueueSubscribe(subject, queue, handler, proto_name)
+    // QueueSubscribe(subject, queue, handler, "msgpack")
+    nats["QueueSubscribe"] = sol::overload(
+        [](const std::string& subject, const std::string& queue,
+           sol::main_function handler_fn) {
+            if (!handler_fn.valid())
+                return;
+            NatsManager::Instance()->QueueSubscribe(
+                subject, queue, MakeRawLuaHandler(std::move(handler_fn)));
+        },
+        [](const std::string& subject, const std::string& queue,
+           sol::main_function handler_fn, const std::string& mode) {
+            if (!handler_fn.valid())
+                return;
+            NatsManager::Instance()->QueueSubscribe(
+                subject, queue, MakeModeLuaHandler(std::move(handler_fn), mode));
+        });
 
-                    sol::table meta_tbl = lua.create_table();
-                    meta_tbl["mode"]          = static_cast<int>(meta.mode);
-                    meta_tbl["user_unique_id"]     = meta.user_unique_id;
-                    meta_tbl["type"]          = meta.type;
-                    meta_tbl["method"]        = meta.method;
-                    meta_tbl["sequence"]      = meta.sequence;
-                    meta_tbl["compress_type"] = static_cast<int>(meta.compress_type);
-
-                    // 解包 msgpack 数据到 values 表。
-                    // 注意：unpack 会把解出的值压到 Lua 栈上，必须记录旧栈顶并在
-                    // 填充完成后恢复，否则每条消息都会泄漏栈空间。
-                    const int stack_top_before = lua_gettop(L);
-                    sol::variadic_args unpacked = gb::msgpack::unpack(lua, body);
-                    const int count = static_cast<int>(unpacked.size());
-                    sol::table values_tbl = lua.create_table();
-                    for (int i = 0; i < count; ++i)
-                    {
-                        sol::object v = unpacked.get<sol::object>(i);
-                        values_tbl[i + 1] = std::move(v);
-                    }
-                    lua_settop(L, stack_top_before);
-
-                    handler_fn(meta_tbl, values_tbl, reply_to);
-                };
-            }
-            else
-            {
-                // 把 mode 当作 protobuf 类型名
-                handler = [handler_fn, mode](const Meta& meta,
-                                             const std::vector<uint8_t>& body,
-                                             const std::string& reply_to) {
-                    sol::state_view lua(handler_fn.lua_state());
-
-                    sol::table meta_tbl = lua.create_table();
-                    meta_tbl["mode"]          = static_cast<int>(meta.mode);
-                    meta_tbl["user_unique_id"]     = meta.user_unique_id;
-                    meta_tbl["type"]          = meta.type;
-                    meta_tbl["method"]        = meta.method;
-                    meta_tbl["sequence"]      = meta.sequence;
-                    meta_tbl["compress_type"] = static_cast<int>(meta.compress_type);
-
-                    auto create_msg_fn = lua["create_msg"];
-                    if (!create_msg_fn.valid())
-                    {
-                        handler_fn(meta_tbl, sol::nil, reply_to);
-                        return;
-                    }
-                    sol::object lua_msg = create_msg_fn(mode);
-                    google::protobuf::Message* msg = lua_msg.as<google::protobuf::Message*>();
-                    if (!msg || !msg->ParseFromArray(body.data(), static_cast<int>(body.size())))
-                    {
-                        handler_fn(meta_tbl, sol::nil, reply_to);
-                        return;
-                    }
-                    handler_fn(meta_tbl, lua_msg, reply_to);
-                };
-            }
-            NatsManager::Instance()->Subscribe(subject, std::move(handler));
-        }
-    );
+    // ── 分片订阅（多逻辑 Worker 服务）──
+    // SubscribeSharded(subject, queue, handler[, mode])
+    // 每个 Worker 的 Lua 状态各自登记自己这一片的处理器；进程内只建立一条 NATS 订阅，
+    // 消息按 meta.user_unique_id 选分片投递到对应 Worker 的 Lua 状态执行（为 0 时轮询）。
+    // queue 传 "" 表示不进队列组（同一进程内仍是唯一订阅）。
+    nats["SubscribeSharded"] = sol::overload(
+        [](const std::string& subject, const std::string& queue,
+           sol::main_function handler_fn) {
+            if (!handler_fn.valid())
+                return;
+            size_t wi = 0;
+            if (auto cur = WorkerManager::Instance()->GetCurWorker())
+                wi = cur->GetIndex();
+            NatsManager::Instance()->RegisterShardSlot(
+                subject, queue, wi, {}, MakeRawLuaHandler(std::move(handler_fn)));
+        },
+        [](const std::string& subject, const std::string& queue,
+           sol::main_function handler_fn, const std::string& mode) {
+            if (!handler_fn.valid())
+                return;
+            size_t wi = 0;
+            if (auto cur = WorkerManager::Instance()->GetCurWorker())
+                wi = cur->GetIndex();
+            NatsManager::Instance()->RegisterShardSlot(
+                subject, queue, wi, {}, MakeModeLuaHandler(std::move(handler_fn), mode));
+        });
 
     // ── AsyncRequest（异步请求）───────────────────────────────────────────────
     // 公开绑定：AsyncRequest(subject, meta_bytes, data_str, callback(err, body_str)[, timeout_ms])

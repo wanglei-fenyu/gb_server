@@ -86,6 +86,7 @@ body.busy button.act{opacity:.45;pointer-events:none}
 .inst.starting .dot{background:var(--warn);opacity:1}
 .inst .iname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .inst .iport{font-family:var(--mono);font-size:11px;color:var(--sub);font-weight:400}
+.inst .iworker{font-family:var(--mono);font-size:10px;line-height:15px;color:var(--sub);border:1px solid var(--line);border-radius:4px;padding:0 4px;flex:none}
 .inst.stopped .iname{color:var(--sub)}
 
 .content{min-width:0;display:flex;flex-direction:column;padding:12px 16px 14px;gap:10px;overflow:hidden}
@@ -492,7 +493,15 @@ function appendInstanceButton(host, r) {
   const dot = document.createElement("span"); dot.className = "dot";
   const nm = document.createElement("span"); nm.className = "iname"; nm.textContent = displayName(r);
   const pt = document.createElement("span"); pt.className = "iport"; pt.textContent = primaryPort(r);
-  btn.append(dot, nm, pt);
+  if (r.workers > 1) {
+    const wk = document.createElement("span");
+    wk.className = "iworker";
+    wk.textContent = "w" + r.workers;
+    wk.title = r.workers + " 个逻辑 Worker";
+    btn.append(dot, nm, wk, pt);
+  } else {
+    btn.append(dot, nm, pt);
+  }
   btn.addEventListener("click", () => selectInstance(r.label));
   host.appendChild(btn);
 }
@@ -591,6 +600,7 @@ function renderDetail() {
   for (const [kind, port] of Object.entries(row.ports || {})) parts.push(kind + " " + host + port);
   if (row.pid) parts.push("pid " + row.pid);
   if (row.started_at) parts.push("已运行 " + fmtUptime((state.now || 0) - row.started_at));
+  if (row.workers > 0) parts.push("worker " + row.workers);
   if (row.group >= 0) parts.push("group " + row.group);
   qs("selMeta").textContent = parts.join(" · ");
 }

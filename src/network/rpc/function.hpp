@@ -99,6 +99,30 @@ net_listen_fun MakeNetHandler(F fn)
                 }
             }
         }
+        else if constexpr (N == 3)
+        {
+            using P0 = std::tuple_element_t<0, ArgsTuple>;
+            using P1 = std::tuple_element_t<1, ArgsTuple>;
+            using P2 = std::tuple_element_t<2, ArgsTuple>;
+            // fn(meta, session, proto)：需要同时拿会话与上下文 uid（如校验 meta 与消息体一致）
+            if constexpr (std::is_same_v<P0, Meta> &&
+                          std::is_same_v<P1, std::shared_ptr<Session>> &&
+                          std::is_base_of_v<google::protobuf::Message, P2>)
+            {
+                P2 p2;
+                if (meta.compress_type == CompressType::CompressTypeNone)
+                {
+                    if (p2.ParsePartialFromZeroCopyStream(buffer.get()))
+                        fn(meta, session, std::move(p2));
+                }
+                else
+                {
+                    std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
+                    if (p2.ParsePartialFromZeroCopyStream(is.get()))
+                        fn(meta, session, std::move(p2));
+                }
+            }
+        }
     };
 }
 

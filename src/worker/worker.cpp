@@ -256,6 +256,29 @@ bool Worker::Post(std::function<void(void)>&& handler)
     return EnqueueTask(std::move(handler), false);
 }
 
+bool Worker::InvokeSync(std::function<void()> fn)
+{
+    if (!fn)
+        return false;
+    auto cur = WorkerManager::Instance()->GetCurWorker();
+    if (cur.get() == this)
+    {
+        fn();
+        return true;
+    }
+    auto done = std::make_shared<std::promise<void>>();
+    auto fut  = done->get_future();
+    if (!Post([fn = std::move(fn), done]() mutable {
+            fn();
+            done->set_value();
+        }))
+    {
+        return false;
+    }
+    fut.wait();
+    return true;
+}
+
 uint32_t Worker::GetWorkerId()
 {
 	return thread_id_;
@@ -302,6 +325,11 @@ async_simple::Executor* Worker::getAsyncSimpleExecutor() const
     return async_executor_.get();
 }
 
+std::string Worker::ResolveEntry() const
+{
+    return gb::lua_reload::ResolveWorkerEntry(gb::lua_reload::GetConfig(), IsMainWorker());
+}
+
 void Worker::InitLua()
 {
     const auto  cfg   = gb::lua_reload::GetConfig();
@@ -313,7 +341,7 @@ void Worker::InitLua()
     }
     while (root.size() > 1 && root.back() == '/')
         root.pop_back();
-    const std::string entry = cfg.entry;
+    const std::string entry = ResolveEntry();
 
     std::string main_content;
     std::ifstream in(root + "/" + entry, std::ios::binary);
@@ -348,7 +376,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
     }
     while (root.size() > 1 && root.back() == '/')
         root.pop_back();
-    const std::string entry = cfg.entry;
+    const std::string entry = ResolveEntry();
 
     std::shared_ptr<Script> sp = target;
 
@@ -436,7 +464,7 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
         err = "ReloadLua must be called on the owning worker thread";
         return false;
     }
-    const std::string entry = gb::lua_reload::GetConfig().entry;
+    const std::string entry = ResolveEntry();
     auto it = files.find(entry);
     if (it == files.end())
     {

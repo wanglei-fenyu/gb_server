@@ -52,9 +52,12 @@ const (
 	TypeRouteSet       = 25
 	TypeRouteDel       = 26
 	TypePlayerLogin    = 27
+	TypeGamePlayerOffline  = 29
+	TypeScenePlayerOffline = 30
 	TypeGameClientMsg  = 40001
 	TypeGameClientEcho = 40002
 	TypeSceneClientMsg = 50001
+	TypeSceneReply     = 50002
 	TypeMailSend       = 60001
 	TypeChatMessage    = 70001
 )
@@ -261,12 +264,12 @@ func (c *Catalog) IsProtected(t uint32) bool {
 
 // SubjectForGame 生成某组某实例 game 的专属 NATS 通道前缀。
 func SubjectForGame(group, instance int) string {
-	return fmt.Sprintf("gb.game.%d.%d", group, instance)
+	return InstancePrefix("game", group, instance)
 }
 
 // PlayerLoginSubject 生成某组某实例 game 的玩家登录通道（C++ GameNatsHandlers 订阅）。
 func PlayerLoginSubject(group, instance int) string {
-	return SubjectForGame(group, instance) + ".player.login"
+	return FixedSubject("game", group, instance, "player.login")
 }
 
 // IsGameSubject 判断 subject 是否属于某组某实例的专属通道。

@@ -67,6 +67,9 @@ public:
 public:
 	bool Post(const std::function<void(void)>& handler);
     bool Post(std::function<void(void)>&& handler);
+    /// 在本 Worker 线程同步执行 fn（已在目标线程则直接执行）；启动阶段用于
+    /// 让各 Worker 在自己的线程里跑 OnStartup / 注册监听与订阅。
+    bool InvokeSync(std::function<void()> fn);
 public:
 	ScriptPtr GetScript() { return scriptPtr_; }
 	/// 当前 Lua 脚本代（每次成功热重载 +1），用于标记本代脚本注册的定时器
@@ -130,6 +133,9 @@ public:
 
 private:
     void InitLua();
+    /// 当前 Worker 对应的入口脚本：普通 Worker 用业务入口 entry（server/<service>/main.lua），
+    /// 主线程 Worker 用 main_entry（缺省 common/main_worker.lua，可经 lua.main_entry 外部切换）。
+    std::string ResolveEntry() const;
     /// 按运行模式初始化 Lua 状态（沙箱/完整库）、绑定 C++ 桥并执行入口脚本（config.lua.entry）
     bool SetupScript(const std::shared_ptr<Script>& target, const std::string& main_content, std::string& err);
     /// 调用 Lua 可选钩子（OnHotLeave / OnHotEnter）；不存在返回 true

@@ -146,3 +146,65 @@ T.test("request timeout error", function()
     T.wait_until(function() return done end, 4000, "nats timeout callback")
     T.assert_ne(got_err, "", "request without responder must time out with error")
 end, { timeout_ms = 10000 })
+
+-- ── 7. QueueSubscribe 队列组负载均衡 + 与广播同 subject 共存 ──────────
+-- 同一 subject 上同时挂：1 个广播订阅（每条都要收到）+ 2 个同队列组成员
+-- （合计每条只处理一次）。覆盖按订阅 ID 分发修复的同 subject 多订阅覆盖。
+T.test("queue subscribe load balances and coexists with broadcast", function()
+    ensure_nats()
+    local subject = env.unique("gb.lua.nats.queue")
+    local queue = "lua-q-" .. env.run_id
+    local bcast, q1, q2 = 0, 0, 0
+
+    nats.Subscribe(subject, function(meta_tbl, body_str, reply_to)
+        bcast = bcast + 1
+    end)
+    nats.QueueSubscribe(subject, queue, function(meta_tbl, body_str, reply_to)
+        q1 = q1 + 1
+    end)
+    nats.QueueSubscribe(subject, queue, function(meta_tbl, body_str, reply_to)
+        q2 = q2 + 1
+    end)
+
+    local total = 10
+    for i = 1, total do
+        nats.Publish(subject, build_meta({ sequence = i }), "queue_" .. i)
+    end
+
+    T.wait_until(function() return bcast >= total and (q1 + q2) >= total end,
+        5000, "queue subscribe delivery")
+    T.assert_eq(bcast, total, "broadcast subscriber should receive every message")
+    T.assert_eq(q1 + q2, total, "queue members together should receive each message once")
+end, { timeout_ms = 15000 })
+
+-- ── 8. SubscribeSharded：分片槽位登记与同槽位替换 ───────────────────
+-- 单测 runner 只有主线程 Worker（NormalWorkerCount==0）：分片订阅登记即自动
+-- 激活，所有消息回退到槽位 0 的处理器执行；同槽位再次登记会替换处理器，
+-- 进程级仍只建一条 NATS 订阅。
+T.test("subscribe sharded registers slot and replaces handler", function()
+    ensure_nats()
+    local subject = env.unique("gb.lua.nats.sharded")
+    local queue = "lua-shard-" .. env.run_id
+    local a, b = 0, 0
+
+    nats.SubscribeSharded(subject, queue, function(meta_tbl, body_str, reply_to)
+        a = a + 1
+    end)
+
+    for i = 1, 4 do
+        nats.Publish(subject, build_meta({ user_unique_id = 1000 + i }), "sh_a_" .. i)
+    end
+    T.wait_until(function() return a >= 4 end, 5000, "sharded subscribe delivery")
+    T.assert_eq(a, 4, "all keyed messages delivered to the registered worker slot")
+
+    -- 同 Worker 槽位重登记：槽位处理器被替换，不新增订阅
+    nats.SubscribeSharded(subject, queue, function(meta_tbl, body_str, reply_to)
+        b = b + 1
+    end)
+    for i = 1, 3 do
+        nats.Publish(subject, build_meta({ user_unique_id = 0 }), "sh_b_" .. i)
+    end
+    T.wait_until(function() return b >= 3 end, 5000, "sharded replaced handler delivery")
+    T.assert_eq(b, 3, "replaced handler receives key==0 messages")
+    T.assert_eq(a, 4, "old slot handler must not receive after replacement")
+end, { timeout_ms = 20000 })

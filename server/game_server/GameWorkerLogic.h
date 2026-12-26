@@ -2,13 +2,13 @@
 // ============================================================================
 // server/game_server/GameWorkerLogic.h — game 的逻辑 Worker（只做生命周期编排）
 //
-// 与 db 侧对称：CreateWorkerLogic() 发生在 OnInit（早于 OnServerInit），
-// 而 OnStartup() 发生在 App::Run（此时模块已构造完成、NetworkManager 尚未
-// Freeze），因此这里持有「指向 App 成员的指针」延迟解引用，不在构造期取模块。
+// 多逻辑 Worker：每个 shard 对应一个 Worker，持有自己那片的 GameShard；
+// 玩家登录请求与 TCP 消息按 player_id 落到同一分片。负载上报只由 shard 0
+// 的 Worker 周期执行（汇总全部分片玩家数）。
 // ============================================================================
 #include "game_nats_client.h"
-#include "game_nats_handlers.h"
-#include "game_tcp_handlers.h"
+#include "game_shard.h"
+#include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 
 #include <memory>
@@ -18,9 +18,11 @@ class GameWorkerLogic : public gb::IWorkerLogic
 public:
     struct Deps
     {
-        const std::shared_ptr<gb::game::GameNatsHandlers>*  nats{nullptr};
-        const std::shared_ptr<gb::game::GameTcpHandlers>*   tcp{nullptr};
-        const std::shared_ptr<gb::game::EtcdLoadReporter>*  load{nullptr};
+        /// App 成员 shards_ 的地址：CreateWorkerLogic() 早于 OnServerInit()，
+        /// 片状态在 OnStartup() 时才解析。
+        const gb::ShardSet<gb::game::GameShard>*        shards{nullptr};
+        size_t                                          shard_index{0};
+        const std::shared_ptr<gb::game::EtcdLoadReporter>* load{nullptr};
         int                                                report_interval_sec{5};
     };
 
@@ -32,6 +34,7 @@ public:
     int OnCleanup() override;
 
 private:
-    Deps  deps_;
-    float since_report_{0.0f};
+    Deps                                 deps_;
+    std::shared_ptr<gb::game::GameShard> shard_;
+    float                                since_report_{0.0f};
 };

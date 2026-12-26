@@ -43,7 +43,8 @@ int DefaultWorkerLogic::OnCleanup()
 // ---------------------------------------------------------------------------
 // ServerApp — 配置引导与逻辑 Worker 扩展点
 // ---------------------------------------------------------------------------
-std::shared_ptr<gb::IWorkerLogic> ServerApp::CreateWorkerLogic()
+std::shared_ptr<gb::IWorkerLogic> ServerApp::CreateWorkerLogic(size_t /*shard_index*/,
+                                                               size_t /*shard_count*/)
 {
     return std::make_shared<DefaultWorkerLogic>();
 }
@@ -314,11 +315,26 @@ int ServerApp::OnInit()
     if (!BootstrapConfig())
         return -1;
 
-    // --- worker — 创建工作线程（子类通过 CreateWorkerLogic 注入自己的逻辑）---
+    // --- worker — 按服务配置创建 N 个逻辑工作线程（子类通过 CreateWorkerLogic 注入）---
+    const std::string service_name = AppTypeMgr::Instance()->GetAppName(appType_);
+    int configured = Runtime().WorkerCountOf(service_name);
+    if (configured < 1)
+        configured = 1;
+    if (configured > static_cast<int>(gb::kMaxShardWorkers))
+        configured = static_cast<int>(gb::kMaxShardWorkers);
+    worker_shard_count_ = static_cast<size_t>(configured);
+
     auto* work_mng = gb::WorkerManager::Instance();
-    auto  worker   = work_mng->CreateWorker(CreateWorkerLogic(), gb::SWT_Normal);
-    // 注册到 Router（Worker 自身已携带 service_type，此处保持显式注册便于后续扩展）
-    gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, worker);
+    for (size_t shard = 0; shard < worker_shard_count_; ++shard)
+    {
+        auto logic = CreateWorkerLogic(shard, worker_shard_count_);
+        if (!logic)
+            logic = std::make_shared<DefaultWorkerLogic>();
+        auto worker = work_mng->CreateWorker(std::move(logic), gb::SWT_Normal);
+        // 注册到 Router（Worker 自身已携带 service_type，此处保持显式注册便于后续扩展）
+        gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, worker);
+    }
+    LOG_INFO("ServerApp: {} logic worker(s) created for {}", worker_shard_count_, service_name);
 
     // --- network — 启动网络 ---
     std::string uri = ip + ":" + port;
@@ -332,8 +348,9 @@ int ServerApp::OnInit()
     server_->SetConnnectCallBack([](const gb::SessionPtr& session) {
         LOG_DEBUG("Accept:{}", session->remote_endpoint().address().to_string());
     });
-    server_->SetCloseCallBack([](const gb::SessionPtr& session) {
+    server_->SetCloseCallBack([this](const gb::SessionPtr& session) {
         LOG_DEBUG("Close:{}", session->remote_endpoint().address().to_string());
+        OnSessionClosed(session);
     });
 
     gb::NetworkManager::Instance()->Init(server_.get());
@@ -413,8 +430,15 @@ int ServerApp::OnStartup()
     auto* work_mng = gb::WorkerManager::Instance();
     for (auto& w : work_mng->GetWorkers())
     {
-        if (w) w->OnStartup();
+        if (!w)
+            continue;
+        // 每个 Worker 在自身线程执行 OnStartup：处理器注册按当前 Worker 槽位归位，
+        // Lua 状态与分片状态只从所属线程访问。
+        if (!w->InvokeSync([w]() { w->OnStartup(); }))
+            LOG_ERROR("ServerApp: worker[{}] OnStartup dispatch failed", w->GetIndex());
     }
+    // 所有 shard 槽位登记完毕后再建立进程级 NATS 分片订阅，避免启动窗口丢消息。
+    gb::NatsManager::Instance()->ActivateSharded();
     // Lua watcher：仅配置 <lua watch="true"/>（debug 默认开启）时启动；release 默认关闭，
     // 改脚本后由 GM 命令 POST /admin/lua/reload 手动触发生效
     gb::lua_reload::LuaReloadManager::Instance().StartWatcher();
@@ -453,6 +477,8 @@ int ServerApp::OnCleanup()
     ::CloseRedisPool();
     ::ClosePgConnection();
     registry_.Stop();
+    // 释放 NATS 订阅/处理器引用（此时各 Worker 已退出、Lua 状态仍存活）
+    gb::NatsManager::Instance()->Disconnect();
     gb::ProcessIoContext::Clear();
     return 0;
 }

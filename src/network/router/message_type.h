@@ -38,6 +38,8 @@ enum MessageType : uint32_t
 	MT_Route_Del			= 26,
 	MT_Player_Login			= 27,
 	MT_Internal_Probe		= 28,
+	MT_Game_PlayerOffline	= 29, // gate -> 同组 game（TCP 专线）
+	MT_Scene_PlayerOffline	= 30, // gate -> 同组 scene（NATS 组广播）
 
 	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
 	MT_Segment_Game_Begin	= 40000,
@@ -49,6 +51,7 @@ enum MessageType : uint32_t
 	MT_Game_ClientMsg		= 40001,
 	MT_Game_ClientEcho		= 40002,
 	MT_Scene_ClientMsg		= 50001,
+	MT_Scene_Reply			= 50002,
 	MT_Mail_Send			= 60001,
 	MT_Chat_Message			= 70001,
 

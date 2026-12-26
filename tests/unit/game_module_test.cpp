@@ -454,3 +454,29 @@ TEST_CASE("game login code names", "[unit][game]")
     CHECK(std::string(LoginCodeName(kLoginRouteFailed)) == "player route report failed");
     CHECK(std::string(LoginCodeName(999)) == "unknown login error");
 }
+
+// ---------------------------------------------------------------------------
+// 断线通知：按 epoch 移出玩家（顶号后旧连接的离线通知不得误删新会话）
+// ---------------------------------------------------------------------------
+TEST_CASE("game RemovePlayerOnOffline epoch guard", "[unit][game]")
+{
+    PlayerTable t;
+    std::string err;
+    REQUIRE(t.Add(MakePlayer(1001, 20), err));
+    REQUIRE(t.Add(MakePlayer(1002, 5), err));
+
+    CHECK(RemovePlayerOnOffline(t, 0, 20) == OfflineOutcome::NotFound);
+    CHECK(RemovePlayerOnOffline(t, 9999, 20) == OfflineOutcome::NotFound);
+
+    // 旧 epoch 的离线通知（顶号前的连接）被忽略
+    CHECK(RemovePlayerOnOffline(t, 1001, 10) == OfflineOutcome::StaleEpoch);
+    CHECK(t.IsBound(1001));
+
+    // epoch 一致移除；epoch == 0 不做比较
+    CHECK(RemovePlayerOnOffline(t, 1001, 20) == OfflineOutcome::Removed);
+    CHECK_FALSE(t.IsBound(1001));
+    CHECK(t.Size() == 1);
+    CHECK(RemovePlayerOnOffline(t, 1002, 0) == OfflineOutcome::Removed);
+    CHECK(t.Size() == 0);
+    CHECK(t.Find(1001) == nullptr);
+}

@@ -61,6 +61,7 @@ WorkerPtr WorkerManager::GetMainWorker() const
          std::lock_guard<std::mutex> lock(mutex_);
          index = workers.size() + 1;
          workers.push_back(work);
+         normal_worker_count_.fetch_add(1, std::memory_order_release);
      }
      // 同步等待句柄：worker 线程完成 OnStart（runing_ = true）后 set_value，
      // 消除启动竞态——CreateWorker 返回后即可安全 Post，否则首条消息可能在
@@ -161,6 +162,22 @@ void WorkerManager::StopAndJoinWorkers()
     worker_threads.clear();
     if (main_worker_)
         main_worker_->Stop();
+}
+
+size_t WorkerManager::CurrentWorkerIndex() const
+{
+    auto cur = GetCurWorker();
+    return cur ? static_cast<size_t>(cur->GetIndex()) : 0;
+}
+
+size_t WorkerManager::NormalWorkerCount() const
+{
+    return normal_worker_count_.load(std::memory_order_acquire);
+}
+
+size_t WorkerManager::ShardWorkerIndex(uint64_t key) const
+{
+    return gb::ShardWorkerIndex(key, NormalWorkerCount());
 }
 
 void WorkerManager::BroadcastToWorkers(const std::function<void(const WorkerPtr&)>& dispatcher)

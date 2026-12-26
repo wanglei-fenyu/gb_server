@@ -83,60 +83,12 @@ inline std::string ExtractTraceId(natsMsg* msg)
 
 } // namespace detail
 
-// ── 通配符匹配 ───────────────────────────────────────────────────
-
-static bool NatsWildcardMatch(const char* pattern, const char* subject)
-{
-    if (pattern[0] == '>' && pattern[1] == '\0')
-        return true;
-
-    const char* p = pattern;
-    const char* s = subject;
-
-    while (*p && *s)
-    {
-        if (*p == '*')
-        {
-            ++p;
-            while (*s && *s != '.')
-                ++s;
-        }
-        else if (*p == '>')
-        {
-            return true;
-        }
-        else if (*p == *s)
-        {
-            ++p;
-            ++s;
-        }
-        else
-        {
-            return false;
-        }
-    }
-
-    if (*p == '\0' && *s == '\0')
-        return true;
-    if (*p == '>' && p[1] == '\0')
-        return true;
-
-    return false;
-}
-
-static bool MatchSub(const std::string& pattern, const std::string& subject)
-{
-    if (pattern == subject)
-        return true;
-    return NatsWildcardMatch(pattern.c_str(), subject.c_str());
-}
-
 // ── thread_local 每 Worker 上下文 ──────────────────────────────────
 
 struct TLS_Nats
 {
-    // 持久订阅：subject → handler
-    std::unordered_map<std::string, NatsHandler> subs;
+    // 持久订阅：订阅 ID → handler（每条 NATS 订阅独立，支持同 subject 多订阅）
+    std::unordered_map<uint64_t, NatsHandler> subs;
 
     // 挂起的请求-响应：inbox → promise + 定时器上下文
     struct PendingRequest
@@ -188,6 +140,138 @@ std::string NatsManager::GenInbox()
         wi = cur->GetIndex();
     uint64_t seq = tls.inbox_seq++;
     return "_INBOX.W" + std::to_string(wi) + ".N" + std::to_string(seq);
+}
+
+// ── 进程级分片订阅 ───────────────────────────────────────────────
+
+struct NatsShardSub
+{
+    std::string  subject;
+    std::string  queue;
+    NatsShardKeyFn key_of;
+    std::mutex   mutex;
+    /// 槽位下标 = Worker 下标：0 = 主线程，1..N = Normal Worker。
+    std::array<std::shared_ptr<NatsHandler>, kMaxWorkerSlots> slots{};
+    std::atomic<uint64_t> round_robin{0};
+    std::atomic<bool>     active{false};
+};
+
+namespace
+{
+
+std::string ShardSubMapKey(const std::string& queue, const std::string& subject)
+{
+    return queue + '\x1f' + subject;
+}
+
+} // namespace
+
+void NatsManager::RegisterShardSlot(const std::string& subject,
+                                    const std::string& queue,
+                                    size_t             worker_index,
+                                    NatsShardKeyFn     key_of,
+                                    NatsHandler        handler)
+{
+    if (worker_index >= kMaxWorkerSlots)
+    {
+        LOG_ERROR("[NatsManager] RegisterShardSlot '{}' worker_index {} out of range (max {})",
+                  subject, worker_index, kMaxWorkerSlots - 1);
+        return;
+    }
+    if (!handler)
+        return;
+
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        auto& entry = sharded_subs_[ShardSubMapKey(queue, subject)];
+        if (!entry)
+        {
+            entry            = std::make_shared<NatsShardSub>();
+            entry->subject   = subject;
+            entry->queue     = queue;
+        }
+        std::lock_guard<std::mutex> slot_lock(entry->mutex);
+        if (key_of && !entry->key_of)
+            entry->key_of = std::move(key_of);
+        entry->slots[worker_index] = std::make_shared<NatsHandler>(std::move(handler));
+    }
+
+    // 单测/无 Normal Worker 环境：无需等待 App::OnStartup 批量激活，登记即建立订阅。
+    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+        ActivateSharded();
+}
+
+void NatsManager::ActivateSharded()
+{
+    if (!connected_.load(std::memory_order_acquire))
+    {
+        bool pending = false;
+        {
+            std::lock_guard<std::mutex> lock(sharded_mutex_);
+            for (const auto& kv : sharded_subs_)
+            {
+                if (!kv.second->active.load(std::memory_order_acquire))
+                {
+                    pending = true;
+                    break;
+                }
+            }
+        }
+        if (pending)
+            LOG_WARN("[NatsManager] NATS 未连接，{} 个分片订阅待连接后激活", sharded_subs_.size());
+        return;
+    }
+
+    std::vector<std::shared_ptr<NatsShardSub>> pending;
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        for (auto& kv : sharded_subs_)
+        {
+            if (kv.second && !kv.second->active.load(std::memory_order_acquire))
+                pending.push_back(kv.second);
+        }
+    }
+    if (pending.empty())
+        return;
+
+    for (auto& sub : pending)
+    {
+        auto ctx         = std::make_unique<NatsSubCtx>();
+        ctx->worker_index = 0;
+        ctx->sub_id      = 0;
+        ctx->shard_sub   = sub;
+
+        natsSubscription* nats_sub = nullptr;
+        natsStatus        s        = NATS_OK;
+        if (sub->queue.empty())
+            s = natsConnection_Subscribe(&nats_sub, conn_, sub->subject.c_str(),
+                                         &NatsManager::OnNatsSubMsg, ctx.get());
+        else
+            s = natsConnection_QueueSubscribe(&nats_sub, conn_, sub->subject.c_str(),
+                                              sub->queue.c_str(),
+                                              &NatsManager::OnNatsSubMsg, ctx.get());
+        if (s != NATS_OK)
+        {
+            LOG_ERROR("[NatsManager] sharded subscribe '{}'{} failed: {}",
+                      sub->subject, sub->queue.empty() ? "" : " (queue=" + sub->queue + ")",
+                      natsStatus_GetText(s));
+            continue;
+        }
+
+        size_t slots = 0;
+        {
+            std::lock_guard<std::mutex> slot_lock(sub->mutex);
+            for (const auto& h : sub->slots)
+                if (h) ++slots;
+        }
+        sub->active.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
+            sub_ctxs_.push_back(std::move(ctx));
+        }
+        LOG_INFO("[NatsManager] sharded-subscribed '{}'{} shards={}",
+                 sub->subject, sub->queue.empty() ? "" : " queue='" + sub->queue + "'", slots);
+    }
 }
 
 // ── 生命周期 ────────────────────────────────────────────────────────
@@ -389,6 +473,11 @@ void NatsManager::Disconnect()
         std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
         sub_ctxs_.clear();
     }
+    // 释放分片订阅槽位（释放 Lua 处理器引用须早于 Lua 状态销毁）
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        sharded_subs_.clear();
+    }
 
     // 趁 Lua 状态仍然存活时释放 thread_local 中的 Lua 处理器引用。
     // 若留到线程/进程销毁时再释放，
@@ -454,13 +543,31 @@ void NatsManager::Publish(const std::string&       subject,
 
 // ── 订阅 ────────────────────────────────────────────────────────
 //
-// 把处理器存入当前 Worker 的 thread_local 订阅映射，
-// 然后注册 NATS 订阅。nats.c 回调
-// （OnNatsSubMsg）回投到该 Worker，因此实际处理器
-// 运行在订阅所在的同一线程 —— 热路径上的订阅查找
-// 无需加锁。
+// 每条 NATS 订阅分配一个唯一 sub_id，并把 handler 存入当前 Worker
+// 的 thread_local 映射。nats.c 回调（OnNatsSubMsg）把消息回投到该
+// Worker，并按 sub_id 精确取 handler —— 处理器运行在订阅所在线程，
+// 热路径无需加锁；同一 Worker 对同一 subject 多次订阅、队列订阅与
+// 广播旁路共存、通配符订阅重叠时，每条订阅各触发自己的 handler，
+// 与 NATS 原生语义一致。
 
 void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
+{
+    SubscribeInternal(subject, {}, std::move(handler));
+}
+
+void NatsManager::QueueSubscribe(const std::string& subject, const std::string& queue,
+                                 NatsHandler handler)
+{
+    if (queue.empty())
+    {
+        LOG_ERROR("[NatsManager] QueueSubscribe '{}' failed: queue name is empty", subject);
+        return;
+    }
+    SubscribeInternal(subject, queue, std::move(handler));
+}
+
+void NatsManager::SubscribeInternal(const std::string& subject, const std::string& queue,
+                                    NatsHandler handler)
 {
     if (!connected_.load(std::memory_order_acquire))
     {
@@ -468,30 +575,45 @@ void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
         return;
     }
 
-    // 为每个订阅的闭包捕获当前 Worker 索引
+    // 为每条订阅分配唯一 ID，并捕获当前 Worker 索引
     uint32_t wi = 0;
     auto cur = WorkerManager::Instance()->GetCurWorker();
     if (cur)
         wi = cur->GetIndex();
 
-    // 把处理器存入该 Worker 的 thread_local 存储（无锁）
-    tlsNats().subs[subject] = std::move(handler);
+    const uint64_t sub_id = next_sub_id_.fetch_add(1, std::memory_order_relaxed);
+
+    // 把处理器存入该 Worker 的 thread_local 存储（无锁，按订阅 ID 索引）
+    tlsNats().subs[sub_id] = std::move(handler);
 
     // 分配 nats.c 会回传给 OnNatsSubMsg 的
     // 每订阅上下文。在连接关闭后的 Disconnect() 中释放。
     auto ctx = std::make_unique<NatsSubCtx>();
     ctx->worker_index = wi;
+    ctx->sub_id       = sub_id;
 
     natsSubscription* nats_sub = nullptr;
-    natsStatus s = natsConnection_Subscribe(
-        &nats_sub, conn_, subject.c_str(),
-        &NatsManager::OnNatsSubMsg, ctx.get());
+    natsStatus s = NATS_OK;
+    if (queue.empty())
+    {
+        s = natsConnection_Subscribe(
+            &nats_sub, conn_, subject.c_str(),
+            &NatsManager::OnNatsSubMsg, ctx.get());
+    }
+    else
+    {
+        s = natsConnection_QueueSubscribe(
+            &nats_sub, conn_, subject.c_str(), queue.c_str(),
+            &NatsManager::OnNatsSubMsg, ctx.get());
+    }
 
     if (s != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] Subscribe '{}' failed: {}", subject,
+        LOG_ERROR("[NatsManager] {} '{}'{} failed: {}",
+                  queue.empty() ? "Subscribe" : "QueueSubscribe", subject,
+                  queue.empty() ? "" : " (queue=" + queue + ")",
                   natsStatus_GetText(s));
-        tlsNats().subs.erase(subject);
+        tlsNats().subs.erase(sub_id);
         return;
     }
 
@@ -501,7 +623,11 @@ void NatsManager::Subscribe(const std::string& subject, NatsHandler handler)
         sub_ctxs_.push_back(std::move(ctx));
     }
 
-    LOG_INFO("[NatsManager] subscribed to '{}' (worker {})", subject, wi);
+    if (queue.empty())
+        LOG_INFO("[NatsManager] subscribed to '{}' (worker {})", subject, wi);
+    else
+        LOG_INFO("[NatsManager] queue-subscribed to '{}' queue='{}' (worker {})",
+                 subject, queue, wi);
 }
 
 // ── RequestRaw（协程）──────────────────────────────────────────
@@ -666,16 +792,26 @@ void NatsManager::Reply(const std::string&       reply_to,
 // ══════════════════════════════════════════════════════════════════════
 
 // ── OnNatsSubMsg（订阅消息回调）─────────────────────────────────────────────────────
-// 供 Subscribe() 创建的持久订阅使用。
-// 闭包是持有订阅 Worker 索引的 NatsSubCtx*。
+// 供 Subscribe() / QueueSubscribe() 创建的持久订阅使用。
+// 闭包是持有订阅 Worker 索引与订阅 ID 的 NatsSubCtx*。
+// 通配符匹配由 NATS 服务端完成，回调天然属于触发它的那条订阅，
+// 因此按 sub_id 取 handler 即可，无需再做 subject 反查。
 
 void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
                                natsSubscription* /*sub*/,
                                natsMsg*         msg,
                                void*            closure)
 {
+    if (!msg)
+        return;
     auto* ctx = static_cast<NatsSubCtx*>(closure);
-    uint32_t worker_index = ctx->worker_index;
+    if (!ctx)
+    {
+        natsMsg_Destroy(msg);
+        return;
+    }
+    const uint32_t worker_index = ctx->worker_index;
+    const uint64_t sub_id       = ctx->sub_id;
 
     // 在销毁 natsMsg 前取出全部数据
     const char* subject_cstr = natsMsg_GetSubject(msg);
@@ -700,45 +836,89 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
 
     natsMsg_Destroy(msg);
 
+    // ── 进程级分片订阅：按 key 选分片 Worker 执行 ──────────────────
+    if (ctx->shard_sub)
+    {
+        auto         sub  = ctx->shard_sub;
+        Meta         meta{};
+        std::vector<uint8_t> body;
+        if (payload.size() >= sizeof(Meta))
+        {
+            std::memcpy(&meta, payload.data(), sizeof(Meta));
+            body.assign(payload.begin() + sizeof(Meta), payload.end());
+        }
+
+        const size_t count = WorkerManager::Instance()->NormalWorkerCount();
+        uint64_t     key   = meta.user_unique_id;
+        if (sub->key_of)
+        {
+            try
+            {
+                key = sub->key_of(meta, body);
+            }
+            catch (const std::exception& e)
+            {
+                LOG_WARN("[NatsManager] sharded key extractor failed on '{}': {}", subject, e.what());
+                key = meta.user_unique_id;
+            }
+        }
+
+        size_t target = 0;
+        if (count > 0)
+        {
+            const size_t shard = key != 0
+                ? ShardIndexOf(key, count)
+                : static_cast<size_t>(sub->round_robin.fetch_add(1, std::memory_order_relaxed) % count);
+            target = shard + 1;
+        }
+
+        std::shared_ptr<NatsHandler> handler;
+        {
+            std::lock_guard<std::mutex> lock(sub->mutex);
+            if (target < sub->slots.size() && sub->slots[target])
+                handler = sub->slots[target];
+            else if (sub->slots[0])
+            {
+                // 未登记该分片的处理器时回退主线程槽位（保持处理器在所属线程执行）
+                handler = sub->slots[0];
+                target  = 0;
+            }
+        }
+        if (!handler)
+        {
+            LOG_DEBUG("[NatsManager] no sharded handler for '{}' target worker {}", subject, target);
+            return;
+        }
+        WorkerManager::Instance()->PostToWorker(
+            target, [handler, meta, body = std::move(body), reply_to, trace_id]() {
+                gb::trace::ScopedTrace trace_scope(trace_id);
+                (*handler)(meta, body, reply_to);
+            });
+        return;
+    }
+
     // 路由到订阅所在的 Worker 线程
     WorkerManager::Instance()->PostToWorker(
         static_cast<size_t>(worker_index),
-        [subject, reply_to, payload, trace_id]() {
+        [sub_id, subject, reply_to, payload, trace_id]() {
             // 还原发布方 trace 上下文，处理器及其嵌套发布/日志自动继承
             gb::trace::ScopedTrace trace_scope(trace_id);
             auto& tls = tlsNats();
-            auto it = tls.subs.find(subject);
-            if (it != tls.subs.end())
+            auto it = tls.subs.find(sub_id);
+            if (it == tls.subs.end())
             {
-                Meta meta{};
-                std::vector<uint8_t> body;
-                if (payload.size() >= sizeof(Meta))
-                {
-                    std::memcpy(&meta, payload.data(), sizeof(Meta));
-                    body.assign(payload.begin() + sizeof(Meta), payload.end());
-                }
-                it->second(meta, body, reply_to);
+                LOG_DEBUG("[NatsManager] no handler for subscription {} (subject '{}')",
+                          sub_id, subject);
                 return;
             }
-
-            // 通配符回退
-            for (auto& kv : tls.subs)
+            Meta meta{};
+            std::vector<uint8_t> body;
+            if (payload.size() >= sizeof(Meta))
             {
-                if (MatchSub(kv.first, subject))
-                {
-                    Meta meta{};
-                    std::vector<uint8_t> body;
-                    if (payload.size() >= sizeof(Meta))
-                    {
-                        std::memcpy(&meta, payload.data(), sizeof(Meta));
-                        body.assign(payload.begin() + sizeof(Meta), payload.end());
-                    }
-                    kv.second(meta, body, reply_to);
-                    return;
-                }
+                std::memcpy(&meta, payload.data(), sizeof(Meta));
+                body.assign(payload.begin() + sizeof(Meta), payload.end());
             }
-
-            LOG_DEBUG("[NatsManager] no handler for '{}'", subject);
+            it->second(meta, body, reply_to);
         });
 }
 

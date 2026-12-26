@@ -33,13 +33,17 @@ messages:
   - { segment: 0, index: 26, name: route_del,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.del }
   - { segment: 0, index: 27, name: player_login,      proto: PlayerLoginReq, transport: nats, app: game, group_scoped: true }
   - { segment: 0, index: 28, name: internal_probe,    proto: Ping,          transport: internal, deprecated: false }
+  # 玩家离线通知：gate 检测到客户端断线后发 game（同组 TCP 专线）与 scene（NATS 组广播）
+  - { segment: 0, index: 29, name: game_player_offline,  proto: PlayerOfflineNotify, transport: tcp,  app: game,  group_scoped: true }
+  - { segment: 0, index: 30, name: scene_player_offline, proto: PlayerOfflineNotify, transport: nats, app: scene, group_scoped: true }
 
   # ---- 段 4：game（TCP 专线，同组） ----
   - { segment: 4, index: 1,  name: game_client_msg,   proto: ClientMessage, transport: tcp, app: game,  group_scoped: true }
   - { segment: 4, index: 2,  name: game_client_echo,  proto: EchoMessage,   transport: tcp, app: game,  group_scoped: true }
 
-  # ---- 段 5：scene（TCP 专线，同组；本期仅登记，不实现业务） ----
-  - { segment: 5, index: 1,  name: scene_client_msg,  proto: ClientMessage, transport: tcp, app: scene, group_scoped: true }
+  # ---- 段 5：scene（TCP 专线，同组） ----
+  - { segment: 5, index: 1,  name: scene_client_msg,  proto: SceneClientMessage, transport: tcp, app: scene, group_scoped: true }
+  - { segment: 5, index: 2,  name: scene_reply,       proto: SceneReply,         transport: tcp, app: scene, group_scoped: true }
 
   # ---- 段 6/7：Go 服务（NATS 队列组，不限组） ----
   - { segment: 6, index: 1,  name: mail_send,         proto: MailSend,      transport: nats, app: mail, subject: mail.cmd.send }

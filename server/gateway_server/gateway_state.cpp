@@ -29,10 +29,27 @@ bool SessionTable::Unbind(uint64_t player_id)
 
 bool SessionTable::UnbindBySession(const gb::SessionPtr& session)
 {
+    ClientSession out;
+    return TakeBySession(session, out);
+}
+
+bool SessionTable::Take(uint64_t player_id, ClientSession& out)
+{
+    const auto it = sessions_.find(player_id);
+    if (it == sessions_.end())
+        return false;
+    out = std::move(it->second);
+    sessions_.erase(it);
+    return true;
+}
+
+bool SessionTable::TakeBySession(const gb::SessionPtr& session, ClientSession& out)
+{
     for (auto it = sessions_.begin(); it != sessions_.end(); ++it)
     {
         if (it->second.session == session)
         {
+            out = std::move(it->second);
             sessions_.erase(it);
             return true;
         }
@@ -56,9 +73,10 @@ bool SessionTable::Touch(uint64_t player_id, int64_t now_ms)
     return true;
 }
 
-std::vector<uint64_t> SessionTable::TickMiss(int64_t now_ms, const HeartbeatPolicy& policy)
+std::vector<ClientSession> SessionTable::TakeMissed(int64_t now_ms,
+                                                    const HeartbeatPolicy& policy)
 {
-    std::vector<uint64_t> kicked;
+    std::vector<ClientSession> kicked;
     for (auto& [id, s] : sessions_)
     {
         (void)id;
@@ -66,21 +84,22 @@ std::vector<uint64_t> SessionTable::TickMiss(int64_t now_ms, const HeartbeatPoli
         if (now_ms - s.last_active_ms > policy.IntervalMs())
             ++s.miss_count;
         if (s.miss_count >= policy.miss)
-            kicked.push_back(s.player_id);
+            kicked.push_back(s);
     }
-    for (uint64_t id : kicked)
-        sessions_.erase(id);
+    for (const auto& s : kicked)
+        sessions_.erase(s.player_id);
     return kicked;
 }
 
-std::vector<uint64_t> SessionTable::Expire(int64_t now_ms, const HeartbeatPolicy& policy)
+std::vector<ClientSession> SessionTable::TakeExpired(int64_t now_ms,
+                                                     const HeartbeatPolicy& policy)
 {
-    std::vector<uint64_t> expired;
+    std::vector<ClientSession> expired;
     for (auto it = sessions_.begin(); it != sessions_.end();)
     {
         if (now_ms - it->second.last_active_ms > policy.IdleTimeoutMs())
         {
-            expired.push_back(it->first);
+            expired.push_back(it->second);
             it = sessions_.erase(it);
         }
         else
@@ -89,6 +108,97 @@ std::vector<uint64_t> SessionTable::Expire(int64_t now_ms, const HeartbeatPolicy
         }
     }
     return expired;
+}
+
+std::vector<uint64_t> SessionTable::TickMiss(int64_t now_ms, const HeartbeatPolicy& policy)
+{
+    auto                  kicked = TakeMissed(now_ms, policy);
+    std::vector<uint64_t> ids;
+    ids.reserve(kicked.size());
+    for (const auto& s : kicked)
+        ids.push_back(s.player_id);
+    return ids;
+}
+
+std::vector<uint64_t> SessionTable::Expire(int64_t now_ms, const HeartbeatPolicy& policy)
+{
+    auto                  expired = TakeExpired(now_ms, policy);
+    std::vector<uint64_t> ids;
+    ids.reserve(expired.size());
+    for (const auto& s : expired)
+        ids.push_back(s.player_id);
+    return ids;
+}
+
+void SessionDirectory::Bind(uint64_t player_id, const gb::Session* session, size_t worker_index)
+{
+    if (player_id == 0 || !session)
+        return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 同一会话改绑到新玩家：先清掉旧玩家映射，避免旧玩家解绑时误删新绑定。
+    const auto old_sit = by_session_.find(session);
+    if (old_sit != by_session_.end() && old_sit->second.player_id != player_id)
+    {
+        const auto old_pit = by_player_.find(old_sit->second.player_id);
+        if (old_pit != by_player_.end() && old_pit->second == session)
+            by_player_.erase(old_pit);
+    }
+    const auto pit = by_player_.find(player_id);
+    if (pit != by_player_.end() && pit->second != session)
+        by_session_.erase(pit->second);
+    by_player_[player_id] = session;
+    by_session_[session]  = Entry{player_id, worker_index};
+}
+
+void SessionDirectory::Unbind(uint64_t player_id)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto pit = by_player_.find(player_id);
+    if (pit == by_player_.end())
+        return;
+    const auto sit = by_session_.find(pit->second);
+    if (sit != by_session_.end() && sit->second.player_id == player_id)
+        by_session_.erase(sit);
+    by_player_.erase(pit);
+}
+
+void SessionDirectory::UnbindBySession(const gb::Session* session)
+{
+    if (!session)
+        return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto sit = by_session_.find(session);
+    if (sit == by_session_.end())
+        return;
+    const uint64_t player_id = sit->second.player_id;
+    by_session_.erase(sit);
+    const auto pit = by_player_.find(player_id);
+    if (pit != by_player_.end() && pit->second == session)
+        by_player_.erase(pit);
+}
+
+bool SessionDirectory::TakeBySession(const gb::Session* session, uint64_t& player_id,
+                                     size_t& worker_index)
+{
+    if (!session)
+        return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto sit = by_session_.find(session);
+    if (sit == by_session_.end())
+        return false;
+    player_id    = sit->second.player_id;
+    worker_index = sit->second.worker_index;
+    by_session_.erase(sit);
+    const auto pit = by_player_.find(player_id);
+    if (pit != by_player_.end() && pit->second == session)
+        by_player_.erase(pit);
+    return true;
+}
+
+size_t SessionDirectory::Size() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return by_session_.size();
 }
 
 bool PendingReplyTable::Add(uint64_t sequence, const gb::SessionPtr& client,

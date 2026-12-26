@@ -11,6 +11,7 @@
 ```
 script/
 ├── common/
+│   ├── main_worker.lua        # 主线程（Main Worker）通用入口，所有 C++ 服务共用
 │   └── bootstrap.lua          # 各服务共用的引导示例：msgpack/timer 自测、RPC 注册、net.Listen
 ├── server/                    # 按服务分目录，目录名对齐 config.yml 的 service_types.name
 │   ├── db/main.lua            # db_server 入口
@@ -25,7 +26,8 @@ script/
 
 | 文件 | 作用 |
 |---|---|
-| `server/<服务>/main.lua` | **服务入口**：启动时和热重载时都会执行；本服务的网络/HTTP/RPC/NATS/timer 注册写在这里 |
+| `server/<服务>/main.lua` | **服务入口（Normal Worker）**：每个业务分片 Worker 启动和热重载时执行；本服务的网络/HTTP/RPC/NATS/timer 注册写在这里 |
+| `common/main_worker.lua` | **主线程入口（Main Worker，worker=0）**：所有 C++ 服务共用，只放全局/控制面逻辑；由 `lua.main_entry` 指定，留空默认用它 |
 | `common/*.lua` | 多个服务共用的库或引导示例，入口里用 `require("common.bootstrap")` 加载 |
 | `debug/start_debug.lua` | LuaPanda 调试器启动脚本，仅开发模式（`debug=true`）加载 |
 | `debug/LuaPanda.lua` | LuaPanda 调试器本体 |
@@ -40,6 +42,10 @@ script/
 | `gateway_server` | 4 (`APP_GATEWAY`) | `server/gateway/main.lua` |
 
 `lua.entry` 非空时所有服务都用它（一般只在排障/特殊部署时指定）。Go 服务（`login`、`mail`、`chat`）不加载 Lua。
+
+**主线程入口**由 `config.yml` 的 `lua.main_entry` 单独配置（相对脚本根目录）：留空时所有 C++ 服务的主线程
+都加载 `common/main_worker.lua`；也可以随时填任意路径（例如临时改成 `server/<服务>/main.lua` 让主线程也跑
+业务脚本）来切换，改配置后重启该服务生效。普通 Worker 与主线程的入口互相独立，热重载时各自重新加载自己的入口。
 
 **加新模块**：在 `script/common/` 或 `script/server/<服务>/` 下建 `.lua`，用 `require("common.xxx")` /
 `require("server.<服务>.xxx")` 加载即可——生产沙箱下 `require` 只允许加载脚本根目录内的模块

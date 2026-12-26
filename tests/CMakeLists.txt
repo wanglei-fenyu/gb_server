@@ -68,6 +68,7 @@ target_sources(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/server/game_server/game_login_service.cpp
     ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_state.cpp
     ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_route.cpp
+    ${CMAKE_SOURCE_DIR}/server/scene_server/scene_shard.cpp
 )
 
 # ========== 包含目录 ==========
@@ -78,6 +79,7 @@ target_include_directories(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/server/db_server
     ${CMAKE_SOURCE_DIR}/server/game_server
     ${CMAKE_SOURCE_DIR}/server/gateway_server
+    ${CMAKE_SOURCE_DIR}/server/scene_server
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

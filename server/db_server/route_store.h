@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 
 // glaze 反射要求外部链接
@@ -40,17 +41,21 @@ struct RouteOptions
 };
 
 /// 内存视图：只做增删查与 epoch 递增，供选址与单测使用。
+/// 每片独占一份 RouteTable；加内部互斥是因为 Redis 异步回调可能落在 IO 线程，
+/// 与分片 Worker 线程对同一片表的读写并发。
 class RouteTable
 {
 public:
     bool        Set(const PlayerRoute& route, std::string& err);
     bool        Del(uint64_t player_id);
+    /// 返回内部指针（有效期至下一次增删改）；单测/诊断使用。
     const PlayerRoute* Get(uint64_t player_id) const;
     uint64_t    NextEpoch(uint64_t player_id) const;
-    std::size_t Size() const { return routes_.size(); }
-    void        Clear() { routes_.clear(); }
+    std::size_t Size() const;
+    void        Clear();
 
 private:
+    mutable std::mutex              mutex_;
     std::map<uint64_t, PlayerRoute> routes_;
 };
 

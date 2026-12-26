@@ -88,9 +88,12 @@ func TestNumberFormula(t *testing.T) {
 	}{
 		{"heartbeat_ping", 10, 0},
 		{"auth_login", 21, 0},
+		{"game_player_offline", 29, 0},
+		{"scene_player_offline", 30, 0},
 		{"game_client_msg", 40001, 4},
 		{"game_client_echo", 40002, 4},
 		{"scene_client_msg", 50001, 5},
+		{"scene_reply", 50002, 5},
 		{"mail_send", 60001, 6},
 		{"chat_message", 70001, 7},
 	}
@@ -187,9 +190,12 @@ func TestTypeConstantsMatchCatalog(t *testing.T) {
 		{"route_set", TypeRouteSet},
 		{"route_del", TypeRouteDel},
 		{"player_login", TypePlayerLogin},
+		{"game_player_offline", TypeGamePlayerOffline},
+		{"scene_player_offline", TypeScenePlayerOffline},
 		{"game_client_msg", TypeGameClientMsg},
 		{"game_client_echo", TypeGameClientEcho},
 		{"scene_client_msg", TypeSceneClientMsg},
+		{"scene_reply", TypeSceneReply},
 		{"mail_send", TypeMailSend},
 		{"chat_message", TypeChatMessage},
 	}

@@ -9,6 +9,7 @@
 |---|---|
 | `worker.h` / `worker.cpp` | 单个 Worker：任务队列、帧循环、Lua 状态（`Script`）、定时器管理器、背压水位 |
 | `worker_manager.h` / `worker_manager.cpp` | 管理所有 Worker：创建 N 个普通 Worker + 1 个主 Worker，提供 `Post`/`GetCurWorker` |
+| `sharding.h` | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
 | `worker_logic_interface.h` | `IWorkerLogic` 接口：`OnStartup` / `OnUpdate` / `OnTick` / `OnCleanup` |
 | `thread_pool.h` / `thread_pool_scheduler.h` | 线程池与调度器（配合 async_simple 的异步执行器） |
 
@@ -23,6 +24,15 @@ IO 线程收到消息
 
 `ServiceWorkerType`：`Normal=0`、`AI=1`、`Navigation=2`。
 用 `WorkerManager::Instance()->GetCurWorker()` 可以拿到当前线程所属的 Worker。
+
+## 多逻辑 Worker（分片）
+
+每个 C++ 服务进程按 `res/config/config.yml` 的 `worker.<service>` 起 N 个 Normal Worker（1..64，缺省 1），主线程 Worker 下标 0 只处理 `user_unique_id == 0` 的系统消息。`worker` 配置只在进程启动时读，改了要重启服务。
+
+- 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
+- 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
+- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；网络消息由 `Router::ResolveWorkerIndex(type, uid)` 选目标 Worker，与 NATS 分片订阅的取模规则一致。
+- 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../docs/NATS_ROUTING.md#5-多逻辑-worker-分片进程内)。
 
 ## Lua 状态与热重载
 
@@ -54,5 +64,6 @@ Worker 的清理必须在**所属线程**执行且幂等；`App` 的第 3 阶段
 ## 相关测试
 
 `tests/unit/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务）、
+`tests/unit/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
 `tests/unit/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
 测试体系见 [测试手册](../../tests/README.md)。

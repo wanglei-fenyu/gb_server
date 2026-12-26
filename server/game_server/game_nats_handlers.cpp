@@ -5,18 +5,30 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "worker/worker_manager.h"
 
 namespace gb::game
 {
 
 void GameNatsHandlers::Register()
 {
-    const std::string subject = Subject();
-    NatsManager::Instance()->Subscribe(subject,
+    const std::string subject      = Subject();
+    const size_t      worker_index = WorkerManager::Instance()->CurrentWorkerIndex();
+    // 进程级分片订阅：同实例只建立一条 NATS 订阅，消息按登录请求里的 player_id
+    // 投递到对应分片 Worker（与 TCP 消息的 meta.user_unique_id % N 保持同一分片）。
+    NatsManager::Instance()->RegisterShardSlot(
+        subject, {}, worker_index,
+        [](const Meta& meta, const std::vector<uint8_t>& data) -> uint64_t {
+            PlayerLoginReq req;
+            if (req.ParseFromArray(data.data(), static_cast<int>(data.size())) &&
+                req.player_id() != 0)
+                return req.player_id();
+            return meta.user_unique_id;
+        },
         [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) {
             OnPlayerLogin(m, d, r);
         });
-    LOG_INFO("GameNatsHandlers: subscribed {}", subject);
+    LOG_INFO("GameNatsHandlers: sharded slot {} registered for {}", worker_index, subject);
 }
 
 std::string GameNatsHandlers::Subject() const

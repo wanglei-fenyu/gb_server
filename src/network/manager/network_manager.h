@@ -15,6 +15,8 @@
 #include "network/rpc/executor.h"
 #include "misc/singleton.h"
 #include "network/router/router.h"
+#include "worker/sharding.h"
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <unordered_map>
@@ -143,8 +145,14 @@ public:
     void Freeze();
 
 public:
+    /// 按当前线程所属 Worker 槽位查找（主线程/无归属为 0）。
     net_listen_fun FindListenFunction(uint32_t type);
     rpc_listen_fun FindRpcFunction(uint64_t method);
+
+    /// 按目标 Worker 下标查找：先查该 Worker 自己的处理器表，未注册再回退
+    /// 主线程槽位（0，全局/兼容处理器）。消息由 Router 选定 Worker 后调用。
+    net_listen_fun FindListenFunction(size_t worker_index, uint32_t type);
+    rpc_listen_fun FindRpcFunction(size_t worker_index, uint64_t method);
 
     /// 背压：暂停来源连接的接收（读配额归零，背压传导回 TCP 层）
     /// 由 Dispatch 投递失败时调用（IO 线程），线程安全
@@ -161,16 +169,34 @@ private:
     /// 尝试投递，失败则暂停连接并把消息挂在背压队列，避免静默丢包
     void SubmitOrBackpressure(const SessionPtr& session, RetryFn attempt);
 
+    /// 当前线程所属 Worker 槽位：0 = 主线程，1..N = Normal Worker（越界归 0）。
+    static size_t CurrentWorkerSlot();
+
+    struct FrozenListenTables
+    {
+        std::array<ListenMap, kMaxWorkerSlots> by_worker;
+    };
+    struct FrozenRpcTables
+    {
+        std::array<RpcInterfaceMap, kMaxWorkerSlots> by_worker;
+    };
+    static net_listen_fun LookupListen(const std::array<ListenMap, kMaxWorkerSlots>& maps,
+                                       size_t worker_index, uint32_t type);
+    static rpc_listen_fun LookupRpc(const std::array<RpcInterfaceMap, kMaxWorkerSlots>& maps,
+                                   size_t worker_index, uint64_t method);
+
 	Router router_;
-    ListenMap listen_function_map_{};
-    RpcInterfaceMap rpc_interface_map_{};
+    /// 每 Worker 槽位一份处理器表（注册时按当前线程所属 Worker 归位；
+    /// 槽位 0 为主线程表，也作为所有 Worker 的兜底全局表）。
+    std::array<ListenMap, kMaxWorkerSlots> listen_function_maps_{};
+    std::array<RpcInterfaceMap, kMaxWorkerSlots> rpc_interface_maps_{};
     std::mutex listen_mutex_;
     std::mutex rpc_interface_mutex_;
 
-    /// 冻结的只读快照——由Freeze()填充；Lua 热重载后通过写时复制发布新快照
+    /// 冻结的只读快照——由 Freeze() 填充；Lua 热重载后通过写时复制发布新快照
     /// 生命周期：旧快照不释放（有意为之——读端无锁，避免并发读悬空）
-    std::atomic<const ListenMap*>    frozen_listen_map_{nullptr};
-    std::atomic<const RpcInterfaceMap*> frozen_rpc_interface_map_{nullptr};
+    std::atomic<const FrozenListenTables*> frozen_listen_tables_{nullptr};
+    std::atomic<const FrozenRpcTables*>    frozen_rpc_tables_{nullptr};
     /// 热重载更新冻结快照时的串行化锁（锁顺序：listen/rpc 映射锁 -> frozen_mutex_）
     mutable std::mutex frozen_mutex_;
 

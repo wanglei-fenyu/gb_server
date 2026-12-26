@@ -2,6 +2,7 @@
 -- 由各服务入口 server/<name>/main.lua 通过 require("common.bootstrap") 加载
 -- 注意：热重载会重建整个 Lua 状态，本文件每次都会重新执行
 
+--[[
 log.Info("load common bootstrap ...")
 
 local function test_msg_pack()
@@ -96,3 +97,4 @@ end
 net.Listen(1, hello, "TestMsg")
 
 return true
+]]--

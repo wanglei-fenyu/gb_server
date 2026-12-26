@@ -477,8 +477,10 @@ class Panel:
         rows: list[dict] = []
         layout_view = None
         catalog = None
+        workers_cfg: dict = {}
         try:
             instances, groups, cfg, rows = self.parse_and_validate(self.layout_text())
+            workers_cfg = dict(cfg.get("workers", {}))
             layout_view = {
                 "instances": {name: list(ids) for name, ids in instances.items()},
                 "groups": [dict({"id": gid, "weight": g["weight"]},
@@ -502,6 +504,7 @@ class Panel:
             catalog = {
                 "stride": cfg["stride"],
                 "bases": cfg["bases"],
+                "workers": workers_cfg,
                 "group_keys": list(qs.GROUP_KEYS),
                 "categories": list(qs.CATALOG["categories"]),
                 "services": services_view,
@@ -549,6 +552,8 @@ class Panel:
                 "listening": lmap,
                 "log_path": str(log_path) if log_path else "",
                 "error_lines": errs,
+                "workers": (workers_cfg.get(r["name"], 1)
+                            if qs.SERVICES.get(r["name"], {}).get("kind") == "cpp" else 0),
             })
 
         return {

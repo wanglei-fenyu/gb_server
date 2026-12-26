@@ -42,15 +42,16 @@ std::vector<std::string> GameApp::GroupGatewayAddrs(int group) const
     return addrs;
 }
 
-std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic()
+std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
+                                                             size_t /*shard_count*/)
 {
-    // 此时 OnInit 已完成 BootstrapConfig()，但 OnServerInit() 尚未执行，
-    // 故只传「指向成员 shared_ptr 的指针」，在 OnStartup/OnTick 时延迟解引用。
+    // 此时 OnInit 已完成 BootstrapConfig()，但 OnServerInit() 尚未执行：
+    // shards_ 在 OnServerInit() 构建，WorkerLogic 在 OnStartup() 时再取自己那片。
     GameWorkerLogic::Deps deps;
-    deps.nats                = &nats_handlers_;
-    deps.tcp                 = &tcp_handlers_;
-    deps.load                = &load_reporter_;
-    deps.report_interval_sec = Runtime().player_route.load_report_interval_sec;
+    deps.shards                = &shards_;
+    deps.shard_index           = shard_index;
+    deps.load                  = &load_reporter_;
+    deps.report_interval_sec   = Runtime().player_route.load_report_interval_sec;
     return std::make_shared<GameWorkerLogic>(std::move(deps));
 }
 
@@ -65,41 +66,58 @@ int GameApp::OnServerInit()
     }
 
     const std::string game_subject = gb::config::RuntimeConfig::GameSubject(group, instance);
-    const auto gate_addrs = GroupGatewayAddrs(group);
+    const auto        gate_addrs   = GroupGatewayAddrs(group);
+    const size_t      shard_count  = WorkerShardCount();
 
-    // ---- 纯状态模块 ----
-    players_  = std::make_shared<gb::game::PlayerTable>();
-    selector_ = std::make_shared<gb::game::GateSelector>();
+    shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
+        auto state = std::make_shared<gb::game::GameShard>();
+        // ---- 纯状态模块 ----
+        state->players  = std::make_shared<gb::game::PlayerTable>();
+        state->selector = std::make_shared<gb::game::GateSelector>();
 
-    // ---- 业务编排（外部能力全部通过接口注入）----
-    gb::game::LoginServiceDeps deps;
-    deps.players       = players_;
-    deps.selector      = selector_;
-    deps.loader        = std::make_shared<gb::game::NatsPlayerLoader>();
-    deps.reporter      = std::make_shared<gb::game::NatsRouteReporter>(game_subject);
-    deps.group         = group;
-    deps.game_instance = instance;
-    deps.gate_addrs    = gate_addrs;
-    login_service_     = std::make_shared<gb::game::GameLoginService>(std::move(deps));
+        // ---- 业务编排（外部能力全部通过接口注入）----
+        gb::game::LoginServiceDeps deps;
+        deps.players       = state->players;
+        deps.selector      = state->selector;
+        deps.loader        = std::make_shared<gb::game::NatsPlayerLoader>();
+        deps.reporter      = std::make_shared<gb::game::NatsRouteReporter>(game_subject);
+        deps.group         = group;
+        deps.game_instance = instance;
+        deps.gate_addrs    = gate_addrs;
+        state->login_service = std::make_shared<gb::game::GameLoginService>(std::move(deps));
 
-    // ---- IO 适配层 ----
-    gb::game::GameNatsHandlers::Deps nd;
-    nd.login    = login_service_;
-    nd.group    = group;
-    nd.instance = instance;
-    nats_handlers_ = std::make_shared<gb::game::GameNatsHandlers>(std::move(nd));
+        // ---- IO 适配层 ----
+        gb::game::GameNatsHandlers::Deps nd;
+        nd.login    = state->login_service;
+        nd.group    = group;
+        nd.instance = instance;
+        state->nats_handlers = std::make_shared<gb::game::GameNatsHandlers>(std::move(nd));
 
-    gb::game::GameTcpHandlers::Deps td;
-    td.players = players_;
-    td.catalog = Catalog();
-    tcp_handlers_ = std::make_shared<gb::game::GameTcpHandlers>(std::move(td));
+        gb::game::GameTcpHandlers::Deps td;
+        td.players  = state->players;
+        td.catalog  = Catalog();
+        td.group    = group;
+        td.instance = instance;
+        state->tcp_handlers = std::make_shared<gb::game::GameTcpHandlers>(std::move(td));
+        return state;
+    });
 
-    // ---- 周期负载上报（etcd，供 db 的 route.pick）----
+    // ---- 周期负载上报（etcd，供 db 的 route.pick 挑最闲 game）----
+    // 汇总全部分片玩家数：各分片 PlayerTable::Size() 为原子计数，可跨线程安全读取。
     load_reporter_ = std::make_shared<gb::game::EtcdLoadReporter>(
-        Registry(), players_, Runtime().player_route.capacity_per_game);
+        Registry(),
+        [this]() -> std::size_t {
+            std::size_t total = 0;
+            shards_.ForEach([&](const std::shared_ptr<gb::game::GameShard>& shard) {
+                if (shard && shard->players)
+                    total += shard->players->Size();
+            });
+            return total;
+        },
+        Runtime().player_route.capacity_per_game);
 
-    LOG_INFO("GameApp: group={} instance={} subject={} gates={} capacity={}",
-             group, instance, game_subject, gate_addrs.size(),
+    LOG_INFO("GameApp: group={} instance={} shards={} subject={} gates={} capacity={}",
+             group, instance, shard_count, game_subject, gate_addrs.size(),
              Runtime().player_route.capacity_per_game);
     return 0;
 }

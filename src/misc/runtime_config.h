@@ -68,11 +68,15 @@ struct RuntimeConfig
     BlacklistDef          blacklist;
     HeartbeatDef          heartbeat;
     PlayerRouteDef        player_route;
+    /// 每类服务的 Normal Worker 数量（config.yml 的 worker: 段，键为服务名，缺省 1）。
+    std::map<std::string, int> workers;
 
     /// 已登记的跨进程段位集合（供 MessageCatalog::ValidateSegments 使用）。
     std::set<int> RegisteredSegments() const;
     /// 当前实例所属组（找不到返回 -1）。
     int GroupOf(const std::string& service, int instance) const;
+    /// 某类服务配置的 Worker 数；未配置返回 1。
+    int WorkerCountOf(const std::string& service) const;
     /// 构造某组某实例 game 的专属 NATS 通道前缀。
     static std::string GameSubject(int group, int instance);
 };

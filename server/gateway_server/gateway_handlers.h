@@ -41,6 +41,10 @@ public:
         std::shared_ptr<gb::net::MessageCatalog> catalog;
         HeartbeatPolicy                   heartbeat;
         int                               group{0};
+        int                               gate_instance{0};
+        size_t                            shard_index{0};
+        /// 会话 -> 逻辑 Worker 索引（与本服务的 SessionTable 同步维护；IO 线程断线回调按它派发）。
+        std::shared_ptr<SessionDirectory> directory;
     };
 
     explicit GatewayHandlers(Deps deps) : deps_(std::move(deps)) {}
@@ -52,10 +56,16 @@ public:
     static Pong BuildPong(const Ping& ping);
     static gb::Meta ForwardMeta(uint32_t type, uint64_t player_id, uint64_t sequence);
 
+    /// 客户端 TCP 连接已关闭（由所属分片 Worker 线程调用）：从本片会话表取出该会话，
+    /// 若仍是有效绑定则向同组 game（TCP 专线）与 scene（NATS 组广播）发出离线通知。
+    void OnSessionClosed(const gb::SessionPtr& session);
+    /// 心跳漏报 / idle 超时踢线后调用（会话已由调用方从 SessionTable 移除）。
+    void NotifyOffline(const ClientSession& cs, const std::string& reason);
+
 private:
     void OnPing(const gb::SessionPtr& session, const gb::Meta& meta, const Ping& ping);
-    void OnClientMessage(const gb::SessionPtr& session, ClientMessage msg);
-    void OnGameEcho(const gb::SessionPtr& session, EchoMessage echo);
+    void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session, ClientMessage msg);
+    void OnGameEcho(const gb::Meta& meta, EchoMessage echo);
     void OnMailSend(const gb::SessionPtr& session, MailSend msg);
     void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
 

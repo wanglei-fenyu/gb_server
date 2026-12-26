@@ -2,6 +2,11 @@
 #include "misc/singleton.h"
 #include "msgpack/msgpack.hpp"
 #include "network/io/message_meta.h"
+#include "worker/sharding.h"
+#include <array>
+#include <unordered_map>
+#include <memory>
+#include <mutex>
 #include <async_simple/Promise.h>
 #include <async_simple/coro/Lazy.h>
 #include <google/protobuf/message.h>
@@ -84,11 +89,22 @@ struct IsSingleRawOrProtoArg<T> : std::bool_constant<
     std::is_same_v<std::decay_t<T>, std::vector<uint8_t>>> {};
 
 
+// ── 分片订阅 key 提取器 ──────────────────────────────────────────────
+// (meta, body) → 分片 key（通常为 player_id）；返回 0 表示无 key（按轮询分摊）。
+// 默认（未提供）取 meta.user_unique_id。
+
+using NatsShardKeyFn = std::function<uint64_t(const Meta&, const std::vector<uint8_t>&)>;
+
 // ── 订阅上下文（nats.c 回调闭包）───────────────────────────────────────
+
+struct NatsShardSub;
 
 struct NatsSubCtx
 {
-    uint32_t    worker_index{0};
+    uint32_t worker_index{0};
+    uint64_t sub_id{0};
+    /// 非空表示这是一条进程级分片订阅（按 key 投递到所属逻辑 Worker）
+    std::shared_ptr<NatsShardSub> shard_sub;
 };
 
 // ── NATS 管理器 ─────────────────────────────────────────────────────
@@ -133,10 +149,31 @@ public:
     }
 
     // ── 订阅 ───────────────────────────────────────────────────
-    // handler 通过 thread_local 按 Worker 分别存储。
+    // handler 通过 thread_local 按订阅 ID 存储。
     // nats.c 回调投递到订阅所在 Worker 的事件队列。
+    // 不带队列名 = 广播（每个订阅者各收一份）；
+    // QueueSubscribe = 同队列组成员合计只收一份（负载均衡）。
 
     void Subscribe(const std::string& subject, NatsHandler handler);
+    void QueueSubscribe(const std::string& subject, const std::string& queue,
+                        NatsHandler handler);
+
+    // ── 进程级分片订阅（多逻辑 Worker 服务的标准用法）──────────────────
+    // 每个逻辑 Worker 在 OnStartup() 中登记自己这一片的处理器：
+    //   worker_index：当前 Worker 下标（1..N；主线程/单测环境为 0）。
+    //   同一 (subject, queue) 只建立一条 NATS 订阅；消息到达后按
+    //   key_of(meta, body) % NormalWorkerCount() 选分片，投递到对应 Worker
+    //   线程执行（key 为 0 时轮询分片）。无 Normal Worker 时直接投主线程。
+    // ServerApp::OnStartup() 末尾调用 ActivateSharded() 统一激活；
+    // 无 Normal Worker 的单测环境会在登记时自动激活。
+    void RegisterShardSlot(const std::string& subject,
+                           const std::string& queue,
+                           size_t             worker_index,
+                           NatsShardKeyFn     key_of,
+                           NatsHandler        handler);
+
+    /// 为所有已登记的分片订阅建立 NATS 订阅（幂等；已激活的跳过）。
+    void ActivateSharded();
 
     // 通用 Subscribe 模板 —— 变参，支持多值 msgpack：
     //   Subscribe<MyProto>("sub", [](NatsResult<MyProto> r) { ... });        // protobuf
@@ -148,40 +185,15 @@ public:
     void Subscribe(const std::string& subject,
                    std::function<void(NatsResult<Args...>)> handler)
     {
-        Subscribe(subject, [handler = std::move(handler)](
-            const Meta& /*meta*/, const std::vector<uint8_t>& body, const std::string& /*reply_to*/)
-        {
-            if constexpr (sizeof...(Args) == 1)
-            {
-                using T = std::tuple_element_t<0, std::tuple<Args...>>;
-                if constexpr (std::is_base_of_v<google::protobuf::Message, T>)
-                {
-                    T msg;
-                    if (!msg.ParseFromArray(body.data(), static_cast<int>(body.size())))
-                    {
-                        handler(NatsResult<Args...>{NatsError::RequestFailed});
-                        return;
-                    }
-                    handler(NatsResult<Args...>{NatsError::OK, std::move(msg)});
-                }
-                else if constexpr (std::is_same_v<T, std::vector<uint8_t>>)
-                {
-                    handler(NatsResult<Args...>{NatsError::OK, body});
-                }
-                else
-                {
-                    auto tuple = gb::msgpack::unpack<T>(body);
-                    handler(NatsResult<Args...>{NatsError::OK, std::get<0>(std::move(tuple))});
-                }
-            }
-            else
-            {
-                // 多值：msgpack 解包进 tuple
-                using TupleType = std::tuple<Args...>;
-                auto tuple = gb::msgpack::unpack<TupleType>(body);
-                handler(NatsResult<Args...>{NatsError::OK, std::get<0>(std::move(tuple))});
-            }
-        });
+        Subscribe(subject, WrapTypedHandler<Args...>(std::move(handler)));
+    }
+
+    // 带队列组的类型化订阅（与 Subscribe 相同的解码规则，只是多传队列名）。
+    template<typename... Args>
+    void QueueSubscribe(const std::string& subject, const std::string& queue,
+                        std::function<void(NatsResult<Args...>)> handler)
+    {
+        QueueSubscribe(subject, queue, WrapTypedHandler<Args...>(std::move(handler)));
     }
 
     // ── 请求（仅协程）───────────────────────────────────────────────────
@@ -338,6 +350,51 @@ private:
     static void OnNatsClosed(natsConnection* nc, void* closure);
 
 private:
+    /// 队列名/主题统一订阅入口；queue 为空时走普通订阅（广播）。
+    void SubscribeInternal(const std::string& subject, const std::string& queue,
+                           NatsHandler handler);
+
+    /// 把类型化回调包装成原始 NatsHandler（protobuf / msgpack / 多值）。
+    template<typename... Args>
+    static NatsHandler WrapTypedHandler(
+        std::function<void(NatsResult<Args...>)> handler)
+    {
+        return [handler = std::move(handler)](
+            const Meta& /*meta*/, const std::vector<uint8_t>& body, const std::string& /*reply_to*/)
+        {
+            if constexpr (sizeof...(Args) == 1)
+            {
+                using T = std::tuple_element_t<0, std::tuple<Args...>>;
+                if constexpr (std::is_base_of_v<google::protobuf::Message, T>)
+                {
+                    T msg;
+                    if (!msg.ParseFromArray(body.data(), static_cast<int>(body.size())))
+                    {
+                        handler(NatsResult<Args...>{NatsError::RequestFailed});
+                        return;
+                    }
+                    handler(NatsResult<Args...>{NatsError::OK, std::move(msg)});
+                }
+                else if constexpr (std::is_same_v<T, std::vector<uint8_t>>)
+                {
+                    handler(NatsResult<Args...>{NatsError::OK, body});
+                }
+                else
+                {
+                    auto tuple = gb::msgpack::unpack<T>(body);
+                    handler(NatsResult<Args...>{NatsError::OK, std::get<0>(std::move(tuple))});
+                }
+            }
+            else
+            {
+                // 多值：msgpack 解包进 tuple
+                using TupleType = std::tuple<Args...>;
+                auto tuple = gb::msgpack::unpack<TupleType>(body);
+                handler(NatsResult<Args...>{NatsError::OK, std::get<0>(std::move(tuple))});
+            }
+        };
+    }
+
     // nats.c 回调（静态 —— 在 nats.c 的 IO 线程上触发）
     static void OnNatsSubMsg(natsConnection* nc, natsSubscription* sub,
                              natsMsg* msg, void* closure);
@@ -357,6 +414,12 @@ private:
     // NatsSubCtx 跟踪（用于 Disconnect 时清理）
     std::mutex                                sub_ctx_mutex_;
     std::vector<std::unique_ptr<NatsSubCtx>>  sub_ctxs_;
+    /// 每次订阅分配唯一 ID，回调按 ID 取 handler（支持同 subject 多订阅/通配符重叠）
+    std::atomic<uint64_t>                     next_sub_id_{1};
+
+    // 进程级分片订阅表：key = queue + '\x1f' + subject
+    std::mutex                                              sharded_mutex_;
+    std::unordered_map<std::string, std::shared_ptr<NatsShardSub>> sharded_subs_;
 };
 
 NAMESPACE_END

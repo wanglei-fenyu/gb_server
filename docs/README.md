@@ -34,6 +34,7 @@
 | 看日志、查链路 ID | [日志模块](../src/log/README.md)、[可观测模块](../src/observability/README.md) |
 | 接 Prometheus / 配告警 | [部署目录](../deploy/README.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
 | 调认证接口 | [安全模块](../src/security/README.md)、[服务器进程](../server/README.md) |
+| 查 NATS 消息该发给谁 / 队列组 / 广播规则 | [**NATS 路由规范**](NATS_ROUTING.md) |
 | 排查连接断了 / 消息丢了 | [中间件模块](../src/middleware/README.md)、[网络模块](../src/network/README.md) |
 | 加测试 / 跑回归 | [测试手册](../tests/README.md)（含"按模块找用例"速查表） |
 | 跑「注册→登录→gate→game」全链路自测 | [Go 使用手册·全链路自测机器人](../go_services/USAGE.md#10-全链路自测机器人)、根 `start_robot.bat` / `start_robot.sh` |
@@ -89,7 +90,17 @@
 
 ---
 
-## 三、2026-12-25 改动总览（按批次）
+## 三、2026-12-26 改动总览
+
+| 批次 | 相关手册 |
+|---|---|
+| NATS 路由规范：队列组、subject 构造契约、广播规则、登录失效重试 | [NATS 路由规范](NATS_ROUTING.md) |
+| 多逻辑 Worker：`config.yml` 的 `worker:<服务>`、按玩家分片、NATS 进程级分片订阅、db/game/gateway 分片状态；scene 切 Stateful 实体路由（场景固定归属 Worker、玩家按 `player_id` 绑定到场景 Owner、跨片进场景转发、动作本地广播） | [NATS 路由规范·多逻辑 Worker 分片](NATS_ROUTING.md#5-多逻辑-worker-分片进程内)、[Worker 模块](../src/worker/README.md)、[配置说明](../res/config/README.md)、[根 README](../README.md) |
+| 日志目录统一为 `logs/<服务>/<服务><实例号>_<时间戳>.log`，Lua 日志补上文件名与行号 | [日志模块](../src/log/README.md) |
+| 启服面板与分组编辑、布局增删实例 | [启服面板手册](PANEL.md) |
+| 全链路自测、巡检与部署脚本同步 | [工具手册](../tools/README.md)、[脚本手册](SCRIPTS.md)、[测试手册](../tests/README.md) |
+
+## 四、2026-12-25 改动总览（按批次）
 
 今天的工作按下面顺序推进，每个批次的具体说明都在对应模块手册里。
 
@@ -111,7 +122,7 @@
 
 ---
 
-## 四、全项目约定（看代码前先知道）
+## 五、全项目约定（看代码前先知道）
 
 - **配置来源**：`res/config/.env` 存敏感信息（口令/IP/token/URL，不入库），`res/config/config.yml`
   存结构并用 `${KEY}` 引用；**进程环境变量优先于 `.env`**（容器/CI 注入同名变量即可覆盖文件中的值），
@@ -120,16 +131,17 @@
 - **端口**：`port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`（每类从 1 开始、按类型自动分块），加载器校验全局唯一；
   admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`）—— 实例 1 时 db `30100`、game `30200`、scene `30300`、gateway `30400`；
   业务端口与多实例生成见 [配置说明](../res/config/README.md)、[工具手册](../tools/README.md)。
+- **逻辑 Worker**：`config.yml` 的 `worker.<服务名>` 控制每个 C++ 进程的 Normal Worker 数量（1..64，缺省 1）；分片按 `key % N`，Router 与 NATS 分片订阅规则一致，详见 [NATS 路由规范](NATS_ROUTING.md#5-多逻辑-worker-分片进程内)。
 - **错误处理**：返回 `0` 成功、`-1` 失败；启动校验失败由 `main` 检测 `App::Init() != 0` 并以退出码 `1` 结束。
 - **代码风格**：C++23、`#pragma once`、`gb` 命名空间、4 空格缩进、指针对齐靠左
   （详见 [全局定义](../src/define/README.md)）。
-- **测试基线**：`[unit]` 274 cases / 1853 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试、db/game/gateway 模块化新增用例）、
-  `[lua-unit]` 7 files / 40 cases、`[lua-integration]` 4 files / 30 cases、
+- **测试基线**：`[unit]` 299 cases / 1967 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知链路与 scene 离线清理用例、主线程 Lua 入口与外部切换用例）、
+  `[lua-unit]` 7 files / 40 cases、`[lua-integration]` 4 files / 32 cases、
   `[microbench]` 6 cases、`[macrobench]` 3 cases / 3075 assertions，全通过。
   `gb_tests` 不带筛选参数时按套件分进程运行（各套件对 main worker / thread_local 状态的假设互斥），
   详见 [测试手册](../tests/README.md)。
 
-## 五、仍需人工处理 / 已知边界
+## 六、仍需人工处理 / 已知边界
 
 - 旧口令 `fengyu` 与旧证书曾进入 Git 历史，**需要人工轮换**；仓库内脚本已无写死口令
   （历史脚本归档到 `tests/lua/legacy/` 并改为读取环境变量，旧 `test/` 目录已删除），见 [安全模块](../src/security/README.md)。

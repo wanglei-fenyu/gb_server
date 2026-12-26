@@ -4,6 +4,7 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "misc/nats_subject.h"
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
 #include "observability/metrics.h"
@@ -57,10 +58,14 @@ void GatewayHandlers::Register()
         "Ping");
 
     net->Listen(gb::MT_Game_ClientMsg,
-        [this](gb::SessionPtr s, ClientMessage m) { OnClientMessage(s, std::move(m)); },
+        [this](const gb::Meta& meta, gb::SessionPtr s, ClientMessage m) {
+            OnClientMessage(meta, s, std::move(m));
+        },
         "ClientMessage");
     net->Listen(gb::MT_Game_ClientEcho,
-        [this](gb::SessionPtr s, EchoMessage m) { OnGameEcho(s, std::move(m)); },
+        [this](const gb::Meta& meta, gb::SessionPtr, EchoMessage m) {
+            OnGameEcho(meta, std::move(m));
+        },
         "EchoMessage");
     net->Listen(gb::MT_Mail_Send,
         [this](gb::SessionPtr s, MailSend m) { OnMailSend(s, std::move(m)); },
@@ -81,6 +86,11 @@ void GatewayHandlers::Drop(const std::string& reason, uint64_t player_id)
 void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta,
                              const Ping& ping)
 {
+    if (meta.user_unique_id == 0)
+    {
+        IncDropped("player_id required");
+        return;
+    }
     // 协议层 ping/pong：不查库、不查花名册，只回一个包 + 刷新活性。
     Pong pong = BuildPong(ping);
     gb::Meta reply;
@@ -93,7 +103,8 @@ void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta
     gb::metrics::Registry::Instance().Inc("gb_gateway_ping_total");
 }
 
-void GatewayHandlers::OnClientMessage(const gb::SessionPtr& session, ClientMessage msg)
+void GatewayHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
+                                      ClientMessage msg)
 {
     if (!deps_.sessions || !deps_.router || !deps_.links || !deps_.pending)
     {
@@ -104,6 +115,12 @@ void GatewayHandlers::OnClientMessage(const gb::SessionPtr& session, ClientMessa
     if (pid == 0)
     {
         Drop("player_id required", pid);
+        return;
+    }
+    // 会话状态按玩家分片：消息头的路由键必须与消息体玩家一致，否则会读错分片。
+    if (meta.user_unique_id != pid)
+    {
+        Drop("player id mismatch", pid);
         return;
     }
 
@@ -163,10 +180,76 @@ void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
                 Drop(bind_err, player_id);
                 return;
             }
+            if (deps_.directory)
+                deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
             LOG_INFO("GatewayHandlers: bound player={} group={} game={} epoch={}",
                      player_id, r.group(), r.game_instance(), r.epoch());
             Forward(session, msg, cs);
         });
+}
+
+void GatewayHandlers::OnSessionClosed(const gb::SessionPtr& session)
+{
+    if (!deps_.sessions || !session)
+        return;
+    ClientSession removed;
+    if (!deps_.sessions->TakeBySession(session, removed))
+        return; // 已被顶号/心跳踢线移除，或从未绑定过玩家
+    NotifyOffline(removed, "connection_closed");
+}
+
+void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& reason)
+{
+    if (cs.player_id == 0)
+        return;
+    if (deps_.directory && cs.session)
+        deps_.directory->UnbindBySession(cs.session.get());
+
+    PlayerOfflineNotify notify;
+    notify.set_player_id(cs.player_id);
+    notify.set_group(cs.group);
+    notify.set_game_instance(cs.game_instance);
+    notify.set_gate_instance(deps_.gate_instance);
+    notify.set_epoch(cs.epoch);
+    notify.set_reason(reason);
+
+    // ① game：走与客户端消息同一条同组 TCP 专线，按 meta.user_unique_id 落到同一分片。
+    bool game_sent = false;
+    if (deps_.links)
+    {
+        gb::Meta meta;
+        meta.mode           = gb::MsgMode::Msg;
+        meta.user_unique_id = cs.player_id;
+        meta.type           = static_cast<uint32_t>(gb::MT_Game_PlayerOffline);
+        game_sent = deps_.links->Send(cs.game_instance, meta, notify);
+    }
+    gb::metrics::Registry::Instance().Inc(
+        "gb_gateway_offline_notify_total",
+        {{"target", "game"}, {"result", game_sent ? "sent" : "link_unavailable"}});
+
+    // ② scene：网关不维护玩家场景归属，发同组广播；同组 scene 实例只清理实际托管该玩家的分片。
+    bool scene_published = false;
+    if (deps_.group > 0)
+    {
+        const std::string subject = gb::nats::ScenePlayerOfflineSubject(deps_.group);
+        if (!subject.empty())
+        {
+            gb::Meta meta;
+            meta.mode           = gb::MsgMode::Msg;
+            meta.user_unique_id = cs.player_id;
+            meta.type           = static_cast<uint32_t>(gb::MT_Scene_PlayerOffline);
+            NatsManager::Instance()->Publish(subject, meta, notify);
+            scene_published = true;
+        }
+    }
+    gb::metrics::Registry::Instance().Inc(
+        "gb_gateway_offline_notify_total",
+        {{"target", "scene"}, {"result", scene_published ? "published" : "skipped"}});
+
+    LOG_INFO("GatewayHandlers: offline notify player={} group={} game={} epoch={} reason={} "
+             "game_sent={} scene_published={}",
+             cs.player_id, cs.group, cs.game_instance, cs.epoch, reason, game_sent,
+             scene_published);
 }
 
 void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
@@ -202,8 +285,13 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
                                           {{"target", ForwardKindName(d.kind)}});
 }
 
-void GatewayHandlers::OnGameEcho(const gb::SessionPtr& /*game_link*/, EchoMessage echo)
+void GatewayHandlers::OnGameEcho(const gb::Meta& meta, EchoMessage echo)
 {
+    if (meta.user_unique_id != echo.player_id())
+    {
+        IncDropped("player id mismatch");
+        return;
+    }
     if (!deps_.pending)
         return;
     PendingReply pr;
@@ -212,9 +300,9 @@ void GatewayHandlers::OnGameEcho(const gb::SessionPtr& /*game_link*/, EchoMessag
         IncDropped("no pending client");
         return;
     }
-    const gb::Meta meta = ForwardMeta(gb::MT_Game_ClientEcho, echo.player_id(),
-                                       echo.sequence());
-    gb::NetworkManager::Instance()->Send(pr.client, meta, echo);
+    const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_ClientEcho, echo.player_id(),
+                                             echo.sequence());
+    gb::NetworkManager::Instance()->Send(pr.client, reply_meta, echo);
     gb::metrics::Registry::Instance().Inc("gb_gateway_echo_total");
 }
 

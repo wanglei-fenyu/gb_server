@@ -208,7 +208,7 @@ App (src/app/app.h)                     — 帧循环、生命周期、优雅关
       └─ GatewayApp                     — 网关服务器
 ```
 
-**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`），自动创建 NormalWorker、注册 Router、启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./res`）。
+**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`），按 `config.yml` 的 `worker.<服务名>`（1..64，缺省 1）创建 N 个 Normal Worker（`CreateWorkerLogic(shard_index, shard_count)` 每片一个，缺省 `DefaultWorkerLogic`），逐个注册到 Router；`OnStartup()` 时每个 Worker 在自己的线程里跑 `OnStartup` 注册处理器/订阅。随后启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./res`）。
 
 ---
 
@@ -236,7 +236,7 @@ main(argc, argv)
             ├─ ThreadPoolScheduler::Instance()->Init() — 预创建线程池线程
             ├─ OnInit()                              — ★ 虚函数，应用层初始化
             │    ├─ [ServerApp] 解析 -t -r CLI 参数
-            │    ├─ [ServerApp] 创建 NormalWorker + 注册 Router
+            │    ├─ [ServerApp] 按 worker.<服务名> 创建 N 个 NormalWorker + 注册 Router
             │    ├─ [ServerApp] 创建 Server、启动 TCP
             │    └─ OnServerInit()                   — ★ 子类钩子（注册 Listen/Register、启动 HTTP 等）
             └─ runding_ = true
@@ -259,7 +259,8 @@ app.Run()
   │              │    └─ register_timer()            — timer.Register/RegisterSystem/UnRegister
   │              ├─ require("socket.core")           — LuaSocket
   │              ├─ script/debug/start_debug.lua       — LuaPanda 调试器（可选，127.0.0.1:8828）
-  │              └─ script/server/<service>/main.lua   — ★ 用户 Lua 入口（按服务名推导，lua.entry 可覆盖）
+  │              ├─ script/server/<service>/main.lua   — ★ 用户 Lua 入口（Normal Worker，按服务名推导，lua.entry 可覆盖）
+  │              └─ script/common/main_worker.lua      — ★ 主线程入口（Main Worker，lua.main_entry 可覆盖）
   ├─ NetworkManager::Freeze()                        — 处理器映射冻结为只读原子快照
   ├─ Router::Freeze()                                — RouteTable + 路由策略冻结
   └─ 帧循环（见下方）
@@ -386,9 +387,32 @@ void Worker::ProcessFrame(float elapsed) {
 | `InitMainWorker()` | 创建 Main Worker（管理逻辑 + entity_id=0 系统消息） |
 | `CreateWorker(logic, service_type)` | 创建 Normal Worker（`IWorkerLogic` 接口 + `ServiceWorkerType`） |
 | `GetWorker(index)` / `GetMainWorker()` | 获取 Worker 指针 |
+| `CurrentWorkerIndex()` / `NormalWorkerCount()` / `ShardWorkerIndex(key)` | 当前线程 Worker 下标、Normal Worker 数量、按 key 算归属 Worker（1..N） |
 | `PostToMain(func)` | 投递到主线程 Worker |
 | `BroadcastToWorkers(func)` | 广播到所有 Normal Worker |
+| `StopAndJoinWorkers()` | 通知所有 Normal Worker 停止并等线程退出（四阶段关闭用） |
 | `IsMainThread()` | 全局主线程判断 |
+
+### 多逻辑 Worker（分片）
+
+每个 C++ 服务可以按 `config.yml` 的 `worker:` 段起多个 Normal Worker（当前 db=2、game=4、scene=2、gateway=4），用来把玩家状态按固定规则散到多个线程上：
+
+```yaml
+worker:
+  db: 2
+  game: 4
+  scene: 2
+  gateway: 4
+```
+
+- 编号与取模：分片 = `key % N`，对应 Worker 下标 = 分片 + 1（`ShardIndexOf` / `ShardWorkerIndex`，在 `src/worker/sharding.h`）。Router 的 Stateless 选 Worker 规则和 NATS 分片订阅用的是同一个取模，同一个玩家从 TCP 或 NATS 进来都会落到同一个 Worker。
+- 状态按片放：`ShardSet<T>` 每片建一个独立对象（比如 gateway 的 `SessionTable`、game 的 `PlayerTable`、db 的 `RouteTable`），只有所属 Worker 线程访问，热路径不用加锁。跨片只读汇总（如 game 总玩家数）用原子计数。
+- 接入方式：`ServerApp` 调 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；子类在 `OnServerInit()` 里 `shards_.Build(WorkerShardCount(), ...)`，在 `OnStartup()` 里取 `shards_->At(shard_index)` 注册处理器或 NATS 分片槽位。
+- 处理器与订阅：`NetworkManager` 的 Listen/RPC 表按 Worker 槽位分开，注册时按当前线程归位，查找时目标槽位没有再回退槽位 0；NATS 用 `NatsManager::RegisterShardSlot(...)`（Lua 用 `nats.SubscribeSharded(...)`）每个 `(queue, subject)` 进程内只建一条订阅，消息按 key 投到对应 Worker。详细规则见 [NATS 路由规范](docs/NATS_ROUTING.md#5-多逻辑-worker-分片进程内)。
+- 有状态服务用实体路由表：scene 的 Router 是 `Stateful`，场景固定归属 `scene_id % N` 的 Worker；玩家进入/切换场景后通过 `Router::SubmitBindSingle` 把 `player_id -> 场景 Owner Worker` 写入实体表（主线程下帧 `FreezeEntityRoutes` 生效后回 ack），之后该玩家消息直达场景 Owner，同场景玩家在同一线程。未绑定的进入场景消息通过 `AllowUnboundTypes({MT_Scene_ClientMsg})` 兜底按 uid hash 落片，处理器按消息体 `scene_id` 转给 Owner Worker。scene 之间不建 TCP 直连，跨实例切图走 NATS。
+- 掉线通知：gateway 检测到客户端断线（TCP 断开经 `ServerApp::OnSessionClosed` 钩子、心跳漏报、idle 超时三条路径统一走 `GatewayHandlers::NotifyOffline`）后，同组 game 走 TCP 专线 `MT_Game_PlayerOffline`（29）按 `player_id` 落到对应分片移出 `PlayerTable`（`RemovePlayerOnOffline` 校验 epoch，避免顶号后旧连接通知误删新会话）；scene 走 NATS 组广播 `gb.scene.<group>.broadcast.player.offline`（`MT_Scene_PlayerOffline`=30）。scene 不参与 `groups:` 分组，启动时用通配 `gb.scene.*.broadcast.player.offline` 做分片订阅，收到后按 `player_id` 投片再经实体路由表转发到场景 Owner Worker 执行 `EvictPlayer` + `SubmitUnbind`（不在场景中的玩家忽略）。指标：`gb_gateway_offline_notify_total`、`gb_game_player_offline_total`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`。
+
+改 `worker` 配置后需要重启对应服务实例；运行日志里能看到 `ServerApp: N logic worker(s) created for <service>`、每个片的 `shard i/N started` 和 `sharded-subscribed ... shards=N`。
 
 ## ThreadPoolScheduler（src/worker/thread_pool_scheduler.h）
 
@@ -712,11 +736,14 @@ class Router {
     void SetRouteKeySelector(std::function<uint64_t(MessageType, uint64_t)>);     // (type, uid) → 路由键（默认取 uid）
     void SetWorkerIndexSelector(std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)>); // 自定义 Worker 选择
     void RegisterWorker(ServiceWorkerType, Worker*);
-    void BindSingleEntity(uint64_t entity_id, uint32_t worker_index);             // 绑定单个实体 → Worker
-    void BindEntity(uint64_t entity_begin, uint64_t entity_end, uint32_t worker_index); // 绑定实体区间 → Worker
+    void BindSingleEntity(uint64_t entity_id, uint32_t worker_index);             // 绑定单个实体 → Worker（主线程）
+    void BindEntity(uint64_t entity_begin, uint64_t entity_end, uint32_t worker_index); // 绑定实体区间 → Worker（主线程）
     void UnbindEntity(uint64_t entity_id);
+    void SubmitBindSingle(uint64_t entity_id, uint32_t worker_index, std::function<void()> on_applied = {}); // 任意线程提交，下帧冻结后回调
+    void SubmitUnbind(uint64_t entity_id, std::function<void()> on_applied = {});
+    void AllowUnboundTypes(std::vector<uint32_t> types);   // Stateful 未绑定时允许按 hash 落片的入口消息类型
     void Freeze();               // 冻结 RouteTable + 路由策略（启动完成后调用）
-    void FreezeEntityRoutes();   // 发布实体路由快照（主循环每帧调用，双缓冲 swap）
+    void FreezeEntityRoutes();   // 主线程每帧：排干提交队列 → 发布实体路由快照 → 执行 on_applied
     WorkerExecutor GetExecutor(uint32_t message_type, uint64_t user_unique_id) const;
 };
 ```
@@ -727,7 +754,7 @@ class Router {
 enum class Policy { Stateful, Stateless };
 ```
 
-- **Stateful（有状态）：** `user_unique_id > 0` 时走 **实体路由表**（`BindEntity` 绑定实体 → Worker），路由未命中**丢弃**消息（实体可能已迁移/销毁，不该散落到别的线程）。`user_unique_id == 0` 的**系统消息固定走主线程 Worker**。
+- **Stateful（有状态）：** `user_unique_id > 0` 时走 **实体路由表**（`BindEntity` 绑定实体 → Worker），路由未命中**丢弃**消息（实体可能已迁移/销毁，不该散落到别的线程）。例外：`AllowUnboundTypes` 登记过的入口消息（如 scene 的 `scene_client_msg`）未绑定时按 Stateless hash 兜底，由处理器按消息体路由。`user_unique_id == 0` 的**系统消息固定走主线程 Worker**。
 - **Stateless（无状态）：** 纯 hash 取模，任何 Worker 都能处理。
 
 ```
@@ -735,7 +762,8 @@ GetExecutor(message_type, user_unique_id)
   ├─ user_unique_id == 0 → Main Worker（系统消息）
   ├─ Policy::Stateful
   │    ├─ 实体已绑定 → 实体对应的 Worker
-  │    └─ 未绑定     → 丢弃消息（保证实体消息不串线程）
+  │    ├─ 未绑定且是允许的入口消息 → hash(user_unique_id) % workers.size()
+  │    └─ 其余未绑定 → 丢弃消息（保证实体消息不串线程）
   └─ Policy::Stateless
        └─ hash(user_unique_id) % workers.size()
 ```
@@ -743,8 +771,8 @@ GetExecutor(message_type, user_unique_id)
 ### 实体路由表（LockFreeRouteTable）
 
 - 双缓冲（读/写两份）：**写侧仅主线程**（Bind/Unbind/Freeze），读侧是任何线程；
-- `FreezeEntityRoutes()` 在主循环每帧调用，原子 swap 发布快照，**读侧无锁**；
-- 表内实体排序后**二分查找**，适合大量实体绑定（如场景内实体 → 场景 Worker）。
+- `FreezeEntityRoutes()` 在主循环每帧调用，原子 swap 发布快照，**读侧无锁**；实体表写操作通过 `SubmitBindSingle` / `SubmitUnbind` 从任意 Worker 线程提交队列，主线程冻结后按顺序执行并触发 `on_applied` 回调；
+- 表内实体排序后**二分查找**，适合大量实体绑定（如 scene 的 `player_id → 场景 Owner Worker`）。
 
 ### ServiceWorkerType 分类
 
@@ -940,7 +968,8 @@ Worker::OnStart()
        ├─ require("socket.core")
        ├─ package.path += script/?.lua               — 脚本根（config.yml 的 lua.dir，默认 ../script）
        ├─ safe_script_file("debug/start_debug.lua")  — LuaPanda 调试器（127.0.0.1:8828，可选）
-       └─ entry: server/<service>/main.lua           — 用户脚本入口（lua.entry 留空时按服务名推导）
+       ├─ entry: server/<service>/main.lua           — Normal Worker 业务入口（lua.entry 留空时按服务名推导）
+       └─ main_entry: common/main_worker.lua         — 主线程入口（lua.main_entry 留空时用通用脚本）
 ```
 
 ## Lua 沙箱与热重载
@@ -958,9 +987,13 @@ lua:
   # db -> server/db/main.lua, game -> server/game/main.lua,
   # scene -> server/scene/main.lua, gateway -> server/gateway/main.lua
   entry: ""
+  # 主线程（Main Worker，worker=0）入口脚本（相对 dir）：留空用通用脚本 common/main_worker.lua；
+  # 可随时外部指定其它路径（如 server/<service>/main.lua）切换，重启服务生效
+  main_entry: ""
 ```
 
-- **脚本目录分层**：`script/common/`（共用库与引导，如 `common.bootstrap`）、`script/server/<service>/main.lua`（各服务入口）、`script/debug/`（LuaPanda）；历史测试脚本归档在 `tests/lua/legacy/`。
+- **脚本目录分层**：`script/common/`（共用库与引导，如 `common.bootstrap`、主线程通用入口 `common/main_worker.lua`）、`script/server/<service>/main.lua`（各服务 Normal Worker 业务入口）、`script/debug/`（LuaPanda）；历史测试脚本归档在 `tests/lua/legacy/`。
+- **入口分层**：每个 Normal Worker 加载 `lua.entry`（默认 `server/<service>/main.lua`）；主线程（Main Worker，index=0）加载 `lua.main_entry`（默认 `common/main_worker.lua`，所有 C++ 服务共用，可外部随时切换路径）。主线程不参与玩家分片业务，只处理 `user_unique_id == 0` 的系统消息、默认 HTTP 路由和全局逻辑。
 
 - **沙箱（debug=false，生产默认）**：仅开 `base/package/string/table/math/bit32/coroutine/utf8`；
   `io/debug/ffi/jit` 不打开；`os` 只保留 `time/clock/date`；禁用 `load/loadstring/loadfile/dofile/string.dump`；

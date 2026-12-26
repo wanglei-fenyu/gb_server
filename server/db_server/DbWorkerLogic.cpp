@@ -2,18 +2,19 @@
 
 #include "log/log.h"
 
-DbWorkerLogic::DbWorkerLogic(const std::shared_ptr<gb::db::DbNatsHandlers>* handlers)
-    : handlers_(handlers)
-{
-}
-
 int DbWorkerLogic::OnStartup()
 {
-    // OnStartup 在 App::Run() 的 Freeze() 之前、所属 Worker 线程内执行：
-    // 这是框架设计好的「注册消息处理器」位置。
-    if (handlers_ && *handlers_)
-        (*handlers_)->Register();
-    LOG_INFO("DbWorkerLogic: startup");
+    if (deps_.shards)
+        shard_ = deps_.shards->At(deps_.shard_index);
+    if (!shard_ || !shard_->nats_handlers)
+    {
+        LOG_ERROR("DbWorkerLogic: shard {} not built", deps_.shard_index);
+        return -1;
+    }
+    // OnStartup 在所属 Worker 线程执行：登记的处理器/分片槽位归属该 Worker。
+    shard_->nats_handlers->Register();
+    LOG_INFO("DbWorkerLogic: shard {}/{} started", deps_.shard_index,
+             deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
 
@@ -29,6 +30,6 @@ int DbWorkerLogic::OnTick(float /*elapsed*/)
 
 int DbWorkerLogic::OnCleanup()
 {
-    LOG_INFO("DbWorkerLogic: cleanup");
+    LOG_INFO("DbWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

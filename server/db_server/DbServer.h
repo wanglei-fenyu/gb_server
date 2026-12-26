@@ -7,7 +7,9 @@
 #include "auth_service.h"
 #include "route_store.h"
 #include "db_nats_handlers.h"
+#include "db_shard.h"
 #include "DbWorkerLogic.h"
+#include "worker/sharding.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -42,8 +44,9 @@ protected:
     int OnServerInit() override;
     void OnStopNetwork() override;
     int OnCleanup() override;
-    /// 注入 db 自己的逻辑 Worker（框架标准扩展点）
-    std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic() override;
+    /// 注入 db 自己的逻辑 Worker（框架标准扩展点，按 shard 分别创建）
+    std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,
+                                                       size_t shard_count) override;
 
 private:
     // HTTP 处理器入口。异步流程：PG/Redis 回调在 io_context 线程执行，
@@ -70,11 +73,11 @@ private:
     /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
     gb::security::FixedWindowLimiter rate_limiter_;
 
-    // ---- 业务模块（HTTP 与 NATS 两套入口共用）----
+    // ---- 业务模块（HTTP 与 NATS 两套入口共用共享依赖；RouteTable 按分片独立）----
     std::shared_ptr<gb::db::AuthService>   auth_service_;
     std::shared_ptr<gb::db::RouteStore>    route_store_;
-    std::shared_ptr<gb::db::RouteTable>    route_table_;
     std::shared_ptr<gb::PlayerPicker>      picker_;
     std::shared_ptr<gb::config::RuntimeConfig> runtime_cfg_;
-    std::shared_ptr<gb::db::DbNatsHandlers> nats_handlers_;
+    /// 每个逻辑 Worker 一片的 RouteTable + NATS 处理器
+    gb::ShardSet<gb::db::DbShard>          shards_;
 };

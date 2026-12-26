@@ -25,11 +25,19 @@ struct Config
     int         debounce_ms    = 400;
     bool        debug          = false; ///< 开放完整标准库 + LuaPanda 调试器（仅开发）
     std::string script_root;            ///< 脚本根目录（解析后的绝对/相对路径）
-    std::string entry = "main.lua";     ///< 入口脚本路径（相对 script_root，/ 分隔）
+    std::string entry = "main.lua";     ///< 普通 Worker 业务入口（相对 script_root，/ 分隔）
+    /// 主线程（Main Worker）入口，缺省所有服务共用 common/main_worker.lua；
+    /// 可由 config.yml 的 lua.main_entry 外部指定，随时切换（留空回到缺省）。
+    std::string main_entry = "common/main_worker.lua";
 };
 
 /// 进程级 Lua 配置（懒加载自 config.yml 的 lua.*；缺省按构建模式）。
 const Config& GetConfig();
+
+/// 按 Worker 类型解析入口脚本相对路径（/ 分隔）：
+///   - 主线程（Main Worker）：cfg.main_entry，空时回退 common/main_worker.lua；
+///   - 普通 Worker：cfg.entry。
+std::string ResolveWorkerEntry(const Config& cfg, bool is_main_worker);
 
 /// 设置当前服务名（db/game/login/gateway），用于缺省推导入口 server/<name>/main.lua。
 /// 必须在首次 GetConfig() 之前调用（ServerApp 构造期间）；配置已加载后调用不生效。

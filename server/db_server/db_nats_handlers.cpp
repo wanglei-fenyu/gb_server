@@ -3,6 +3,8 @@
 #include "protobuf/msg.pb.h"
 
 #include "log/log.h"
+#include "misc/nats_subject.h"
+#include "worker/worker_manager.h"
 
 #include <utility>
 
@@ -11,6 +13,65 @@ namespace gb::db
 
 namespace
 {
+
+/// 注册/登录只带 username：用 PlayerPicker 的同一套 hash 得到 player_id 作分片 key，
+/// 保证同一玩家的 register / login / load / route.* 都落到同一个分片。
+uint64_t UsernameKey(const std::string& username)
+{
+    return username.empty() ? 0 : MakePlayerId(username);
+}
+
+uint64_t RegisterReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    RegisterReq req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())))
+    {
+        const uint64_t key = UsernameKey(req.username());
+        if (key != 0)
+            return key;
+    }
+    return meta.user_unique_id;
+}
+
+uint64_t LoginReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    LoginReq req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())))
+    {
+        const uint64_t key = UsernameKey(req.username());
+        if (key != 0)
+            return key;
+    }
+    return meta.user_unique_id;
+}
+
+uint64_t PlayerLoadReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    PlayerLoadReq req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())))
+    {
+        if (req.player_id() != 0)
+            return req.player_id();
+        const uint64_t key = UsernameKey(req.username());
+        if (key != 0)
+            return key;
+    }
+    return meta.user_unique_id;
+}
+
+uint64_t RouteRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    RouteRequest req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())))
+    {
+        if (req.player_id() != 0)
+            return req.player_id();
+        const uint64_t key = UsernameKey(req.username());
+        if (key != 0)
+            return key;
+    }
+    return meta.user_unique_id;
+}
 
 RouteReply MakeRouteReply(int code, const std::string& message)
 {
@@ -34,15 +95,29 @@ void FillRouteReply(RouteReply& r, const PlayerRoute& route)
 
 void DbNatsHandlers::Register()
 {
-    auto* mgr = NatsManager::Instance();
-    mgr->Subscribe("gb.auth.register", [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRegister(m, d, r); });
-    mgr->Subscribe("gb.auth.login",    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnLogin(m, d, r); });
-    mgr->Subscribe("gb.player.load",   [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnPlayerLoad(m, d, r); });
-    mgr->Subscribe("gb.player.route.get",  [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteGet(m, d, r); });
-    mgr->Subscribe("gb.player.route.set",  [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); });
-    mgr->Subscribe("gb.player.route.del",  [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteDel(m, d, r); });
-    mgr->Subscribe("gb.player.route.pick", [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); });
-    LOG_INFO("DbNatsHandlers: 7 个 subject 已订阅");
+    // db 的账号/花名册都在外部 PG/Redis：多实例时 7 个 subject 共用队列组 db-svc
+    // （一条请求只被其中一个 db 进程处理）。进程内再多逻辑 Worker 时，本片
+    // 在自身槽位登记处理器；进程只建立一条 NATS 订阅，按 body 里的
+    // player_id/username 选中分片投递，同一玩家的 route.* 始终落在同一片。
+    auto*             mgr   = NatsManager::Instance();
+    const std::string queue = nats::QueueName("db");
+    const size_t      wi    = WorkerManager::Instance()->CurrentWorkerIndex();
+
+    mgr->RegisterShardSlot("gb.auth.register", queue, wi, RegisterReqKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRegister(m, d, r); });
+    mgr->RegisterShardSlot("gb.auth.login", queue, wi, LoginReqKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnLogin(m, d, r); });
+    mgr->RegisterShardSlot("gb.player.load", queue, wi, PlayerLoadReqKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnPlayerLoad(m, d, r); });
+    mgr->RegisterShardSlot("gb.player.route.get", queue, wi, RouteRequestKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteGet(m, d, r); });
+    mgr->RegisterShardSlot("gb.player.route.set", queue, wi, RouteRequestKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); });
+    mgr->RegisterShardSlot("gb.player.route.del", queue, wi, RouteRequestKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteDel(m, d, r); });
+    mgr->RegisterShardSlot("gb.player.route.pick", queue, wi, RouteRequestKey,
+        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); });
+    LOG_INFO("DbNatsHandlers: 7 个 subject 分片槽位已登记（worker={}，队列组 {}）", wi, queue);
 }
 
 gb::Meta DbNatsHandlers::ResponseMeta(const gb::Meta& req)
@@ -191,9 +266,11 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
     }
 
     // 先看花名册：有有效记录就回原 game（粘性），这就是"再次登录不换地方"。
+    // 但若调用方明确排除了某个刚失败的实例，旧记录不能再粘住。
     deps_.routes->AsyncGet(player_id,
         [this, reply_to, req_meta = meta, req](int code, const PlayerRoute& existing) {
-            if (code == 0 && existing.epoch > 0 && !existing.subject.empty())
+            if (code == 0 && existing.epoch > 0 && !existing.subject.empty() &&
+                existing.game_instance != req.exclude_game_instance())
             {
                 auto resp = MakeRouteReply(0, "sticky");
                 FillRouteReply(resp, existing);
@@ -204,7 +281,8 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
             // 首次登录（或原 game 已下线）：一致性 hash 定组 + 组内挑最闲
             gb::GameNode chosen;
             std::string  err;
-            if (!deps_.picker->PickGame(req.player_id(), CandidateNodes(), chosen, err))
+            if (!deps_.picker->PickGame(req.player_id(),
+                                        CandidateNodes(req.exclude_game_instance()), chosen, err))
             {
                 LOG_WARN("DbNatsHandlers: route pick failed: {}", err);
                 Reply(reply_to, req_meta, MakeRouteReply(1, err));
@@ -220,7 +298,7 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
         });
 }
 
-std::vector<gb::GameNode> DbNatsHandlers::CandidateNodes() const
+std::vector<gb::GameNode> DbNatsHandlers::CandidateNodes(int exclude_instance) const
 {
     std::vector<gb::GameNode> nodes;
     if (!deps_.runtime)
@@ -229,6 +307,8 @@ std::vector<gb::GameNode> DbNatsHandlers::CandidateNodes() const
     {
         for (int inst : def.game)
         {
+            if (inst == exclude_instance)
+                continue;
             gb::GameNode n;
             n.group     = group;
             n.instance  = inst;

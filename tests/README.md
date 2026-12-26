@@ -126,6 +126,11 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`LOG_*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
 | `unit/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
 | `unit/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
+| `unit/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
+| `unit/scene_shard_test.cpp` | scene 分片纯逻辑：场景 Owner `scene_id % N` 与 Worker 下标、一进程多 Worker 各管场景、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
+| `unit/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、掉线通知（game TCP 专线 + scene NATS 组广播） |
+| `unit/game_module_test.cpp` | game 模块：PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验（旧连接离线通知不删顶号后的新会话） |
+| `unit/nats_subject_test.cpp` | 共享契约 `tests/fixtures/nats_subjects.yml` 全量构造/解析、队列名、非法输入；scene 离线通知 subject 与未分组通配订阅构造 |
 | `unit/scheduler_test.cpp` | **迁自旧 `test/unit_test`**：`ThreadPool` Init/Stop/重复 Init/嵌套 Execute/PendingCount/drain、`ThreadPoolScheduler` Execute/schedule/stat 与无 Worker 回退、`WorkerExecutor` 自定义 dispatch/拷贝移动/静态工厂，30 用例 |
 | `unit/kcp_listener_test.cpp` | **迁自旧 `test/kcp_listener_test/main.cpp`**：KCP 分支 + 多连接分发，4 客户端 × 20 轮回显（100B/4KB/64KB，跨 1376B 分段）、keep_alive(2s) 超时后会话关闭与重建，原独立程序改为 Catch2 用例 |
 
@@ -165,7 +170,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 |---|---|
 | `lua/integration/redis_test.lua` | Connect/Ping/Exists 缺失键、Set/Get/Del、SetEx/Expire/TTL、Incr/IncrBy 及错误值、Hash（HSet/HGet/HLen/HKeys/HVals/HDel）、List（LPush/RPush/LPop/RPop/LLen）、ZSet（ZAdd/ZRange/ZScore/ZRank/ZRevRank/ZCount/ZIncrBy/ZRangeWithScores/ZRem/ZCard/ZRemRangeByRank）、AsyncCall、AsyncEval、Await 协程 |
 | `lua/integration/pg_test.lua` | AsyncConnect、SELECT、DDL/参数化 Execute/Query、NULL 参数与错误 SQL、事务 Commit/Rollback、REAL/DOUBLE/TIMESTAMP/NULL 类型映射、Await（Execute/Query/Begin/Rollback）、`pg_terminate_backend` 后连接级自动重连恢复并继续查询 |
-| `lua/integration/nats_test.lua` | Connect/IsConnected、原始字节 Pub/Sub + Meta 往返、Subscribe/Reply + AsyncRequest、msgpack 模式、请求超时错误、Await Request |
+| `lua/integration/nats_test.lua` | Connect/IsConnected、原始字节 Pub/Sub + Meta 往返、Subscribe/Reply + AsyncRequest、msgpack 模式、请求超时错误、Await Request、QueueSubscribe 队列组负载均衡并与广播共存、SubscribeSharded 槽位登记与同槽位替换 |
 | `lua/integration/etcd_test.lua` | Connect/IsConnected、KV Put/Get/Modify/Rm 与键不存在错误、Add 重复拒绝、Ls/Rmdir、LeaseGrant/LeaseRevoke、Watch 事件与 CancelWatch、Await 协程 |
 
 ## 按模块找测试（速查）
@@ -177,6 +182,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | 协议 / 帧 / 传输层 | `[unit]` 中 `protocol`、`framing`、`flow_controller`；宏基准 `echo_bench` |
 | 路由 / RPC / 连接指标 | `route_table`、`metrics_instrumentation`、`metrics` |
 | 定时器 / 线程池 / 关闭流程 | `timer`、`thread_pool`、`shutdown` |
+| 多逻辑 Worker / 分片 / NATS 路由 | `sharding`、`scene_shard`、`route`、`nats_subject`；`[lua-integration]` 的 `nats_test` |
 | Lua 沙箱 / 热重载 | `lua_sandbox_reload`、`timer`（按 owner 清理）、`[lua-unit]` 全套 |
 | 认证 / 密钥 / 限流 | `password_hasher`、`session_token`、`rate_limiter`、`config_value`、`admin_config`、`admin_server` |
 | 日志 / 链路追踪 / 指标 | `log_config`、`trace`、`metrics`、`metrics_instrumentation` |
@@ -191,8 +197,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 以下为 **Debug（未优化）** 构建下的一次实测，仅用于相对比较与回归判断；
 Release 构建请重新运行基准获取数值。
 
-- 单元测试：`[unit]` 224 test cases / 1574 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 多连接测试）。
-- Lua 单元测试：7 files / 40 cases；Lua 集成测试：4 files / 30 cases，全部通过。
+- 单元测试：`[unit]` 299 test cases / 1967 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 多连接测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知与 scene 离线清理用例、主线程 Lua 入口默认通用脚本与外部切换用例）。
+- Lua 单元测试：7 files / 40 cases；Lua 集成测试：4 files / 32 cases，全部通过。
 - 微基准（示例）：
   - `ValidateMessageHeader` ≈ 11.6 ns/op
   - LZ4 压缩 64KB 可压缩数据 ≈ 1.2 GB/s；Gzip ≈ 168 MB/s

@@ -6,10 +6,12 @@
 // MessageHeader + Meta(30B) + protobuf body，复用 NetworkManager 的
 // Listen/Dispatch/Send，不另起一套协议栈。
 //
-// 本层只做：注册监听 → 校验玩家是否在本实例 → 组 echo 回包。
+// 本层只做：注册监听 → 校验玩家是否在本实例 → 组 echo 回包；
+//           收到 gate 的离线通知时按 epoch 校验后移出本片 PlayerTable。
 // 玩家状态规则在 game_state，协议转换在 game_protocol。
 // ============================================================================
 #include "game_state.h"
+#include "network/io/message_meta.h"
 #include "network/io/session.h"
 #include "network/router/message_catalog.h"
 
@@ -17,6 +19,7 @@
 #include <memory>
 
 class ClientMessage;
+class PlayerOfflineNotify;
 
 namespace gb::game
 {
@@ -28,6 +31,8 @@ public:
     {
         std::shared_ptr<PlayerTable>            players;
         std::shared_ptr<gb::net::MessageCatalog> catalog;
+        int                                     group{0};
+        int                                     instance{0};
     };
 
     explicit GameTcpHandlers(Deps deps) : deps_(std::move(deps)) {}
@@ -36,7 +41,10 @@ public:
     void Register();
 
 private:
-    void OnClientMessage(const gb::SessionPtr& session, const ClientMessage& msg);
+    void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
+                         const ClientMessage& msg);
+    void OnPlayerOffline(const gb::Meta& meta, const gb::SessionPtr& session,
+                         const PlayerOfflineNotify& msg);
 
     Deps deps_;
 };

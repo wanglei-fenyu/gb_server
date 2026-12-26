@@ -22,6 +22,7 @@ import (
 	"gbserver/go_services/internal/common/httpapi"
 	"gbserver/go_services/internal/common/module"
 	"gbserver/go_services/internal/common/msgids"
+	"gbserver/go_services/internal/common/natsclient"
 	"gbserver/go_services/internal/common/protocol"
 	msgpb "gbserver/go_services/protobuf"
 	"google.golang.org/protobuf/proto"
@@ -152,7 +153,46 @@ func (m *Module) doRegister(ctx context.Context, username, password string) (uin
 	return resp.GetPlayerId(), nil
 }
 
+// routeRetryable 判断目标 game 是否属于“节点不可达”类失败（可清路由重选）：
+// 无响应者 / 超时说明请求没落到任何在线的 game；业务错误码（如加载失败）不算。
+func routeRetryable(err error) bool {
+	return errors.Is(err, natsclient.ErrNoResponders) || errors.Is(err, natsclient.ErrTimeout)
+}
+
+// pickRoute 向 db 请求玩家选址；exclude>0 时排除刚失败的游戏实例。
+func (m *Module) pickRoute(ctx context.Context, playerID uint64, username string,
+	exclude int) (*msgpb.RouteReply, error) {
+	var pick msgpb.RouteReply
+	if err := m.call(ctx, msgids.SubjectRoutePick, msgids.TypeRoutePick,
+		&msgpb.RouteRequest{
+			PlayerId:            playerID,
+			Username:            username,
+			ExcludeGameInstance: int32(exclude),
+		}, &pick); err != nil {
+		return nil, err
+	}
+	return &pick, nil
+}
+
+// loginPlayer 通知选中的 game 实例完成玩家登录（记录玩家 / 加载数据 / 选 gate / 写花名册）。
+func (m *Module) loginPlayer(ctx context.Context, playerID uint64, username, token string,
+	pick *msgpb.RouteReply) (*msgpb.PlayerLoginResp, error) {
+	subject := msgids.PlayerLoginSubject(int(pick.GetGroup()), int(pick.GetGameInstance()))
+	var logged msgpb.PlayerLoginResp
+	if err := m.call(ctx, subject, msgids.TypePlayerLogin, &msgpb.PlayerLoginReq{
+		PlayerId: playerID,
+		Username: username,
+		Token:    token,
+		Epoch:    pick.GetEpoch(),
+	}, &logged); err != nil {
+		return nil, err
+	}
+	return &logged, nil
+}
+
 // doLogin 的四个阶段：验证 → 选址 → 玩家登录 → 组装客户端连接凭据。
+// 若目标 game 超时 / 503 无响应者（实例挂了或刚重启），清掉共享花名册里
+// 的旧路由并重新选一次（最多一次），避免玩家被路由表钉死在死实例上。
 func (m *Module) doLogin(ctx context.Context, username, password string) (*loginResult, error) {
 	// ① 向 db 验证用户名密码
 	var auth msgpb.LoginResp
@@ -166,25 +206,45 @@ func (m *Module) doLogin(ctx context.Context, username, password string) (*login
 	playerID := auth.GetPlayerId()
 
 	// ② 首次登录选址：db 的 route.pick 看花名册（sticky）或一致性 hash 挑最闲 game
-	var pick msgpb.RouteReply
-	if err := m.call(ctx, msgids.SubjectRoutePick, msgids.TypeRoutePick,
-		&msgpb.RouteRequest{PlayerId: playerID, Username: username}, &pick); err != nil {
+	pick, err := m.pickRoute(ctx, playerID, username, 0)
+	if err != nil {
 		return nil, err
 	}
 	if pick.GetCode() != 0 || pick.GetGameInstance() <= 0 || pick.GetGroup() <= 0 {
 		return nil, &flowError{status: http.StatusServiceUnavailable, msg: "no game available"}
 	}
-	subject := msgids.PlayerLoginSubject(int(pick.GetGroup()), int(pick.GetGameInstance()))
 
 	// ③ 通知被选中的 game：记录玩家 / 加载数据 / 选同组 gate / 写花名册
-	var logged msgpb.PlayerLoginResp
-	if err := m.call(ctx, subject, msgids.TypePlayerLogin,
-		&msgpb.PlayerLoginReq{
-			PlayerId: playerID,
-			Username: username,
-			Token:    auth.GetToken(),
-			Epoch:    pick.GetEpoch(),
-		}, &logged); err != nil {
+	logged, err := m.loginPlayer(ctx, playerID, username, auth.GetToken(), pick)
+	if err != nil && routeRetryable(err) {
+		failedInstance := pick.GetGameInstance()
+		failedGroup := pick.GetGroup()
+		m.log.Warn("目标 game 不可达，清理旧路由后重选",
+			"player_id", playerID, "group", failedGroup, "game", failedInstance, "err", err)
+
+		// 清掉花名册旧记录（幂等）；失败不阻断，下文 pick 带 exclude 兜底
+		var delResp msgpb.RouteReply
+		if derr := m.call(ctx, msgids.SubjectRouteDel, msgids.TypeRouteDel,
+			&msgpb.RouteRequest{PlayerId: playerID}, &delResp); derr != nil {
+			m.log.Warn("清理失效路由失败，继续带排除实例重选",
+				"player_id", playerID, "err", derr)
+		}
+
+		retryPick, perr := m.pickRoute(ctx, playerID, username, int(failedInstance))
+		if perr != nil {
+			return nil, perr
+		}
+		if retryPick.GetCode() != 0 || retryPick.GetGameInstance() <= 0 || retryPick.GetGroup() <= 0 {
+			return nil, &flowError{status: http.StatusServiceUnavailable, msg: "no game available"}
+		}
+		if retryPick.GetGroup() == failedGroup && retryPick.GetGameInstance() == failedInstance {
+			return nil, &flowError{status: http.StatusServiceUnavailable, msg: "no game available"}
+		}
+
+		pick = retryPick
+		logged, err = m.loginPlayer(ctx, playerID, username, auth.GetToken(), pick)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if logged.GetCode() != 0 || logged.GetGateAddr() == "" {

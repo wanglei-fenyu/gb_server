@@ -32,15 +32,20 @@ type callRecord struct {
 }
 
 type fakeCaller struct {
-	replies map[string][]byte
-	errors  map[string]error
-	calls   []callRecord
+	replies  map[string][]byte
+	replySeq map[string][][]byte
+	errors   map[string]error
+	calls    []callRecord
 }
 
 func (f *fakeCaller) Call(_ context.Context, subject string, msgType uint32, body []byte) (protocol.Meta, []byte, error) {
 	f.calls = append(f.calls, callRecord{subject: subject, msgType: msgType, body: append([]byte(nil), body...)})
 	if err := f.errors[subject]; err != nil {
 		return protocol.Meta{}, nil, err
+	}
+	if seq := f.replySeq[subject]; len(seq) > 0 {
+		f.replySeq[subject] = seq[1:]
+		return protocol.Meta{Mode: protocol.ModeResponse}, seq[0], nil
 	}
 	out, ok := f.replies[subject]
 	if !ok {
@@ -301,4 +306,103 @@ func TestHTTPValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
+	login1 := msgids.PlayerLoginSubject(1, 1)
+	login2 := msgids.PlayerLoginSubject(1, 2)
+	causes := []struct {
+		name string
+		err  error
+	}{
+		{"no responders", natsclient.ErrNoResponders},
+		{"timeout", natsclient.ErrTimeout},
+	}
+	for _, cause := range causes {
+		t.Run(cause.name, func(t *testing.T) {
+			f := &fakeCaller{
+				replies: map[string][]byte{
+					msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+					msgids.SubjectRouteDel:  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
+					login2: mustMarshal(t, &msgpb.PlayerLoginResp{
+						Code: 0, PlayerId: 1001, GateAddr: "10.0.0.2:11402", Group: 1, GameInstance: 2, Epoch: 8,
+					}),
+				},
+				replySeq: map[string][][]byte{
+					msgids.SubjectRoutePick: {
+						mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7,
+							Subject: msgids.SubjectForGame(1, 1)}),
+						mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 2, Epoch: 8,
+							Subject: msgids.SubjectForGame(1, 2)}),
+					},
+				},
+				errors: map[string]error{login1: cause.err},
+			}
+			m := newTestModule(f)
+			res, err := m.doLogin(context.Background(), "alice", "secret")
+			if err != nil {
+				t.Fatalf("重选后应登录成功，得到 %v", err)
+			}
+			if res.GameInstance != 2 || res.Group != 1 || res.Epoch != 8 ||
+				res.Gateway != "10.0.0.2:11402" {
+				t.Fatalf("登录结果错误: %+v", res)
+			}
+			wantSubjects := []string{
+				msgids.SubjectAuthLogin, msgids.SubjectRoutePick, login1,
+				msgids.SubjectRouteDel, msgids.SubjectRoutePick, login2,
+			}
+			if len(f.calls) != len(wantSubjects) {
+				t.Fatalf("调用次数 = %d, want %d: %+v", len(f.calls), len(wantSubjects), f.calls)
+			}
+			for i, want := range wantSubjects {
+				if f.calls[i].subject != want {
+					t.Errorf("第 %d 次调用 = %s, want %s", i+1, f.calls[i].subject, want)
+				}
+			}
+			var delReq msgpb.RouteRequest
+			if err := proto.Unmarshal(f.calls[3].body, &delReq); err != nil || delReq.GetPlayerId() != 1001 {
+				t.Fatalf("route.del 请求错误: %+v %v", &delReq, err)
+			}
+			var retryPick msgpb.RouteRequest
+			if err := proto.Unmarshal(f.calls[4].body, &retryPick); err != nil ||
+				retryPick.GetPlayerId() != 1001 || retryPick.GetExcludeGameInstance() != 1 {
+				t.Fatalf("重选请求错误: %+v %v", &retryPick, err)
+			}
+		})
+	}
+}
+
+func TestDoLoginRetryExhausted(t *testing.T) {
+	login1 := msgids.PlayerLoginSubject(1, 1)
+	run := func(t *testing.T, secondPick *msgpb.RouteReply) {
+		f := &fakeCaller{
+			replies: map[string][]byte{
+				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				msgids.SubjectRouteDel:  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
+			},
+			replySeq: map[string][][]byte{
+				msgids.SubjectRoutePick: {
+					mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7}),
+					mustMarshal(t, secondPick),
+				},
+			},
+			errors: map[string]error{login1: natsclient.ErrNoResponders},
+		}
+		m := newTestModule(f)
+		_, err := m.doLogin(context.Background(), "alice", "secret")
+		var fe *flowError
+		if !errors.As(err, &fe) || fe.status != http.StatusServiceUnavailable {
+			t.Fatalf("期望 503 no game available，得到 %v", err)
+		}
+		// auth.login + 首次 pick + game1 失败 + route.del + 第二次 pick，不再打第二次 game
+		if len(f.calls) != 5 {
+			t.Fatalf("调用次数 = %d, want 5: %+v", len(f.calls), f.calls)
+		}
+	}
+	t.Run("no node left", func(t *testing.T) {
+		run(t, &msgpb.RouteReply{Code: 1, Message: "no game available"})
+	})
+	t.Run("sticky returns failed instance", func(t *testing.T) {
+		run(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7})
+	})
 }

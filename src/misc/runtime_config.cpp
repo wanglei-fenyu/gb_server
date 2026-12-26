@@ -1,4 +1,5 @@
 #include "misc/runtime_config.h"
+#include "misc/nats_subject.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -79,7 +80,15 @@ int RuntimeConfig::GroupOf(const std::string& service, int instance) const
 
 std::string RuntimeConfig::GameSubject(int group, int instance)
 {
-    return "gb.game." + std::to_string(group) + "." + std::to_string(instance);
+    return nats::InstancePrefix("game", group, instance);
+}
+
+int RuntimeConfig::WorkerCountOf(const std::string& service) const
+{
+    const auto it = workers.find(service);
+    if (it == workers.end() || it->second < 1)
+        return 1;
+    return it->second;
 }
 
 bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::string& err)
@@ -234,6 +243,39 @@ bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::str
         {
             err = At("player_route") + " 参数非法";
             return false;
+        }
+    }
+
+    // ---- worker（按服务配置 Normal Worker 数量，1..64；缺省 1）----
+    if (YAML::Node wk = root["worker"]; wk && wk.IsMap())
+    {
+        for (auto it = wk.begin(); it != wk.end(); ++it)
+        {
+            std::string name;
+            try { name = it->first.as<std::string>(); }
+            catch (const YAML::Exception&)
+            {
+                err = At("worker") + " 的服务名必须是字符串";
+                return false;
+            }
+            if (name.empty())
+            {
+                err = At("worker") + " 含空服务名";
+                return false;
+            }
+            int count = 0;
+            try { count = it->second.as<int>(); }
+            catch (const YAML::Exception&)
+            {
+                err = At("worker." + name) + " 必须是整数";
+                return false;
+            }
+            if (count < 1 || count > 64)
+            {
+                err = At("worker." + name) + " 数量非法: " + std::to_string(count) + "（应为 1..64）";
+                return false;
+            }
+            out.workers[name] = count;
         }
     }
     return true;

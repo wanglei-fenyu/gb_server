@@ -16,19 +16,46 @@ bool PlayerTable::Add(const GamePlayer& p, std::string& err)
         err = "player_table: 拒绝旧 epoch";
         return false;
     }
+    const bool inserted    = (it == players_.end());
     players_[p.player_id] = p;
+    if (inserted)
+        size_.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
 bool PlayerTable::Remove(uint64_t player_id)
 {
-    return players_.erase(player_id) > 0;
+    if (players_.erase(player_id) > 0)
+    {
+        size_.fetch_sub(1, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
+}
+
+void PlayerTable::Clear()
+{
+    players_.clear();
+    size_.store(0, std::memory_order_relaxed);
 }
 
 const GamePlayer* PlayerTable::Find(uint64_t player_id) const
 {
     const auto it = players_.find(player_id);
     return it == players_.end() ? nullptr : &it->second;
+}
+
+OfflineOutcome RemovePlayerOnOffline(PlayerTable& players, uint64_t player_id, uint64_t epoch)
+{
+    if (player_id == 0)
+        return OfflineOutcome::NotFound;
+    const GamePlayer* p = players.Find(player_id);
+    if (!p)
+        return OfflineOutcome::NotFound;
+    if (epoch != 0 && p->epoch != epoch)
+        return OfflineOutcome::StaleEpoch;
+    players.Remove(player_id);
+    return OfflineOutcome::Removed;
 }
 
 std::string GateSelector::Select(const std::vector<std::string>& gates) const

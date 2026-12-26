@@ -43,6 +43,16 @@ instances:
   mail:    [1]
   chat:    [1]
 
+# ---- 工作线程（按服务分别配置 Normal Worker 数量，每个 Worker 独立线程 + 独立 Lua 状态）----
+# 键为 service_types 中的服务名；未列出的服务默认 1。范围 1..64。
+# 每类服务的消息按玩家/实体 hash 固定落到其中一个 Worker（同玩家始终同线程处理）。
+# 修改后需要整类重启该服务实例才生效（Worker 数在进程启动时确定）。
+worker:
+  db: 2
+  game: 4
+  scene: 2
+  gateway: 4
+
 # ---- 运维管理面 ----
 admin:
   token: "${GB_ADMIN_TOKEN}"
@@ -101,8 +111,11 @@ lua:
   watch_interval_ms: 500
   debounce_ms: 400
   dir: ../script
-  # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua
+  # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua（Normal Worker）
   entry: ""
+  # 主线程（Main Worker，worker=0）入口脚本（相对 dir）：留空用 common/main_worker.lua；
+  # 可随时外部指定其它路径（如 server/<service>/main.lua）切换主线程加载的脚本，重启服务生效
+  main_entry: ""
 
 # ---- 分组（显式 group_id；一个组挂若干 game 与 gate，gate 只连同组 game） ----
 # weight 是一致性 hash 环的容量权重（虚拟节点数 = weight * virtual_nodes）。
@@ -110,6 +123,11 @@ groups:
   1: { weight: 1, game: [1], gateway: [1] }
 
 # ---- 消息编号与路由（编号清单在 res/config/message_ids.yml） ----
+# NATS 投递语义约定见 docs/NATS_ROUTING.md：
+#   - db 的 gb.auth.* / gb.player.* 走队列组 db-svc（多实例时一条请求只处理一次）
+#   - game 固定实例 subject：gb.game.<group>.<instance>.<action>
+#   - Go 的 mail / chat 走队列组 <服务名>-svc（SVC_NATS_QUEUE 默认值）
+#   - 广播：gb.<svc>.broadcast.<topic> / gb.<svc>.<group>.broadcast.<topic> / gb.group.<group>.broadcast.<topic>
 message_stride: 10000
 virtual_nodes: 64
 message_routes:

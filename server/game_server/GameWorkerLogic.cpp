@@ -4,12 +4,20 @@
 
 int GameWorkerLogic::OnStartup()
 {
+    if (deps_.shards)
+        shard_ = deps_.shards->At(deps_.shard_index);
+    if (!shard_)
+    {
+        LOG_ERROR("GameWorkerLogic: shard {} not built", deps_.shard_index);
+        return -1;
+    }
     // 注册处理器必须在 NetworkManager::Freeze() 之前（App::Run 保证该顺序）。
-    if (deps_.nats && *deps_.nats)
-        (*deps_.nats)->Register();
-    if (deps_.tcp && *deps_.tcp)
-        (*deps_.tcp)->Register();
-    LOG_INFO("GameWorkerLogic: handlers registered");
+    if (shard_->nats_handlers)
+        shard_->nats_handlers->Register();
+    if (shard_->tcp_handlers)
+        shard_->tcp_handlers->Register();
+    LOG_INFO("GameWorkerLogic: shard {}/{} started", deps_.shard_index,
+             deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
 
@@ -17,7 +25,8 @@ int GameWorkerLogic::OnUpdate(float /*elapsed*/) { return 0; }
 
 int GameWorkerLogic::OnTick(float elapsed)
 {
-    if (!deps_.load || !*deps_.load)
+    // 进程级负载只上报一次：由 shard 0 的 Worker 汇总全部分片玩家数。
+    if (deps_.shard_index != 0 || !deps_.load || !*deps_.load)
         return 0;
     since_report_ += elapsed;
     if (since_report_ < static_cast<float>(deps_.report_interval_sec))
@@ -31,6 +40,6 @@ int GameWorkerLogic::OnTick(float elapsed)
 
 int GameWorkerLogic::OnCleanup()
 {
-    LOG_INFO("GameWorkerLogic: cleanup");
+    LOG_INFO("GameWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

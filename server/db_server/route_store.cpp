@@ -27,6 +27,7 @@ bool RouteTable::Set(const PlayerRoute& route, std::string& err)
         err = "route_store: 路由字段非法";
         return false;
     }
+    std::lock_guard<std::mutex> lock(mutex_);
     const auto it = routes_.find(route.player_id);
     if (it != routes_.end() && route.epoch < it->second.epoch)
     {
@@ -40,19 +41,34 @@ bool RouteTable::Set(const PlayerRoute& route, std::string& err)
 
 bool RouteTable::Del(uint64_t player_id)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     return routes_.erase(player_id) > 0;
 }
 
 const PlayerRoute* RouteTable::Get(uint64_t player_id) const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     const auto it = routes_.find(player_id);
     return it == routes_.end() ? nullptr : &it->second;
 }
 
 uint64_t RouteTable::NextEpoch(uint64_t player_id) const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     const auto it = routes_.find(player_id);
     return it == routes_.end() ? 1 : it->second.epoch + 1;
+}
+
+std::size_t RouteTable::Size() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return routes_.size();
+}
+
+void RouteTable::Clear()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    routes_.clear();
 }
 
 std::string RouteStore::Key(uint64_t player_id) const

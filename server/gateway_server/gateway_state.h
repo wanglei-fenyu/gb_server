@@ -5,6 +5,7 @@
 //   SessionTable     已绑定玩家的客户端会话（含心跳活性）
 //   PendingReplyTable 转发给 game 的消息 ↔ 原客户端会话的等待表
 //   HeartbeatPolicy   协议层 ping/pong 的超时参数（config.yml heartbeat.client）
+//   SessionDirectory  会话 -> 所属逻辑 Worker 的跨线程索引（IO 线程断线回调按它派发）
 //
 // 均无时钟/网络依赖：时间由调用方以毫秒传入，便于单测覆盖超时分支。
 // ============================================================================
@@ -12,7 +13,9 @@
 
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace gb::gateway
@@ -52,6 +55,11 @@ public:
     bool Unbind(uint64_t player_id);
     bool UnbindBySession(const gb::SessionPtr& session);
 
+    /// 取出并移除绑定（离线/断线清理用；不存在返回 false）。
+    bool Take(uint64_t player_id, ClientSession& out);
+    /// 按会话取出并移除绑定（TCP 连接关闭时不知道玩家 ID，用会话反查）。
+    bool TakeBySession(const gb::SessionPtr& session, ClientSession& out);
+
     const ClientSession* Find(uint64_t player_id) const;
     bool                 IsBound(uint64_t player_id) const { return Find(player_id) != nullptr; }
     std::size_t          Size() const { return sessions_.size(); }
@@ -64,8 +72,41 @@ public:
     /// 返回 idle 超时的 player_id 列表并删除。
     std::vector<uint64_t> Expire(int64_t now_ms, const HeartbeatPolicy& policy);
 
+    /// 与 TickMiss/Expire 同样的判定，但返回被移除的完整会话信息（离线通知要用到
+    /// game_instance / epoch / session），用于踢线并通知 game/scene。
+    std::vector<ClientSession> TakeMissed(int64_t now_ms, const HeartbeatPolicy& policy);
+    std::vector<ClientSession> TakeExpired(int64_t now_ms, const HeartbeatPolicy& policy);
+
 private:
     std::map<uint64_t, ClientSession> sessions_;
+};
+
+/// 会话 -> 所属逻辑 Worker 的索引：
+///   - 会话绑定/解绑发生在分片 Worker 线程，TCP 关闭回调发生在 IO 线程；
+///   - 只存路由信息（会话裸指针 + Worker 下标），不持有会话（生命周期由连接持有）。
+/// 所有方法内部加锁，供 IO 线程与 Worker 线程并发调用。
+class SessionDirectory
+{
+public:
+    /// 登记玩家的当前会话归属；同一玩家重绑（顶号）会替换旧会话条目。
+    void Bind(uint64_t player_id, const gb::Session* session, size_t worker_index);
+    /// 按玩家解绑（不影响已被替换的新会话）。
+    void Unbind(uint64_t player_id);
+    /// 仅当该会话仍是当前绑定项时才移除（避免旧连接离线误删顶号后的新会话）。
+    void UnbindBySession(const gb::Session* session);
+    /// IO 线程关闭会话时调用：取出该会话的路由信息并移除（未登记返回 false）。
+    bool TakeBySession(const gb::Session* session, uint64_t& player_id, size_t& worker_index);
+    size_t Size() const;
+
+private:
+    struct Entry
+    {
+        uint64_t player_id{0};
+        size_t   worker_index{0};
+    };
+    mutable std::mutex mutex_;
+    std::unordered_map<const gb::Session*, Entry>       by_session_;
+    std::unordered_map<uint64_t, const gb::Session*>    by_player_;
 };
 
 struct PendingReply

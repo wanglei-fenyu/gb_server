@@ -45,6 +45,10 @@ protected:
     /// 读取 config.yml 的 log: 段，按 logs/<service>/<service><实例号>_<时间戳>.log 落盘
     virtual GbLogOptions BuildLogOptions() override;
 
+    /// TCP 已接受连接关闭回调（在连接所属 IO 线程调用；子类若需感知客户端断线，
+    /// 必须自行保证线程安全，通常只做索引查询后 Post 到对应逻辑 Worker）。
+    virtual void OnSessionClosed(const gb::SessionPtr& /*session*/) {}
+
     /// 子类可重写以注册自定义的 Listen/Register 处理器。
     /// 在 OnInit() 中，Worker 创建之后、Server::Start() 之后调用
     /// （此时 server_->GetIoServicePool() 已可用，可共享 IO 池的 io_context）。
@@ -53,7 +57,16 @@ protected:
     /// 子类覆盖以注入自己的逻辑 Worker（按服务分模块的正规扩展点）。
     /// 默认返回 DefaultWorkerLogic；调用发生在配置段与编号清单加载之后，
     /// 因此子类可用 Runtime() / Catalog() 做构造注入。
-    virtual std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic();
+    ///
+    /// 多逻辑 Worker：框架按 config.yml 的 worker.<service>（默认 1）创建
+    /// shard_count 个 Normal Worker，逐个调用本函数（shard_index 从 0 开始）。
+    /// 每个 shard 的 OnStartup 在各自 Worker 线程内执行，可安全注册该片的
+    /// 网络处理器（自动按当前 Worker 归位）与 NATS 分片槽位。
+    virtual std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,
+                                                                size_t shard_count);
+
+    /// 本服务当前创建的逻辑 Worker 数（>=1）。
+    size_t WorkerShardCount() const { return worker_shard_count_; }
 
     /// 新增配置段、编号清单、etcd 注册器（供子类 WorkerLogic 读取/注入）。
     const gb::config::RuntimeConfig&         Runtime() const { return runtime_; }
@@ -82,4 +95,6 @@ protected:
     std::shared_ptr<gb::net::MessageCatalog> catalog_;
     /// etcd 结构化注册器（lease + keepalive + 组键）
     gb::ServiceRegistry registry_;
+    /// 本服务的逻辑 Worker 数（config.yml worker.<service>，启动时固定）
+    size_t worker_shard_count_{1};
 };

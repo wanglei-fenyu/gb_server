@@ -1,5 +1,6 @@
 ﻿#include "router.h"
 #include "worker/worker_manager.h"
+#include "log/log.h"
 
 namespace gb
 {
@@ -26,6 +27,26 @@ namespace gb
         worker_index_selector_ = std::move(selector);
     }
 
+    void Router::AllowUnboundTypes(std::vector<uint32_t> types)
+    {
+        std::lock_guard<std::shared_mutex> lock(strategy_mutex_);
+        unbound_types_ = std::move(types);
+    }
+
+    bool Router::IsUnboundAllowed(uint32_t message_type) const
+    {
+        auto frozen = frozen_strategy_.load(std::memory_order_acquire);
+        if (frozen)
+            return frozen->unbound_types.find(message_type) != frozen->unbound_types.end();
+        std::shared_lock<std::shared_mutex> lock(strategy_mutex_);
+        for (const uint32_t t : unbound_types_)
+        {
+            if (t == message_type)
+                return true;
+        }
+        return false;
+    }
+
     void Router::Freeze()
     {
         route_table_.Freeze();
@@ -35,8 +56,17 @@ namespace gb
             std::lock_guard<std::shared_mutex> lock(strategy_mutex_);
             frozen->route_key_selector    = route_key_selector_;
             frozen->worker_index_selector = worker_index_selector_;
+            frozen->unbound_types.insert(unbound_types_.begin(), unbound_types_.end());
         }
         frozen_strategy_.store(frozen, std::memory_order_release);
+    }
+
+    WorkerWeakPtr Router::PickStatelessWorker(uint32_t message_type, uint64_t route_id) const
+    {
+        auto* workers = route_table_.GetWorkerRef(route_table_.ResolveServiceWorkerType((MessageType)message_type));
+        if (!workers || workers->empty())
+            return {};
+        return PickWorker(*workers, (MessageType)message_type, route_id);
     }
 
     WorkerWeakPtr Router::PickWorker(const std::vector<WorkerWeakPtr>& workers, MessageType message_type, uint64 route_id) const
@@ -118,15 +148,13 @@ namespace gb
 				}
 				return {};
 			}
-			return {};
+			// 未绑定：仅入口类消息允许按 Stateless hash 兜底，其余直接丢
+			if (!IsUnboundAllowed(message_type))
+				return {};
 		}
 
-		// Policy::Stateless：纯 hash 路由
-		auto* workers = route_table_.GetWorkerRef(route_table_.ResolveServiceWorkerType((MessageType)message_type));
-		if (!workers || workers->empty())
-			return {};
-
-		auto target = PickWorker(*workers, (MessageType)message_type, user_unique_id).lock();
+		// Policy::Stateless（或 Stateful 未绑定兜底）：纯 hash 路由
+		auto target = PickStatelessWorker(message_type, user_unique_id).lock();
 		if (!target)
 			return {};
 
@@ -138,23 +166,105 @@ namespace gb
 
     // ── 实体路由 ──────────────────────────────────────────────────
 
+	size_t Router::ResolveWorkerIndex(uint32_t message_type, uint64_t user_unique_id) const
+	{
+		if (user_unique_id == 0)
+			return 0; // 系统消息固定主线程 Worker
+
+		if (policy_ == Policy::Stateful)
+		{
+			const uint32_t worker_index = entity_route_table_.Lookup(user_unique_id);
+			if (worker_index != LockFreeRouteTable::kInvalidWorker)
+				return worker_index;
+			// 未绑定：仅入口类消息允许按 Stateless hash 兜底，其余丢弃
+			if (!IsUnboundAllowed(message_type))
+				return kInvalidWorkerIndex;
+		}
+
+		// Policy::Stateless（或 Stateful 未绑定兜底）：与 GetExecutor 同一套 hash 选 Worker
+		auto target = PickStatelessWorker(message_type, user_unique_id).lock();
+		if (!target)
+			return kInvalidWorkerIndex;
+		return target->GetIndex();
+	}
+
     void Router::BindSingleEntity(uint64_t entity_id, uint32_t worker_index)
     {
         entity_route_table_.BindSingle(entity_id, worker_index);
+        entity_routes_dirty_ = true;
     }
 
     void Router::BindEntity(uint64_t entity_begin, uint64_t entity_end, uint32_t worker_index)
     {
         entity_route_table_.Bind(entity_begin, entity_end, worker_index);
+        entity_routes_dirty_ = true;
     }
 
     void Router::UnbindEntity(uint64_t entity_id)
     {
         entity_route_table_.Unbind(entity_id);
+        entity_routes_dirty_ = true;
+    }
+
+    void Router::SubmitBindSingle(uint64_t entity_id, uint32_t worker_index,
+                                  std::function<void()> on_applied)
+    {
+        std::lock_guard<std::mutex> lock(entity_ops_mutex_);
+        EntityOp op;
+        op.kind         = EntityOp::Kind::BindSingle;
+        op.entity_id    = entity_id;
+        op.worker_index = worker_index;
+        op.on_applied   = std::move(on_applied);
+        pending_entity_ops_.push_back(std::move(op));
+    }
+
+    void Router::SubmitUnbind(uint64_t entity_id, std::function<void()> on_applied)
+    {
+        std::lock_guard<std::mutex> lock(entity_ops_mutex_);
+        EntityOp op;
+        op.kind       = EntityOp::Kind::Unbind;
+        op.entity_id  = entity_id;
+        op.on_applied = std::move(on_applied);
+        pending_entity_ops_.push_back(std::move(op));
     }
 
     void Router::FreezeEntityRoutes()
     {
-        entity_route_table_.Freeze();
+        std::vector<EntityOp> ops;
+        {
+            std::lock_guard<std::mutex> lock(entity_ops_mutex_);
+            ops.swap(pending_entity_ops_);
+        }
+        for (const auto& op : ops)
+        {
+            if (op.kind == EntityOp::Kind::BindSingle)
+                entity_route_table_.BindSingle(op.entity_id, op.worker_index);
+            else
+                entity_route_table_.Unbind(op.entity_id);
+        }
+        // 无变更时跳过快照发布（每帧调用，避免空转排序/分配）
+        if (!ops.empty() || entity_routes_dirty_)
+        {
+            entity_route_table_.Freeze();
+            entity_routes_dirty_ = false;
+        }
+        // 快照发布后再回调：回调里读路由一定能看到新绑定
+        for (const auto& op : ops)
+        {
+            if (!op.on_applied)
+                continue;
+            try
+            {
+                op.on_applied();
+            }
+            catch (const std::exception& e)
+            {
+                LOG_ERROR("Router: entity op callback failed: {}", e.what());
+            }
+            catch (...)
+            {
+                LOG_ERROR("Router: entity op callback failed (unknown)");
+            }
+        }
     }
 }

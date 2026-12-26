@@ -64,8 +64,8 @@ inline constexpr int64_t MESSAGE_MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // 整条�
 
 | mode | 路径 | 无处理器时 |
 |---|---|---|
-| `Msg (0)` | `Router` → `ListenMap`（`type % 10000` 映射 Worker）→ `listen_func` | `gb_messages_dropped_total{reason="no_handler"}` |
-| `Request (1)` | `FindRpcFunction(method)` → `rpc_listen_fun` | `gb_messages_dropped_total{reason="no_rpc_handler"}` |
+| `Msg (0)` | `Router::ResolveWorkerIndex(type, uid)` → 按目标 Worker 槽位取 `ListenMap`（未注册回退槽位 0）→ `listen_func` | 无 Worker：`no_worker`；无处理器：`gb_messages_dropped_total{reason="no_handler"}` |
+| `Request (1)` | `ResolveWorkerIndex` → 按目标槽位取 `RpcInterfaceMap`（未注册回退槽位 0）→ `rpc_listen_fun` | 无 Worker：`no_worker`；无处理器：`no_rpc_handler` |
 | `Response (2)` | 解码 `SequenceId`（worker_index + local_seq）→ `TakePendingRpc` → `Done` | 目标 Worker 不存在：`unknown_worker` |
 
 - `Meta` 解析失败：`gb_messages_dropped_total{reason="invalid_meta"}`。
@@ -102,6 +102,7 @@ inline constexpr int64_t MESSAGE_MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // 整条�
   | `gb_rpc_failed_total` | 发送前失败（无 session、无可用 timer 等） |
 
 - RPC 请求/响应路由：`method` 由 `MD5Hash64(method)` 映射；响应通过 `sequence` 携带 `worker_index + local_seq` 回原 Worker。
+- 多逻辑 Worker：`ListenMap` / `RpcInterfaceMap` 每个 Worker 槽位一份（槽位 0 是主线程兼全局兜底），注册按当前线程所属 Worker 归位；`Router::PickWorker` 与 NATS 分片订阅使用同一套 `key % N`，详见 [NATS 路由规范·多逻辑 Worker 分片](../../docs/NATS_ROUTING.md#5-多逻辑-worker-分片进程内)。
 - 注册表热更新支持见 [Lua 与热重载](../script/README.md)（`NetworkManager` 冻结后写时复制）。
 
 ## 6. 定时器与日志相关修复

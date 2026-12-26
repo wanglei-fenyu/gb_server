@@ -56,6 +56,11 @@ service_types:                    # 键 = 连续 APP_TYPE；kinds = 该类监听
   7: { name: chat,    kind: go,  kinds: [go_http] }
 instances:                        # 每类服务要启动的实例号（从 1 开始）
   db: [1]  game: [1]  scene: [1]  gateway: [1]  login: [1]  mail: [1]  chat: [1]
+worker:                           # 每个 C++ 服务的逻辑 Worker 数量（1..64，缺省 1），改了要重启该服务
+  db: 2
+  game: 4
+  scene: 2
+  gateway: 4
 admin:    { token: "${GB_ADMIN_TOKEN}" }
 pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ... }
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }

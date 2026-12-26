@@ -1,6 +1,7 @@
 #pragma once
 #include "misc/singleton.h"
 #include "worker.h"
+#include "sharding.h"
 #include <functional>
 #include <limits>
 #include <thread>
@@ -22,6 +23,8 @@ namespace gb
         size_t Size() const;
         WorkerPtr GetWorker(size_t index) const;
         WorkerPtr GetCurWorker() const;
+        /// 当前线程所属 Worker 的下标（主线程/未归属为 0），注册处理器/订阅时定位槽位。
+        size_t    CurrentWorkerIndex() const;
         std::vector<std::thread>& GetThreads();
         std::vector<WorkerPtr>&   GetWorkers();
         bool                      PostToWorker(size_t index, const std::function<void()>& handler) const;
@@ -31,15 +34,23 @@ namespace gb
         bool                      IsMainThread() const;
         void                      BroadcastToWorkers(const std::function<void(const WorkerPtr&)>& dispatcher);
 
+        /// 已创建的 Normal Worker 数量（不含 main worker）。
+        size_t                    NormalWorkerCount() const;
+        /// 按 key 的默认分片哈希计算归属的 Normal Worker 下标（1..N）。
+        /// 与 Router::Stateless 默认 hash 规则一致（key % N）；没有 Normal Worker 返回 0。
+        size_t                    ShardWorkerIndex(uint64_t key) const;
+
         /// 停止所有普通 worker 并等待线程退出（worker 线程内排干队列并执行 OnCleanup）。
         /// 主 worker 运行在主线程，不在此 join；可重复调用。
         void                      StopAndJoinWorkers();
     private:
         WorkerPtr                                     main_worker_;
         std::vector<WorkerPtr>                        workers;
+        /// 已创建的 Normal Worker 数量（热路径只读，避免分片投递时加锁）
+        std::atomic<size_t>                           normal_worker_count_{0};
         std::vector<std::thread>                      worker_threads;
         std::thread::id                               main_thread_id_;
-        std::mutex                                    mutex_;
+        mutable std::mutex                            mutex_;
 	};
 
 

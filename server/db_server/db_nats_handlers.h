@@ -57,7 +57,8 @@ private:
                      const std::string& reply_to);
 
     /// 按 group 配置构造 game 候选节点（后续接入 etcd 负载缓存可替换）。
-    std::vector<gb::GameNode> CandidateNodes() const;
+    /// exclude_instance > 0 时排除该实例（路由失效重选，避免再次选中刚失败的节点）。
+    std::vector<gb::GameNode> CandidateNodes(int exclude_instance = 0) const;
 
     static gb::Meta ResponseMeta(const gb::Meta& req);
     static bool Parse(const std::vector<uint8_t>& data, google::protobuf::Message& msg);

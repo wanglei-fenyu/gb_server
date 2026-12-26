@@ -48,7 +48,7 @@ Linux / macOS：
 - **退出面板**：只退出面板进程。
 
 左列按 `tools/services.json` 里的 `category` 分类列出实例（现在的目录是核心：db / game / scene，
-接入：gateway，登录与业务：login / mail / chat），每行是状态点、名字、主端口。选中后右侧显示该实例的详情和操作。
+接入：gateway，登录与业务：login / mail / chat），每行是状态点、名字、主端口；C++ 实例配了多个逻辑 Worker 时（`config.yml` 的 `worker.<服务名>` > 1）名字和端口之间会多一个小标签（如 `w4`），选中后详情行也会显示 `worker N`。
 
 实例状态有三种：
 

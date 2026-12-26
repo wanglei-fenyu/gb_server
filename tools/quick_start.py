@@ -244,7 +244,41 @@ def read_port_config(path: Path) -> dict:
             raise LayoutError(
                 f"service_types.{spec['app_type']}.kinds={st['kinds']}，与 tools/services.json 里 "
                 f"{name} 的 {spec['kinds']} 不一致")
-    return {"stride": stride, "bases": bases}
+
+    # worker: 每类服务的逻辑 Worker 数量（C++ 服务读取，1..64，缺省 1）。
+    workers: dict[str, int] = {}
+    lines = text.replace("\r\n", "\n").split("\n")
+    for idx, raw in enumerate(lines):
+        s = raw.split("#", 1)[0].rstrip()
+        if not re.match(r"^worker:\s*(\{.*\})?\s*$", s):
+            continue
+        flow = re.match(r"^worker:\s*\{(.*)\}\s*$", s)
+        if flow:
+            for pair in flow.group(1).split(","):
+                pair = pair.strip()
+                if not pair:
+                    continue
+                kv = re.match(r"^([\w-]+)\s*:\s*(\d+)$", pair)
+                if not kv:
+                    raise LayoutError(f"{path} worker 段无法解析: {pair!r}")
+                workers[kv.group(1)] = int(kv.group(2))
+            break
+        for line in lines[idx + 1:]:
+            clean = line.split("#", 1)[0].rstrip()
+            if clean and not clean[0].isspace():
+                break
+            if not clean.strip():
+                continue
+            m = re.match(r"^\s+([\w-]+):\s*(\d+)\s*$", clean)
+            if not m:
+                raise LayoutError(f"{path} worker 段无法解析: {clean.strip()!r}")
+            workers[m.group(1)] = int(m.group(2))
+        break
+    for name, count in workers.items():
+        if not 1 <= count <= 64:
+            raise LayoutError(f"{path} worker.{name}={count} 超出 1..64")
+
+    return {"stride": stride, "bases": bases, "workers": workers}
 
 
 def validate(instances: dict[str, list[int]], groups: dict[int, dict], cfg: dict) -> None:

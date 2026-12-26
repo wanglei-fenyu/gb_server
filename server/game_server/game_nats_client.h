@@ -8,6 +8,7 @@
 #include "game_login_service.h"
 #include "middleware/etcd/service_registry.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -34,22 +35,23 @@ private:
 };
 
 /// 周期性把本实例负载写进 etcd（供 db 的 route.pick 挑最闲 game）。
+/// load 为进程级玩家总数提供者（汇总所有分片）；只由其中一个分片 Worker 周期调用。
 class EtcdLoadReporter
 {
 public:
     EtcdLoadReporter(gb::ServiceRegistry* registry,
-                     std::shared_ptr<PlayerTable> players, int capacity)
-        : registry_(registry), players_(std::move(players)), capacity_(capacity) {}
+                     std::function<std::size_t()> load, int capacity)
+        : registry_(registry), load_(std::move(load)), capacity_(capacity) {}
 
     /// 返回是否成功；失败原因写 err（不影响主流程，只记日志）。
     bool Report(std::string& err);
     int  LastReported() const { return last_reported_; }
 
 private:
-    gb::ServiceRegistry*       registry_{nullptr};
-    std::shared_ptr<PlayerTable> players_;
-    int                        capacity_{0};
-    int                        last_reported_{-1};
+    gb::ServiceRegistry*         registry_{nullptr};
+    std::function<std::size_t()> load_;
+    int                          capacity_{0};
+    int                          last_reported_{-1};
 };
 
 } // namespace gb::game
