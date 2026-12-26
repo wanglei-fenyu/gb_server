@@ -9,7 +9,7 @@
 
 ```bash
 # 生成/补全 res/config/.env（随机 GB_ADMIN_TOKEN、GB_ADVERTISE_IP 等）
-# 同时写入 deploy/prometheus/secrets/admin_token（600 权限、无换行）
+# 同时写入 deploy/prometheus/secrets/admin_token（644 权限、无换行；容器内 Prometheus 以 nobody 运行，不能是 600）
 ./tools/init_env.sh          # 或 python3 tools/init_env.py
 
 # 核对 token 一致（末尾必须无换行）
@@ -99,7 +99,8 @@ curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| target `401` / `403` | `admin_token` 与 `.env` 的 `GB_ADMIN_TOKEN` 不一致（注意末尾换行、600 权限），或服务未重启未加载新 token |
+| target `401` / `403` | `admin_token` 与 `.env` 的 `GB_ADMIN_TOKEN` 不一致（注意末尾换行），或服务未重启未加载新 token |
+| target `unable to read authorization credentials ... permission denied` | `admin_token` 权限 600 且属主不是容器用户：容器内 Prometheus 以 `nobody`(65534) 运行；`chmod 644 deploy/prometheus/secrets/admin_token`（或 `sudo chown 65534:65534`），然后 `restart prometheus` |
 | target `connection refused` | 对应服务未启动 / admin 端口未监听；用 `ss -ltnp` 核对；确认容器使用 host 网络 |
 | 只有 7 个 target | `prometheus.yml` 未补 2 号实例（30201/30301/30401）；补齐后 `docker compose -f deploy/grafana/docker-compose.yml restart prometheus` |
 | 2 号实例 target down | 实际只启动了单实例；删掉对应 target，或保留作占位 |

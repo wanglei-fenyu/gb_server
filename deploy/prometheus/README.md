@@ -55,7 +55,7 @@ Go 侧自定义指标（`go_services/internal/common/metrics`，见 [Go 服务�
 ```bash
 sudo mkdir -p /etc/prometheus/secrets
 printf '%s' "$GB_ADMIN_TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
-sudo chmod 600 /etc/prometheus/secrets/admin_token
+sudo chmod 644 /etc/prometheus/secrets/admin_token   # 运行 Prometheus 的用户（容器内是 nobody）必须可读
 ```
 
 `secrets/` 已被 `.gitignore` 忽略，禁止把真实 token 提交进仓库。
@@ -108,6 +108,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 ## 6. 排查常见问题
 
 - **target 显示 DOWN + 401**：`admin_token` 文件内容与进程启动环境变量 `GB_ADMIN_TOKEN` 不一致（注意末尾不能带 `\r\n`）。
+- **target 显示 DOWN + `unable to read authorization credentials ... permission denied`**：token 文件权限 600 且属主不是容器用户（Prometheus 容器以 `nobody`/65534 运行）；`chmod 644 deploy/prometheus/secrets/admin_token`，再 `docker compose -f deploy/grafana/docker-compose.yml restart prometheus`。
 - **target 显示 DOWN + connection refused**：进程未启动、端口未监听，或 Prometheus 容器未使用 host 网络无法访问 `127.0.0.1`。
 - **`/readyz` 未就绪**：直接 `curl http://127.0.0.1:<port>/readyz` 查看逐项检查 JSON；该端点免鉴权，不受 token 影响。
 
@@ -140,7 +141,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 # 1) token 文件（仓库内路径，已被 .gitignore 忽略；单行、无引号、末尾无换行）
 mkdir -p deploy/prometheus/secrets
 printf '%s' "$GB_ADMIN_TOKEN" > deploy/prometheus/secrets/admin_token
-chmod 600 deploy/prometheus/secrets/admin_token
+chmod 644 deploy/prometheus/secrets/admin_token   # 容器内 Prometheus 以 nobody 运行，600 会 permission denied
 
 # 2) 可选：Grafana 管理员密码（不设默认 admin，仅限本地/内网）
 export GB_GRAFANA_PASSWORD='换成你的强口令'

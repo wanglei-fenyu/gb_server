@@ -18,7 +18,7 @@
 # 1) 进程已启动，且 deploy/prometheus/secrets/admin_token 已按 README 第 2 节写好
 mkdir -p deploy/prometheus/secrets
 printf '%s' "$GB_ADMIN_TOKEN" > deploy/prometheus/secrets/admin_token
-chmod 600 deploy/prometheus/secrets/admin_token
+chmod 644 deploy/prometheus/secrets/admin_token   # 容器内 Prometheus 以 nobody 运行，需其他用户可读
 
 # 2) 启动监控栈
 docker compose -f deploy/grafana/docker-compose.yml up -d

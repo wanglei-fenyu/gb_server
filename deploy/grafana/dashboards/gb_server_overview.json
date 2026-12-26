@@ -857,14 +857,14 @@
             {
               "options": {
                 "0": {
-                  "color": "red",
-                  "index": 1,
-                  "text": "过载"
-                },
-                "1": {
                   "color": "green",
                   "index": 0,
                   "text": "正常"
+                },
+                "1": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "过载"
                 }
               },
               "type": "value"

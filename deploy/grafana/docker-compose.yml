@@ -5,7 +5,7 @@
 #   2) 准备 token 文件（值必须与 GB_ADMIN_TOKEN 完全一致，单行、末尾无换行）：
 #        mkdir -p deploy/prometheus/secrets
 #        printf '%s' "$GB_ADMIN_TOKEN" > deploy/prometheus/secrets/admin_token
-#        chmod 600 deploy/prometheus/secrets/admin_token
+#        chmod 644 deploy/prometheus/secrets/admin_token   # 644：容器内 Prometheus 以 nobody 运行，600 会 permission denied
 #   3) 可选：export GB_GRAFANA_PASSWORD=<强口令>（不设默认 admin，仅限本地/内网）
 #
 # 启动：docker compose -f deploy/grafana/docker-compose.yml up -d
