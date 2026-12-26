@@ -99,6 +99,6 @@ add_subdirectory(tests)
 
 # Game server processes
 add_subdirectory(server/db_server)
-add_subdirectory(server/login_server)
+add_subdirectory(server/game_server)
 add_subdirectory(server/gateway_server)
 add_subdirectory(server/scene_server)

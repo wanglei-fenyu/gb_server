@@ -3,15 +3,31 @@
 > 📖 项目手册总索引：[docs/README.md](../../docs/README.md)；运维专题见 [operations](../../docs/operations/README.md)。
 
 本目录提供 Prometheus 抓取配置与告警规则示例，接入对象是每个进程内置的 admin HTTP 服务（监听 `GB_BIND_IP`，默认 `0.0.0.0`）。
+C++ 进程走 job `gb_server`（`gb_*` 指标），Go 服务走 job `gb_go`（`gb_go_*` 指标，直接在 `go_http` 端口暴露 `/metrics`）；
+两者共用同一个 Bearer token 与 `res/config/config.yml` 的 `admin.token`。
 
 ## 1. 端口与端点
 
 | 进程 | admin 端口（instance_id=1） | 说明 |
 |---|---|---|
-| `db_server` (APP_DB_MGR) | 30000 | `port_bases.admin + type_slot(1)*port_stride + (实例号 - 1)` |
-| `login_server` | 30300 | 同上，`type_slot(8)=3` |
-| `scene_server` (APP_SPACE) | 30500 | 同上，`type_slot(32)=5` |
-| `gateway_server` | 30700 | 同上，`type_slot(128)=7` |
+| `db_server` (`APP_DB=1`) | 30100 | `port_bases.admin + app_type * port_stride + (实例号 - 1)` |
+| `game_server` (`APP_GAME=2`) | 30200 | 同上，`app_type=2` |
+| `scene_server` (`APP_SCENE=3`) | 30300 | 同上，`app_type=3` |
+| `gateway_server` (`APP_GATEWAY=4`) | 30400 | 同上，`app_type=4` |
+
+Go 服务**没有独立 admin 端口**，`/metrics` 直接挂在 `go_http` 端口（job `gb_go`）：
+
+| 进程 | go_http 端口（instance_id=1） | 说明 |
+|---|---|---|
+| `login-server` (`APP_LOGIN=5`) | 18500 | `port_bases.go_http + app_type * port_stride + (实例号 - 1)` |
+| `mail-server` (`APP_MAIL=6`) | 18600 | 同上，`app_type=6` |
+| `chat-server` (`APP_CHAT=7`) | 18700 | 同上，`app_type=7` |
+
+Go 侧自定义指标（`go_services/internal/common/metrics`，见 [Go 服务约定](../../go_services/README.md)）：
+`gb_go_http_requests_total` / `gb_go_http_request_duration_seconds` / `gb_go_http_requests_in_flight`、
+`gb_go_nats_messages_published_total` / `gb_go_nats_calls_total` / `gb_go_nats_call_duration_seconds` /
+`gb_go_nats_connected`、`gb_go_etcd_connected` / `gb_go_etcd_connect_failures_total` /
+`gb_go_etcd_operations_total`、`gb_go_build_info` / `gb_go_uptime_seconds`。
 
 - 免鉴权：`GET /healthz`、`GET /livez`、`GET /readyz`
 - Bearer token：`GET /metrics`、`GET /version`、`POST /admin/log/level`
@@ -71,17 +87,21 @@ promtool check config deploy/prometheus/prometheus.yml
 promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
-启动后访问 `http://127.0.0.1:9090/targets`，应看到 `gb_server` 任务下 4 个 target 均为 `UP`；在 `http://127.0.0.1:9090/graph` 查询 `up{job="gb_server"}` 可验证。
+启动后访问 `http://127.0.0.1:9090/targets`，应看到 `gb_server` 任务下 4 个与 `gb_go` 任务下 3 个 target 均为 `UP`；在 `http://127.0.0.1:9090/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
 
 ## 5. 告警规则
 
-`alert_rules.yml` 内置三条规则：
+`alert_rules.yml` 内置七条规则（C++ 3 条 + Go 4 条）：
 
 | 告警 | 条件 | 含义 |
 |---|---|---|
 | `GbServerTargetDown` | `up{job="gb_server"} == 0` 持续 1m | 进程退出 / admin 不可达 / token 不一致 |
 | `GbServerLoginFailedBurst` | 5 分钟登录失败 > 100 | 撞库或暴力破解 |
 | `GbServerRateLimitBurst` | 5 分钟触发限流 > 20 | 限流频繁触发 |
+| `GbGoTargetDown` | `up{job="gb_go"} == 0` 持续 1m | Go 服务退出 / go_http 不可达 / token 不一致 |
+| `GbGoHttp5xxBurst` | 5 分钟 `gb_go_http_requests_total{code=~"5.."}` > 20 | Go HTTP 接口异常 |
+| `GbGoNatsDisconnected` | `gb_go_nats_connected == 0` | Go 侧 NATS 断连 |
+| `GbGoEtcdConnectFailures` | 5 分钟 `gb_go_etcd_connect_failures_total` > 5 | Go 侧 etcd 连接持续失败 |
 
 告警通知需自行接入 Alertmanager（`gb_server` 的进程内置指标不包含主机资源指标，建议同时部署 node_exporter）。
 
@@ -101,7 +121,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
 - Grafana 只需要能访问 Prometheus 的 HTTP API，**不需要** `GB_ADMIN_TOKEN`；`/metrics` 的 Bearer token 只由 Prometheus 的 `bearer_token_file` 提供。
-- 所有抓取序列都带 target 标签 `app`（`login` / `gateway` / `space` / `dbmgr`），看板顶部用模板变量 `app` 多选过滤，同一条 PromQL 适用于 4 个服务。
+- 所有抓取序列都带 target 标签 `app`（C++：`db` / `game` / `scene` / `gateway`；Go：`login` / `mail` / `chat`），两份看板顶部都用模板变量 `app` 多选过滤，同一条 PromQL 适用于同类全部服务。
 - 仓库已备好开箱即用的资源（`deploy/grafana/`）：
 
 | 路径 | 作用 |
@@ -110,6 +130,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 | `deploy/grafana/provisioning/datasources/prometheus.yml` | 预置数据源 `gb-prometheus`（uid 固定 `gb-prometheus`，启动即连） |
 | `deploy/grafana/provisioning/dashboards/gb_server.yml` | 看板自动加载（文件夹 `gb_server`，30s 重扫） |
 | `deploy/grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》（7 行 21 个面板） |
+| `deploy/grafana/dashboards/gb_go_services.json` | 预置看板《Go 服务运行总览》（12 个面板，全部 `gb_go_*` 指标） |
 
 ### 7.1 方式 A：compose 一键起（Linux，推荐）
 
@@ -219,7 +240,7 @@ docker run -d --name gb-grafana --network host \
 - **模板变量 `app`**：`label_values(up{job="gb_server"}, app)`，多选 + All；选单个服务即只看该服务。
 - **`$__rate_interval`**：Grafana 按数据源 `timeInterval: 15s` 取至少 4 个采样点，避免稀疏数据时 `rate` 空窗；告警规则里仍用固定 `[5m]`。
 - **No data 属正常**：指标按首次使用出现（`gb_messages_*` 要收发、`gb_auth_*` 只在有认证接口的进程、`gb_rpc_duration_seconds_*` 只统计成功 RPC）；把时间范围拉长到 1h 或先制造流量。
-- **`gb_build_info` 的 app 标签**：target 自带 `app`（login/gateway/space/dbmgr），Prometheus 默认 `honor_labels: false`，会把进程自报的 app 改名为 `exported_app`；按 `app=~"$app"` 过滤、看 `version` 即可（预置表格已隐藏多余标签）。
+- **`gb_build_info` 的 app 标签**：target 自带 `app`（db/game/scene/gateway），Prometheus 默认 `honor_labels: false`，会把进程自报的 app 改名为 `exported_app`；按 `app=~"$app"` 过滤、看 `version` 即可（预置表格已隐藏多余标签）。
 - **告警不在看板里**：预置看板只做可视化，告警口径见 7.5。
 
 ### 7.4 常用补充查询（自己加面板用）

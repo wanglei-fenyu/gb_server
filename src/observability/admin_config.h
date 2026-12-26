@@ -7,9 +7,9 @@
 //   port_stride: 100
 //   port_bases: { admin: 30000 }
 //   service_types:
-//     8: { name: login, kinds: [tcp, admin] }
+//     4: { name: login, kinds: [tcp, admin] }
 //   instances:
-//     login: [1]    # 端口 = 30000 + type_slot(8)*100 + (1 - 1) = 30300
+//     login: [1]    # 端口 = 30000 + 4*100 + (1 - 1) = 30400
 //
 // service_types.kinds 未声明 admin（或 port_bases 未配 admin）时功能关闭（enabled=false，不算错误）。
 #include <cstdint>

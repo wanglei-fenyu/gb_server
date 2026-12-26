@@ -31,7 +31,7 @@ struct Config
 /// 进程级 Lua 配置（懒加载自 config.yml 的 lua.*；缺省按构建模式）。
 const Config& GetConfig();
 
-/// 设置当前服务名（dbmgr/login/space/gateway），用于缺省推导入口 server/<name>/main.lua。
+/// 设置当前服务名（db/game/login/gateway），用于缺省推导入口 server/<name>/main.lua。
 /// 必须在首次 GetConfig() 之前调用（ServerApp 构造期间）；配置已加载后调用不生效。
 void SetServiceName(const std::string& name);
 

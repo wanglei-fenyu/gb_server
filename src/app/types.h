@@ -5,25 +5,18 @@
 #include "misc/config_loader.h"
 #include "misc/singleton.h"
 
+// 连续枚举：数值即端口分块槽位，port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 enum APP_TYPE
 {
-    // APP_Global 和 APP_None 值相同， APP_Global 只用于读取配置
     APP_None = 0,
-    APP_Global = 0,
-
-    APP_DB_MGR = 1,
-    APP_GAME_MGR = 1 << 1,
-    APP_SPACE_MGR = 1 << 2,
-
-    APP_LOGIN = 1 << 3,
-    APP_GAME = 1 << 4,
-    APP_SPACE = 1 << 5,
-    APP_ROBOT = 1 << 6,
-    APP_GATEWAY = 1 << 7,
-
-    APP_APPMGR = APP_GAME_MGR | APP_SPACE_MGR,
-
-    APP_ALL = APP_DB_MGR | APP_GAME_MGR | APP_SPACE_MGR | APP_LOGIN | APP_GAME | APP_SPACE | APP_GATEWAY,
+    APP_DB = 1,
+    APP_GAME = 2,
+    APP_SCENE = 3,
+    APP_GATEWAY = 4,
+    APP_LOGIN = 5,
+    APP_MAIL = 6,
+    APP_CHAT = 7,
+    APP_MAX = APP_CHAT,
 };
 
 
@@ -33,7 +26,7 @@ public:
     AppTypeMgr();
 	std::string GetAppName(APP_TYPE appType);
     std::pair<std::string, std::string> GetServerIpPort(
-        APP_TYPE app_type = APP_Global,
+        APP_TYPE app_type = APP_None,
         gb::config::EndpointKind kind = gb::config::EndpointKind::Tcp);
 
     /// 按 (app_type, kind, 当前实例号) 从 config.yml 端口表取 endpoint。
@@ -43,7 +36,7 @@ public:
                             std::pair<std::string, std::string>& out,
                             std::string& err);
 
-	/// 当前进程的 APP_TYPE 是否为已知合法类型（非 0 且仅含合法位）。
+	/// 当前进程的 APP_TYPE 是否为已登记类型（1..APP_MAX）。
 	static bool IsValidAppType(int value);
 
 private:

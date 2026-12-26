@@ -52,8 +52,9 @@ cmake --build --preset conan-debug --parallel
 5. `conan_link_libraries(target)`；
 6. `copy_dlls_to_target(target)`（Windows 拷 DLL）。
 
-产出的可执行文件：`gb_tests`（统一测试）与 `login_server`、`gateway_server`、
-`scene_server`、`db_server` 四个服务进程；旧 `test/` 目录及其 6 个目标已删除。
+产出的可执行文件：`gb_tests`（统一测试）与 `db_server`、`game_server`、
+`scene_server`、`gateway_server` 四个服务进程；旧 `test/` 目录及其 6 个目标已删除。
+登录服务已迁移到 Go（`go_services/cmd/login`）。
 
 ## mimalloc 接管（仅 Linux 开启）
 

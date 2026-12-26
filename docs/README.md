@@ -22,7 +22,7 @@
 | 第一次构建 / 跑起来 | [运维手册·启动前置](operations/README.md)、[构建配置](../cmake/README.md)、[profiles](../profiles/README.md) |
 | 一键启动 / 停止整套服务 | [全流程教程·脚本启动](DEPLOY_GUIDE.md)、根 `start_all.sh` / `stop_all.sh` / `start_all.bat` / `stop_all.bat` |
 | 接监控 / 配告警 / 一键巡检 | [全流程教程·运维检测](DEPLOY_GUIDE.md)、[Prometheus 说明](../deploy/prometheus/README.md)、[工具手册·check_health.py](../tools/README.md) |
-| 接 Grafana 看板 / 看指标图 | [Grafana 看板接入](../deploy/prometheus/README.md#7-grafana-看板接入)、[Grafana 资源](../deploy/grafana/README.md) |
+| 接 Grafana 看板 / 看指标图 | [Grafana 看板接入](../deploy/prometheus/README.md#7-grafana-看板接入)、[Grafana 资源](../deploy/grafana/README.md)（Go 侧看板 `gb_go_services.json`） |
 | 设置环境变量、端口、密钥 | [配置说明](../res/config/README.md)、[安全模块](../src/security/README.md) |
 | 生成多实例部署目录（env + yml） | [工具手册·gen_deploy.py](../tools/README.md) |
 | 改 Lua 脚本并让它生效 | [脚本目录](../script/README.md)（改哪个文件、怎么触发） |
@@ -33,9 +33,9 @@
 | 排查连接断了 / 消息丢了 | [中间件模块](../src/middleware/README.md)、[网络模块](../src/network/README.md) |
 | 加测试 / 跑回归 | [测试手册](../tests/README.md)（含"按模块找用例"速查表） |
 | 检查模块耦合 / 依赖方向 | [工具手册·check_deps.py](../tools/README.md) |
-| 第一次跑 Go 服务 / 配 Go 服务 | [Go 模板使用手册](../services/template/USAGE.md)、[配置说明](../res/config/README.md) |
-| 写新的 Go 服务 | [services 约定](../services/README.md)、[Go 模板](../services/template/README.md) |
-| 生成开发证书 / 重生成 protobuf | [工具目录](../tools/README.md)、[res/ssl](../res/ssl/README.md)、[protobuf](../protobuf/README.md) |
+| 第一次跑 Go 服务 / 配 Go 服务 | [Go 服务使用手册](../go_services/USAGE.md)、[配置说明](../res/config/README.md) |
+| 写新的 Go 服务 | [go_services 约定](../go_services/README.md)、[Go protobuf 生成物](../go_services/protobuf/README.md) |
+| 生成开发证书 / 重生成 protobuf | [工具目录](../tools/README.md)、[res/ssl](../res/ssl/README.md)、[protobuf](../protobuf/README.md)、[Go protobuf 生成物](../go_services/protobuf/README.md) |
 
 ---
 
@@ -77,8 +77,8 @@
 | `profiles` | [Conan profiles](../profiles/README.md) | 6+1 个 profile 与构建模式的关系 |
 | `protobuf` | [Protobuf 生成代码](../protobuf/README.md) | 生成方式、DLL 宏、与 30 字节 Meta 的区别 |
 | `tests` | [测试手册](../tests/README.md) | 五套件、按模块找用例、基线结果 |
-| `services` | [Go 服务约定](../services/README.md) | 目录约定、与 C++ 的 NATS/HTTP 通信 |
-| `services/template` | [Go 服务模板](../services/template/README.md)、[使用手册](../services/template/USAGE.md) | 可运行骨架、30 字节 Meta 对齐、从零上手与排障 |
+| `go_services` | [Go 服务约定](../go_services/README.md) | 目录约定、与 C++ 的 NATS/HTTP 通信 |
+| `go_services` | [Go 服务约定](../go_services/README.md)、[使用手册](../go_services/USAGE.md)、[Go protobuf 生成物](../go_services/protobuf/README.md) | 公共层（日志/指标/etcd）、30 字节 Meta 对齐、从零上手与排障 |
 | `docs/operations` | [运维手册](operations/README.md) | 启动前置、端口总表、配置参考、发布/回滚、排障 FAQ |
 | `docs` | [从 0 到部署启动 · 全流程教程](DEPLOY_GUIDE.md) | 分模块的上手教程：环境/构建/测试/中间件/配置/运维检测/多实例/脚本启动 |
 
@@ -93,7 +93,7 @@
 | 代码审查与全面修复：协议边界、关闭流程、Redis/PG 生命周期、背压、路由快照、定时器异常 | [网络](../src/network/README.md)、[中间件](../src/middleware/README.md)、[关闭与信号](../src/ctrl/README.md) |
 | 建立五套件测试体系 `tests/` | [测试手册](../tests/README.md) |
 | 中间件自动重连 + 配置校验 + `Init()` 检查 | [中间件](../src/middleware/README.md)、[运维手册](operations/README.md) |
-| Go 服务模板 `services/template`（NATS + HTTP） | [Go 模板](../services/template/README.md) |
+| Go 服务 `go_services`（NATS + HTTP + 监控） | [Go 服务约定](../go_services/README.md) |
 | HTTP JSON 响应迁移到 glaze | [HTTP 与 JSON](../src/network/http/README.md) |
 | 公共运维底座：admin 端口、日志配置化/轮转、密钥注入、`App::Init` 失败路径 | [运维手册](operations/README.md)、[可观测](../src/observability/README.md)、[安全](../src/security/README.md) |
 | 安全 P0：凭据/证书出库、Argon2id、会话 token、限流、统一文案 | [安全模块](../src/security/README.md) |
@@ -112,13 +112,13 @@
   存结构并用 `${KEY}` 引用；**进程环境变量优先于 `.env`**（容器/CI 注入同名变量即可覆盖文件中的值），
   `.env` 兜底，缺 key 立即 fail-fast。C++ 与 Go 共用一份。
   `file:<PATH>` 仍可作 Docker secrets 通道。
-- **端口**：`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`（每类从 1 开始、按类型自动分块），加载器校验全局唯一；
-  admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`）—— 实例 1 时 dbmgr `30000`、login `30300`、space `30500`、gateway `30700`；
+- **端口**：`port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`（每类从 1 开始、按类型自动分块），加载器校验全局唯一；
+  admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`）—— 实例 1 时 db `30100`、game `30200`、scene `30300`、gateway `30400`；
   业务端口与多实例生成见 [配置说明](../res/config/README.md)、[工具手册](../tools/README.md)。
 - **错误处理**：返回 `0` 成功、`-1` 失败；启动校验失败由 `main` 检测 `App::Init() != 0` 并以退出码 `1` 结束。
 - **代码风格**：C++23、`#pragma once`、`gb` 命名空间、4 空格缩进、指针对齐靠左
   （详见 [全局定义](../src/define/README.md)）。
-- **测试基线**：`[unit]` 231 cases / 1599 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试）、
+- **测试基线**：`[unit]` 231 cases / 1609 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试）、
   `[lua-unit]` 7 files / 40 cases、`[lua-integration]` 4 files / 30 cases、
   `[microbench]` 6 cases、`[macrobench]` 3 cases / 3075 assertions，全通过。
   `gb_tests` 不带筛选参数时按套件分进程运行（各套件对 main worker / thread_local 状态的假设互斥），

@@ -14,10 +14,10 @@ c++ 网络游戏服务器框架
 > `tools/gen_deploy.py` 生成目录下的 `start_all.*` / `stop_all.*`。详见 [教程第 9 章](docs/DEPLOY_GUIDE.md)。
 >
 > **单进程启动**：Windows `start_process.bat -s login -t Debug`，Linux `./start_process.sh -s login -t Debug`
-> （`-s` 可取 `db` / `login` / `gateway` / `scene`；可选 `-i <实例号>` 默认 1、`-e <.env 路径>` 默认 `res/config/.env`；
-> 也可 `-n <exe>` 直接指定可执行文件）。Lua 入口按服务自动推导（`lua.entry` 留空时）：
-> `db→script/server/dbmgr/main.lua`、`login→script/server/login/main.lua`、
-> `scene→script/server/space/main.lua`、`gateway→script/server/gateway/main.lua`。
+> （`-s` 可取 `db` / `game` / `scene` / `gateway` / `login` / `mail` / `chat`；可选 `-i <实例号>` 默认 1、`-e <.env 路径>` 默认 `res/config/.env`；
+> 也可 `-n <exe>` 直接指定可执行文件）。C++ Lua 入口按服务自动推导（`lua.entry` 留空时）：
+> `db→script/server/db/main.lua`、`game→script/server/game/main.lua`、
+> `scene→script/server/scene/main.lua`、`gateway→script/server/gateway/main.lua`；Go 服务不加载 Lua。
 
 # 编译
 ## windows
@@ -58,12 +58,13 @@ c++ 网络游戏服务器框架
 >
 > 未设置或长度不足时进程在启动阶段 fail-fast（退出码 1）。仓库内不保存任何明文口令/私钥。
 
-- **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`）监听 `GB_BIND_IP`（默认 `0.0.0.0`）
-  （实例 1：`dbmgr`:30000、`login`:30300、`space`:30500、`gateway`:30700）。
+- **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + app_type * port_stride + (实例号 - 1)`）监听 `GB_BIND_IP`（默认 `0.0.0.0`）
+  （实例 1：`db`:30100、`game`:30200、`scene`:30300、`gateway`:30400）。
   - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
   - Bearer token：`GET /metrics`（Prometheus 文本）、`GET /version`、`POST /admin/log/level`（`{"level":"debug"}` 或 `?level=debug`）、`POST /admin/lua/reload`、`POST /admin/lua/rollback`、`GET /admin/lua/status`
 - **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）；
-  未配置时按 `APP_TYPE` 写入 `log4/<app>.log`（login.log / gateway.log / space.log / dbmgr.log），按大小轮转。
+  未配置时按 `APP_TYPE` 写入 `log4/<app>.log`（C++：db.log / game.log / scene.log / gateway.log），按大小轮转；
+  Go 服务用 zap + lumberjack 共用同一 `log:` 段，并在 `go_http` 端口提供 `/metrics`（`gb_go_*`）与 `/admin/log/level`。
 - **密钥注入**：`<pgsql>/<password>`、`<redis>/<password>`、`<admin>/<token>` 支持 `env:VAR` 与 `file:PATH` 前缀，
   避免口令写入仓库；PG 必须配置口令、非本机 Redis 必须配置口令，否则启动失败。
 - **日志脱敏**：HTTP 登录接口不再把含密码的请求体写入日志。
@@ -102,17 +103,19 @@ c++ 网络游戏服务器框架
 - **认证指标**：`gb_auth_login_success_total`、`gb_auth_login_failed_total`、`gb_auth_register_total`、
   `gb_auth_session_issued_total`、`gb_auth_rate_limited_total`（经 `/metrics` 暴露）。
 
-## Go 服务（services/）
+## Go 服务（go_services/）
 
-独立于 C++ 服务器的 Go 服务放在 `services/<服务名>/`，与 C++ 通过 NATS（Request/Reply +
-Publish/Subscribe）和 HTTP 通信。新建服务从 `services/template/` 复制，目录约定、线协议
-（30 字节 `Meta` 头）与检查清单见 [services/README.md](services/README.md)。
+Go 服务共用单一 `go_services/go.mod`：`internal/common` 公共层 + `internal/modules/<name>` 业务模块 +
+`cmd/<name>/main.go` 薄入口，与 C++ 通过 NATS（Request/Reply + Publish/Subscribe）和 HTTP 通信。
+当前包含 **login**（`APP_LOGIN=5`，`go_http` 18500，客户端登录 HTTP 入口，转发 C++ `db_server` 校验）、
+**mail**（6，18600）、**chat**（7，18700）。目录约定、线协议（30 字节 `Meta` 头）与检查清单见
+[go_services/README.md](go_services/README.md)。
 
 ```bash
-cd services/template
+cd go_services
 go test ./...                                         # 单元测试
-SVC_TEST_NATS_URL=nats://127.0.0.1:4222 go test ./internal/natsclient -run Integration -v
-SVC_NATS_URL=nats://192.168.31.186:4222 SVC_HTTP_ADDR=127.0.0.1:18080 go run ./cmd/server
+go build -o bin/login-server.exe ./cmd/login          # 构建登录服务（Windows）
+SVC_TEST_NATS_URL=nats://127.0.0.1:4222 go test ./internal/common/natsclient -run Integration -v
 ```
 
 ### 依赖补丁（VS2026 / MSVC 19.51 兼容）
@@ -182,24 +185,25 @@ SVC_NATS_URL=nats://192.168.31.186:4222 SVC_HTTP_ADDR=127.0.0.1:18080 go run ./c
 | 目标 | 入口 | 基类 | 用途 |
 |---|---|---|---|---|
 | `gb_tests` | `tests/common/test_main.cpp` | 无（Catch2） | 统一测试与基准（五套件） |
-| `login_server` | `server/login_server/main.cpp` | `ServerApp` | 登录服务器（带 HttpServer） |
-| `gateway_server` | `server/gateway_server/main.cpp` | `ServerApp` | 网关服务器 |
-| `scene_server` | `server/scene_server/main.cpp` | `ServerApp` | 场景服务器 |
-| `db_server` | `server/db_server/main.cpp` | `ServerApp` | 数据库/认证服务器 |
+| `db_server` | `server/db_server/main.cpp` | `ServerApp` | 数据库/认证服务器（含 HttpServer） |
+| `game_server` | `server/game_server/main.cpp` | `ServerApp` | 游戏服务器（`APP_GAME=2`） |
+| `scene_server` | `server/scene_server/main.cpp` | `ServerApp` | 场景服务器（`APP_SCENE=3`） |
+| `gateway_server` | `server/gateway_server/main.cpp` | `ServerApp` | 网关服务器（`APP_GATEWAY=4`） |
 
-所有二进制都通过 glob 包含 `src/` 下**所有源文件**，不存在按需选择。
+所有 C++ 二进制都通过 glob 包含 `src/` 下**所有源文件**，不存在按需选择。登录服务已迁移到 Go（`go_services/cmd/login`）。
 
 ## App 类型体系
 
 ```
 App (src/app/app.h)                     — 帧循环、生命周期、优雅关闭
  └─ ServerApp (src/app/server_app.h)    — CLI 解析、Worker/Network 自动初始化
-      ├─ LoginApp                       — 登录服务器（带 HttpServer）
-      ├─ GatewayApp                     — 网关服务器
-      └─ SceneApp                       — 场景服务器
+      ├─ DbServer                       — 数据库/认证服务器（带 HttpServer）
+      ├─ GameApp                        — 游戏服务器
+      ├─ SceneApp                       — 场景服务器
+      └─ GatewayApp                     — 网关服务器
 ```
 
-**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`），自动创建 NormalWorker、注册 Router、启动 TCP Server。`-t` 对应 `APP_TYPE` 位标志值（login=8, scene=32, gateway=64），`-r` 设置资源根路径（默认 `./res`）。
+**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`），自动创建 NormalWorker、注册 Router、启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./res`）。
 
 ---
 
@@ -946,8 +950,8 @@ lua:
   debounce_ms: 400
   dir: ../script
   # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua
-  # dbmgr -> server/dbmgr/main.lua, login -> server/login/main.lua,
-  # space -> server/space/main.lua, gateway -> server/gateway/main.lua
+  # db -> server/db/main.lua, game -> server/game/main.lua,
+  # scene -> server/scene/main.lua, gateway -> server/gateway/main.lua
   entry: ""
 ```
 
@@ -962,17 +966,17 @@ lua:
   - release：`watch=false`，执行 GM 命令生效：
     ```bash
     # 预检（语法/字节码编译，不切换）
-    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30400/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{"dry_run":true}'
     # 灰度单个 worker / 全量
-    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30400/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{"workers":[0]}'
-    curl -X POST http://127.0.0.1:30300/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
+    curl -X POST http://127.0.0.1:30400/admin/lua/reload -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
       -H "Content-Type: application/json" -d '{}'
     # 回滚到上一次成功版本（内存 last-good 快照）
-    curl -X POST http://127.0.0.1:30300/admin/lua/rollback -H "Authorization: Bearer $GB_ADMIN_TOKEN" -d '{}'
+    curl -X POST http://127.0.0.1:30400/admin/lua/rollback -H "Authorization: Bearer $GB_ADMIN_TOKEN" -d '{}'
     # 状态
-    curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30300/admin/lua/status
+    curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua/status
     ```
 - **切换流程**：全量预检编译（临时 Lua 状态，不执行）→ 逐 Worker 帧边界：`OnHotLeave()` → 新 `sol::state` + 沙箱 + 绑定 → 执行入口脚本（`lua.entry`，默认 `server/<service>/main.lua`）→ `OnHotEnter()` →
   取消旧脚本代定时器（timer 按 worker 的 Lua 代打归属标签，C++ 定时器不受影响）→ 切换并保留旧状态（避免异步回调悬空）。
@@ -984,8 +988,7 @@ lua:
 ## 调试
 
 - `script/debug/start_debug.lua` — 启动 LuaPanda 调试器（默认 127.0.0.1:8828），可用 VS Code 附加调试；脚本缺失或加载失败仅告警，不影响启动。
-- `script/server/login/main.lua` — login 服务入口：`require("common.bootstrap")` + HTTP Lua 路由（`/lua/ping`、`/lua/echo`、`/lua/async`、`/lua/uid`）。
-- `script/server/{dbmgr,space,gateway}/main.lua` — 其余服务入口骨架（`require("common.bootstrap")`）。
+- `script/server/{db,game,scene,gateway}/main.lua` — 各 C++ 服务入口骨架（`require("common.bootstrap")`）；Go 登录服务不加载 Lua。
 - `script/common/bootstrap.lua` — 通用示例：定时器注册、msgpack 自测、RPC 注册、`net.Listen` 注册。
 - `tests/lua/legacy/test.lua` — RPC 调用示例（历史脚本归档）。
 
@@ -1026,26 +1029,17 @@ void HttpServer::Stop();
 
 **会话：** `HttpSession`（明文）/ `HttpsSession`（SSL），两者共用同一套 Dispatch 逻辑（`http_server_internal.h`）。
 
-**LoginServer 用法（server/login_server/LoginApp.cpp）：**
+**DbServer 认证接口（server/db_server/DbServer.cpp）：**
 
-```cpp
-int LoginApp::OnServerInit()
-{
-    // HTTP 地址端口来自 config.yml（service_types[8].http + 实例号）
-    auto [http_ip, http_port_str] = AppTypeMgr::Instance()->GetServerIpPort(
-        APP_LOGIN, gb::config::EndpointKind::Http);
+`db_server` 在 `config.yml` 的 `service_types[APP_DB].http`（实例 1 为 `20100`）上提供
+`POST /api/login`、`/api/register`、`/api/session/verify`、`/api/logout`。`POST /api/login`
+查 PG `users` 表做 Argon2id 校验、从 Redis `gateway:<username>` 取网关地址并签发会话 token，
+返回 `{"code":0,"msg":"ok","data":{"gateway":"ip:port","token":"...","expires_in":86400}}`。
 
-    // 注册登录路由
-    http_server_.Post("/api/login", [](const gb::HttpRequest& req, gb::HttpResponse& res) {
-        LOG_INFO("Login request: {}", req.body);
-        res.SetJsonBody(R"({"code":0,"msg":"ok","data":{}})");
-    });
-
-    if (!http_server_.Start(http_ip, http_port, 2))
-        return -1;
-    return 0;
-}
-```
+面向客户端的登录入口在 Go 侧（`go_services/internal/modules/login/login.go`，`APP_LOGIN=5`，
+`go_http` 18500）：`POST /api/login` 只做 JSON 参数校验，随后把请求转发给 C++ `db_server`
+的 `/api/login` 并透传响应（含 gateway）；上游地址由 `config.yml` 的 db(http) 端点推导，
+也可用 `GB_LOGIN_DB_HTTP_ADDR` 覆盖。
 
 ## HttpClient（src/network/http/client_http.hpp）
 
@@ -1445,18 +1439,18 @@ tests/                    — 统一测试与基准（gb_tests，Catch2 v3）
 
 server/
   db_server/               — db_server（ServerApp + 认证接口）
-  login_server/            — login_server（ServerApp + HttpServer）
-  gateway_server/          — gateway_server
-  scene_server/            — scene_server
+  game_server/             — game_server（APP_GAME=2）
+  scene_server/            — scene_server（APP_SCENE=3）
+  gateway_server/          — gateway_server（APP_GATEWAY=4）
 
 script/                    — Lua 业务脚本
   README.md                — 业务脚本使用说明（改哪个文件、改完怎么生效）
   common/
     bootstrap.lua          — 通用引导示例（定时器/msgpack/RPC/Listen）
   server/
-    dbmgr/main.lua         — db 服务入口
-    login/main.lua         — login 服务入口（含 HTTP Lua 路由）
-    space/main.lua         — scene 服务入口
+    db/main.lua            — db 服务入口
+    game/main.lua          — game 服务入口
+    scene/main.lua         — scene 服务入口
     gateway/main.lua       — gateway 服务入口
   debug/
     start_debug.lua        — LuaPanda 调试器启动（127.0.0.1:8828，仅 debug 模式）

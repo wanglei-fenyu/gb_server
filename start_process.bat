@@ -12,7 +12,7 @@ set ENV_FILE=
 set LUA_ENTRY=
 
 :: Server presets: server_name -> exe_name, app_type_value, lua entry
-:: Usage: start_process.bat -s <db|login|gateway|scene> -t <Debug|Release> [-i 1..100] [-e .env]
+:: Usage: start_process.bat -s <db|game|login|gateway|mail|chat> -t <Debug|Release> [-i 1..100] [-e .env]
 
 :loop
 if "%~1"=="" goto :check_args
@@ -70,30 +70,34 @@ if defined SERVER_PRESET (
     if /i "!SERVER_PRESET!"=="db" (
         set "EXE_NAME=db_server.exe"
         if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=1"
-        set "LUA_ENTRY=server/dbmgr/main.lua"
-    ) else if /i "!SERVER_PRESET!"=="dbmgr" (
-        set "EXE_NAME=db_server.exe"
-        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=1"
-        set "LUA_ENTRY=server/dbmgr/main.lua"
-    ) else if /i "!SERVER_PRESET!"=="login" (
-        set "EXE_NAME=login_server.exe"
-        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=8"
-        set "LUA_ENTRY=server/login/main.lua"
-    ) else if /i "!SERVER_PRESET!"=="gateway" (
-        set "EXE_NAME=gateway_server.exe"
-        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=128"
-        set "LUA_ENTRY=server/gateway/main.lua"
+        set "LUA_ENTRY=server/db/main.lua"
+    ) else if /i "!SERVER_PRESET!"=="game" (
+        set "EXE_NAME=game_server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=2"
+        set "LUA_ENTRY=server/game/main.lua"
     ) else if /i "!SERVER_PRESET!"=="scene" (
         set "EXE_NAME=scene_server.exe"
-        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=32"
-        set "LUA_ENTRY=server/space/main.lua"
-    ) else if /i "!SERVER_PRESET!"=="space" (
-        set "EXE_NAME=scene_server.exe"
-        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=32"
-        set "LUA_ENTRY=server/space/main.lua"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=3"
+        set "LUA_ENTRY=server/scene/main.lua"
+    ) else if /i "!SERVER_PRESET!"=="gateway" (
+        set "EXE_NAME=gateway_server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=4"
+        set "LUA_ENTRY=server/gateway/main.lua"
+    ) else if /i "!SERVER_PRESET!"=="login" (
+        set "EXE_NAME=login-server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=5"
+        set "GO_SVC=1"
+    ) else if /i "!SERVER_PRESET!"=="mail" (
+        set "EXE_NAME=mail-server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=6"
+        set "GO_SVC=1"
+    ) else if /i "!SERVER_PRESET!"=="chat" (
+        set "EXE_NAME=chat-server.exe"
+        if not defined APP_TYPE_VALUE set "APP_TYPE_VALUE=7"
+        set "GO_SVC=1"
     ) else (
         echo Unknown server preset: !SERVER_PRESET!
-        echo Available: db, login, gateway, scene
+        echo Available: db, game, scene, gateway, login, mail, chat
         pause
         exit /b 2
     )
@@ -115,7 +119,11 @@ if "%APP_TYPE_VALUE%"=="" set "APP_TYPE_VALUE=0"
 
 if "%ENV_FILE%"=="" set "ENV_FILE=%RES_PATH%\config\.env"
 
-set "CLIENT_EXE=%PROJECT_ROOT%build\%BUILD_TYPE%\%BUILD_TYPE%\bin\%EXE_NAME%"
+if defined GO_SVC (
+    set "CLIENT_EXE=%PROJECT_ROOT%go_services\bin\%EXE_NAME%"
+) else (
+    set "CLIENT_EXE=%PROJECT_ROOT%build\%BUILD_TYPE%\%BUILD_TYPE%\bin\%EXE_NAME%"
+)
 
 echo Starting server...
 echo Build type: %BUILD_TYPE%
@@ -151,21 +159,23 @@ exit /b 0
 echo Usage: %~nx0 [OPTIONS]
 echo.
 echo Options:
-echo   -s, --server NAME   Server preset: db, login, gateway, scene
+echo   -s, --server NAME   Server preset: db, game, scene, gateway, login, mail, chat
 echo   -t, --type TYPE     Build type: Debug or Release
-echo   -i, --instance ID   Instance id 1..100 (default: 1; port = base + slot*stride + id - 1)
+echo   -i, --instance ID   Instance id 1..100 (default: 1; port = base + app_type*stride + id - 1)
 echo   -e, --env FILE      .env path (default: res\config\.env)
-echo   -n, --name NAME     Executable name (e.g., login_server.exe)
+echo   -n, --name NAME     Executable name (e.g., game_server.exe)
 echo   -a, --app-type N    APP_TYPE value (only meaningful with -n; preset sets it automatically)
 echo   -h, --help          Show this help message
 echo.
 echo Lua entry is derived per service (config.yml lua.entry overrides):
-echo   db -^> server/dbmgr/main.lua   login -^> server/login/main.lua
-echo   scene -^> server/space/main.lua gateway -^> server/gateway/main.lua
+echo   db -^> server/db/main.lua      game -^> server/game/main.lua
+echo   scene -^> server/scene/main.lua gateway -^> server/gateway/main.lua
+echo   Go services (login=5, mail=6, chat=7) use go_services\bin\^<name^>-server.exe
 echo.
 echo Examples:
 echo   %~nx0 -s login -t Debug
 echo   %~nx0 -s gateway -t Debug -i 2
-echo   %~nx0 -n login_server.exe -t Debug -a 8
+echo   %~nx0 -s mail -t Debug
+echo   %~nx0 -n game_server.exe -t Debug -a 2
 pause
 exit /b 0

@@ -13,9 +13,9 @@ script/
 ├── common/
 │   └── bootstrap.lua          # 各服务共用的引导示例：msgpack/timer 自测、RPC 注册、net.Listen
 ├── server/                    # 按服务分目录，目录名对齐 config.yml 的 service_types.name
-│   ├── dbmgr/main.lua         # db_server 入口
-│   ├── login/main.lua         # login_server 入口（含 HTTP Lua 路由：/lua/ping 等）
-│   ├── space/main.lua         # scene_server 入口
+│   ├── db/main.lua            # db_server 入口
+│   ├── game/main.lua          # game_server 入口
+│   ├── scene/main.lua         # scene_server 入口
 │   └── gateway/main.lua       # gateway_server 入口
 ├── debug/
 │   ├── start_debug.lua        # LuaPanda 调试器启动脚本（仅 debug=true 加载，127.0.0.1:8828）
@@ -34,12 +34,12 @@ script/
 
 | 服务 | APP_TYPE | 缺省入口（`lua.entry` 留空时） |
 |---|---|---|
-| `db_server` | 1 | `server/dbmgr/main.lua` |
-| `login_server` | 8 | `server/login/main.lua` |
-| `scene_server` | 32 | `server/space/main.lua` |
-| `gateway_server` | 128 | `server/gateway/main.lua` |
+| `db_server` | 1 (`APP_DB`) | `server/db/main.lua` |
+| `game_server` | 2 (`APP_GAME`) | `server/game/main.lua` |
+| `scene_server` | 3 (`APP_SCENE`) | `server/scene/main.lua` |
+| `gateway_server` | 4 (`APP_GATEWAY`) | `server/gateway/main.lua` |
 
-`lua.entry` 非空时所有服务都用它（一般只在排障/特殊部署时指定）。隔离的服务（如 Go `template`）不加载 Lua。
+`lua.entry` 非空时所有服务都用它（一般只在排障/特殊部署时指定）。Go 服务（`login`、`mail`、`chat`）不加载 Lua。
 
 **加新模块**：在 `script/common/` 或 `script/server/<服务>/` 下建 `.lua`，用 `require("common.xxx")` /
 `require("server.<服务>.xxx")` 加载即可——生产沙箱下 `require` 只允许加载脚本根目录内的模块
@@ -61,32 +61,32 @@ script/
 
 ### 线上（Release，`watch=false`）
 
-改完线上 `script/` 里的原文件后，手动触发（admin 端口，instance_id=1：dbmgr 30000 / login 30300 / scene 30500 / gateway 30700）：
+改完线上 `script/` 里的原文件后，手动触发（admin 端口，instance_id=1：db 30100 / game 30200 / scene 30300 / gateway 30400）：
 
 ```bash
 # ① 预检：只编译不切换
-curl -X POST http://127.0.0.1:30500/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"dry_run":true}'
 
 # ② 灰度一个 Worker
-curl -X POST http://127.0.0.1:30500/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"workers":[0]}'
 
 # ③ 全量
-curl -X POST http://127.0.0.1:30500/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
 # ④ 不对就回滚到上一次成功版本
-curl -X POST http://127.0.0.1:30500/admin/lua/rollback \
+curl -X POST http://127.0.0.1:30400/admin/lua/rollback \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
 # ⑤ 看当前/上次版本
-curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30500/admin/lua/status
+curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua/status
 ```
 
-示例端口是 scene（30500）；login 改 30300、gateway 改 30700、dbmgr 改 30000。
+示例端口是 gateway（30400）；scene 改 30300、game 改 30200、db 改 30100。
 多进程/多机需要逐个端口、逐台下发同一条命令（各服务入口不同，脚本目录相同）。
 每次操作都会写审计日志 `[Admin] op=lua.reload|rollback ...`。
 

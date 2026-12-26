@@ -249,11 +249,11 @@ int DbServer::OnServerInit()
 {
     LOG_INFO("DbServer::OnServerInit");
 
-    // ---- HTTP 地址端口（config.yml service_types[1].http + 实例号）----
+    // ---- HTTP 地址端口（config.yml service_types[APP_DB].http + 实例号）----
     std::pair<std::string, std::string> endpoint;
     std::string                         cfg_err;
     if (!AppTypeMgr::Instance()->TryGetServerIpPort(
-            APP_DB_MGR,
+            APP_DB,
             gb::config::EndpointKind::Http,
             endpoint, cfg_err))
     {

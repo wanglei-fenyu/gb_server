@@ -47,7 +47,7 @@ set "RES_PATH=%PROJECT_ROOT%res"
 set "ENV_FILE=%RES_PATH%\config\.env"
 set "CFG_FILE=%RES_PATH%\config\config.yml"
 set "BIN_DIR=%PROJECT_ROOT%build\%BUILD_TYPE%\%BUILD_TYPE%\bin"
-set "GO_EXE=%PROJECT_ROOT%services\template\bin\template-server.exe"
+set "GO_BIN_DIR=%PROJECT_ROOT%go_services\bin"
 
 if not exist "%ENV_FILE%" (
     echo ERROR: %ENV_FILE% not found.
@@ -60,7 +60,7 @@ if not exist "%CFG_FILE%" (
 )
 
 set "MISSING=0"
-for %%E in (db_server.exe login_server.exe gateway_server.exe scene_server.exe) do (
+for %%E in (db_server.exe game_server.exe scene_server.exe gateway_server.exe) do (
     if not exist "%BIN_DIR%\%%E" (
         echo ERROR: Missing C++ exe: %BIN_DIR%\%%E
         set "MISSING=1"
@@ -71,8 +71,8 @@ if "!MISSING!"=="1" (
     exit /b 1
 )
 
-:: 端口提示按 config.yml 的 port_bases + type_slot * port_stride + (id - 1) 计算，不写死基准端口。
-:: type_slot 由 APP_TYPE 唯一 bit 决定：dbmgr(1)=0 login(8)=3 space(32)=5 gateway(128)=7 template(256)=8
+:: 端口提示按 config.yml 的 port_bases + app_type * port_stride + (id - 1) 计算，不写死基准端口。
+:: app_type 为连续 APP_TYPE：db=1 game=2 scene=3 gateway=4 login=5 mail=6 chat=7
 set "PORT_STRIDE=100"
 set "ADMIN_BASE=30000"
 set "GO_HTTP_BASE=18000"
@@ -80,37 +80,50 @@ for /f "tokens=2 delims=:" %%a in ('findstr /r /c:"^port_stride:" "%CFG_FILE%"')
 for /f "tokens=2 delims=:" %%a in ('findstr /r /c:"  admin:" "%CFG_FILE%"') do set /a "ADMIN_BASE=%%a"
 for /f "tokens=2 delims=:" %%a in ('findstr /r /c:"  go_http:" "%CFG_FILE%"') do set /a "GO_HTTP_BASE=%%a"
 set /a "OFFSET=INSTANCE_ID-1"
-set /a "DB_ADM=ADMIN_BASE+0*PORT_STRIDE+OFFSET"
-set /a "LOGIN_ADM=ADMIN_BASE+3*PORT_STRIDE+OFFSET"
-set /a "SPACE_ADM=ADMIN_BASE+5*PORT_STRIDE+OFFSET"
-set /a "GW_ADM=ADMIN_BASE+7*PORT_STRIDE+OFFSET"
-set /a "TPL_HTTP=GO_HTTP_BASE+8*PORT_STRIDE+OFFSET"
+set /a "DB_ADM=ADMIN_BASE+1*PORT_STRIDE+OFFSET"
+set /a "GAME_ADM=ADMIN_BASE+2*PORT_STRIDE+OFFSET"
+set /a "SCENE_ADM=ADMIN_BASE+3*PORT_STRIDE+OFFSET"
+set /a "GW_ADM=ADMIN_BASE+4*PORT_STRIDE+OFFSET"
+set /a "LOGIN_HTTP=GO_HTTP_BASE+5*PORT_STRIDE+OFFSET"
+set /a "MAIL_HTTP=GO_HTTP_BASE+6*PORT_STRIDE+OFFSET"
+set /a "CHAT_HTTP=GO_HTTP_BASE+7*PORT_STRIDE+OFFSET"
 
 echo Starting gb_server  [Build=%BUILD_TYPE%, Instance=%INSTANCE_ID%]
-echo   dbmgr    admin=127.0.0.1:%DB_ADM%
-echo   login    admin=127.0.0.1:%LOGIN_ADM%
-echo   space    admin=127.0.0.1:%SPACE_ADM%
-echo   gateway  admin=127.0.0.1:%GW_ADM%
-echo   template go_http=127.0.0.1:%TPL_HTTP%   (if built)
+echo   db      admin=127.0.0.1:%DB_ADM%
+echo   game    admin=127.0.0.1:%GAME_ADM%
+echo   scene   admin=127.0.0.1:%SCENE_ADM%
+echo   gateway admin=127.0.0.1:%GW_ADM%
+echo   login   go_http=127.0.0.1:%LOGIN_HTTP%   (if built)
+echo   mail    go_http=127.0.0.1:%MAIL_HTTP%   (if built)
+echo   chat    go_http=127.0.0.1:%CHAT_HTTP%   (if built)
 echo.
 
-start "dbmgr (admin %DB_ADM%)" cmd /k ""%BIN_DIR%\db_server.exe" -t 1 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "login (admin %LOGIN_ADM%)" cmd /k ""%BIN_DIR%\login_server.exe" -t 8 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "space (admin %SPACE_ADM%)" cmd /k ""%BIN_DIR%\scene_server.exe" -t 32 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "gateway (admin %GW_ADM%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 128 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "db (admin %DB_ADM%)" cmd /k ""%BIN_DIR%\db_server.exe" -t 1 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "game (admin %GAME_ADM%)" cmd /k ""%BIN_DIR%\game_server.exe" -t 2 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "scene (admin %SCENE_ADM%)" cmd /k ""%BIN_DIR%\scene_server.exe" -t 3 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "gateway (admin %GW_ADM%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 4 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
 
-if exist "%GO_EXE%" (
-    set "GB_CONFIG_FILE=%CFG_FILE%"
-    set "GB_ENV_FILE=%ENV_FILE%"
-    set "GB_INSTANCE_ID=%INSTANCE_ID%"
-    start "template (http %TPL_HTTP%)" cmd /k ""%GO_EXE%""
+if exist "%GO_BIN_DIR%\login-server.exe" (
+    start "login (http %LOGIN_HTTP%)" cmd /k ""%GO_BIN_DIR%\login-server.exe" -t 5 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
 ) else (
-    echo [SKIP] Go template exe not found: %GO_EXE%
-    echo        Build it with: cd services\template ^&^& make build
+    echo [SKIP] Go login-server.exe not found: %GO_BIN_DIR%\login-server.exe
+    echo        Build it with: cd go_services ^&^& go build -o bin\login-server.exe .\cmd\login
+)
+if exist "%GO_BIN_DIR%\mail-server.exe" (
+    start "mail (http %MAIL_HTTP%)" cmd /k ""%GO_BIN_DIR%\mail-server.exe" -t 6 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
+) else (
+    echo [SKIP] Go mail-server.exe not found: %GO_BIN_DIR%\mail-server.exe
+    echo        Build it with: cd go_services ^&^& go build -o bin\mail-server.exe .\cmd\mail
+)
+if exist "%GO_BIN_DIR%\chat-server.exe" (
+    start "chat (http %CHAT_HTTP%)" cmd /k ""%GO_BIN_DIR%\chat-server.exe" -t 7 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
+) else (
+    echo [SKIP] Go chat-server.exe not found: %GO_BIN_DIR%\chat-server.exe
+    echo        Build it with: cd go_services ^&^& go build -o bin\chat-server.exe .\cmd\chat
 )
 
 echo.
-echo All windows launched. Check health: python tools\check_health.py --ports %LOGIN_ADM%,%GW_ADM%,%SPACE_ADM%,%DB_ADM%
+echo All windows launched. Check health: python tools\check_health.py --ports %GW_ADM%,%SCENE_ADM%,%GAME_ADM%,%DB_ADM%
 echo Stop all: stop_all.bat
 exit /b 0
 
@@ -128,6 +141,6 @@ echo   %~nx0 -t Release
 echo   %~nx0 -i 2        requires instances in config.yml to include 2
 echo.
 echo For multi-instance deployment, prefer:
-echo   python tools\gen_deploy.py --login 3 --gateway 3 --template 1 --force
+echo   python tools\gen_deploy.py --login 3 --gateway 3 --scene 1 --mail 1 --chat 1 --force
 echo   deploy\start_all.bat     (stop: deploy\stop_all.bat)
 exit /b 0

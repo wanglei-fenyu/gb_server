@@ -5,15 +5,15 @@
 
 ## 1. Admin 管理面
 
-每个进程独立监听 `GB_BIND_IP`（默认 0.0.0.0；端口 = `port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)`，每类从 1 开始；
+每个进程独立监听 `GB_BIND_IP`（默认 0.0.0.0；端口 = `port_bases.admin + app_type * port_stride + (实例号 - 1)`，每类从 1 开始；
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 从 `.env` 注入）：
 
 | 进程 | admin 端口（instance_id=1） |
 |---|---|
-| `db_server` (APP_DB_MGR) | 30000 |
-| `login_server` | 30300 |
-| `scene_server` (APP_SPACE) | 30500 |
-| `gateway_server` | 30700 |
+| `db_server` (`APP_DB=1`) | 30100 |
+| `game_server` (`APP_GAME=2`) | 30200 |
+| `scene_server` (`APP_SCENE=3`) | 30300 |
+| `gateway_server` (`APP_GATEWAY=4`) | 30400 |
 
 ### 端点
 
@@ -53,7 +53,7 @@ AdminServer::Instance().SetCheck("server", [] { return std::make_pair(ok, detail
 | 属性 | 默认 | 说明 |
 |---|---|---|
 | `level` | `info` | `trace/debug/info/warn/warning/error/critical/off`（忽略大小写） |
-| `dir` / `file` | `log4` / `<app>.log` | 按 `APP_TYPE` 命名：`login.log`/`gateway.log`/`space.log`/`dbmgr.log`；支持 `dir`、`file` 属性（或旧式单属性），拒绝路径穿越 |
+| `dir` / `file` | `log4` / `<app>.log` | 按 `APP_TYPE` 命名：`login.log`/`gateway.log`/`game.log`/`db.log`；支持 `dir`、`file` 属性（或旧式单属性），拒绝路径穿越 |
 | `console` | `true` | 是否同时输出到控制台 |
 | `async` | `true` | 异步 logger |
 | `max_size_mb` | `100` | 单文件轮转大小 |
@@ -136,7 +136,7 @@ HTTP 请求日志示例：`DbServer.cpp:403|tid=aabb...| DbServer: http request 
 ### 4.3 实机核对方法
 
 ```bash
-curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30000/metrics | grep -E "^# (HELP|TYPE) gb_|^gb_"
+curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/metrics | grep -E "^# (HELP|TYPE) gb_|^gb_"
 ```
 
 已实测出现：`gb_pg_connected 1`、`gb_redis_connected 2`（pool_size=2）、`gb_worker_*{worker="0"/"1"}`、
@@ -145,7 +145,11 @@ TCP 建连后 `gb_connections_total 1`、发送未注册 type 帧后 `gb_message
 
 ## 5. Prometheus 抓取与告警
 
-- 配置：`deploy/prometheus/prometheus.yml`（job `gb_server`，4 targets `127.0.0.1:30000/30300/30500/30700`，带 `app` 标签，`bearer_token_file: /etc/prometheus/secrets/admin_token`，15s）、`alert_rules.yml`（`TargetDown` 1m critical；`LoginFailedBurst` 5m > 100；`RateLimitBurst` 5m > 20）。
+- 配置：`deploy/prometheus/prometheus.yml`（job `gb_server`，4 targets `127.0.0.1:30100/30200/30300/30400`（db/game/scene/gateway），带 `app` 标签，`bearer_token_file: /etc/prometheus/secrets/admin_token`，15s）、`alert_rules.yml`（`TargetDown` 1m critical；`LoginFailedBurst` 5m > 100；`RateLimitBurst` 5m > 20）。
+- Go 服务对应 job `gb_go`（3 targets `18500/18600/18700`，login/mail/chat），指标统一 `gb_go_*` 前缀
+  （`go_services/internal/common/metrics`），告警 `GbGoTargetDown` / `GbGoHttp5xxBurst` /
+  `GbGoNatsDisconnected` / `GbGoEtcdConnectFailures`，看板 `deploy/grafana/dashboards/gb_go_services.json`；
+  `/metrics` 与 `/admin/log/level` 同样用 `admin.token` 做 Bearer 鉴权。
 - 部署步骤、Docker host 网络运行、`promtool` 校验与排查见 [Prometheus 部署说明](../../deploy/prometheus/README.md)。
 - Grafana 看板接入（预置 compose / 数据源 / 看板 JSON、面板 PromQL、告警联动与排障）见 [Prometheus 说明](../../deploy/prometheus/README.md) 第 7 节与 [Grafana 资源说明](../../deploy/grafana/README.md)。
 - `deploy/prometheus/secrets/` 已被 `.gitignore` 忽略，禁止提交真实 token。

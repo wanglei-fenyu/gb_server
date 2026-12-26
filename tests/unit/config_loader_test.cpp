@@ -4,13 +4,14 @@
 // 覆盖：
 //   - .env 解析规则与「进程 env 优先、.env 兜底」
 //   - config.yml 的 ${KEY} 展开 / 递归展开 / 缺 key fail-fast
-//   - 端口 = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+//   - 端口 = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 //   - 端口全局唯一、未知 app_type 的 fail-fast
 //   - 类型化读取（GetString / GetInt / GetBool / GetPort）
 // ============================================================================
 #include "common/test_common.h"
 
 #include "common/config_fixture.h"
+#include "app/types.h"
 #include "misc/config_loader.h"
 #include "misc/env_file.h"
 
@@ -128,7 +129,7 @@ TEST_CASE("config_loader: ${KEY} 递归展开", "[unit][config]")
         "bind_ip: \"${GB_BIND_IP}\"\n"
         "port_stride: 100\n"
         "port_bases:\n  tcp: 11000\n"
-        "service_types:\n  8: { name: login, kinds: [tcp] }\n"
+        "service_types:\n  4: { name: login, kinds: [tcp] }\n"
         "instances:\n  login: [1]\n"
         "chain: \"${OUTER}\"\n",
         "GB_BIND_IP=127.0.0.1\nOUTER=\"${INNER}-suffix\"\nINNER=deep\n");
@@ -144,8 +145,10 @@ TEST_CASE("config_loader: 端口 = 类型块 + 实例号", "[unit][config]")
     ConfigFixture fix(
         MinimalConfigYml().substr(0, MinimalConfigYml().find("instances:")) +
         "instances:\n"
-        "  login:    [1, 2, 3]\n"
-        "  gateway:  [1, 2]\n"
+        "  gateway:  [1, 2, 3]\n"
+        "  scene:    [1, 2]\n"
+        "  login:    [1]\n"
+        "  chat:     [1, 2]\n"
         "admin:\n  token: \"${GB_ADMIN_TOKEN}\"\n",
         MinimalEnv());
     std::string err;
@@ -154,21 +157,24 @@ TEST_CASE("config_loader: 端口 = 类型块 + 实例号", "[unit][config]")
     auto* loader = fix.Loader();
     std::string ip;
     uint16_t    port = 0;
-    // login: type_slot=3 → tcp 11300+, http 20300+, admin 30300+
-    REQUIRE(loader->GetEndpoint(8, gb::config::EndpointKind::Tcp, 1, ip, port, err));
+    // gateway(app_type=4) → tcp 11400+, admin 30400+
+    REQUIRE(loader->GetEndpoint(APP_GATEWAY, gb::config::EndpointKind::Tcp, 1, ip, port, err));
     REQUIRE(ip == "127.0.0.1");
+    REQUIRE(port == 11400);
+    REQUIRE(loader->GetEndpoint(APP_GATEWAY, gb::config::EndpointKind::Tcp, 3, ip, port, err));
+    REQUIRE(port == 11402);
+    REQUIRE(loader->GetEndpoint(APP_GATEWAY, gb::config::EndpointKind::Admin, 2, ip, port, err));
+    REQUIRE(port == 30401);
+    // scene(app_type=3) → tcp 11300+, admin 30300+；与 gateway 同类实例号不冲突
+    REQUIRE(loader->GetEndpoint(APP_SCENE, gb::config::EndpointKind::Tcp, 1, ip, port, err));
     REQUIRE(port == 11300);
-    REQUIRE(loader->GetEndpoint(8, gb::config::EndpointKind::Tcp, 3, ip, port, err));
-    REQUIRE(port == 11302);
-    REQUIRE(loader->GetEndpoint(8, gb::config::EndpointKind::Http, 1, ip, port, err));
-    REQUIRE(port == 20300);
-    REQUIRE(loader->GetEndpoint(8, gb::config::EndpointKind::Admin, 2, ip, port, err));
+    REQUIRE(loader->GetEndpoint(APP_SCENE, gb::config::EndpointKind::Admin, 2, ip, port, err));
     REQUIRE(port == 30301);
-    // gateway: type_slot=7 → tcp 11700+, admin 30700+；与 login 同类实例号不冲突
-    REQUIRE(loader->GetEndpoint(128, gb::config::EndpointKind::Tcp, 1, ip, port, err));
-    REQUIRE(port == 11700);
-    REQUIRE(loader->GetEndpoint(128, gb::config::EndpointKind::Admin, 2, ip, port, err));
-    REQUIRE(port == 30701);
+    // login(app_type=5) → go_http 18500+；chat(app_type=7) → go_http 18700+
+    REQUIRE(loader->GetEndpoint(APP_LOGIN, gb::config::EndpointKind::GoHttp, 1, ip, port, err));
+    REQUIRE(port == 18500);
+    REQUIRE(loader->GetEndpoint(APP_CHAT, gb::config::EndpointKind::GoHttp, 2, ip, port, err));
+    REQUIRE(port == 18701);
 }
 
 TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config]")
@@ -179,8 +185,8 @@ TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config
             "bind_ip: \"${GB_BIND_IP}\"\n"
             "port_stride: 100\n"
             "port_bases:\n  tcp: 11000\n"
-            "service_types:\n  8: { name: login, kinds: [tcp] }\n"
-            "instances:\n  login: [1, 1]\n",
+            "service_types:\n  4: { name: gateway, kinds: [tcp] }\n"
+            "instances:\n  gateway: [1, 1]\n",
             "GB_BIND_IP=127.0.0.1\n");
         std::string err;
         REQUIRE_FALSE(fix.Load(err));
@@ -192,7 +198,7 @@ TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config
             "bind_ip: \"${GB_BIND_IP}\"\n"
             "port_stride: 100\n"
             "port_bases:\n  tcp: 11000\n"
-            "service_types:\n  8: { name: login, kinds: [tcp] }\n"
+            "service_types:\n  4: { name: gateway, kinds: [tcp] }\n"
             "instances:\n  ghost: [1]\n",
             "GB_BIND_IP=127.0.0.1\n");
         std::string err;
@@ -206,7 +212,7 @@ TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config
         REQUIRE(fix.Load(err));
         std::string ip;
         uint16_t    port = 0;
-        REQUIRE_FALSE(fix.Loader()->GetEndpoint(4, gb::config::EndpointKind::Tcp, 1, ip, port, err));
+        REQUIRE_FALSE(fix.Loader()->GetEndpoint(8, gb::config::EndpointKind::Tcp, 1, ip, port, err));
         REQUIRE(err.find("未找到端点") != std::string::npos);
     }
 }

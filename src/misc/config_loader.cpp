@@ -147,14 +147,12 @@ struct ServiceType
     bool        kinds[4] = {false, false, false, false};
 };
 
-/// APP_TYPE 中唯一 bit 的序号：1→0, 8→3, 32→5, 128→7, 256→8。
+/// 连续 APP_TYPE 直接作为端口分块槽位：1..kMaxAppType（0=APP_None 非法）。
 bool TypeSlot(int app_type, int& slot)
 {
-    if (app_type <= 0 || app_type > 256 || (app_type & (app_type - 1)) != 0)
+    if (app_type <= 0 || app_type > kMaxAppType)
         return false;
-    slot = 0;
-    for (int v = app_type; v > 1; v >>= 1)
-        ++slot;
+    slot = app_type;
     return true;
 }
 
@@ -414,8 +412,8 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         int               slot     = 0;
         if (!strutil::parse_int(type_str, app_type) || !TypeSlot(app_type, slot))
         {
-            err = "config.yml: service_types 的键必须是单个 APP_TYPE bit（1..256），实际 \"" +
-                  type_str + "\"";
+            err = "config.yml: service_types 的键必须是 APP_TYPE 数值（1.." +
+                  std::to_string(kMaxAppType) + "），实际 \"" + type_str + "\"";
             return false;
         }
         ServiceType& st = types[app_type];

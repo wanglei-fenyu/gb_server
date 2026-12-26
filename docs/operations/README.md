@@ -5,7 +5,7 @@
 
 ## 1. 启动前置
 
-启动任一进程（`login` / `gateway` / `scene` / `db`）前必须设置：
+启动任一进程（`db` / `game` / `scene` / `gateway` / `login` / `mail` / `chat`）前必须设置：
 
 ```bat
 :: Windows（建议在 cmd 会话内先设置，勿写进仓库）
@@ -30,10 +30,13 @@ export GB_REDIS_PASSWORD=<Redis 口令>
 
 | 进程 | 预设 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（instance_id=1） |
 |---|---|---|---|---|---|
-| `login_server` | `-s login` | 8 (`APP_LOGIN`) | 11300 | 20300 | **GB_BIND_IP:30300** |
-| `gateway_server` | `-s gateway` | 128 (`APP_GATEWAY`) | 11700 | — | **GB_BIND_IP:30700** |
-| `scene_server`（空间服） | `-s scene` | 32 (`APP_SPACE`) | 11500 | — | **GB_BIND_IP:30500** |
-| `db_server` | `-s db` | 1 (`APP_DB_MGR`) | 11000 | 20000 | **GB_BIND_IP:30000** |
+| `db_server` | `-s db` | 1 (`APP_DB`) | 11100 | 20100 | **GB_BIND_IP:30100** |
+| `game_server` | `-s game` | 2 (`APP_GAME`) | 11200 | — | **GB_BIND_IP:30200** |
+| `scene_server` | `-s scene` | 3 (`APP_SCENE`) | 11300 | — | **GB_BIND_IP:30300** |
+| `gateway_server` | `-s gateway` | 4 (`APP_GATEWAY`) | 11400 | — | **GB_BIND_IP:30400** |
+| `login-server` (Go) | `-s login` | 5 (`APP_LOGIN`) | — | 18500 (`go_http`) | — |
+| `mail-server` (Go) | `-s mail` | 6 (`APP_MAIL`) | — | 18600 (`go_http`) | — |
+| `chat-server` (Go) | `-s chat` | 7 (`APP_CHAT`) | — | 18700 (`go_http`) | — |
 
 > admin 监听 `GB_BIND_IP`（默认 `0.0.0.0`，包含回环）；若只允许内网访问，可保持 `127.0.0.1`，或由 SSH 隧道/反向代理暴露。
 
@@ -62,8 +65,8 @@ session:
 
 ### 2.2 端口公式
 
-`port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`，
-`type_slot` 为 `APP_TYPE` 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8），
+`port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`，
+`app_type` 为连续 `APP_TYPE` 枚举值（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat），
 `kind` ∈ `tcp / http / admin / go_http`，`port_stride=100`，实例号从 **1** 起（1..100）。
 按服务类型自动分块，每一类都从 1 开始编号且互不冲突；加载器仍校验端口全局唯一、app_type 合法、服务名已登记，冲突直接启动失败。
 
@@ -75,29 +78,33 @@ port_bases:
   admin: 30000
   go_http: 18000
 service_types:
-  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
-  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
-  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
-  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
-  256: { name: template, kind: go,  kinds: [go_http] }
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
 instances:
-  login: [1]
+  db:      [1]
+  game:    [1]
+  scene:   [1]
   gateway: [1]
-  space: [1]
-  dbmgr: [1]
-  template: [1]
+  login:   [1]
+  mail:    [1]
+  chat:    [1]
 ```
 
 多实例用 `tools/gen_deploy.py --login 3` 生成 `login1/ login2/ login3/`（每个目录含 exe 与专属 `.env`），
 脚本按每类从 1 开始的实例号重写 `instances:` 段并列出端口清单。exe 路径用 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）
-与 `--go-bin-dir`（Go，不指定时自动查 `--bin-dir` 与 `services/template/bin`）分别指定，可一次生成 C++ + Go 全套服务：
+与 `--go-bin-dir`（Go，不指定时自动查 `--bin-dir` 与 `go_services/bin`）分别指定，可一次生成 C++ + Go 全套服务：
 
 ```bash
-python tools/gen_deploy.py --login 3 --gateway 3 --template 1 --force \
-  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+python tools/gen_deploy.py --login 3 --gateway 3 --scene 1 --mail 1 --chat 1 --force \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir go_services/bin
 ```
 
-启动参数新增 `-i <实例号>` 与 `-e <实例 .env>`；Go 服务用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID`。
+C++ 与 Go 统一使用 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 覆盖。
 
 ### 2.3 日志与 Lua
 
@@ -142,7 +149,7 @@ lua:
   3. `POST /admin/lua/reload` `{}` —— 全量；
   4. 异常时 `POST /admin/lua/rollback` `{}` 切回上一次成功快照（内存 last-good）；
   5. `GET /admin/lua/status` 查看当前/上次版本与最近结果。
-- 每个进程的 admin 端口不同（实例 1：30000 / 30300 / 30500 / 30700），需逐进程下发；多机逐台执行。
+- 每个进程的 admin 端口不同（实例 1：30100 / 30200 / 30300 / 30400），需逐进程下发；多机逐台执行。
 - 钩子 `OnHotLeave()` / `OnHotEnter()` 用于保存/恢复 Lua 状态。完整流程与边界见 [Lua 与热重载](../../src/script/README.md)。
 
 ### 3.3 告警阈值、抓取与看板

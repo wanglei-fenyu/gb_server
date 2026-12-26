@@ -36,8 +36,8 @@ std::string YmlWithoutAdminBase()
     return "bind_ip: \"${GB_BIND_IP}\"\n"
            "port_stride: 100\n"
            "port_bases:\n  tcp: 11000\n"
-           "service_types:\n  8: { name: login, kinds: [tcp] }\n"
-           "instances:\n  login: [1]\n"
+           "service_types:\n  4: { name: gateway, kinds: [tcp] }\n"
+           "instances:\n  gateway: [1]\n"
            "admin:\n  token: \"${GB_ADMIN_TOKEN}\"\n";
 }
 
@@ -52,14 +52,14 @@ TEST_CASE("admin_config: 配置加载与端口表异常", "[unit][admin]")
     {
         ConfigFixture fix(MinimalConfigYml(), MinimalEnv());
         fix.Loader()->SetPaths(fix.Loader()->YmlPath() + ".missing", fix.Loader()->EnvPath());
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("加载配置失败") != std::string::npos);
     }
 
     SECTION("${KEY} 未定义")
     {
         ConfigFixture fix(MinimalConfigYml(), "GB_BIND_IP=127.0.0.1\n");
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("config.yml:") != std::string::npos);
         REQUIRE(err.find("${GB_ADMIN_TOKEN}") != std::string::npos);
     }
@@ -71,11 +71,11 @@ TEST_CASE("admin_config: 配置加载与端口表异常", "[unit][admin]")
             "port_stride: 100\n"
             "port_bases:\n  admin: 30000\n"
             "service_types:\n"
-            "  8: { name: login, kinds: [admin] }\n"
-            "instances:\n  login: [1, 1]\n"
+            "  4: { name: gateway, kinds: [admin] }\n"
+            "instances:\n  gateway: [1, 1]\n"
             "admin:\n  token: \"${GB_ADMIN_TOKEN}\"\n",
             "GB_BIND_IP=127.0.0.1\nGB_ADMIN_TOKEN=" + kValidToken + "\n");
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("端口冲突") != std::string::npos);
     }
 }
@@ -86,7 +86,7 @@ TEST_CASE("admin_config: 未配置 admin 基准时关闭功能", "[unit][admin]"
     gb::ops::AdminEndpointConfig cfg;
     cfg.enabled = true; // 验证输出会被重置
     std::string err;
-    REQUIRE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+    REQUIRE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
     REQUIRE(err.empty());
     REQUIRE_FALSE(cfg.enabled);
 }
@@ -101,10 +101,10 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
         ConfigFixture fix("bind_ip: \"${GB_BIND_IP}\"\n"
                           "port_stride: 100\n"
                           "port_bases:\n  admin: 30000\n"
-                          "service_types:\n  8: { name: login, kinds: [admin] }\n"
-                          "instances:\n  login: [1]\n",
+                          "service_types:\n  4: { name: gateway, kinds: [admin] }\n"
+                          "instances:\n  gateway: [1]\n",
                           "GB_BIND_IP=127.0.0.1\n");
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("admin.token") != std::string::npos);
     }
 
@@ -112,7 +112,7 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
     {
         ConfigFixture fix(MinimalConfigYml(),
             Replace(MinimalEnv(), "GB_ADMIN_TOKEN=0123456789abcdef", "GB_ADMIN_TOKEN="));
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("admin.token") != std::string::npos);
     }
 
@@ -120,7 +120,7 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
     {
         ConfigFixture fix(MinimalConfigYml(),
             Replace(MinimalEnv(), "GB_ADMIN_TOKEN=0123456789abcdef", "GB_ADMIN_TOKEN=short"));
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("长度不足") != std::string::npos);
     }
 
@@ -128,7 +128,7 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
     {
         ConfigFixture fix(MinimalConfigYml(),
             Replace(MinimalEnv(), "GB_BIND_IP=127.0.0.1", "GB_BIND_IP="));
-        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+        REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("bind_ip") != std::string::npos);
     }
 }
@@ -138,11 +138,11 @@ TEST_CASE("admin_config: 合法配置（.env 注入）", "[unit][admin]")
     ConfigFixture fix(MinimalConfigYml(), MinimalEnv());
     gb::ops::AdminEndpointConfig cfg;
     std::string                   err;
-    REQUIRE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+    REQUIRE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
     REQUIRE(err.empty());
     REQUIRE(cfg.enabled);
     REQUIRE(cfg.ip == "127.0.0.1");
-    REQUIRE(cfg.port == 30300);
+    REQUIRE(cfg.port == 30400);
     REQUIRE(cfg.token == kValidToken);
 }
 
@@ -163,7 +163,7 @@ TEST_CASE("admin_config: file:PATH secrets 通道", "[unit][admin]")
 
     gb::ops::AdminEndpointConfig cfg;
     std::string                   err;
-    REQUIRE(gb::ops::LoadAdminConfig(APP_LOGIN, cfg, err));
+    REQUIRE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
     REQUIRE(cfg.enabled);
     REQUIRE(cfg.token == "file-based-token-123456");
     std::error_code ec;

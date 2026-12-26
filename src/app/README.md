@@ -16,10 +16,10 @@
 ```
 App (src/app/app.h)
  └─ ServerApp (server_app.h)  ← 所有服务器进程
-      ├─ LoginApp    (server/login_server/)
-      ├─ GatewayApp  (server/gateway_server/)
+      ├─ DbServer    (server/db_server/) — 认证 HTTP 接口
+      ├─ GameApp     (server/game_server/)
       ├─ SceneApp    (server/scene_server/)
-      └─ DbServer    (server/db_server/) 的宿主
+      └─ GatewayApp  (server/gateway_server/)
 ```
 
 ## 每个 main.cpp 长什么样
@@ -33,8 +33,8 @@ int main(int argc, char* argv[]) {
 }
 ```
 
-命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 128 -r "../res"`。
-可选 `-i <实例号>`（1..100，端口 = `port_bases[kind] + type_slot(app_type) * port_stride + (实例号 - 1)`）、`-e <.env 路径>`（实例专属敏感信息）。
+命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 3 -r "../res"`。
+可选 `-i <实例号>`（1..100，端口 = `port_bases[kind] + app_type * port_stride + (实例号 - 1)`）、`-e <.env 路径>`（实例专属敏感信息）。
 `ServerApp` 用 cxxopts 解析，按 `APP_TYPE` 与实例号去 `res/config/config.yml` 的端口表找 IP/端口启动 TCP 服务，
 并自动创建 Worker、注册路由；配置值来自 `.env` 的 `${KEY}` 展开。
 
@@ -48,18 +48,21 @@ int main(int argc, char* argv[]) {
 | `OnStopNetwork()` | 关闭第 2 阶段：停 watcher → 就绪置 false → 停 admin → 停业务网络/中间件 |
 | `OnCleanup()` | 关闭第 4 阶段：逆序释放资源 |
 
-`ServerApp::OnServerInit()` 是给子类留的扩展点（比如 LoginApp 在这里起 HttpServer）。
+`ServerApp::OnServerInit()` 是给子类留的扩展点（比如 DbServer 在这里起 HttpServer）。
 
 ## APP_TYPE 对照
 
 | 值 | 常量 | 进程 | admin 端口（instance_id=1） |
 |---|---|---|---|
-| 1 | `APP_DB_MGR` | db_server | 30000 |
-| 8 | `APP_LOGIN` | login_server | 30300 |
-| 32 | `APP_SPACE` | scene_server | 30500 |
-| 128 | `APP_GATEWAY` | gateway_server | 30700 |
+| 1 | `APP_DB` | db_server | 30100 |
+| 2 | `APP_GAME` | game_server | 30200 |
+| 3 | `APP_SCENE` | scene_server | 30300 |
+| 4 | `APP_GATEWAY` | gateway_server | 30400 |
+| 5 | `APP_LOGIN` | login-server（Go） | —（`go_http` 18500） |
+| 6 | `APP_MAIL` | mail-server（Go） | —（`go_http` 18600） |
+| 7 | `APP_CHAT` | chat-server（Go） | —（`go_http` 18700） |
 
-（`start_process.bat` 里的预设：login=8、scene=32、gateway=64 是历史值，实际以 `types.h` 为准。）
+（连续枚举值即端口分块槽位，以 `types.h` 为准；`start_process.bat` 预设与之一致。）
 
 ## 优雅关闭：4 个阶段
 

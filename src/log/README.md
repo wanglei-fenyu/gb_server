@@ -39,7 +39,7 @@ log:/n  level: info
 | 属性 | 默认 | 说明 |
 |---|---|---|
 | `level` | `info` | `trace/debug/info/warn/warning/error/critical/off`（忽略大小写） |
-| `dir` / `file` | `log4` / `<app>.log` | 按 APP_TYPE 命名：`login.log`/`gateway.log`/`space.log`/`dbmgr.log`；拒绝路径穿越 |
+| `dir` / `file` | `log4` / `<app>.log` | 按 APP_TYPE 命名：`login.log`/`gateway.log`/`game.log`/`db.log`；拒绝路径穿越 |
 | `console` | `true` | 是否同时输出到控制台 |
 | `async` | `true` | 异步 logger |
 | `max_size_mb` | `100` | 单文件轮转大小 |
@@ -51,12 +51,16 @@ log:/n  level: info
 ## 运行时改级别（不用重启）
 
 ```bash
-curl -X POST http://127.0.0.1:30700/admin/log/level \
+curl -X POST http://127.0.0.1:30400/admin/log/level \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"level":"debug"}'
 ```
 
 也支持 `?level=debug`；非法级别返回 400。接口清单见 [可观测模块](../observability/README.md)。
+
+Go 服务在 `go_http` 端口提供同名 `GET/POST /admin/log/level`（同一 Bearer token）：
+`internal/common/logging` 用 zap + lumberjack 按大小轮转、异步刷盘，并持有 `AtomicLevel`
+供运行时改级别；日志段共用 `config.yml` 的 `log:`，见 [Go 服务公共层](../../go_services/README.md)。
 
 ## 需要注意
 

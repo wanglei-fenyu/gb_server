@@ -12,7 +12,7 @@
 ///
 /// 架构（见 server/db_server/CMakeLists.txt）：
 ///   db_server      → HTTP 注册/登录 → PostgreSQL(凭证) + Redis(网关地址/会话)
-///   login_server   → 查询 db_server → 验证登录 → 返回 gateway 地址
+///   login-server(Go) → HTTP 转发 db_server → 验证登录 → 返回 gateway 地址
 ///   gateway_server → 转发消息到 scene_server
 ///
 /// 客户端流程：

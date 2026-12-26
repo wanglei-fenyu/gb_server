@@ -33,7 +33,7 @@ lua: { watch: false, debug: false, watch_interval_ms: 500, debounce_ms: 400, dir
 | `watch_interval_ms` | 500 | 轮询间隔（100..10000，越界截断） |
 | `debounce_ms` | 400 | 目录变更去抖窗口 |
 | `dir` | `../script` | 脚本根目录（相对 res 根解析） |
-| `entry` | `""`（自动推导） | 入口脚本（相对 `dir`，`/` 分隔）。留空按当前服务名推导：`dbmgr→server/dbmgr/main.lua`、`login→server/login/main.lua`、`space→server/space/main.lua`、`gateway→server/gateway/main.lua`；无服务上下文（单测）时回退 `main.lua` |
+| `entry` | `""`（自动推导） | 入口脚本（相对 `dir`，`/` 分隔）。留空按当前服务名推导：`db→server/db/main.lua`、`game→server/game/main.lua`、`scene→server/scene/main.lua`、`gateway→server/gateway/main.lua`；无服务上下文（单测）时回退 `main.lua` |
 
 > 未配置 `lua:` 段时行为取代码缺省值（`src/script/lua_reload.cpp`：`debug = MY_DEBUG_MODE`、
 > `watch = debug`，入口仍按服务名推导）。线上部署建议显式写 `watch: false`、`debug: false`。
@@ -126,36 +126,36 @@ end
   记录一次初始脚本快照（作为首次 reload 的 last-good）。`OnStopNetwork` / `OnCleanup` 中 `StopWatcher()`。
 - 线程每 `watch_interval_ms` 扫描目录；发现 mtime/size/sha256 变化后等待 `debounce_ms` 去抖，
   确认文件写完再触发 Reload。预检失败时只记录错误、不反复重试，旧版本继续服务。
-- 进程间独立：login/gateway/scene/db 各自 watcher。
+- 进程间独立：db/game/gateway/login 各自 watcher。
 
 ### 4.4 GM 命令（admin 接口）
 
-所有命令走 admin 端口（instance_id=1：dbmgr `30000` / login `30300` / scene `30500` / gateway `30700`），
+所有命令走 admin 端口（instance_id=1：db `30100` / game `30200` / scene `30300` / gateway `30400`），
 需 `Authorization: Bearer $GB_ADMIN_TOKEN`，并写审计日志 `[Admin] op=lua.reload|rollback ...`。
 
 ```bash
 # 预检（只编译不切换）
-curl -X POST http://127.0.0.1:30700/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"dry_run":true}'
 
 # 灰度单个 Worker
-curl -X POST http://127.0.0.1:30700/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"workers":[0]}'
 
 # 全量（不传 workers 或空数组）
-curl -X POST http://127.0.0.1:30700/admin/lua/reload \
+curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{}'
 
 # 回滚到上次成功版本（可带 workers 灰度）
-curl -X POST http://127.0.0.1:30700/admin/lua/rollback \
+curl -X POST http://127.0.0.1:30400/admin/lua/rollback \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{}'
 
 # 状态
-curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30700/admin/lua/status
+curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua/status
 ```
 
 | 接口 | 请求体 | 响应 |

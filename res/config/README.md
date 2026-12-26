@@ -42,10 +42,16 @@ port_bases:                       # 按端点类别分带，彼此不重叠
   http: 20000
   admin: 30000
   go_http: 18000
-service_types:                    # 键 = APP_TYPE 位掩码；kinds = 该类监听的端点
-  8: { name: login, kind: cpp, kinds: [tcp, http, admin] }
+service_types:                    # 键 = 连续 APP_TYPE；kinds = 该类监听的端点
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
 instances:                        # 每类服务要启动的实例号（从 1 开始）
-  login: [1]
+  db: [1]  game: [1]  scene: [1]  gateway: [1]  login: [1]  mail: [1]  chat: [1]
 admin:    { token: "${GB_ADMIN_TOKEN}" }
 pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ... }
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
@@ -71,28 +77,31 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry �
 ## 端口公式
 
 ```
-port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 ```
 
-- `type_slot(app_type)` = `APP_TYPE` 中唯一 bit 的序号：`1→0, 8→3, 32→5, 128→7, 256→8`（Go 服务用保留位 `256`）
+- `app_type` 为 C++ `src/app/types.h` 中的连续 `APP_TYPE` 枚举值（1..64，0=APP_None 不占端口块），
+  C++ 与 Go 服务使用同一张端口表
 - `kind` ∈ `tcp / http / admin / go_http`；每类服务在 `service_types.<type>.kinds` 中声明自己监听哪些端点
 - `instance_id` **从 1 开始**（1..100），每一类服务都独立编号，同类中第 N 个实例端口依次 +1；
   因不同服务类型之间隔着 `port_stride=100`，**无需手工排端口，也不会跨类型撞车**
 - 加载器会展开全部 `(app_type, kind, instance_id)` 并校验：**端口全局唯一**、
-  `app_type` 必须是单个 bit、`instances` 里的服务名必须在 `service_types` 登记，冲突直接 fail-fast
+  `app_type` 必须是 1..64、`instances` 里的服务名必须在 `service_types` 登记，冲突直接 fail-fast
 
 单实例（instance_id = 1）端口：
 
-| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（GB_BIND_IP，默认 0.0.0.0） |
-|---|---|---|---|---|---|
-| db_server (APP_DB_MGR) | 1 | 0 | 11000 | 20000 | 30000 |
-| login_server | 8 | 3 | 11300 | 20300 | 30300 |
-| scene_server (APP_SPACE) | 32 | 5 | 11500 | — | 30500 |
-| gateway_server | 128 | 7 | 11700 | — | 30700 |
-| Go template | 256 | 8 | — | 18800 (`go_http`) | — |
+| 进程 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（GB_BIND_IP，默认 0.0.0.0） |
+|---|---|---|---|---|
+| db_server (APP_DB) | 1 | 11100 | 20100 | 30100 |
+| game_server (APP_GAME) | 2 | 11200 | — | 30200 |
+| scene_server (APP_SCENE) | 3 | 11300 | — | 30300 |
+| gateway_server (APP_GATEWAY) | 4 | 11400 | — | 30400 |
+| login-server (APP_LOGIN, Go) | 5 | — | 18500 (`go_http`) | — |
+| mail-server (APP_MAIL, Go) | 6 | — | 18600 (`go_http`) | — |
+| chat-server (APP_CHAT, Go) | 7 | — | 18700 (`go_http`) | — |
 
-例如 `login` 三个实例：`11300/20300/30300`、`11301/20301/30301`、`11302/20302/30302`；
-`gateway` 三个实例：`11700/30700`、`11701/30701`、`11702/30702`。
+例如 `gateway` 三个实例：`11400/30400`、`11401/30401`、`11402/30402`；
+`scene` 三个实例：`11300/30300`、`11301/30301`、`11302/30302`。
 
 > admin 只绑回环地址，外部访问走 SSH 隧道或本机反代，不要暴露公网。
 
@@ -104,9 +113,9 @@ port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
 deploy/
   res/config/config.yml     # instances: 段按实例数重写
   res/config/.env           # 共用敏感信息
-  login1/  login_server(.exe)  .env  start.sh|start.bat
+  login1/  login-server(.exe)  .env  start.sh|start.bat
   login2/  ...
-  start_all.sh|start_all.bat   # 一键全启（按 dbmgr → space → login → gateway → template）
+  start_all.sh|start_all.bat   # 一键全启（按 db → game → scene → gateway → login → mail → chat）
   stop_all.sh|stop_all.bat     # 一键优雅关闭
   README.md                 # 端口清单与启停/巡检说明
 ```
@@ -115,13 +124,13 @@ deploy/
 python tools/gen_deploy.py --login 3                    # 3 个 login
 python tools/gen_deploy.py --service gateway:2 --platform linux
 # C++ 与 Go exe 目录不同时分别指定，一次生成含 Go 的完整部署目录
-python tools/gen_deploy.py --login 3 --template 1 \
-    --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+python tools/gen_deploy.py --login 3 --scene 1 --mail 1 --chat 1 \
+    --bin-dir build/Debug/Debug/bin --go-bin-dir go_services/bin
 ```
 
-exe 路径由 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）与 `--go-bin-dir`（Go，默认依次查 `--bin-dir` 和 `services/template/bin`）指定，
-生成器会把 exe 拷贝/链接到各实例目录。启动脚本带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；Go 服务改用
-`GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量。
+exe 路径由 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）与 `--go-bin-dir`（Go，默认依次查 `--bin-dir` 和 `go_services/bin`）指定，
+生成器会把 exe 拷贝/链接到各实例目录。C++ 与 Go 服务统一带
+`-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`（Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 覆盖）。
 Linux 的 `start_all.sh` 会把子进程 pid 写入 `.pids`，收到 `Ctrl+C` / `SIGTERM` 时向全部实例转发 `SIGTERM`（最多等 15s 后兜底 KILL）；
 `stop_all.sh` 据此优雅关闭。端口参数由生成器从 `config.yml` 的 `port_stride` / `port_bases` 读取并校验与 `service_types` 一致，
 不与配置漂移。详见 [工具手册](../../tools/README.md)。

@@ -29,7 +29,7 @@ inline std::vector<uint8_t> BuildPayload(const Meta& meta,
 }
 
 /// 统一发布入口：当前线程存在 trace 上下文时，把 X-Trace-Id 写入 NATS 消息头
-/// （不改动 30 字节 Meta 线协议，Go 模板/C++ 订阅端均可透明兼容）。
+/// （不改动 30 字节 Meta 线协议，Go 服务/C++ 订阅端均可透明兼容）。
 inline natsStatus PublishMessage(natsConnection*            conn,
                                  const std::string&         subject,
                                  const std::string&         reply_to,

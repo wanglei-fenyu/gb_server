@@ -15,7 +15,7 @@ fi
 if [ ! -f "$PIDS_FILE" ]; then
     echo "[stop_all] 未找到 $PIDS_FILE（可能已停止）。当前相关进程："
     pgrep -af "$ROOT/build/" || true
-    echo "如需强制清理：pkill -TERM -f 'login_server|gateway_server|scene_server|db_server|template-server'"
+    echo "如需强制清理：pkill -TERM -f 'db_server|game_server|scene_server|gateway_server|login-server|mail-server|chat-server'"
     exit 0
 fi
 

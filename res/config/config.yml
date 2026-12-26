@@ -3,8 +3,8 @@
 #
 # 敏感信息（口令 / IP / 密钥 / URL）一律放在同目录 .env，这里只用 ${KEY} 引用。
 # 规则：进程环境变量优先、.env 兜底；缺 key 立即启动失败并报出 yml 路径 + key 名。
-# 端口：port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
-#       type_slot(app_type) = APP_TYPE 中唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+# 端口：port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
+#       app_type 为连续 APP_TYPE 枚举值（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）
 #       instance_id ∈ [1, 100]，每一类服务都从 1 开始，按类型自动分块，互不冲突
 #       展开后全部端口仍校验全局唯一，冲突直接 fail-fast。
 # ============================================================================
@@ -19,21 +19,25 @@ port_bases:
   admin: 30000
   go_http: 18000
 
-# ---- 服务类型表（键 = APP_TYPE 位掩码；kinds = 该类服务监听的端点类别）----
+# ---- 服务类型表（键 = APP_TYPE 枚举值；kinds = 该类服务监听的端点类别）----
 service_types:
-  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
-  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
-  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
-  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
-  256: { name: template, kind: go,  kinds: [go_http] }
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
 
-# ---- 每类服务要启动的实例号（每类都从 1 开始；与 ConnectId::Make(type, id) 语义一致）----
+# ---- 每类服务要启动的实例号（每类都从 1 开始）----
 instances:
-  login:    [1]
-  gateway:  [1]
-  space:    [1]
-  dbmgr:    [1]
-  template: [1]
+  db:      [1]
+  game:    [1]
+  scene:   [1]
+  gateway: [1]
+  login:   [1]
+  mail:    [1]
+  chat:    [1]
 
 # ---- 运维管理面 ----
 admin:

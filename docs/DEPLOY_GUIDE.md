@@ -42,7 +42,7 @@
 | Ninja | 随 VS / 单独装 | `ninja` | `ninja --version` | Conan preset 后端 |
 | Python | 3.10+ | 3.10+（**必须 venv**） | `python --version` | Conan / 工具脚本 |
 | Conan | 2.x | 2.x（装在 venv 里） | `conan --version` | 第三方依赖 |
-| Go | 1.22+（可选） | 1.22+（可选） | `go version` | `services/template` |
+| Go | 1.22+（可选） | 1.22+（可选） | `go version` | `go_services` |
 | Docker | 可选 | 推荐 | `docker ps` | 中间件 + Prometheus |
 | curl / jq | curl 自带 | curl、可选 jq | `curl --version` | 探针验证 |
 
@@ -82,7 +82,7 @@ gb_server/
 ├── script/                            # Lua 业务脚本（common/ + server/<服务>/ + debug/，支持热重载）
 ├── src/                               # 框架源码（每个子目录有 README）
 ├── server/                            # 4 个进程入口
-├── services/template/                 # Go 服务模板
+├── go_services/                 # Go 服务（单 go.mod + 公共层 + 业务模块）
 ├── tests/                             # 五套件测试
 ├── tools/gen_deploy.py                # ★ 多实例部署生成器
 ├── tools/check_health.py              # ★ 运维巡检脚本
@@ -134,7 +134,7 @@ cmake --build --preset conan-debug --parallel
 
 ```
 build/Debug/Debug/bin/
-  login_server(.exe)  gateway_server(.exe)  scene_server(.exe)  db_server(.exe)  gb_tests(.exe)
+  db_server(.exe)  game_server(.exe)  scene_server(.exe)  gateway_server(.exe)  gb_tests(.exe)
 ```
 
 | 坑 | 处理 |
@@ -147,10 +147,14 @@ build/Debug/Debug/bin/
 ### 2.5 Go 服务（可选）
 
 ```bash
-cd services/template
-go mod download          # 依赖：nats.go、yaml.v3 等
-make build               # → bin/template-server(.exe)
-go test ./... -count=1   # 配置加载器 11 个用例
+cd go_services
+go mod download          # 依赖：nats.go、yaml.v3、zap、lumberjack、prometheus client_golang、etcd clientv3
+make build               # → bin/login-server(.exe)、mail-server(.exe)、chat-server(.exe)
+go test ./... -count=1   # 公共层（含 logging/metrics/etcdclient）与业务模块单测
+go vet ./...
+
+# 改了 res/proto/*.proto 后重新生成 Go 契约
+cd res/proto && ./proto_go.sh        # Windows: proto_go.bat
 ```
 
 ---
@@ -307,15 +311,17 @@ port_bases:                              # 按端点类别分带
   admin: 30000
   go_http: 18000
 
-service_types:                           # 键 = APP_TYPE 位掩码；kinds = 该类监听的端点
-  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
-  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
-  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
-  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
-  256: { name: template, kind: go,  kinds: [go_http] }
+service_types:                           # 键 = 连续 APP_TYPE 枚举值；kinds = 该类监听的端点
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
 
 instances:                               # 每类服务要启动的实例号（从 1 起）
-  login: [1]   gateway: [1]   space: [1]   dbmgr: [1]   template: [1]
+  db: [1]   game: [1]   scene: [1]   gateway: [1]   login: [1]   mail: [1]   chat: [1]
 
 admin:   { token: "${GB_ADMIN_TOKEN}" }   # 管理面 Bearer
 pgsql:   { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ..., password: "${GB_PG_PASSWORD}" }
@@ -344,23 +350,28 @@ lua:                                     # 沙箱 / 热重载（第 7.9 节）
 ### 5.4 端口公式（必背）
 
 ```
-port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
+port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 ```
 
-- `type_slot(app_type)` = `APP_TYPE` 唯一 bit 的序号：`1→0, 8→3, 32→5, 128→7, 256→8`
+- `app_type` 即连续 `APP_TYPE` 枚举值（1..64；当前 1=db、2=game、3=scene、4=gateway、5=login、6=mail、7=chat），**直接作为端口分块槽位**，`0=APP_None` 非法
 - `kind`：`tcp / http / admin / go_http`，各类基准见 `port_bases`
 - `instance_id` **从 1 起（1..100）**，每一类服务独立编号，`port_stride=100` 保证按类型自动分块、互不冲突；
   加载器仍展开全部 `(app_type, kind, id)` 并校验**端口全局唯一**、`app_type` 合法、`instances` 服务名已登记；冲突直接启动失败。
 
-| 进程 | APP_TYPE | type_slot | 业务 TCP | 业务 HTTP | admin（id=1，监听 GB_BIND_IP） |
-|---|---|---|---|---|---|
-| db_server | 1 | 0 | 11000 | 20000 | 30000 |
-| login_server | 8 | 3 | 11300 | 20300 | 30300 |
-| scene_server | 32 | 5 | 11500 | — | 30500 |
-| gateway_server | 128 | 7 | 11700 | — | 30700 |
-| Go template | 256 | 8 | — | 18800 (`go_http`) | — |
+| 进程 | APP_TYPE | 业务 TCP | 业务 HTTP | admin（id=1，监听 GB_BIND_IP） |
+|---|---|---|---|---|
+| db_server | 1 (`APP_DB`) | 11100 | 20100 | 30100 |
+| game_server | 2 (`APP_GAME`) | 11200 | — | 30200 |
+| scene_server | 3 (`APP_SCENE`) | 11300 | — | 30300 |
+| gateway_server | 4 (`APP_GATEWAY`) | 11400 | — | 30400 |
+| login-server（Go） | 5 (`APP_LOGIN`) | — | 18500 (`go_http`) | — |
+| mail-server（Go） | 6 (`APP_MAIL`) | — | 18600 (`go_http`) | — |
+| chat-server（Go） | 7 (`APP_CHAT`) | — | 18700 (`go_http`) | — |
 
-同类多实例依次 +1（如 `login1..3` 的 admin 为 `30300 / 30301 / 30302`，`gateway1..3` 为 `30700 / 30701 / 30702`），
+> 登录入口：`POST http://<host>:18500/api/login`（Go `login-server`），校验用户名/密码后转发给
+> C++ `db_server` 的 `POST :20100/api/login`，响应含客户端应连接的 `data.gateway`（网关 TCP 地址）。
+
+同类多实例依次 +1（如 `gateway1..3` 的 admin 为 `30400 / 30401 / 30402`，`scene1..3` 为 `30300 / 30301 / 30302`），
 每类都从 1 开始，无需手工避让其它服务类型。
 
 ### 5.5 fail-fast 报错速查
@@ -392,9 +403,9 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 ### 6.1 命令行参数
 
 ```
--t / --type <APP_TYPE>       必需，十进制位掩码：1 / 8 / 32 / 128
+-t / --type <APP_TYPE>       必需，十进制连续枚举：1=db / 2=game / 3=scene / 4=gateway / 5=login / 6=mail / 7=chat
 -r / --res <资源根目录>      指向 res/，程序读 <res>/config/config.yml 与 <res>/config/.env
--i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + type_slot * stride + (该值 - 1)
+-i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + app_type * stride + (该值 - 1)
 -e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <res>/config/.env
 ```
 
@@ -402,28 +413,34 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 
 ```bat
 :: WIN
-start_process.bat -s login   -t Debug
-start_process.bat -s gateway -t Debug
-start_process.bat -s scene   -t Debug
 start_process.bat -s db      -t Debug
+start_process.bat -s game    -t Debug
+start_process.bat -s scene   -t Debug
+start_process.bat -s gateway -t Debug
+start_process.bat -s login   -t Debug
+start_process.bat -s mail    -t Debug
+start_process.bat -s chat    -t Debug
 ```
 
 ```bash
 # LINUX
 sh start_process.sh -s login -t Debug
-# 其他服务：-s db / -s scene / -s gateway；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）
+# 其他服务：-s db / -s game / -s scene / -s gateway / -s mail / -s chat；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）
 ```
 
-脚本会：按自身所在目录定位项目根 → 由 `-s` 预设解析 exe 与 `APP_TYPE` → 拼出 `build/<type>/<type>/bin/<exe>` →
-检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口 → 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动。
+脚本会：按自身所在目录定位项目根 → 由 `-s` 预设解析 exe 与 `APP_TYPE` → 拼出 `build/<type>/<type>/bin/<exe>`（Go 服务为 `go_services/bin/`）→
+检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口（若有）→ 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动。
 `-n <exe>` 可直接指定可执行文件（配合 `-a <APP_TYPE>`）。`-s` 预设与 `APP_TYPE`：
 
 | 预设 | 可执行文件 | APP_TYPE | Lua 入口（`lua.entry` 留空时） |
 |---|---|---|---|
-| `-s db` | `db_server` | 1 | `server/dbmgr/main.lua` |
-| `-s login` | `login_server` | 8 | `server/login/main.lua` |
-| `-s scene` | `scene_server` | 32 | `server/space/main.lua` |
-| `-s gateway` | `gateway_server` | 128 | `server/gateway/main.lua` |
+| `-s db` | `db_server` | 1 | `server/db/main.lua` |
+| `-s game` | `game_server` | 2 | `server/game/main.lua` |
+| `-s scene` | `scene_server` | 3 | `server/scene/main.lua` |
+| `-s gateway` | `gateway_server` | 4 | `server/gateway/main.lua` |
+| `-s login` | `go_services/bin/login-server` | 5 | —（Go 服务不加载 Lua） |
+| `-s mail` | `go_services/bin/mail-server` | 6 | —（Go 服务不加载 Lua） |
+| `-s chat` | `go_services/bin/chat-server` | 7 | —（Go 服务不加载 Lua） |
 
 > 多实例部署（每类实例号、各实例独立 `.env`）用第 9 章的 `tools/gen_deploy.py` 生成的 `start_all.*` / `stop_all.*`。
 
@@ -431,21 +448,23 @@ sh start_process.sh -s login -t Debug
 
 ```bash
 # LINUX（在仓库根）
-build/Debug/Debug/bin/gateway_server -t 128 -r "$PWD/res"
+build/Debug/Debug/bin/gateway_server -t 4 -r "$PWD/res"
+go_services/bin/login-server -t 5 -r "$PWD/res"
 
 # WIN
-build\Debug\Debug\bin\gateway_server.exe -t 128 -r "%CD%\res"
+build\Debug\Debug\bin\gateway_server.exe -t 4 -r "%CD%\res"
+go_services\bin\login-server.exe -t 5 -r "%CD%\res"
 ```
 
 ### 6.4 预期结果
 
 ```bash
-curl -s http://127.0.0.1:30300/healthz     # {"status":"ok"}（login 实例 1）
-curl -s http://127.0.0.1:30300/readyz      # {"status":"ready",...,"checks":[{"name":"server","ok":true,...}]}
+curl -s http://127.0.0.1:30400/healthz     # {"status":"ok"}（gateway 实例 1）
+curl -s http://127.0.0.1:30400/readyz      # {"status":"ready",...,"checks":[{"name":"server","ok":true,...}]}
 ```
 
 - 启动失败：`App::Init() != 0` → 打印原因 → 退出码 `1`（不会崩溃、不会 139）。
-- 日志默认写在 `log4/<app>.log`（`login.log` / `gateway.log` / `space.log` / `dbmgr.log`），按大小轮转。
+- 日志默认写在 `log4/<app>.log`（C++：`db.log` / `game.log` / `scene.log` / `gateway.log`），按大小轮转；Go 服务用 zap + lumberjack 写同一 `log.dir`（服务名 `login` / `mail` / `chat`），运行时可用 `POST /admin/log/level` 改级别。
 
 ---
 
@@ -463,7 +482,7 @@ curl -s http://127.0.0.1:30300/readyz      # {"status":"ready",...,"checks":[{"n
 
 ### 7.1 第一层：admin 管理面
 
-每个进程独立监听 `<bind_ip>:<port_bases.admin + type_slot(app_type) * port_stride + (实例号 - 1)>`（默认 bind_ip=0.0.0.0），
+每个进程独立监听 `<bind_ip>:<port_bases.admin + app_type * port_stride + (实例号 - 1)>`（默认 bind_ip=0.0.0.0），
 （实例号从 1 起，见 [5.4 端口公式](#54-端口公式必背)），
 token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**，外部访问走 SSH 隧道 / 反代。
 
@@ -484,11 +503,11 @@ token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**�
 
 ```bash
 TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
-curl -s http://127.0.0.1:30300/healthz
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30300/version
+curl -s http://127.0.0.1:30400/healthz
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30400/version
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
      -H 'Content-Type: application/json' -d '{"level":"debug"}' \
-     http://127.0.0.1:30300/admin/log/level
+     http://127.0.0.1:30400/admin/log/level
 ```
 
 ### 7.2 探针怎么给编排用
@@ -507,7 +526,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 ```yaml
 log:
   level: info            # trace/debug/info/warn/error/critical/off
-  dir: log4              # 按 APP_TYPE 命名：login.log / gateway.log / space.log / dbmgr.log
+  dir: log4              # C++ 按 APP_TYPE 命名：db.log / game.log / scene.log / gateway.log；Go 侧共用
   console: true
   async: true
   max_size_mb: 100       # 单文件轮转大小
@@ -522,13 +541,13 @@ log:
 
 ```bash
 grep 'tid=' log4/*.log | head
-curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20000/api/... -i | grep -i x-trace
+curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20100/api/... -i | grep -i x-trace
 ```
 
 ### 7.4 第三层：metrics 指标
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30000/metrics | grep -E '^# (HELP|TYPE) gb_|^gb_'
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30400/metrics | grep -E '^# (HELP|TYPE) gb_|^gb_'
 ```
 
 指标分组（全部带 `# HELP`）：
@@ -574,14 +593,25 @@ scrape_configs:
     metrics_path: /metrics
     bearer_token_file: /etc/prometheus/secrets/admin_token
     static_configs:
+      - targets: ['127.0.0.1:30100']
+        labels: { app: db }
+      - targets: ['127.0.0.1:30200']
+        labels: { app: game }
       - targets: ['127.0.0.1:30300']
-        labels: { app: login }
-      - targets: ['127.0.0.1:30700']
+        labels: { app: scene }
+      - targets: ['127.0.0.1:30400']
         labels: { app: gateway }
-      - targets: ['127.0.0.1:30500']
-        labels: { app: space }
-      - targets: ['127.0.0.1:30000']
-        labels: { app: dbmgr }
+
+  - job_name: gb_go                        # Go 服务直接在 go_http 端口暴露 /metrics（无 admin 端口）
+    metrics_path: /metrics
+    bearer_token_file: /etc/prometheus/secrets/admin_token
+    static_configs:
+      - targets: ['127.0.0.1:18500']
+        labels: { app: login }
+      - targets: ['127.0.0.1:18600']
+        labels: { app: mail }
+      - targets: ['127.0.0.1:18700']
+        labels: { app: chat }
 ```
 
 > 宿主机直接跑 Prometheus 时，把 `bearer_token_file` 与 `rule_files` 改成**实际绝对路径**
@@ -628,6 +658,10 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 | `GbServerTargetDown` | `up{job="gb_server"} == 0` 持续 1m | critical |
 | `GbServerLoginFailedBurst` | `increase(gb_auth_login_failed_total[5m]) > 100` 持续 2m | warning |
 | `GbServerRateLimitBurst` | `increase(gb_auth_rate_limited_total[5m]) > 20` 持续 1m | warning |
+| `GbGoTargetDown` | `up{job="gb_go"} == 0` 持续 1m | critical |
+| `GbGoHttp5xxBurst` | `increase(gb_go_http_requests_total{code=~"5.."}[5m]) > 20` | warning |
+| `GbGoNatsDisconnected` | `gb_go_nats_connected == 0` | warning |
+| `GbGoEtcdConnectFailures` | `increase(gb_go_etcd_connect_failures_total[5m]) > 5` | warning |
 
 通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
 多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
@@ -638,7 +672,7 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 ### 7.6.1 Grafana 看板接入（可选，预置资源开箱即用）
 
 `deploy/grafana/` 已备好预置数据源与看板，**Grafana 不需要 `GB_ADMIN_TOKEN`**（token 只由 Prometheus 抓 `/metrics` 时携带）；
-抓取序列都带 target 标签 `app`（`login/gateway/space/dbmgr`），看板顶部用模板变量 `app` 过滤。
+抓取序列都带 target 标签 `app`（C++：`db/game/scene/gateway`；Go：`login/mail/chat`），`gb_server_overview.json` 与 `gb_go_services.json` 两个看板顶部均用模板变量 `app` 过滤。
 
 ```bash
 # 1) token 文件（也可继续用 /etc/prometheus/secrets/admin_token，compose 挂载的是仓库内路径）
@@ -693,7 +727,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 
 ```bash
 python tools/check_health.py                                   # 默认 = config.yml 全部实例的 admin 端口
-python tools/check_health.py --ports 30300,30301,30700
+python tools/check_health.py --ports 30400,30300,30200
 python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token --json
 ```
 
@@ -701,8 +735,10 @@ python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token 
 
 ```
 === gb_server 巡检  host=127.0.0.1  token=res/config/.env:GB_ADMIN_TOKEN ===
-  :30300  login    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
-  :30700  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30400  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30300  scene    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30200  game     healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
+  :30100  db       healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
   ...
 === 结果: 全部通过 ===
 ```
@@ -752,12 +788,12 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 
 | 参数 | 说明 |
 |---|---|
-| `--login N` / `--gateway N` / `--space N` / `--dbmgr N` / `--template N` | 各类实例数（不给参数默认 `--login 3`） |
+| `--db N` / `--game N` / `--scene N` / `--gateway N` / `--login N` / `--mail N` / `--chat N` | 各类实例数（不给参数默认 `--login 3`） |
 | `--service NAME:N` | 通用写法，可重复 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
 | `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
 | `--bin-dir DIR` | **C++** 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
-| `--go-bin-dir DIR` | **Go** 已编译 exe 目录；不指定时依次查 `--bin-dir` 与 `services/template/bin` |
+| `--go-bin-dir DIR` | **Go** 已编译 exe 目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | exe 后缀与启动脚本格式 |
 | `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
 
@@ -765,12 +801,12 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 
 ```bash
 # C++ 与 Go exe 目录不同时显式分别指定，一次生成全部服务
-python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 \
-  --template 1 --out deploy_prod --platform linux --force \
-  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
+  --login 3 --mail 1 --chat 1 --out deploy_prod --platform linux --force \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir go_services/bin
 ```
 
-生成 `login1/ login2/ login3/ gateway1/ space1/ dbmgr1/ template1/`，
+生成 `db1/ game1/ scene1/ gateway1/ login1/ login2/ login3/ mail1/ chat1/`，
 每类服务的 `instance_id` 都从 1 开始（按类型自动分块，无需跨服务避让）。
 
 ### 8.3 生成物结构
@@ -780,7 +816,7 @@ deploy_prod/
 ├── res/config/config.yml       # instances: 段按实例数重写
 ├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
 ├── login1/
-│   ├── login_server            # 从 --bin-dir 拷贝/链接（Go 从 --go-bin-dir）
+│   ├── login-server            # 从 --go-bin-dir 拷贝/链接（C++ 从 --bin-dir）
 │   ├── .env                    # 含 GB_INSTANCE_ID / GB_ENV_FILE / GB_CONFIG_FILE
 │   └── start.sh                # （Windows 为 start.bat）
 ├── login2/ ...
@@ -796,16 +832,16 @@ C++ 实例：
 ```sh
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
-exec "$DIR/login_server" -t 8 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
+exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
 ```
 
-Go 实例（无 CLI，用三个环境变量）：
+Go 实例（与 C++ 统一 `-t/-i/-e/-r`，另设三个环境变量供配置加载）：
 
 ```sh
 export GB_CONFIG_FILE="/abs/path/deploy_prod/res/config/config.yml"
 export GB_ENV_FILE="$DIR/.env"
 export GB_INSTANCE_ID=1
-exec "$DIR/template-server"
+exec "$DIR/login-server" -t 5 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
 ```
 
 > ⚠️ `-r` / `GB_CONFIG_FILE` 写的是**生成机上的绝对路径**。若把目录拷到另一台机器，
@@ -815,23 +851,27 @@ exec "$DIR/template-server"
 
 ### 8.5 多实例与监控
 
-- 端口 = `port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`；
+- 端口 = `port_bases[kind] + app_type * port_stride + (instance_id - 1)`；
   每一类服务都从 `instance_id = 1` 开始，目录序号即实例号，按类型自动分块，互不冲突。
   上面 8.2 的示例端口清单（`deploy_prod/README.md`）：
 
-  | 实例 | instance_id | admin |
+  | 实例 | instance_id | admin / go_http |
   |---|---|---|
-  | login1 / login2 / login3 | 1 / 2 / 3 | 30300 / 30301 / 30302 |
-  | gateway1 | 1 | 30700 |
-  | space1 | 1 | 30500 |
-  | dbmgr1 | 1 | 30000 |
-  | template1 | 1 | 18800 (`go_http`) |
+  | db1 | 1 | 30100 (admin) |
+  | game1 | 1 | 30200 (admin) |
+  | scene1 | 1 | 30300 (admin) |
+  | gateway1 | 1 | 30400 (admin) |
+  | login1 / login2 / login3 | 1 / 2 / 3 | 18500 / 18501 / 18502 (`go_http`) |
+  | mail1 | 1 | 18600 (`go_http`) |
+  | chat1 | 1 | 18700 (`go_http`) |
 
-  以生成的 `README.md` 端口清单为准（含 tcp/http/admin 全部端口）。
-- 把新 admin 端口加进 `prometheus.yml` 的 `static_configs.targets`（上例为
-  `30300,30301,30302,30700`），给 `app` 标签加实例区分，
+  以生成的 `README.md` 端口清单为准（含 tcp/http/admin/go_http 全部端口）。
+- 把新增 admin 端口加进 `prometheus.yml` 的 `gb_server` job、Go 端口加进 `gb_go` job 的
+  `static_configs.targets`（上例为 `30100,30200,30300,30400` 与
+  `18500,18501,18502,18600,18700`），给 `app` 标签加实例区分，
   再 `promtool check config` + 热加载 Prometheus 配置。
-- `python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000` 覆盖全部实例。
+- `python tools/check_health.py --ports 30100,30200,30300,30400` 覆盖全部 C++ 实例；
+  Go 实例的 `/healthz`、`/metrics` 由 `gb_go` job 直接抓取。
 
 ---
 
@@ -840,7 +880,7 @@ exec "$DIR/template-server"
 ### 9.1 启动顺序建议
 
 ```
-中间件（PG/Redis/NATS/etcd） → dbmgr → space → login → gateway → Go template → Prometheus → 巡检
+中间件（PG/Redis/NATS/etcd） → db → game → scene → gateway → Go（login/mail/chat） → Prometheus → 巡检
 ```
 
 `db_server` 提供认证接口，先起它；其它进程依赖中间件，中间件会自动重连所以顺序不敏感。
@@ -850,8 +890,12 @@ exec "$DIR/template-server"
 ```bat
 :: WIN（每个窗口一个进程）
 start_process.bat -s db      -t Debug
-start_process.bat -s login   -t Debug
+start_process.bat -s game    -t Debug
+start_process.bat -s scene   -t Debug
 start_process.bat -s gateway -t Debug
+start_process.bat -s login   -t Debug
+start_process.bat -s mail    -t Debug
+start_process.bat -s chat    -t Debug
 ```
 
 ### 9.3 一键全量启动
@@ -859,7 +903,7 @@ start_process.bat -s gateway -t Debug
 ```bash
 # LINUX：用生成器产物
 ./deploy_prod/start_all.sh
-# 按 dbmgr → space → login → gateway → template 顺序逐个 "<dir>/start.sh" &，最后 wait 前台保持；
+# 按 db → game → scene → gateway → login → mail → chat 顺序逐个 "<dir>/start.sh" &，最后 wait 前台保持；
 # 子进程 pid 写入 .pids / .start_all.pid，Ctrl+C 或 kill -TERM 会向全部实例转发 SIGTERM
 ```
 
@@ -900,7 +944,7 @@ deploy_prod\stop_all.bat    :: 或根目录 stop_all.bat（taskkill /F）
 
 ```bash
 sleep 3
-python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000   # 按生成器 README 改
+python tools/check_health.py --ports 30100,30200,30300,30400   # C++ admin；按生成器 README 改
 curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"' | wc -l
 tail -20 log4/gateway.log
 ```
@@ -936,13 +980,13 @@ sudo mkdir -p /etc/prometheus/secrets && printf '%s' "$TOKEN" | sudo tee /etc/pr
 sudo chmod 600 /etc/prometheus/secrets/admin_token
 promtool check config deploy/prometheus/prometheus.yml && promtool check rules deploy/prometheus/alert_rules.yml
 # 7 生成部署目录
-python tools/gen_deploy.py --login 3 --gateway 1 --space 1 --dbmgr 1 --template 1 \
-  --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin \
+python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 --login 3 --mail 1 --chat 1 \
+  --bin-dir build/Debug/Debug/bin --go-bin-dir go_services/bin \
   --out deploy_prod --platform linux --force
 # 8 脚本启动（停止用 ./deploy_prod/stop_all.sh）
 nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 & echo $! > /var/run/gb_server.pid
 # 9 运维检测（--ports 按 deploy_prod/README.md 的 admin 端口清单调整）
-sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30000
+sleep 3 && python tools/check_health.py --ports 30100,30200,30300,30400
 # 10 启动 Prometheus（命令见 7.5 Step 4）
 ```
 
@@ -961,7 +1005,7 @@ sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30
 | 日志没有 `tid=` | 请求未带 `X-Trace-Id` 且不在带上下文的异步回调内 |
 | 改了 `.env` 没变化 | 配置需重启；进程 env 会覆盖 `.env`，检查是否有同名 export |
 | 启动即报 `GB_INSTANCE_ID 非法: "0"` | 共用 `.env` 里旧实例号 0 未清；改成 `1` 或删除（新规则 1..100） |
-| 端口和预期不一样 | `port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)`，看生成器 `README.md` 端口清单 |
+| 端口和预期不一样 | `port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`，看生成器 `README.md` 端口清单 |
 
 ---
 
@@ -978,6 +1022,6 @@ sleep 3 && python tools/check_health.py --ports 30300,30301,30302,30700,30500,30
 | admin / trace / 指标全表 | [src/observability/README.md](../src/observability/README.md) |
 | 中间件与自动重连 | [src/middleware/README.md](../src/middleware/README.md) |
 | Lua 沙箱与热重载 | [src/script/README.md](../src/script/README.md) |
-| Go 服务从零上手 | [services/template/USAGE.md](../services/template/USAGE.md) |
+| Go 服务从零上手 | [go_services/USAGE.md](../go_services/USAGE.md) |
 | 测试体系 | [tests/README.md](../tests/README.md) |
 | 构建脚本与 profiles | [cmake/README.md](../cmake/README.md)、[profiles/README.md](../profiles/README.md) |

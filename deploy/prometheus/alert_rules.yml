@@ -1,8 +1,8 @@
 # ============================================================================
 # gb_server 告警规则（Prometheus 原生规则，由 alertmanager 发送通知）
 #
-# 当前 /metrics 已导出的自定义指标有限（gb_uptime_seconds、gb_build_info、
-# gb_auth_* 等）；可观测一期补齐连接/消息/中间件指标后在此继续追加规则。
+# C++ 侧 /metrics 导出 gb_*（gb_uptime_seconds、gb_build_info、gb_auth_* 等），
+# Go 侧 go_http 端口的 /metrics 导出 gb_go_*（HTTP/NATS/etcd/build_info），分两组告警。
 # ============================================================================
 
 groups:
@@ -34,3 +34,41 @@ groups:
         annotations:
           summary: "{{ $labels.app }} 限流频繁触发"
           description: "5 分钟内触发限流超过 20 次，请确认来源 IP 分布或调整限流阈值。"
+
+  - name: gb_go
+    rules:
+      - alert: GbGoTargetDown
+        expr: up{job="gb_go"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Go 服务 {{ $labels.app }} 无法抓取"
+          description: "{{ $labels.instance }} 已超过 1 分钟无法抓取 /metrics：进程退出、go_http 端口不可达或 token 配置不一致。"
+
+      - alert: GbGoHttp5xxBurst
+        expr: sum by (app) (increase(gb_go_http_requests_total{code=~"5.."}[5m])) > 20
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Go 服务 {{ $labels.app }} 5xx 激增"
+          description: "5 分钟内 5xx 响应超过 20 次，检查上游 db_server/NATS/etcd 与 /admin/log/level 调 debug 后的日志。"
+
+      - alert: GbGoNatsDisconnected
+        expr: gb_go_nats_connected == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Go 服务 {{ $labels.app }} NATS 断开"
+          description: "gb_go_nats_connected=0 已持续 2 分钟，请求会因 ErrUnavailable 返回 503。"
+
+      - alert: GbGoEtcdConnectFailures
+        expr: increase(gb_go_etcd_connect_failures_total[5m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Go 服务 {{ $labels.app }} etcd 连接持续失败"
+          description: "5 分钟内 etcd 连接失败超过 5 次，检查 GB_ETCD_URL 与 etcd 集群状态。"

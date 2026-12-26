@@ -3,10 +3,14 @@
 #
 # 架构说明：
 #   - 每个进程的 admin 服务监听 GB_BIND_IP（默认 0.0.0.0，即所有网卡；instance_id=1 时
-#     login:30300 / gateway:30700 / space:30500 / dbmgr:30000），因此 Prometheus
+#     db:30100 / game:30200 / scene:30300 / gateway:30400），因此 Prometheus
 #     可通过回环地址抓取（0.0.0.0 包含 127.0.0.1），或通过反向代理/隧道暴露到可抓取地址（见 README）。
 #   - /metrics 需要 Bearer token（与进程启动时的环境变量 GB_ADMIN_TOKEN 一致），
 #     下面通过 bearer_token_file 读取，不要把 token 直接写进本文件。
+#   - Go 服务（login/mail/chat）没有 admin 端口，直接在 go_http 端口暴露
+#     /metrics（job gb_go）：instance_id=1 时 login:18500 / mail:18600 / chat:18700，
+#     指标名统一 gb_go_* 前缀，与 C++ 侧 gb_* 区分。同样用 admin.token 做 Bearer 鉴权，
+#     token 为空时免鉴权（进程仍会忽略抓请求附带的 Authorization 头）。
 #   - 免鉴权探针 /healthz、/livez、/readyz 不属于 Prometheus 文本格式，
 #     如需监控就绪状态请配合 blackbox_exporter（见文末注释示例）。
 # ============================================================================
@@ -29,18 +33,34 @@ scrape_configs:
     # 宿主机直接部署时替换为实际绝对路径，例如 /etc/gb_server/admin_token。
     bearer_token_file: /etc/prometheus/secrets/admin_token
     static_configs:
+      - targets: ['127.0.0.1:30100']
+        labels:
+          app: db
+      - targets: ['127.0.0.1:30200']
+        labels:
+          app: game
       - targets: ['127.0.0.1:30300']
         labels:
-          app: login
-      - targets: ['127.0.0.1:30700']
+          app: scene
+      - targets: ['127.0.0.1:30400']
         labels:
           app: gateway
-      - targets: ['127.0.0.1:30500']
+
+  - job_name: gb_go
+    metrics_path: /metrics
+    scheme: http
+    # 与 C++ 共用同一个 GB_ADMIN_TOKEN；Go 服务 token 为空时会忽略该头。
+    bearer_token_file: /etc/prometheus/secrets/admin_token
+    static_configs:
+      - targets: ['127.0.0.1:18500']
         labels:
-          app: space
-      - targets: ['127.0.0.1:30000']
+          app: login
+      - targets: ['127.0.0.1:18600']
         labels:
-          app: dbmgr
+          app: mail
+      - targets: ['127.0.0.1:18700']
+        labels:
+          app: chat
 
   # ── 可选：blackbox_exporter 探测 /readyz（依赖 gb_server 的就绪依赖检查）──
   # 需要先部署 blackbox_exporter 并开启 http_2xx 模块；admin 路径免鉴权。
@@ -50,10 +70,13 @@ scrape_configs:
   #     module: [http_2xx]
   #   static_configs:
   #     - targets:
+  #         - http://127.0.0.1:30100/readyz
+  #         - http://127.0.0.1:30200/readyz
   #         - http://127.0.0.1:30300/readyz
-  #         - http://127.0.0.1:30700/readyz
-  #         - http://127.0.0.1:30500/readyz
-  #         - http://127.0.0.1:30000/readyz
+  #         - http://127.0.0.1:30400/readyz
+  #         - http://127.0.0.1:18500/readyz
+  #         - http://127.0.0.1:18600/readyz
+  #         - http://127.0.0.1:18700/readyz
   #   relabel_configs:
   #     - source_labels: [__address__]
   #       target_label: __param_target

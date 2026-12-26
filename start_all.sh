@@ -37,7 +37,7 @@ RES="$ROOT/res"
 ENV_FILE="$RES/config/.env"
 CFG_FILE="$RES/config/config.yml"
 BIN_DIR="$ROOT/build/$BUILD_TYPE/$BUILD_TYPE/bin"
-GO_EXE="$ROOT/services/template/bin/template-server"
+GO_BIN_DIR="$ROOT/go_services/bin"
 
 if [ ! -f "$ENV_FILE" ]; then
     echo "ERROR: $ENV_FILE not found."
@@ -48,7 +48,7 @@ if [ ! -f "$CFG_FILE" ]; then
     echo "ERROR: $CFG_FILE not found."
     exit 1
 fi
-for exe in db_server login_server gateway_server scene_server; do
+for exe in db_server game_server scene_server gateway_server; do
     if [ ! -f "$BIN_DIR/$exe" ]; then
         echo "ERROR: Missing C++ exe: $BIN_DIR/$exe"
         echo "       Build first: ./build.sh  (or cmake --build --preset conan-debug --parallel)"
@@ -56,9 +56,9 @@ for exe in db_server login_server gateway_server scene_server; do
     fi
 done
 
-# admin 端口提示按 config.yml 的 port_bases.admin + type_slot * port_stride + (id - 1) 计算，
-# 不在脚本里写死基准端口，避免与配置漂移。type_slot 由 APP_TYPE 唯一 bit 决定：
-#   dbmgr(1)=0  login(8)=3  space(32)=5  gateway(128)=7  template(256)=8
+# admin 端口提示按 config.yml 的 port_bases.admin + app_type * port_stride + (id - 1) 计算，
+# 不在脚本里写死基准端口，避免与配置漂移。app_type 为连续 APP_TYPE：
+#   db=1  game=2  scene=3  gateway=4  login=5  mail=6  chat=7
 PORT_STRIDE=$(awk '/^port_stride:/ {gsub(/[^0-9]/, "", $0); print; exit}' "$CFG_FILE")
 ADMIN_BASE=$(awk '/^port_bases:/ {in_b=1; next}
                   in_b && /^[[:space:]]+admin:/ {gsub(/[^0-9]/, "", $0); print; exit}
@@ -73,45 +73,48 @@ case "$PORT_STRIDE" in ''|*[!0-9]*) echo "ERROR: config.yml 的 port_stride 非�
 case "$ADMIN_BASE" in ''|*[!0-9]*) echo "ERROR: config.yml 的 port_bases.admin 非法: $ADMIN_BASE"; exit 2 ;; esac
 
 OFFSET=$((INSTANCE_ID - 1))
-DB_ADM=$((ADMIN_BASE + 0 * PORT_STRIDE + OFFSET))
-LOGIN_ADM=$((ADMIN_BASE + 3 * PORT_STRIDE + OFFSET))
-SPACE_ADM=$((ADMIN_BASE + 5 * PORT_STRIDE + OFFSET))
-GW_ADM=$((ADMIN_BASE + 7 * PORT_STRIDE + OFFSET))
-TPL_HTTP=$((GO_HTTP_BASE + 8 * PORT_STRIDE + OFFSET))
+DB_ADM=$((ADMIN_BASE + 1 * PORT_STRIDE + OFFSET))
+GAME_ADM=$((ADMIN_BASE + 2 * PORT_STRIDE + OFFSET))
+SCENE_ADM=$((ADMIN_BASE + 3 * PORT_STRIDE + OFFSET))
+GW_ADM=$((ADMIN_BASE + 4 * PORT_STRIDE + OFFSET))
+LOGIN_HTTP=$((GO_HTTP_BASE + 5 * PORT_STRIDE + OFFSET))
+MAIL_HTTP=$((GO_HTTP_BASE + 6 * PORT_STRIDE + OFFSET))
+CHAT_HTTP=$((GO_HTTP_BASE + 7 * PORT_STRIDE + OFFSET))
 
 echo "Starting gb_server  [Build=$BUILD_TYPE, Instance=$INSTANCE_ID]"
-echo "  dbmgr    admin=127.0.0.1:$DB_ADM"
-echo "  login    admin=127.0.0.1:$LOGIN_ADM"
-echo "  space    admin=127.0.0.1:$SPACE_ADM"
-echo "  gateway  admin=127.0.0.1:$GW_ADM"
-echo "  template go_http=:$TPL_HTTP (if built)"
+echo "  db      admin=127.0.0.1:$DB_ADM"
+echo "  game    admin=127.0.0.1:$GAME_ADM"
+echo "  scene   admin=127.0.0.1:$SCENE_ADM"
+echo "  gateway admin=127.0.0.1:$GW_ADM"
+echo "  login   go_http=:$LOGIN_HTTP (if built)"
+echo "  mail    go_http=:$MAIL_HTTP (if built)"
+echo "  chat    go_http=:$CHAT_HTTP (if built)"
 
 PIDS=""
-"$BIN_DIR/db_server"     -t 1   -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/db_server"      -t 1 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
-"$BIN_DIR/login_server"  -t 8   -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/game_server"    -t 2 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
-"$BIN_DIR/scene_server"  -t 32  -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/scene_server"   -t 3 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
-"$BIN_DIR/gateway_server" -t 128 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/gateway_server" -t 4 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
 
-if [ -f "$GO_EXE" ]; then
-    (
-        export GB_CONFIG_FILE="$CFG_FILE"
-        export GB_ENV_FILE="$ENV_FILE"
-        export GB_INSTANCE_ID="$INSTANCE_ID"
-        exec "$GO_EXE"
-    ) &
-    PIDS="$PIDS $!"
-else
-    echo "[SKIP] Go template exe not found: $GO_EXE (build with: cd services/template && make build)"
-fi
+for svc in "login:5:$LOGIN_HTTP" "mail:6:$MAIL_HTTP" "chat:7:$CHAT_HTTP"; do
+    name="${svc%%:*}"; rest="${svc#*:}"; app_type="${rest%%:*}"; port="${rest#*:}"
+    exe="$GO_BIN_DIR/$name-server"
+    if [ -f "$exe" ]; then
+        "$exe" -t "$app_type" -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+        PIDS="$PIDS $!"
+    else
+        echo "[SKIP] Go $name-server not found: $exe (build with: cd go_services && go build -o bin/$name-server ./cmd/$name)"
+    fi
+done
 
 printf '%s\n' "$PIDS" > "$ROOT/.pids"
 echo $$ > "$ROOT/.start_all.pid"
 echo "PIDs:$PIDS"
-echo "Check health: python3 $ROOT/tools/check_health.py --ports $LOGIN_ADM,$GW_ADM,$SPACE_ADM,$DB_ADM"
+echo "Check health: python3 $ROOT/tools/check_health.py --ports $GW_ADM,$SCENE_ADM,$GAME_ADM,$DB_ADM"
 echo "Stop all: ./stop_all.sh   (or kill -TERM $PIDS)"
 forward_term() {
     echo "[start_all] 收到终止信号，向所有实例转发 SIGTERM ..."

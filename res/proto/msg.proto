@@ -1,4 +1,8 @@
 syntax = "proto3";
+
+// Go 生成物输出包（go_services/protobuf/msg.pb.go），由 res/proto/proto_go.sh|bat 生成。
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
 message TestMsg {
 	string msg = 1;
 	int32 index = 2;

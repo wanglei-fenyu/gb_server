@@ -67,8 +67,11 @@ Redis 非回环地址必填口令，admin token 至少 16 字符。
 
 ## 5. 与 Go 服务通信
 
-NATS 与 HTTP 是跨语言通道。Go 侧模板在 `services/template/`，线协议对齐 30 字节 `Meta`
-（NATS 消息头放 trace_id，不改 Meta）。参见 [服务模板说明](../../services/template/README.md)。
+NATS 与 HTTP 是跨语言通道。Go 侧服务在 `go_services/`，线协议对齐 30 字节 `Meta`
+（NATS 消息头放 trace_id，不改 Meta）。Go 公共层也提供与这里对应的能力：
+`internal/common/logging`（zap+lumberjack）、`internal/common/metrics`（`gb_go_*` 指标）、
+`internal/common/etcdclient`（clientv3 + lease 注册，对应 C++ `EtcdManager`），
+通过 `module.Deps` 注入业务模块。参见 [Go 服务架构](../../go_services/README.md)。
 
 ## 6. 怎么验证这些能力
 

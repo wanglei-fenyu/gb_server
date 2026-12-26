@@ -28,21 +28,17 @@ TEST_CASE("config: AppTypeMgr 从 config.yml 端口表读取端点", "[unit][con
 
     std::pair<std::string, std::string> ep;
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
-        APP_LOGIN, gb::config::EndpointKind::Tcp, ep, err));
+        APP_GATEWAY, gb::config::EndpointKind::Tcp, ep, err));
     REQUIRE(ep.first == "127.0.0.1");
-    REQUIRE(ep.second == "11300");
+    REQUIRE(ep.second == "11400");
 
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
-        APP_LOGIN, gb::config::EndpointKind::Http, ep, err));
-    REQUIRE(ep.second == "20300");
-
-    REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
-        APP_DB_MGR, gb::config::EndpointKind::Http, ep, err));
-    REQUIRE(ep.second == "20000");
+        APP_DB, gb::config::EndpointKind::Http, ep, err));
+    REQUIRE(ep.second == "20100");
 
     REQUIRE(AppTypeMgr::Instance()->TryGetServerIpPort(
         APP_GATEWAY, gb::config::EndpointKind::Admin, ep, err));
-    REQUIRE(ep.second == "30700");
+    REQUIRE(ep.second == "30400");
 }
 
 TEST_CASE("config: 端点缺失时明确报错", "[unit][config]")
@@ -52,16 +48,16 @@ TEST_CASE("config: 端点缺失时明确报错", "[unit][config]")
     REQUIRE(fix.Load(err));
 
     std::pair<std::string, std::string> ep;
-    // APP_GAME=16 未在 service_types 登记
+    // APP_CHAT=7 只声明了 go_http，取 Tcp 端点应报错
     REQUIRE_FALSE(AppTypeMgr::Instance()->TryGetServerIpPort(
-        APP_GAME, gb::config::EndpointKind::Tcp, ep, err));
+        APP_CHAT, gb::config::EndpointKind::Tcp, ep, err));
     REQUIRE(err.find("未找到端点") != std::string::npos);
     REQUIRE(ep.first.empty());
     // 实例号不在 instances 表里
     std::string ip;
     uint16_t    port = 0;
     REQUIRE_FALSE(gb::config::ConfigLoader::Instance()->GetEndpoint(
-        8, gb::config::EndpointKind::Tcp, 9, ip, port, err)); // 超出 kMaxInstanceId=100
+        APP_GATEWAY, gb::config::EndpointKind::Tcp, 9, ip, port, err));
 }
 
 TEST_CASE("config: yml 缺失时明确报错", "[unit][config]")
@@ -71,7 +67,7 @@ TEST_CASE("config: yml 缺失时明确报错", "[unit][config]")
     std::pair<std::string, std::string> ep;
     std::string                         err;
     REQUIRE_FALSE(AppTypeMgr::Instance()->TryGetServerIpPort(
-        APP_LOGIN, gb::config::EndpointKind::Tcp, ep, err));
+        APP_GATEWAY, gb::config::EndpointKind::Tcp, ep, err));
     REQUIRE(err.find("加载配置失败") != std::string::npos);
     REQUIRE(ep.first.empty());
 }

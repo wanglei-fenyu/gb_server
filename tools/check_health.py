@@ -15,8 +15,8 @@ token 取值顺序：--token > --token-file > 环境变量 GB_ADMIN_TOKEN >
 
 用法：
   python tools/check_health.py                      # 默认按 config.yml 展开全部实例的 admin 端口
-  python tools/check_health.py --ports 30300,30700,30500,30000 --token-file deploy/prometheus/secrets/admin_token
-  python tools/check_health.py --ports 30300,30301,30700 --json
+  python tools/check_health.py --ports 30400,30300,30200,30100 --token-file deploy/prometheus/secrets/admin_token
+  python tools/check_health.py --ports 30400,30401,30300 --json
   python tools/check_health.py --host 127.0.0.1 --timeout 2
 
 退出码：0 = 全部通过（允许 WARN）；1 = 至少一项 FAIL；2 = 参数/使用错误。
@@ -34,15 +34,15 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FALLBACK_PORTS = [30300, 30700, 30500, 30000]
-FALLBACK_NAMES = {30300: "login1", 30700: "gateway1", 30500: "space1", 30000: "dbmgr1"}
+FALLBACK_PORTS = [30400, 30300, 30200, 30100]
+FALLBACK_NAMES = {30400: "gateway1", 30300: "scene1", 30200: "game1", 30100: "db1"}
 
 
 def load_admin_endpoints(config_path: Path) -> tuple[list[int], dict[int, str]]:
     """按 config.yml 展开全部实例的 admin 端口，与 C++/Go 加载器同一公式。
 
-    port = port_bases.admin + type_slot(app_type) * port_stride + (instance_id - 1)
-    type_slot 为 APP_TYPE 唯一 bit 的序号（bit_length - 1）。
+    port = port_bases.admin + app_type * port_stride + (instance_id - 1)
+    app_type 为连续 APP_TYPE 枚举值（1=db, 2=game, 3=scene, 4=gateway）。
     解析失败时回退到内置的「单实例默认端口」，保证脚本在只有 tools/ 时也能跑。
     """
     try:
@@ -99,7 +99,7 @@ def load_admin_endpoints(config_path: Path) -> tuple[list[int], dict[int, str]]:
             name = im.group(1)
             if name not in by_name:
                 continue
-            slot = by_name[name].bit_length() - 1
+            slot = by_name[name]
             for raw in im.group(2).split(","):
                 raw = raw.strip()
                 if not raw.isdigit():

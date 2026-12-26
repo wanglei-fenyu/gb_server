@@ -7,10 +7,13 @@
 
 | 目录 | App 类 | APP_TYPE | 职责 | 业务 TCP / HTTP | admin（instance_id=1） |
 |---|---|---|---|---|---|
-| `login_server/` | `LoginApp` | 8 (`APP_LOGIN`) | 登录服，含 HttpServer | 11300 / 20300 | 30300 |
-| `gateway_server/` | `GatewayApp` | 128 (`APP_GATEWAY`) | 网关 | 11700 / — | 30700 |
-| `scene_server/` | `SceneApp` | 32 (`APP_SPACE`) | 空间/场景服 | 11500 / — | 30500 |
-| `db_server/` | `DbServer` | 1 (`APP_DB_MGR`) | 数据库服，提供认证 HTTP 接口 | 11000 / 20000 | 30000 |
+| `db_server/` | `DbServer` | 1 (`APP_DB`) | 数据库服，提供认证 HTTP 接口 | 11100 / 20100 | 30100 |
+| `game_server/` | `GameApp` | 2 (`APP_GAME`) | 游戏服 | 11200 / — | 30200 |
+| `scene_server/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服 | 11300 / — | 30300 |
+| `gateway_server/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关 | 11400 / — | 30400 |
+
+> 登录服已迁移到 Go（`go_services/cmd/login`，`APP_LOGIN=5`，`go_http` 18500），
+> 接收 `POST /api/login` 并转发给 `db_server` 的 `/api/login` 校验用户名密码、返回网关地址。
 
 每个目录固定三个文件：`main.cpp`、`XxxApp.h/.cpp`（db_server 是 `DbServer.h/.cpp`）、`CMakeLists.txt`。
 
@@ -28,9 +31,10 @@ int main(int argc, char* argv[]) {
 启动参数最少 `-t <app_type> -r <res_path>`。日常用根目录脚本：
 
 ```bat
-start_process.bat -s login   -t Debug
+start_process.bat -s db      -t Debug
+start_process.bat -s game    -t Debug
 start_process.bat -s gateway -t Debug
-start_process.bat -s scene   -t Debug
+start_process.bat -s login   -t Debug
 ```
 
 脚本会检查 `GB_ADMIN_TOKEN` 等环境变量，详见 [运维手册](../docs/operations/README.md)。
@@ -57,11 +61,11 @@ start_process.bat -s scene   -t Debug
 三个探针免鉴权，其余需 Bearer token：
 
 ```bash
-curl http://127.0.0.1:30300/healthz          # 存活（login 实例 1）
-curl http://127.0.0.1:30300/readyz           # 就绪（未就绪 503）
-curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30300/metrics
+curl http://127.0.0.1:30400/healthz          # 存活（gateway 实例 1）
+curl http://127.0.0.1:30400/readyz           # 就绪（未就绪 503）
+curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/metrics
 curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
-  http://127.0.0.1:30300/admin/lua/reload -d '{}'
+  http://127.0.0.1:30400/admin/lua/reload -d '{}'
 ```
 
 端点清单见 [可观测模块](../src/observability/README.md)。

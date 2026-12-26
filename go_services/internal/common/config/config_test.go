@@ -1,0 +1,317 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	appLogin = 5
+	appMail  = 6
+	appChat  = 7
+)
+
+const minimalYml = `bind_ip: "${GB_BIND_IP}"
+port_stride: 100
+port_bases:
+  tcp: 11000
+  http: 20000
+  admin: 30000
+  go_http: 18000
+service_types:
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
+instances:
+  db:      [1]
+  game:    [1]
+  scene:   [1]
+  gateway: [1]
+  login:   [1]
+  mail:    [1]
+  chat:    [1]
+nats:
+  url: "${GB_NATS_URL}"
+`
+
+const minimalEnv = `GB_BIND_IP=127.0.0.1
+GB_NATS_URL=nats://127.0.0.1:4222
+`
+
+func writeFiles(t *testing.T, yml, env string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	ymlPath := filepath.Join(dir, "config.yml")
+	envPath := filepath.Join(dir, ".env")
+	if err := os.WriteFile(ymlPath, []byte(yml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(envPath, []byte(env), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return ymlPath, envPath
+}
+
+func clearEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"SVC_NAME", "SVC_HTTP_ADDR", "SVC_NATS_URL", "SVC_NATS_QUEUE",
+		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
+		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_LOGIN_DB_HTTP_ADDR",
+	} {
+		old, existed := os.LookupEnv(k)
+		if err := os.Unsetenv(k); err != nil {
+			t.Fatalf("unset %s: %v", k, err)
+		}
+		t.Cleanup(func() {
+			if existed {
+				_ = os.Setenv(k, old)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		})
+	}
+}
+
+func TestParseDotEnv(t *testing.T) {
+	m, err := parseDotEnv("# comment\n\nexport GB_A=1\nGB_B = \"two words\" # trailing\nGB_C='single'\nGB_EMPTY=\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m["GB_A"] != "1" || m["GB_B"] != "two words" || m["GB_C"] != "single" || m["GB_EMPTY"] != "" {
+		t.Fatalf("parse result: %+v", m)
+	}
+	for _, bad := range []string{"BAD KEY=x\n", "NOEQUALS\n", "GB_X=\"unclosed\n"} {
+		if _, err := parseDotEnv(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestLoadFromBasics(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml, minimalEnv)
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":18600" {
+		t.Errorf("unexpected cfg: %+v", cfg)
+	}
+	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "mail-svc" {
+		t.Errorf("unexpected nats cfg: %+v", cfg)
+	}
+	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
+		t.Errorf("derived DBHTTPAddr = %q, want http://127.0.0.1:20100", cfg.DBHTTPAddr)
+	}
+	if cfg.RequestTimeout != 2*time.Second || cfg.ShutdownTimeout != 10*time.Second {
+		t.Errorf("unexpected timeouts: %+v", cfg)
+	}
+}
+
+func TestDifferentAppTypesDifferentPorts(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml, minimalEnv)
+	loginCfg, err := LoadFrom(yml, env, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom(login): %v", err)
+	}
+	chatCfg, err := LoadFrom(yml, env, appChat, "chat")
+	if err != nil {
+		t.Fatalf("LoadFrom(chat): %v", err)
+	}
+	if loginCfg.HTTPAddr != ":18500" || chatCfg.HTTPAddr != ":18700" {
+		t.Errorf("login=%q chat=%q, want :18500 / :18700", loginCfg.HTTPAddr, chatCfg.HTTPAddr)
+	}
+	if loginCfg.NatsQueueGroup != "login-svc" || chatCfg.NatsQueueGroup != "chat-svc" {
+		t.Errorf("queue groups: login=%q chat=%q", loginCfg.NatsQueueGroup, chatCfg.NatsQueueGroup)
+	}
+}
+
+func TestDBHTTPAddrOverrideAndBindIP(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml, strings.Replace(minimalEnv, "GB_BIND_IP=127.0.0.1", "GB_BIND_IP=0.0.0.0", 1))
+	cfg, err := LoadFrom(yml, env, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
+		t.Errorf("wildcard bind_ip should map to loopback, got %q", cfg.DBHTTPAddr)
+	}
+	t.Setenv("GB_LOGIN_DB_HTTP_ADDR", "http://db-host:20100")
+	cfg, err = LoadFrom(yml, env, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom override: %v", err)
+	}
+	if cfg.DBHTTPAddr != "http://db-host:20100" {
+		t.Errorf("override ignored, got %q", cfg.DBHTTPAddr)
+	}
+}
+
+func TestProcessEnvTakesPriority(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("GB_NATS_URL", "nats://process-env:4222")
+	t.Setenv("SVC_NAME", "from-process")
+	yml, env := writeFiles(t, minimalYml, minimalEnv+"SVC_NAME=from-dotenv\nSVC_REQUEST_TIMEOUT=7s\n")
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.NatsURL != "nats://process-env:4222" {
+		t.Errorf("process env should win, got %q", cfg.NatsURL)
+	}
+	if cfg.ServiceName != "from-process" {
+		t.Errorf("process env should win, got %q", cfg.ServiceName)
+	}
+	if cfg.RequestTimeout != 7*time.Second {
+		t.Errorf("dotenv fallback failed: %s", cfg.RequestTimeout)
+	}
+}
+
+func TestDotEnvFallback(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml, minimalEnv)
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.NatsURL != "nats://127.0.0.1:4222" {
+		t.Errorf("dotenv fallback failed: %q", cfg.NatsURL)
+	}
+	if cfg.ServiceName != "mail" {
+		t.Errorf("dotenv/default fallback failed: %q", cfg.ServiceName)
+	}
+}
+
+func TestMissingKeyFailsFast(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml, "GB_BIND_IP=127.0.0.1\n")
+	_, err := LoadFrom(yml, env, appMail, "mail")
+	if err == nil || !strings.Contains(err.Error(), "${GB_NATS_URL}") ||
+		!strings.Contains(err.Error(), "config.yml:") {
+		t.Fatalf("err = %v, want config.yml path + key name", err)
+	}
+}
+
+func TestRecursiveExpansion(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t,
+		"bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  go_http: 18000\nservice_types:\n  6: { name: mail, kinds: [go_http] }\ninstances:\n  mail: [1]\nnats:\n  url: \"${OUTER}\"\n",
+		"GB_BIND_IP=127.0.0.1\nGB_NATS_URL=nats://127.0.0.1:4222\nOUTER=\"${GB_NATS_URL}\"\n")
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.NatsURL != "nats://127.0.0.1:4222" {
+		t.Errorf("recursive expansion failed: %q", cfg.NatsURL)
+	}
+}
+
+func TestPortFormulaAndInstanceID(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, strings.Replace(minimalYml, "mail:    [1]", "mail:    [1, 2]", 1), minimalEnv+"GB_INSTANCE_ID=2\n")
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.ServiceID != 2 || cfg.HTTPAddr != ":18601" {
+		t.Errorf("port formula failed: id=%d addr=%q", cfg.ServiceID, cfg.HTTPAddr)
+	}
+}
+
+func TestPortConflictAndUnknownService(t *testing.T) {
+	clearEnv(t)
+	cases := []struct {
+		name string
+		yml  string
+		want string
+	}{
+		{"port conflict", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1, 1]\n", "端口冲突"},
+		{"unknown service", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  ghost: [1]\n", "未在 service_types 中登记"},
+		{"bad app_type", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  xx: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1]\n", "service_types 的键"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yml, env := writeFiles(t, tc.yml, "GB_BIND_IP=127.0.0.1\n")
+			_, err := LoadFrom(yml, env, 4, "gateway")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestEnvOnlyFallback(t *testing.T) {
+	clearEnv(t)
+	cfg, err := loadFromEnvOnly(appMail, "mail")
+	if err != nil {
+		t.Fatalf("loadFromEnvOnly: %v", err)
+	}
+	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":8080" {
+		t.Errorf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
+		t.Errorf("unexpected default DBHTTPAddr: %q", cfg.DBHTTPAddr)
+	}
+	t.Setenv("SVC_NAME", "chat")
+	t.Setenv("SVC_HTTP_ADDR", "127.0.0.1:18080")
+	t.Setenv("SVC_REQUEST_TIMEOUT", "500ms")
+	t.Setenv("SVC_LOG_LEVEL", "debug")
+	cfg, err = loadFromEnvOnly(appChat, "chat")
+	if err != nil {
+		t.Fatalf("loadFromEnvOnly: %v", err)
+	}
+	if cfg.ServiceName != "chat" || cfg.HTTPAddr != "127.0.0.1:18080" || cfg.RequestTimeout != 500*time.Millisecond {
+		t.Errorf("unexpected cfg: %+v", cfg)
+	}
+}
+
+func TestValidateRejectsBadConfig(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"bad app type", func(c *Config) { c.AppType = 0 }, "APP_TYPE"},
+		{"empty service name", func(c *Config) { c.ServiceName = " " }, "SVC_NAME"},
+		{"bad instance id", func(c *Config) { c.ServiceID = -1 }, "GB_INSTANCE_ID"},
+		{"missing port", func(c *Config) { c.HTTPAddr = "8080" }, "SVC_HTTP_ADDR"},
+		{"port out of range", func(c *Config) { c.HTTPAddr = "127.0.0.1:70000" }, "SVC_HTTP_ADDR"},
+		{"bad nats url", func(c *Config) { c.NatsURL = "http://127.0.0.1:4222" }, "SVC_NATS_URL"},
+		{"nats url missing host", func(c *Config) { c.NatsURL = "nats://" }, "SVC_NATS_URL"},
+		{"empty nats entry", func(c *Config) { c.NatsURL = "nats://127.0.0.1:4222,,nats://127.0.0.1:4223" }, "SVC_NATS_URL"},
+		{"empty queue", func(c *Config) { c.NatsQueueGroup = "" }, "SVC_NATS_QUEUE"},
+		{"zero request timeout", func(c *Config) { c.RequestTimeout = 0 }, "SVC_REQUEST_TIMEOUT"},
+		{"negative shutdown", func(c *Config) { c.ShutdownTimeout = -time.Second }, "SVC_SHUTDOWN_TIMEOUT"},
+		{"bad log level", func(c *Config) { c.LogLevel = "verbose" }, "SVC_LOG_LEVEL"},
+		{"bad db http addr", func(c *Config) { c.DBHTTPAddr = "127.0.0.1:20100" }, "GB_LOGIN_DB_HTTP_ADDR"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadFromEnvOnly(appMail, "mail")
+			if err != nil {
+				t.Fatalf("baseline: %v", err)
+			}
+			tc.mutate(&cfg)
+			err = cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadDuration(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("SVC_REQUEST_TIMEOUT", "abc")
+	if _, err := loadFromEnvOnly(appMail, "mail"); err == nil || !strings.Contains(err.Error(), "SVC_REQUEST_TIMEOUT") {
+		t.Fatalf("err = %v, want SVC_REQUEST_TIMEOUT error", err)
+	}
+}

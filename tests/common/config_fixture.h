@@ -81,17 +81,21 @@ port_bases:
   admin: 30000
   go_http: 18000
 service_types:
-  1:   { name: dbmgr,    kind: cpp, kinds: [tcp, http, admin] }
-  8:   { name: login,    kind: cpp, kinds: [tcp, http, admin] }
-  32:  { name: space,    kind: cpp, kinds: [tcp, admin] }
-  128: { name: gateway,  kind: cpp, kinds: [tcp, admin] }
-  256: { name: template, kind: go,  kinds: [go_http] }
+  1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
+  2: { name: game,    kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
+  5: { name: login,   kind: go,  kinds: [go_http] }
+  6: { name: mail,    kind: go,  kinds: [go_http] }
+  7: { name: chat,    kind: go,  kinds: [go_http] }
 instances:
-  login:    [1]
-  gateway:  [1]
-  space:    [1]
-  dbmgr:    [1]
-  template: [1]
+  db:      [1]
+  game:    [1]
+  scene:   [1]
+  gateway: [1]
+  login:   [1]
+  mail:    [1]
+  chat:    [1]
 admin:
   token: "${GB_ADMIN_TOKEN}"
 pgsql:

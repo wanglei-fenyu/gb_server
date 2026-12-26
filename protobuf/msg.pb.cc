@@ -81,13 +81,14 @@ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
 const char descriptor_table_protodef_msg_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
     "\n\tmsg.proto\"5\n\007TestMsg\022\013\n\003msg\030\001 \001(\t\022\r\n\005i"
-    "ndex\030\002 \001(\005\022\016\n\006person\030\003 \003(\tb\006proto3"
+    "ndex\030\002 \001(\005\022\016\n\006person\030\003 \003(\tB\"Z gbserver/s"
+    "ervices/protobuf;msgpbb\006proto3"
 };
 static ::absl::once_flag descriptor_table_msg_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_msg_2eproto = {
     false,
     false,
-    74,
+    110,
     descriptor_table_protodef_msg_2eproto,
     "msg.proto",
     &descriptor_table_msg_2eproto_once,

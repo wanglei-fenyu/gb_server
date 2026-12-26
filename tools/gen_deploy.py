@@ -5,8 +5,8 @@
 与 C++ / Go 的配置体系完全对齐：
   - 敏感信息只在 .env，config.yml 用 ${KEY} 引用
   - 端口按 (服务类型, 实例号) 自动分块：
-      port = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
-    type_slot 为 APP_TYPE 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+      port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
+    app_type 为连续 APP_TYPE 枚举值（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）
     每一类服务的实例号都从 1 开始，无需手工排端口
   - 生成后仍校验端口全局唯一
 
@@ -14,14 +14,14 @@
   python tools/gen_deploy.py --login 3
   python tools/gen_deploy.py --service login:3 --service gateway:2 --platform linux
   # C++ 与 Go 的 exe 目录不同时，分别指定，一次生成全部服务
-  python tools/gen_deploy.py --login 3 --template 1 \
-      --bin-dir build/Debug/Debug/bin --go-bin-dir services/template/bin
+  python tools/gen_deploy.py --login 3 --mail 1 --chat 1 \
+      --bin-dir build/Debug/Debug/bin --go-bin-dir go_services/bin
 
 输出（默认 out = deploy/）：
   deploy/
     res/config/config.yml        # instances: 段按实例数生成的 yml
     res/config/.env              # 共用敏感信息（从源 .env 拷贝）
-    login1/  login_server(.exe)  .env  start.sh / start.bat
+    login1/  login-server(.exe)  .env  start.sh / start.bat
     login2/  ...
     login3/  ...
     gateway1/ ...
@@ -38,33 +38,38 @@ import shutil
 import sys
 from pathlib import Path
 
+MAX_APP_TYPE = 64
 MAX_INSTANCE_ID = 100
 KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
 
 # service name -> (app_type, exe 名, kind, 监听端点类别)
 # app_type 与 kinds 必须与 res/config/config.yml 的 service_types 一致。
 SERVICES = {
-    "login":    {"app_type": 8,   "exe": "login_server",   "kind": "cpp",
+    "db":      {"app_type": 1, "exe": "db_server",      "kind": "cpp",
                  "kinds": ["tcp", "http", "admin"]},
-    "gateway":  {"app_type": 128, "exe": "gateway_server", "kind": "cpp",
+    "game":    {"app_type": 2, "exe": "game_server",    "kind": "cpp",
                  "kinds": ["tcp", "admin"]},
-    "space":    {"app_type": 32,  "exe": "scene_server",   "kind": "cpp",
+    "scene":   {"app_type": 3, "exe": "scene_server",   "kind": "cpp",
                  "kinds": ["tcp", "admin"]},
-    "dbmgr":    {"app_type": 1,   "exe": "db_server",      "kind": "cpp",
-                 "kinds": ["tcp", "http", "admin"]},
-    "template": {"app_type": 256, "exe": "template-server", "kind": "go",
+    "gateway": {"app_type": 4, "exe": "gateway_server", "kind": "cpp",
+                 "kinds": ["tcp", "admin"]},
+    "login":   {"app_type": 5, "exe": "login-server",   "kind": "go",
+                 "kinds": ["go_http"]},
+    "mail":    {"app_type": 6, "exe": "mail-server",    "kind": "go",
+                 "kinds": ["go_http"]},
+    "chat":    {"app_type": 7, "exe": "chat-server",    "kind": "go",
                  "kinds": ["go_http"]},
 }
-ORDER = ["login", "gateway", "space", "dbmgr", "template"]
-# 启动顺序：dbmgr 提供认证接口先起；中间件自带重连，其余顺序不敏感。
-START_ORDER = ["dbmgr", "space", "login", "gateway", "template"]
+ORDER = ["db", "game", "scene", "gateway", "login", "mail", "chat"]
+# 启动顺序：db 提供认证接口先起（Go login 依赖它）；中间件自带重连，其余顺序不敏感。
+START_ORDER = ["db", "game", "scene", "gateway", "login", "mail", "chat"]
 
 
-def type_slot(app_type: int) -> int:
-    """APP_TYPE 中唯一 bit 的序号：1→0, 8→3, 32→5, 128→7, 256→8。"""
-    if app_type <= 0 or app_type > 256 or (app_type & (app_type - 1)) != 0:
-        raise SystemExit(f"非法 app_type: {app_type}（必须是 1..256 的单个 bit）")
-    return app_type.bit_length() - 1
+def app_type_slot(app_type: int) -> int:
+    """连续 APP_TYPE 直接作为端口分块槽位：1..MAX_APP_TYPE。"""
+    if app_type <= 0 or app_type > MAX_APP_TYPE:
+        raise SystemExit(f"非法 app_type: {app_type}（必须是 1..{MAX_APP_TYPE}）")
+    return app_type
 
 
 def read_port_config(config_path: Path) -> dict:
@@ -137,7 +142,7 @@ def port_of(app_type: int, kind: str, instance_id: int, cfg: dict) -> int:
         raise SystemExit(f"未知端点类别: {kind}")
     if not (1 <= instance_id <= MAX_INSTANCE_ID):
         raise SystemExit(f"实例号 {instance_id} 超出范围 1..{MAX_INSTANCE_ID}")
-    port = bases[kind] + type_slot(app_type) * stride + (instance_id - 1)
+    port = bases[kind] + app_type_slot(app_type) * stride + (instance_id - 1)
     if not (1 <= port <= 65535):
         raise SystemExit(f"计算出的端口 {port} 超出范围")
     return port
@@ -368,39 +373,21 @@ def write_control_scripts(out: Path, all_starts: list[tuple[str, str]], platform
 
 
 def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
-                        slot: int, platform: str, res_dir: Path, exe_name: str):
-    env_path = (dest / ".env").resolve()
-    cfg_path = (res_dir / "config" / "config.yml").resolve()
+                        instance_id: int, platform: str, res_dir: Path, exe_name: str):
+    """C++ / Go 统一启动参数：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>。"""
     res_arg = str(res_dir.resolve()).replace("\\", "/")
-    env_arg = str(env_path).replace("\\", "/")
-    if spec["kind"] == "cpp":
-        args = f'-t {spec["app_type"]} -i {slot} -e "{env_arg}" -r "{res_arg}"'
-        if platform == "windows":
-            write_text_exact(dest / "start.bat",
-                             f'@echo off\r\n"%~dp0{exe_name}" {args}\r\n')
-        else:
-            (dest / "start.sh").write_text(
-                f'#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
-                f'exec "$DIR/{exe_name}" -t {spec["app_type"]} -i {slot} '
-                f'-e "$DIR/.env" -r "{res_arg}"\n', encoding="utf-8")
-            (dest / "start.sh").chmod(0o755)
+    env_arg = str((dest / ".env").resolve()).replace("\\", "/")
+    if platform == "windows":
+        write_text_exact(dest / "start.bat",
+                         '@echo off\r\n'
+                         f'"%~dp0{exe_name}" -t {spec["app_type"]} -i {instance_id} '
+                         f'-e "%~dp0.env" -r "{res_arg}"\r\n')
     else:
-        # Go 服务无 CLI：通过 GB_CONFIG_FILE / GB_ENV_FILE / GB_INSTANCE_ID 注入
-        if platform == "windows":
-            write_text_exact(dest / "start.bat",
-                             '@echo off\r\n'
-                             f'set "GB_CONFIG_FILE={cfg_path}"\r\n'
-                             f'set "GB_ENV_FILE={env_arg}"\r\n'
-                             f'set "GB_INSTANCE_ID={slot}"\r\n'
-                             f'"%~dp0{exe_name}"\r\n')
-        else:
-            (dest / "start.sh").write_text(
-                '#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
-                f'export GB_CONFIG_FILE="{cfg_path}"\n'
-                'export GB_ENV_FILE="$DIR/.env"\n'
-                f'export GB_INSTANCE_ID={slot}\n'
-                f'exec "$DIR/{exe_name}"\n', encoding="utf-8")
-            (dest / "start.sh").chmod(0o755)
+        (dest / "start.sh").write_text(
+            f'#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
+            f'exec "$DIR/{exe_name}" -t {spec["app_type"]} -i {instance_id} '
+            f'-e "$DIR/.env" -r "{res_arg}"\n', encoding="utf-8")
+        (dest / "start.sh").chmod(0o755)
 
 
 def main() -> int:
@@ -416,7 +403,7 @@ def main() -> int:
     parser.add_argument("--bin-dir", default="build/Debug/Debug/bin",
                         help="C++ 可执行文件目录（默认 build/Debug/Debug/bin）")
     parser.add_argument("--go-bin-dir", default="",
-                        help="Go 可执行文件目录（默认依次查 --bin-dir 与 services/template/bin）")
+                        help="Go 可执行文件目录（默认依次查 --bin-dir 与 go_services/bin）")
     parser.add_argument("--platform", choices=["auto", "windows", "linux"], default="auto")
     parser.add_argument("--link", action="store_true", help="用符号链接代替拷贝 exe")
     parser.add_argument("--force", action="store_true", help="允许覆盖非空输出目录")
@@ -453,7 +440,7 @@ def main() -> int:
         return p if p.is_absolute() else (root / p).resolve()
 
     cpp_bin_dir = resolve_dir(args.bin_dir)
-    go_default_dir = root / "services/template/bin"
+    go_default_dir = root / "go_services/bin"
     if args.go_bin_dir:
         go_bin_dirs = [resolve_dir(args.go_bin_dir)]
         go_desc = str(go_bin_dirs[0])
@@ -527,18 +514,18 @@ def main() -> int:
         f"- 平台：`{platform}`",
         f"- config.yml：`res/config/config.yml`（instances 段由脚本生成）",
         f"- 共用敏感信息：`res/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
-        f"- 端口公式：`port = port_bases[kind] + type_slot(app_type) * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
+        f"- 端口公式：`port = port_bases[kind] + app_type * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
         f"- 端口参数来自源 `{config_src}`（`port_stride` / `port_bases`），已校验与 `service_types` 一致",
         f"- exe 来源：C++ `{cpp_bin_dir}`；Go `{go_desc}`",
         "", "## 实例端口清单", "",
         "| 实例 | app_type | instance_id | 端口 |", "|---|---|---|---|",
     ] + rows + [
         "", "## 启动 / 停止", "",
-        f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 dbmgr → space → login → gateway → template 顺序）",
+        f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 db → game → scene → gateway → login → mail → chat 顺序）",
         f"- 全部停止：`{'stop_all.bat' if platform == 'windows' else './stop_all.sh'}`",
         f"- 单个：进入 `login1/` 等目录，运行 `{'start.bat' if platform == 'windows' else './start.sh'}`",
-        "- 启动脚本会带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；",
-        "  Go 服务改用 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量。",
+        "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；",
+        "  Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量覆盖。",
         *(["- Linux：`start_all.sh` 前台 `wait`，收到 Ctrl+C / `kill -TERM` 会向全部实例转发 SIGTERM，",
            "  最多等待 15 秒后兜底 KILL；`.pids` / `.start_all.pid` 记录 pid，`stop_all.sh` 据此优雅关闭。"] if platform != "windows" else
           ["- Windows：`stop_all.bat` 用 `taskkill /F`；需要四阶段优雅关闭时请在各实例窗口按 Ctrl+C。"]),

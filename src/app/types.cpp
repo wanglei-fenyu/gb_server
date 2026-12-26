@@ -4,22 +4,13 @@
 
 AppTypeMgr::AppTypeMgr()
 {
-	_names.insert(std::make_pair(APP_TYPE::APP_Global, "global"));
-
-	_names.insert(std::make_pair(APP_TYPE::APP_DB_MGR, "dbmgr"));
-
-	_names.insert(std::make_pair(APP_TYPE::APP_GAME_MGR, "gamemgr"));
-	_names.insert(std::make_pair(APP_TYPE::APP_SPACE_MGR, "spacemgr"));
-
-	_names.insert(std::make_pair(APP_TYPE::APP_APPMGR, "appmgr"));
-
-	_names.insert(std::make_pair(APP_TYPE::APP_LOGIN, "login"));
-	_names.insert(std::make_pair(APP_TYPE::APP_GAME, "game"));
-	_names.insert(std::make_pair(APP_TYPE::APP_SPACE, "space"));
-	_names.insert(std::make_pair(APP_TYPE::APP_ROBOT, "robot"));
-	_names.insert(std::make_pair(APP_TYPE::APP_GATEWAY, "gateway"));
-
-	_names.insert(std::make_pair(APP_TYPE::APP_ALL, "all"));
+	_names.insert(std::make_pair(APP_DB, "db"));
+	_names.insert(std::make_pair(APP_GAME, "game"));
+	_names.insert(std::make_pair(APP_SCENE, "scene"));
+	_names.insert(std::make_pair(APP_GATEWAY, "gateway"));
+	_names.insert(std::make_pair(APP_LOGIN, "login"));
+	_names.insert(std::make_pair(APP_MAIL, "mail"));
+	_names.insert(std::make_pair(APP_CHAT, "chat"));
 }
 
 std::string AppTypeMgr::GetAppName(const APP_TYPE appType)
@@ -43,7 +34,7 @@ std::pair<std::string, std::string> AppTypeMgr::GetServerIpPort(APP_TYPE app_typ
 
 bool AppTypeMgr::IsValidAppType(int value)
 {
-	return value > 0 && (value & ~static_cast<int>(APP_ALL)) == 0;
+	return value > APP_None && value <= APP_MAX;
 }
 
 bool AppTypeMgr::TryGetServerIpPort(APP_TYPE app_type,

@@ -44,9 +44,9 @@ ServerApp::ServerApp(int argc, char* argv[])
 {
     cxxopts::Options options("server", "game server");
     options.add_options()
-        ("t,type", "process type (APP_TYPE bitmask)", cxxopts::value<std::string>())
+        ("t,type", "process type (APP_TYPE enum: 1=db, 2=game, 3=gateway, 4=login, 5=mail, 6=chat)", cxxopts::value<std::string>())
         ("r,res",  "resource path", cxxopts::value<std::string>())
-        ("i,instance", "instance id (1..100), port = port_bases[kind] + type_slot * port_stride + id - 1", cxxopts::value<int>())
+        ("i,instance", "instance id (1..100), port = port_bases[kind] + app_type * port_stride + id - 1", cxxopts::value<int>())
         ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
 
     try
@@ -62,11 +62,12 @@ ServerApp::ServerApp(int argc, char* argv[])
             auto [ptr, ec]        = std::from_chars(begin, end, typeValue);
             if (ec != std::errc() || ptr != end)
             {
-                cli_error_ = "无效的 -t/--type 参数 \"" + typeStr + "\"（需要十进制 APP_TYPE 数值，如 8=login, 32=scene, 128=gateway）";
+                cli_error_ = "无效的 -t/--type 参数 \"" + typeStr + "\"（需要十进制 APP_TYPE 数值，如 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）";
             }
             else if (!AppTypeMgr::IsValidAppType(typeValue))
             {
-                cli_error_ = "未知的 -t/--type 值 " + typeStr + "（不在 APP_TYPE 合法位集合内）";
+                cli_error_ = "未知的 -t/--type 值 " + typeStr + "（应为 1.." +
+                             std::to_string(APP_MAX) + "）";
             }
             else
             {
@@ -75,7 +76,7 @@ ServerApp::ServerApp(int argc, char* argv[])
         }
         else
         {
-            cli_error_ = "缺少必需参数 -t/--type <APP_TYPE>（如 8=login, 32=scene, 128=gateway）";
+            cli_error_ = "缺少必需参数 -t/--type <APP_TYPE>（如 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）";
         }
 
         if (result.count("res"))

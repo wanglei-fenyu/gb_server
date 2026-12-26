@@ -2,7 +2,7 @@
 // ============================================================================
 // src/misc/config_loader.h — 统一配置加载器
 //
-// 配置体系（C++ 与 Go 模板语义一致）：
+// 配置体系（C++ 与 Go 服务语义一致）：
 //   res/config/.env        敏感信息：口令 / IP / 密钥 / URL，仅此一份，不入库
 //   res/config/config.yml  结构配置：值用 ${KEY} 引用 .env 中的键
 //
@@ -10,8 +10,8 @@
 //   1. 进程环境变量优先于 .env（容器/CI 注入同名变量即可覆盖文件中的值），.env 兜底
 //   2. ${KEY} 递归展开；缺 key 立即 fail-fast，错误信息带 yml 路径 + key 名
 //   3. file:PATH 仍可作为 Docker secrets 通道（见 config_value.h）
-//   4. 端口 = port_bases[kind] + type_slot(app_type) * port_stride + (instance_id - 1)
-//      type_slot(app_type) 为 APP_TYPE 唯一 bit 的序号（1→0, 8→3, 32→5, 128→7, 256→8）
+//   4. 端口 = port_bases[kind] + app_type * port_stride + (instance_id - 1)
+//      app_type 为连续 APP_TYPE 枚举值（1..kMaxAppType，0=APP_None 不占端口块）
 //      每一类服务的实例号都从 1 开始（kMaxInstanceId=100），按类型自动分块、互不冲突
 //      展开后仍校验端口全局唯一、app_type 必须是已知键
 //   5. 单例缓存，进程内只解析一次；Reset() 供测试重载
@@ -37,6 +37,9 @@ enum class EndpointKind
 };
 
 const char* EndpointKindName(EndpointKind kind);
+
+/// 类型号上限：连续 APP_TYPE 枚举，1..64 对应 64 个端口块。
+constexpr int kMaxAppType = 64;
 
 /// 实例号上限：端口块 stride=100，实例号 1..100 对应偏移 0..99。
 constexpr int kMaxInstanceId = 100;

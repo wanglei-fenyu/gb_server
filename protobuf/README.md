@@ -16,7 +16,10 @@
 tools/protoc --cpp_out=protobuf -I res/proto res/proto/msg.proto
 ```
 
-生成文件会被所有可执行目标通过 `collectAllSrcFiles` 一并编译，见 [构建配置](../cmake/README.md)。
+一次性生成 C++ 与 Go 两套产物用 `res/proto/proto.sh`（Windows `proto.bat`），只生成 Go 用
+`res/proto/proto_go.sh`（Windows `proto_go.bat`），产物落在 `go_services/protobuf/`。
+
+C++ 生成文件会被所有可执行目标通过 `collectAllSrcFiles` 一并编译，见 [构建配置](../cmake/README.md)。
 
 ## 需要注意
 
@@ -27,9 +30,9 @@ tools/protoc --cpp_out=protobuf -I res/proto res/proto/msg.proto
   `clear_*`、`create_msg` 等。
 - 协议里还有一层 **30 字节 `Meta`**（`src/network/io/message_meta.h`，`#pragma pack(1)`），
   那是框架自己的线协议头，和 protobuf 消息体是两回事；跨语言（Go）通信对齐的是 `Meta`。
-  详见 [网络模块](../src/network/README.md) 与 [Go 服务模板](../services/template/README.md)。
+  详见 [网络模块](../src/network/README.md) 与 [Go 服务架构](../go_services/README.md)。
 
 ## 相关文档
 
-- [构建配置](../cmake/README.md)、[工具目录](../tools/README.md)
+- [构建配置](../cmake/README.md)、[工具目录](../tools/README.md)、[Go protobuf 生成物](../go_services/protobuf/README.md)
 - [Lua 与热重载](../src/script/README.md)、[测试手册](../tests/README.md)

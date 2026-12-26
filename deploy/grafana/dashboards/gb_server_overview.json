@@ -252,7 +252,7 @@
         "type": "prometheus",
         "uid": "gb-prometheus"
       },
-      "description": "gb_build_info{app,version}。抓取时 target 自带 app 标签（login/gateway/space/dbmgr），进程自报的 app 被 Prometheus 改名为 exported_app，不影响版本展示。",
+      "description": "gb_build_info{app,version}。抓取时 target 自带 app 标签（db/game/scene/gateway），进程自报的 app 被 Prometheus 改名为 exported_app，不影响版本展示。",
       "fieldConfig": {
         "defaults": {
           "custom": {
