@@ -1,0 +1,50 @@
+#pragma once
+// ============================================================================
+// server/db_server/auth_logic.h — 账号逻辑的纯函数部分（无 PG / Redis / HTTP）
+//
+// AuthService 与 HTTP / NATS 适配层共用这些规则，保证两条入口行为一致。
+// ============================================================================
+#include <cstdint>
+#include <string>
+
+namespace gb::db
+{
+
+enum class AuthCode
+{
+    Ok                = 0,
+    InvalidInput      = 1,
+    UserExists        = 2,
+    InvalidCredentials= 3,
+    InternalError     = 4,
+    GatewayNotFound   = 5,
+};
+
+struct RegisterResult
+{
+    AuthCode    code{AuthCode::InternalError};
+    std::string message;
+    uint64_t    player_id{0};
+};
+
+struct LoginResult
+{
+    AuthCode    code{AuthCode::InternalError};
+    std::string message;
+    uint64_t    player_id{0};
+    std::string token;
+    std::string gateway;
+    int64_t     expires_in{0};
+};
+
+const char* CodeName(AuthCode code);
+
+/// 用户名：3..32 位字母数字/下划线，首字符必须为字母。
+bool ValidateUsername(const std::string& username, std::string& err);
+/// 密码：8..128 字节，禁止空白字符。
+bool ValidatePassword(const std::string& password, std::string& err);
+
+/// 由用户名稳定生成玩家 ID（FNV-1a，与选址 hash 同源；注册与登录必须得到同一值）。
+uint64_t MakePlayerId(const std::string& username);
+
+} // namespace gb::db

@@ -11,25 +11,25 @@ import (
 )
 
 type fakeMetrics struct {
-	connected   float64
-	failures    int
-	operations  map[string]int
+	connected  float64
+	failures   int
+	operations map[string]int
 }
 
 func newFakeMetrics() *fakeMetrics {
 	return &fakeMetrics{operations: map[string]int{}}
 }
-func (m *fakeMetrics) SetEtcdConnected(v float64)      { m.connected = v }
-func (m *fakeMetrics) IncEtcdConnectFailures()         { m.failures++ }
+func (m *fakeMetrics) SetEtcdConnected(v float64) { m.connected = v }
+func (m *fakeMetrics) IncEtcdConnectFailures()    { m.failures++ }
 func (m *fakeMetrics) ObserveEtcdOperation(op, result string) {
 	m.operations[op+"/"+result]++
 }
 
 func TestNormalizeEndpoints(t *testing.T) {
 	cases := map[string][]string{
-		"":                                          nil,
-		"127.0.0.1:2379":                            {"127.0.0.1:2379"},
-		" http://a:2379/ , b:2380 ,, ":               {"http://a:2379", "b:2380"},
+		"":                             nil,
+		"127.0.0.1:2379":               {"127.0.0.1:2379"},
+		" http://a:2379/ , b:2380 ,, ": {"http://a:2379", "b:2380"},
 		"http://127.0.0.1:2379,http://10.0.0.2:2379": {"http://127.0.0.1:2379", "http://10.0.0.2:2379"},
 	}
 	for raw, want := range cases {

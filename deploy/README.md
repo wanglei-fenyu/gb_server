@@ -16,7 +16,7 @@
 | `prometheus/secrets/` | 放 `admin_token` 文件，**已被 `.gitignore` 忽略**，禁止提交真实 token |
 | `grafana/docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络，仅监控栈） |
 | `grafana/provisioning/` | 预置数据源 `gb-prometheus`（uid 固定）与看板 provider（文件夹 `gb_server`，30s 重扫） |
-| `grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` |
+| `grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》：8 行 23 面板，模板变量 `app`（含「登录链路与转发」行：`gate 转发与 game 回包速率`、`转发丢弃原因速率`） |
 | `grafana/README.md` | Grafana 目录说明与快速开始 |
 
 ## 接入前提
@@ -41,6 +41,9 @@ promtool check config deploy/prometheus/prometheus.yml
 
 # 手动看某个进程的指标
 curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30100/metrics | grep '^gb_'
+
+# 全链路自测（项目根执行；需先 start_all 起 db/game/gateway/login）
+start_robot.bat -n 3        # Windows；Linux 用 ./start_robot.sh -n 3
 ```
 
 > 指标按首次使用出现：刚启动没有流量时很多 `gb_*` 看不到，属正常。

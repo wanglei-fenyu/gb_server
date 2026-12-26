@@ -69,7 +69,8 @@ bool LoadAdminConfig(int app_type,
                              std::to_string(kMinAdminTokenLength) + " 个字符）");
 
     out.enabled = true;
-    out.ip      = ip;
+    // admin 与管理面一样按 bind_ip 监听；端点表的 ip 是对外宣告地址，不能拿来 bind。
+    out.ip      = loader->BindIp();
     out.port    = port;
     out.token   = token;
     return true;

@@ -392,11 +392,12 @@ Also available:
 ## Server config (`res/config/config.yml` + `.env`)
 
 Secrets live only in `res/config/.env` (gitignored; template `.env.example` is committed).
-`config.yml` references them with `${KEY}`; `.env` wins over process environment variables.
+`config.yml` references them with `${KEY}`; process environment variables win over `.env`.
 Both C++ and Go services read the same files.
 
 ```yaml
-bind_ip: "${GB_BIND_IP}"
+bind_ip: "${GB_BIND_IP}"       # listen address, may be 0.0.0.0
+advertise_ip: "${GB_ADVERTISE_IP}"  # address peers connect to / etcd registration / gate handed to clients; must be a concrete reachable IP
 port_stride: 100               # 100 ports reserved per APP_TYPE
 port_bases:                    # per-endpoint band, non-overlapping
   tcp: 11000

@@ -45,8 +45,14 @@ type Config struct {
 	LogMaxFiles  int
 	// AdminToken 与 C++ 共用 admin.token，用于 /metrics 与 /admin/log/level 的 Bearer 鉴权；为空时不鉴权。
 	AdminToken string
-	// BindIP 来自 config.yml 的 bind_ip（${GB_BIND_IP}），用于 etcd 服务注册地址。
+	// BindIP 来自 config.yml 的 bind_ip（${GB_BIND_IP}），通配地址只用于监听语义。
 	BindIP string
+	// AdvertiseIP 来自 config.yml 的 advertise_ip（${GB_ADVERTISE_IP}），用于 etcd 服务注册地址；
+	// 必须是具体可达 IP，未配置时回退 BindIP，通配地址回退为 127.0.0.1。
+	AdvertiseIP string
+	// Group 当前实例所属分组（config.yml 的 groups: 段），用于 etcd 分组键注册；
+	// -1 表示未归属任何组，语义与 C++ RuntimeConfig::GroupOf 一致。
+	Group int
 	// EtcdURL etcd 端点（config.yml 的 etcd.url / GB_ETCD_URL），为空时不启用 Go etcd 模块。
 	// 支持逗号分隔多个端点。
 	EtcdURL string

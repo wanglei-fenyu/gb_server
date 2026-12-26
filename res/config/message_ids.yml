@@ -1,0 +1,46 @@
+# ============================================================================
+# res/config/message_ids.yml — 消息编号清单（C++ / Go 共用，唯一事实来源）
+#
+# 编号公式：type = segment * message_stride + index
+#   segment  段位：0..3 进程内（gate 不转发），4=game 5=scene 6=mail 7=chat，8+ 预留
+#   index    段内序号，从 1 起，必须 < message_stride
+# 规矩：只增不复用，废弃的消息保留条目并标 deprecated: true（墓碑），
+#       绝不把老号赋给新含义，否则老客户端发的编号会被新协议错解。
+# 启动时校验：编号不重复、index < stride、segment 已在 config.yml 的
+#       message_routes 登记（或为进程内段）、protected 中的编号必须存在。
+# 黑名单（config.yml 的 blacklist / etcd 热更新）优先级高于路由表，
+#       但 protected 里的编号禁止拉黑，配置加载时 fail-fast。
+# ============================================================================
+
+message_stride: 10000
+
+# 一致性 hash 定组时每个组的虚拟节点数（玩家首次登录选址用）
+virtual_nodes: 64
+
+# 保命编号：心跳、注册、登录、选址。拉黑它们会导致全服掉线，禁止。
+protected: [10, 11, 20, 21, 23]
+
+messages:
+  # ---- 段 0：进程内 / 服务间管理协议（gate 不转发） ----
+  - { segment: 0, index: 10, name: heartbeat_ping,    proto: Ping,          transport: internal }
+  - { segment: 0, index: 11, name: heartbeat_pong,    proto: Pong,          transport: internal }
+  - { segment: 0, index: 20, name: auth_register,     proto: RegisterReq,   transport: nats, app: db,   subject: gb.auth.register }
+  - { segment: 0, index: 21, name: auth_login,        proto: LoginReq,      transport: nats, app: db,   subject: gb.auth.login }
+  - { segment: 0, index: 22, name: player_load,       proto: PlayerLoadReq, transport: nats, app: db,   subject: gb.player.load }
+  - { segment: 0, index: 23, name: route_pick,        proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.pick }
+  - { segment: 0, index: 24, name: route_get,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.get }
+  - { segment: 0, index: 25, name: route_set,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.set }
+  - { segment: 0, index: 26, name: route_del,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.del }
+  - { segment: 0, index: 27, name: player_login,      proto: PlayerLoginReq, transport: nats, app: game, group_scoped: true }
+  - { segment: 0, index: 28, name: internal_probe,    proto: Ping,          transport: internal, deprecated: false }
+
+  # ---- 段 4：game（TCP 专线，同组） ----
+  - { segment: 4, index: 1,  name: game_client_msg,   proto: ClientMessage, transport: tcp, app: game,  group_scoped: true }
+  - { segment: 4, index: 2,  name: game_client_echo,  proto: EchoMessage,   transport: tcp, app: game,  group_scoped: true }
+
+  # ---- 段 5：scene（TCP 专线，同组；本期仅登记，不实现业务） ----
+  - { segment: 5, index: 1,  name: scene_client_msg,  proto: ClientMessage, transport: tcp, app: scene, group_scoped: true }
+
+  # ---- 段 6/7：Go 服务（NATS 队列组，不限组） ----
+  - { segment: 6, index: 1,  name: mail_send,         proto: MailSend,      transport: nats, app: mail, subject: mail.cmd.send }
+  - { segment: 7, index: 1,  name: chat_message,      proto: ChatMessage,   transport: nats, app: chat, subject: chat.cmd.message }

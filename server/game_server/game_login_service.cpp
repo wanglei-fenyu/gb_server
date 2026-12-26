@@ -1,0 +1,124 @@
+#include "game_login_service.h"
+
+#include "log/log.h"
+
+namespace gb::game
+{
+
+namespace
+{
+constexpr const char* kMsgOk          = "ok";
+constexpr const char* kMsgBadRequest  = "bad login request";
+constexpr const char* kMsgNoGateway  = "no gateway in this group";
+constexpr const char* kMsgLoadFailed = "player data load failed";
+constexpr const char* kMsgStaleEpoch = "stale epoch rejected";
+constexpr const char* kMsgRouteFailed = "player route report failed";
+} // namespace
+
+const char* LoginCodeName(int code)
+{
+    switch (code)
+    {
+        case kLoginOk:          return kMsgOk;
+        case kLoginBadRequest:  return kMsgBadRequest;
+        case kLoginNoGateway:   return kMsgNoGateway;
+        case kLoginLoadFailed:  return kMsgLoadFailed;
+        case kLoginStaleEpoch:  return kMsgStaleEpoch;
+        case kLoginRouteFailed: return kMsgRouteFailed;
+        default:                return "unknown login error";
+    }
+}
+
+GameLoginService::GameLoginService(LoginServiceDeps deps) : deps_(std::move(deps)) {}
+
+LoginReply GameLoginService::Fail(int code)
+{
+    LoginReply r;
+    r.code    = code;
+    r.message = LoginCodeName(code);
+    return r;
+}
+
+LoginReply GameLoginService::Ok(const GamePlayer& p)
+{
+    LoginReply r;
+    r.code          = kLoginOk;
+    r.message       = kMsgOk;
+    r.player_id     = p.player_id;
+    r.gate_addr     = p.gate_addr;
+    r.group         = p.group;
+    r.game_instance = p.game_instance;
+    r.epoch        = p.epoch;
+    return r;
+}
+
+void GameLoginService::Login(const LoginRequest& req, Done done)
+{
+    if (!done)
+        return;
+
+    // ① 请求校验：player_id / username / epoch 是选址方签发的凭据。
+    if (req.player_id == 0 || req.username.empty() || req.epoch == 0 ||
+        !deps_.players || !deps_.selector || !deps_.loader || !deps_.reporter)
+    {
+        done(Fail(kLoginBadRequest));
+        return;
+    }
+
+    // ② 选同组 gate —— 必须和加载玩家数据的 game 属于同一组。
+    const std::string gate_addr = deps_.selector->Select(deps_.gate_addrs);
+    if (gate_addr.empty())
+    {
+        done(Fail(kLoginNoGateway));
+        return;
+    }
+
+    // ③ 向 db 加载玩家数据（本次只跑通流程，game 侧不查库）。
+    deps_.loader->Load(req.player_id, req.username,
+        [this, req, gate_addr, done](int code, const PlayerLoadData& data) {
+            if (code != 0)
+            {
+                LOG_WARN("GameLoginService: load failed player={} code={}", req.player_id, code);
+                done(Fail(kLoginLoadFailed));
+                return;
+            }
+
+            GamePlayer p;
+            p.player_id     = req.player_id;
+            p.username      = data.username.empty() ? req.username : data.username;
+            p.level         = data.level > 0 ? data.level : 1;
+            p.exp           = data.exp;
+            p.epoch         = req.epoch;
+            p.group         = deps_.group;
+            p.game_instance = deps_.game_instance;
+            p.gate_addr     = gate_addr;
+
+            // ④ 记录玩家（拒绝旧 epoch，避免顶号后旧消息复活玩家）。
+            std::string err;
+            if (!deps_.players->Add(p, err))
+            {
+                LOG_WARN("GameLoginService: player table rejected player={}: {}",
+                         req.player_id, err);
+                done(Fail(kLoginStaleEpoch));
+                return;
+            }
+
+            // ⑤ 写共享花名册；失败回滚玩家表，避免出现「玩家在 game 里但路由不到」。
+            deps_.reporter->Report(p,
+                [this, p, done](int route_code) {
+                    if (route_code != 0)
+                    {
+                        LOG_WARN("GameLoginService: route report failed player={} code={}",
+                                 p.player_id, route_code);
+                        deps_.players->Remove(p.player_id);
+                        done(Fail(kLoginRouteFailed));
+                        return;
+                    }
+                    LOG_INFO("GameLoginService: player={} group={} game={} gate={} epoch={}",
+                             p.player_id, p.group, p.game_instance, p.gate_addr, p.epoch);
+                    done(Ok(p));
+                });
+        });
+}
+
+} // namespace gb::game

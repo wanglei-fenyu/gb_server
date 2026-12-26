@@ -317,6 +317,30 @@ int DbServer::OnServerInit()
     redis_pool_->InitAsync(redis_cfg);
     LOG_INFO("DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
 
+    // ---- 业务模块：HTTP 与 NATS 两套入口共用同一份逻辑 ----
+    runtime_cfg_  = std::make_shared<gb::config::RuntimeConfig>(Runtime());
+    auth_service_ = std::make_shared<gb::db::AuthService>(
+        auth_db_, redis_pool_.get(), default_gateway_, session_ttl_sec_);
+    route_table_  = std::make_shared<gb::db::RouteTable>();
+    gb::db::RouteOptions ropts;
+    ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
+    ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
+    route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_.get(), ropts);
+    picker_ = std::make_shared<gb::PlayerPicker>();
+    std::string picker_err;
+    if (!picker_->Init(runtime_cfg_->groups, runtime_cfg_->virtual_nodes, picker_err))
+    {
+        LOG_ERROR("DbServer: player picker init failed: {}", picker_err);
+        return -1;
+    }
+    gb::db::DbNatsHandlers::Deps deps;
+    deps.auth    = auth_service_;
+    deps.routes  = route_store_;
+    deps.table   = route_table_;
+    deps.picker  = picker_;
+    deps.runtime = runtime_cfg_;
+    nats_handlers_ = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
+
     // PG 异步连接，连接成功后幂等建表
     auth_db_->AsyncConnect(db_cfg, [this, db_cfg](bool ok) {
         if (ok)
@@ -328,6 +352,8 @@ int DbServer::OnServerInit()
                 "username TEXT PRIMARY KEY, "
                 "password TEXT NOT NULL, "
                 "created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
+                [](uint64_t) {});
+            auth_db_->AsyncExecute(gb::db::AuthService::CreatePlayersTableSql(),
                 [](uint64_t) {});
         }
         else
@@ -463,6 +489,11 @@ int DbServer::OnServerInit()
     return 0;
 }
 
+std::shared_ptr<gb::IWorkerLogic> DbServer::CreateWorkerLogic()
+{
+    return std::make_shared<DbWorkerLogic>(&nats_handlers_);
+}
+
 void DbServer::OnStopNetwork()
 {
     // 在 IO 线程排干前先关闭 HTTP 与中间件（它们与 TCP 服务器共用 IO 池）
@@ -491,206 +522,35 @@ int DbServer::OnCleanup()
 void DbServer::HandleRegister(const std::shared_ptr<HttpServer::Response>& res,
                               std::string username, std::string password)
 {
-    // 1) 检查用户名是否已存在
-    std::vector<gb::DbValue> check_params{gb::DbValue(username)};
-    auth_db_->AsyncQuery("SELECT 1 FROM users WHERE username=$1", check_params,
-        [this, res, username, password](gb::DbResult result) {
-            if (!result.is_ok())
+    auth_service_->Register(username, password,
+        [res](const gb::db::RegisterResult& r) {
+            gb::http::StatusCode status = gb::http::StatusCode::success_ok;
+            switch (r.code)
             {
-                LOG_ERROR("DbServer: register check failed: {}", result.error().message);
-                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                         ApiResponse{1, "internal error"});
-                return;
+                case gb::db::AuthCode::Ok:           break;
+                case gb::db::AuthCode::InvalidInput: status = gb::http::StatusCode::client_error_bad_request; break;
+                case gb::db::AuthCode::UserExists:   status = gb::http::StatusCode::client_error_conflict; break;
+                default:                             status = gb::http::StatusCode::server_error_internal_server_error; break;
             }
-            if (result.rows_count() > 0)
-            {
-                SendJson(res, gb::http::StatusCode::client_error_conflict,
-                         ApiResponse{1, "username already exists"});
-                return;
-            }
-
-            // 2) 计算 Argon2id 哈希（约 20ms，与 HTTP 同线程；已由 IP 限流保护）
-            const std::string hash = gb::security::PasswordHasher::Hash(password);
-            if (hash.empty())
-            {
-                LOG_ERROR("DbServer: password hash failed");
-                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                         ApiResponse{1, "internal error"});
-                return;
-            }
-
-            // 3) 插入用户（密码存 Argon2id PHC 串；参数化执行，防 SQL 注入）
-            std::vector<gb::DbValue> insert_params{gb::DbValue(username), gb::DbValue(hash)};
-            auth_db_->AsyncQuery(
-                "INSERT INTO users(username, password) VALUES($1, $2)", insert_params,
-                [this, res, username](gb::DbResult result) {
-                    if (!result.is_ok() || result.affected_rows() == 0)
-                    {
-                        LOG_ERROR("DbServer: insert user failed: {}",
-                                  result.is_ok() ? username : result.error().message);
-                        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                 ApiResponse{1, "internal error"});
-                        return;
-                    }
-                    gb::metrics::Registry::Instance().Inc("gb_auth_register_total");
-
-                    // 4) 写入默认网关地址
-                    auto* conn = redis_pool_->GetConnection();
-                    if (conn == nullptr)
-                    {
-                        LOG_ERROR("DbServer: redis connection unavailable");
-                        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                 ApiResponse{1, "internal error"});
-                        return;
-                    }
-                    conn->AsyncSet("gateway:" + username, default_gateway_,
-                        [res](RedisError err) {
-                            if (err)
-                            {
-                                LOG_ERROR("DbServer: write gateway failed: {}", err.message);
-                                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                         ApiResponse{1, "internal error"});
-                                return;
-                            }
-                            SendJson(res, gb::http::StatusCode::success_ok,
-                                     ApiResponse{0, "registered"});
-                        });
-                });
+            SendJson(res, status, ApiResponse{r.code == gb::db::AuthCode::Ok ? 0 : 1, r.message});
         });
 }
 
 void DbServer::HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
                            std::string username, std::string password)
 {
-    // 1) PG 校验用户名/密码
-    std::vector<gb::DbValue> params{gb::DbValue(username)};
-    auth_db_->AsyncQuery("SELECT password FROM users WHERE username=$1", params,
-        [this, res, username, password](gb::DbResult result) {
-            if (!result.is_ok())
+    auth_service_->Login(username, password,
+        [res](const gb::db::LoginResult& r) {
+            if (r.code != gb::db::AuthCode::Ok)
             {
-                LOG_ERROR("DbServer: login query failed: {}", result.error().message);
-                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                         ApiResponse{1, "internal error"});
+                const auto status = (r.code == gb::db::AuthCode::InvalidCredentials)
+                    ? gb::http::StatusCode::client_error_unauthorized
+                    : gb::http::StatusCode::server_error_internal_server_error;
+                SendJson(res, status, ApiResponse{1, r.message});
                 return;
             }
-            if (result.rows_count() == 0)
-            {
-                // 未知用户也执行一次校验，使失败耗时与存在用户一致，降低按耗时枚举用户名风险
-                gb::security::PasswordHasher::Verify(
-                    password, gb::security::PasswordHasher::DummyHash());
-                gb::metrics::Registry::Instance().Inc("gb_auth_login_failed_total");
-                SendJson(res, gb::http::StatusCode::client_error_unauthorized,
-                         ApiResponse{1, "invalid credentials"});
-                return;
-            }
-            gb::DbRow    row = result.next();
-            std::string  stored(row["password"].as_string());
-            const auto   vr = gb::security::PasswordHasher::Verify(password, stored);
-            if (vr == gb::security::PasswordVerifyResult::Failed)
-            {
-                gb::metrics::Registry::Instance().Inc("gb_auth_login_failed_total");
-                SendJson(res, gb::http::StatusCode::client_error_unauthorized,
-                         ApiResponse{1, "invalid credentials"});
-                return;
-            }
-            if (vr == gb::security::PasswordVerifyResult::OkNeedsRehash)
-            {
-                // 旧 MD5 / 旧参数哈希：登录成功后渐进升级为 Argon2id（失败不影响本次登录）
-                const std::string new_hash = gb::security::PasswordHasher::Hash(password);
-                if (!new_hash.empty())
-                {
-                    std::vector<gb::DbValue> up_params{gb::DbValue(new_hash), gb::DbValue(username)};
-                    auth_db_->AsyncQuery("UPDATE users SET password=$1 WHERE username=$2", up_params,
-                        [username](gb::DbResult r) {
-                            if (!r.is_ok())
-                            {
-                                LOG_ERROR("DbServer: upgrade password hash failed for {}: {}",
-                                          username, r.error().message);
-                            }
-                            else
-                            {
-                                LOG_INFO("DbServer: upgraded password hash to argon2id for {}",
-                                         username);
-                            }
-                        });
-                }
-            }
-
-            // 2) 取网关地址并签发会话 token
-            IssueSession(res, username);
-        });
-}
-
-void DbServer::IssueSession(const std::shared_ptr<HttpServer::Response>& res, std::string username)
-{
-    auto* conn = redis_pool_->GetConnection();
-    if (conn == nullptr)
-    {
-        LOG_ERROR("DbServer: redis connection unavailable");
-        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                 ApiResponse{1, "internal error"});
-        return;
-    }
-    conn->AsyncGet("gateway:" + username,
-        [this, res, username](RedisError err, std::string gateway) {
-            if (err || gateway.empty())
-            {
-                SendJson(res, gb::http::StatusCode::client_error_not_found,
-                         ApiResponse{1, "gateway not found"});
-                return;
-            }
-            const std::string token = gb::security::GenerateSessionToken();
-            const std::string token_hash = gb::security::HashSessionToken(token);
-            if (token.empty() || token_hash.empty())
-            {
-                LOG_ERROR("DbServer: generate session token failed");
-                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                         ApiResponse{1, "internal error"});
-                return;
-            }
-            auto* conn = redis_pool_->GetConnection();
-            if (conn == nullptr)
-            {
-                LOG_ERROR("DbServer: redis connection unavailable");
-                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                         ApiResponse{1, "internal error"});
-                return;
-            }
-            const int64_t ttl = session_ttl_sec_;
-            // Redis 只存 token 哈希：session:<hash> -> username
-            conn->AsyncSetEx("session:" + token_hash, username, ttl,
-                [this, res, username, token, token_hash, gateway, ttl](RedisError err) {
-                    if (err)
-                    {
-                        LOG_ERROR("DbServer: store session failed: {}", err.message);
-                        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                 ApiResponse{1, "internal error"});
-                        return;
-                    }
-                    auto* conn = redis_pool_->GetConnection();
-                    if (conn == nullptr)
-                    {
-                        LOG_ERROR("DbServer: redis connection unavailable");
-                        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                 ApiResponse{1, "internal error"});
-                        return;
-                    }
-                    // 顶号：覆盖 session_user:<username>，旧 token 在 verify 时不再匹配
-                    conn->AsyncSetEx("session_user:" + username, token_hash, ttl,
-                        [res, token, gateway, ttl](RedisError err) {
-                            if (err)
-                            {
-                                LOG_ERROR("DbServer: store active session failed: {}", err.message);
-                                SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
-                                         ApiResponse{1, "internal error"});
-                                return;
-                            }
-                            gb::metrics::Registry::Instance().Inc("gb_auth_login_success_total");
-                            gb::metrics::Registry::Instance().Inc("gb_auth_session_issued_total");
-                            SendJson(res, gb::http::StatusCode::success_ok,
-                                     DataResponse<LoginData>{0, "ok", LoginData{gateway, token, ttl}});
-                        });
-                });
+            SendJson(res, gb::http::StatusCode::success_ok,
+                     DataResponse<LoginData>{0, "ok", LoginData{r.gateway, r.token, r.expires_in}});
         });
 }
 

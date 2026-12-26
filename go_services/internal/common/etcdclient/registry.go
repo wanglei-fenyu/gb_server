@@ -1,0 +1,90 @@
+package etcdclient
+
+// registry.go — 跨语言服务注册契约，与 C++ src/middleware/etcd/service_registry.h
+// 的 GbServiceInstance / ServiceKey / GroupKey / RegistrationKeys 一一对应。
+//
+// 键：
+//   /gb/services/<name>/<instance>        → ServiceInstance JSON（必有）
+//   /gb/groups/<group>/<name>/<instance>  → 同上（group >= 0 时附加）
+// 值：C++ glaze 与 Go encoding/json 都写出全部 9 个字段（不省略空值），
+// 字段名与顺序一致，任一侧都能解码另一侧写出的注册值。
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const (
+	// ServiceKeyPrefix 服务主键前缀（与 C++ kServiceKeyPrefix 一致）。
+	ServiceKeyPrefix = "/gb/services/"
+	// GroupKeyPrefix 分组键前缀（与 C++ kGroupKeyPrefix 一致）。
+	GroupKeyPrefix = "/gb/groups/"
+)
+
+// ServiceInstance 是一个服务实例的注册信息，字段与 C++ GbServiceInstance 完全对齐。
+// 不要加 omitempty：空字符串与 0 也要写出，否则两侧 value 结构不一致。
+type ServiceInstance struct {
+	Service   string `json:"service"`
+	AppType   int    `json:"app_type"`
+	Instance  int    `json:"instance"`
+	Group     int    `json:"group"`
+	TCPAddr   string `json:"tcp_addr"`
+	HTTPAddr  string `json:"http_addr"`
+	AdminAddr string `json:"admin_addr"`
+	Load      int    `json:"load"`
+	Capacity  int    `json:"capacity"`
+}
+
+// ServiceKey 生成服务注册键，与 C++ 侧服务发现约定保持一致。
+func ServiceKey(service string, instanceID int) string {
+	return fmt.Sprintf("%s%s/%d", ServiceKeyPrefix, service, instanceID)
+}
+
+// GroupKey 生成分组键，与 C++ GroupKey 一致。
+func GroupKey(group int, service string, instanceID int) string {
+	return fmt.Sprintf("%s%d/%s/%d", GroupKeyPrefix, group, service, instanceID)
+}
+
+// InstanceKeys 返回本实例需要写入的键：主键必有；group >= 0 时附加组键。
+// group < 0 表示未分组，不写组键以免产生 /gb/groups/-1/... 脏键（与 C++ RegistrationKeys 一致）。
+func InstanceKeys(inst ServiceInstance) []string {
+	keys := []string{ServiceKey(inst.Service, inst.Instance)}
+	if inst.Group >= 0 {
+		keys = append(keys, GroupKey(inst.Group, inst.Service, inst.Instance))
+	}
+	return keys
+}
+
+// validateInstance 与 C++ DecodeServiceInstance 的合法性判定一致。
+func validateInstance(inst ServiceInstance) error {
+	if strings.TrimSpace(inst.Service) == "" || inst.AppType <= 0 || inst.Instance <= 0 {
+		return errors.New("etcdclient: ServiceInstance 字段非法（service/app_type/instance）")
+	}
+	return nil
+}
+
+// EncodeServiceInstance 校验并序列化注册值；格式与 C++ EncodeServiceInstance 一致。
+func EncodeServiceInstance(in ServiceInstance) (string, error) {
+	if err := validateInstance(in); err != nil {
+		return "", err
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return "", fmt.Errorf("etcdclient: 序列化 ServiceInstance 失败: %w", err)
+	}
+	return string(b), nil
+}
+
+// DecodeServiceInstance 解析并校验注册值，可解码 C++ 侧写出的 JSON。
+func DecodeServiceInstance(raw string) (ServiceInstance, error) {
+	var out ServiceInstance
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return ServiceInstance{}, fmt.Errorf("etcdclient: 解析 ServiceInstance 失败: %w", err)
+	}
+	if err := validateInstance(out); err != nil {
+		return ServiceInstance{}, err
+	}
+	return out, nil
+}

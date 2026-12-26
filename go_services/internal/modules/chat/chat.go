@@ -1,4 +1,4 @@
-// Package chat 是聊天服务模块（APP_CHAT=6）。
+// Package chat 是聊天服务模块（APP_CHAT=7）。
 // 负责聊天消息命令与消息事件；公共启动流程由 common/lifecycle 负责。
 package chat
 

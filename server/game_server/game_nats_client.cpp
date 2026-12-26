@@ -1,0 +1,121 @@
+#include "game_nats_client.h"
+
+#include "game_protocol.h"
+#include "protobuf/msg.pb.h"
+
+#include "log/log.h"
+#include "middleware/nats/nats_manager.h"
+#include "network/router/message_type.h"
+
+#include <utility>
+#include <vector>
+
+namespace gb::game
+{
+
+namespace
+{
+
+gb::Meta MakeRequestMeta(uint64_t player_id, uint32_t type)
+{
+    gb::Meta meta;
+    meta.mode           = gb::MsgMode::Request;
+    meta.user_unique_id = player_id;
+    meta.type           = type;
+    return meta;
+}
+
+std::vector<uint8_t> Serialize(const google::protobuf::Message& msg)
+{
+    std::string out;
+    if (!msg.SerializeToString(&out))
+        return {};
+    return {out.begin(), out.end()};
+}
+
+} // namespace
+
+void NatsPlayerLoader::Load(uint64_t player_id, const std::string& username, Done done)
+{
+    if (!done)
+        return;
+
+    PlayerLoadReq req;
+    req.set_player_id(player_id);
+    req.set_username(username);
+    auto data = Serialize(req);
+    if (data.empty())
+    {
+        done(NatsError::RequestFailed, {});
+        return;
+    }
+
+    NatsManager::Instance()->AsyncRequest(
+        "gb.player.load", MakeRequestMeta(player_id, gb::MT_Player_Load), data,
+        [done = std::move(done)](int err, std::vector<uint8_t> body) {
+            if (err != NatsError::OK)
+            {
+                done(err, {});
+                return;
+            }
+            PlayerLoadResp resp;
+            if (!resp.ParseFromArray(body.data(), static_cast<int>(body.size())))
+            {
+                done(NatsError::RequestFailed, {});
+                return;
+            }
+            done(resp.code(), ToPlayerLoadData(resp));
+        });
+}
+
+void NatsRouteReporter::Report(const GamePlayer& player, Done done)
+{
+    if (!done)
+        return;
+
+    RouteRequest req = BuildRouteRequest(player, game_subject_);
+    auto data = Serialize(req);
+    if (data.empty())
+    {
+        done(NatsError::RequestFailed);
+        return;
+    }
+
+    NatsManager::Instance()->AsyncRequest(
+        "gb.player.route.set",
+        MakeRequestMeta(player.player_id, gb::MT_Route_Set), data,
+        [done = std::move(done)](int err, std::vector<uint8_t> body) {
+            if (err != NatsError::OK)
+            {
+                done(err);
+                return;
+            }
+            RouteReply resp;
+            if (!resp.ParseFromArray(body.data(), static_cast<int>(body.size())))
+            {
+                done(NatsError::RequestFailed);
+                return;
+            }
+            done(resp.code());
+        });
+}
+
+bool EtcdLoadReporter::Report(std::string& err)
+{
+    if (!registry_ || !registry_->Started() || !players_)
+    {
+        err = "etcd load reporter not ready";
+        return false;
+    }
+    const int load = static_cast<int>(players_->Size());
+    // 负载没变化就不写 etcd，避免 keepalive 期间无意义的 put 风暴。
+    if (load == last_reported_)
+        return true;
+    if (!registry_->UpdateLoad(load, capacity_, err))
+        return false;
+    last_reported_ = load;
+    LOG_INFO("EtcdLoadReporter: load={} capacity={}", load, capacity_);
+    return true;
+}
+
+} // namespace gb::game

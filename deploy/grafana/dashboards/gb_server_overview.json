@@ -2161,6 +2161,251 @@
       ],
       "title": "生效的 Lua 版本",
       "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 84
+      },
+      "id": 29,
+      "panels": [],
+      "title": "登录链路与转发",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_gateway_forward_total{target}（tcp_game / nats）、gb_gateway_echo_total、gb_game_client_msg_total、gb_gateway_ping_total。指标在首次写入后才出现序列。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 85
+      },
+      "id": 30,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app, target) (rate(gb_gateway_forward_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / forward {{target}}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app) (rate(gb_gateway_echo_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / echo",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app) (rate(gb_game_client_msg_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / game msg",
+          "range": true,
+          "refId": "C"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app) (rate(gb_gateway_ping_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / ping",
+          "range": true,
+          "refId": "D"
+        }
+      ],
+      "title": "gate 转发与 game 回包速率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_gateway_msg_dropped_total{reason}：blacklisted / unbound_player / no pending client 等；gb_game_client_msg_dropped_total{reason}：blacklisted / unbound_player。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 85
+      },
+      "id": 31,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app, reason) (rate(gb_gateway_msg_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / gateway {{reason}}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (app, reason) (rate(gb_game_client_msg_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
+          "legendFormat": "{{app}} / game {{reason}}",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "转发丢弃原因速率",
+      "type": "timeseries"
     }
   ],
   "refresh": "30s",

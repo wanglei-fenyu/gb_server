@@ -1,0 +1,59 @@
+#pragma once
+// ============================================================================
+// server/db_server/auth_service.h — 账号/会话/玩家数据的业务逻辑（无 HTTP 依赖）
+//
+// HTTP 与 NATS 两套入口共用本类：所有结果通过回调返回结构化值，
+// 不出现 HttpServer::Response，便于独立替换入口与编写单测。
+// ============================================================================
+#include "auth_logic.h"
+#include "middleware/postgres/pg_connection.h"
+#include "middleware/redis/redis_pool.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace gb::db
+{
+
+struct PlayerData
+{
+    uint64_t    player_id{0};
+    std::string username;
+    int         level{1};
+    int64_t     exp{0};
+};
+
+class AuthService
+{
+public:
+    using RegisterCb = std::function<void(const RegisterResult&)>;
+    using LoginCb    = std::function<void(const LoginResult&)>;
+    using LoadCb     = std::function<void(int code, const PlayerData&)>;
+
+    AuthService(std::shared_ptr<gb::PgConnection> db,
+                RedisConnectionPool* redis,
+                std::string default_gateway,
+                int64_t session_ttl_sec);
+
+    /// 注册：校验 → 查重 → Argon2id → 写 users + players 初始记录 → 默认网关。
+    void Register(const std::string& username, const std::string& password, RegisterCb cb);
+    /// 登录：校验密码（含旧哈希渐进升级）→ 签发会话 token → 返回网关地址。
+    void Login(const std::string& username, const std::string& password, LoginCb cb);
+    /// 加载玩家数据（players 表；无记录时返回初始数据，本次只跑通流程）。
+    void LoadPlayer(uint64_t player_id, const std::string& username, LoadCb cb);
+
+    /// players 表建表语句（由 OnServerInit 幂等执行）。
+    static const char* CreatePlayersTableSql();
+
+private:
+    void IssueSession(std::string username, uint64_t player_id, LoginCb cb);
+
+    std::shared_ptr<gb::PgConnection> db_;
+    RedisConnectionPool*              redis_{nullptr};
+    std::string                       default_gateway_;
+    int64_t                           session_ttl_sec_{86400};
+};
+
+} // namespace gb::db

@@ -3,8 +3,99 @@ syntax = "proto3";
 // Go 生成物输出包（go_services/protobuf/msg.pb.go），由 res/proto/proto_go.sh|bat 生成。
 option go_package = "gbserver/go_services/protobuf;msgpb";
 
+// ---- 兼容保留：早期全链路 echo 压测 ----
 message TestMsg {
 	string msg = 1;
 	int32 index = 2;
 	repeated string person = 3;
 }
+
+// ---- 心跳（协议层 ping/pong，gate 的 IO 轻量路径秒回） ----
+message Ping { uint64 timestamp_ms = 1; }
+message Pong { uint64 timestamp_ms = 1; }
+
+// ---- 账号注册 / 登录（login <-> db，NATS 请求响应） ----
+message RegisterReq { string username = 1; string password = 2; }
+message RegisterResp { int32 code = 1; string message = 2; uint64 player_id = 3; }
+message LoginReq { string username = 1; string password = 2; }
+message LoginResp {
+    int32 code = 1;
+    string message = 2;
+    uint64 player_id = 3;
+    string token = 4;
+}
+
+// ---- 玩家数据加载（game -> db） ----
+message PlayerLoadReq { uint64 player_id = 1; string username = 2; }
+message PlayerLoadResp {
+    int32 code = 1;
+    uint64 player_id = 2;
+    string username = 3;
+    int32 level = 4;
+    int64 exp = 5;
+}
+
+// ---- 玩家路由花名册（get/set/del/pick 共用一对消息） ----
+message RouteRequest {
+    uint64 player_id = 1;
+    string username = 2;
+    int32 group = 3;
+    int32 game_instance = 4;
+    string gate_addr = 5;
+    uint64 epoch = 6;
+    string subject = 7;
+}
+message RouteReply {
+    int32 code = 1;
+    string message = 2;
+    uint64 player_id = 3;
+    int32 group = 4;
+    int32 game_instance = 5;
+    string gate_addr = 6;
+    uint64 epoch = 7;
+    string subject = 8;
+}
+
+// ---- 玩家登录通知（login -> 指定 game 实例） ----
+message PlayerLoginReq {
+    uint64 player_id = 1;
+    string username = 2;
+    string token = 3;
+    uint64 epoch = 4;
+}
+message PlayerLoginResp {
+    int32 code = 1;
+    string message = 2;
+    uint64 player_id = 3;
+    string gate_addr = 4;
+    int32 group = 5;
+    int32 game_instance = 6;
+    uint64 epoch = 7;
+}
+
+// ---- gate 转发的客户端消息与 game 回包 ----
+message ClientMessage {
+    uint64 player_id = 1;
+    string payload = 2;
+    uint64 sequence = 3;
+}
+message EchoMessage {
+    uint64 player_id = 1;
+    string payload = 2;
+    uint64 sequence = 3;
+}
+
+// ---- Go 服务段位（mail / chat 的 NATS 旁路） ----
+message MailSend {
+    string from = 1;
+    string to = 2;
+    string subject = 3;
+    string body = 4;
+}
+message MailSendResp { int32 code = 1; string message = 2; }
+message ChatMessage {
+    string from = 1;
+    string channel = 2;
+    string text = 3;
+}
+message ChatMessageResp { int32 code = 1; string message = 2; }

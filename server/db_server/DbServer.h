@@ -4,6 +4,10 @@
 #include "middleware/redis/redis_pool.h"
 #include "middleware/postgres/pg_connection.h"
 #include "security/rate_limiter.h"
+#include "auth_service.h"
+#include "route_store.h"
+#include "db_nats_handlers.h"
+#include "DbWorkerLogic.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -38,6 +42,8 @@ protected:
     int OnServerInit() override;
     void OnStopNetwork() override;
     int OnCleanup() override;
+    /// 注入 db 自己的逻辑 Worker（框架标准扩展点）
+    std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic() override;
 
 private:
     // HTTP 处理器入口。异步流程：PG/Redis 回调在 io_context 线程执行，
@@ -46,8 +52,6 @@ private:
                      std::string username, std::string password);
     void HandleRegister(const std::shared_ptr<HttpServer::Response>& res,
                         std::string username, std::string password);
-    /// 登录成功后：取网关地址、生成 token、写入 Redis 会话并返回 LoginData。
-    void IssueSession(const std::shared_ptr<HttpServer::Response>& res, std::string username);
     /// 校验 token：session:<hash> 存在且与 session_user:<username> 一致才通过。
     void HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& res, std::string token);
     /// 注销会话（幂等）。
@@ -65,4 +69,12 @@ private:
     int64_t session_ttl_sec_{86400};
     /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
     gb::security::FixedWindowLimiter rate_limiter_;
+
+    // ---- 业务模块（HTTP 与 NATS 两套入口共用）----
+    std::shared_ptr<gb::db::AuthService>   auth_service_;
+    std::shared_ptr<gb::db::RouteStore>    route_store_;
+    std::shared_ptr<gb::db::RouteTable>    route_table_;
+    std::shared_ptr<gb::PlayerPicker>      picker_;
+    std::shared_ptr<gb::config::RuntimeConfig> runtime_cfg_;
+    std::shared_ptr<gb::db::DbNatsHandlers> nats_handlers_;
 };

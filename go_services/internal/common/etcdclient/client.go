@@ -73,11 +73,6 @@ func NormalizeEndpoints(raw string) []string {
 	return out
 }
 
-// ServiceKey 生成服务注册键，与 C++ 侧服务发现约定保持一致。
-func ServiceKey(service string, instanceID int) string {
-	return fmt.Sprintf("/gb/services/%s/%d", service, instanceID)
-}
-
 // Connect 建立 etcd 连接并做一次 Status 就绪探测（clientv3.New 本身是惰性连接）。
 func Connect(ctx context.Context, opts Options) (*Client, error) {
 	if len(opts.Endpoints) == 0 {
@@ -251,23 +246,59 @@ func (c *Client) Watch(ctx context.Context, key string, withPrefix bool, h Watch
 	return cancel, nil
 }
 
-// Register 用 Lease + KeepAlive 把服务地址注册到 key，返回注销函数（Revoke lease）。
+// keyValue 是一次注册要写入的键值对；多个键共享同一个 lease。
+type keyValue struct {
+	key   string
+	value string
+}
+
+// Register 用 Lease + KeepAlive 把任意值注册到单个 key，返回注销函数（Revoke lease）。
+// 保留作通用 KV 能力；服务注册请优先用 RegisterInstance（结构化值 + 主键/组键）。
 // ttl 单位秒；服务退出时调用返回的 stop，租约到期后键自动删除。
 func (c *Client) Register(ctx context.Context, key, value string, ttl int64) (func(), error) {
+	return c.registerKeys(ctx, []keyValue{{key: key, value: value}}, ttl)
+}
+
+// RegisterInstance 按跨语言契约注册一个服务实例：结构化 JSON 写入 InstanceKeys
+// 返回的全部键，共享同一 lease + keepalive；返回注销函数。
+func (c *Client) RegisterInstance(ctx context.Context, inst ServiceInstance, ttl int64) (func(), error) {
+	value, err := EncodeServiceInstance(inst)
+	if err != nil {
+		return nil, err
+	}
+	keys := InstanceKeys(inst)
+	pairs := make([]keyValue, 0, len(keys))
+	for _, k := range keys {
+		pairs = append(pairs, keyValue{key: k, value: value})
+	}
+	return c.registerKeys(ctx, pairs, ttl)
+}
+
+// registerKeys 是 lease + keepalive + put 的唯一实现，Register 与 RegisterInstance 共用。
+func (c *Client) registerKeys(ctx context.Context, pairs []keyValue, ttl int64) (func(), error) {
 	if c == nil || c.closed.Load() {
 		return nil, ErrNotConnected
 	}
+	if len(pairs) == 0 {
+		return nil, errors.New("etcdclient: 注册键不能为空")
+	}
 	if ttl <= 0 {
 		ttl = 10
+	}
+	keys := make([]string, 0, len(pairs))
+	for _, p := range pairs {
+		keys = append(keys, p.key)
 	}
 	lease, err := c.cli.Grant(ctx, ttl)
 	c.observe("lease_grant", err)
 	if err != nil {
 		return nil, fmt.Errorf("申请 etcd lease 失败: %w", err)
 	}
-	if err := c.Put(ctx, key, value, clientv3.WithLease(lease.ID)); err != nil {
-		_, _ = c.cli.Revoke(ctx, lease.ID)
-		return nil, fmt.Errorf("注册服务 %s 失败: %w", key, err)
+	for _, p := range pairs {
+		if err := c.Put(ctx, p.key, p.value, clientv3.WithLease(lease.ID)); err != nil {
+			_, _ = c.cli.Revoke(ctx, lease.ID)
+			return nil, fmt.Errorf("注册服务 %s 失败: %w", p.key, err)
+		}
 	}
 	kaCtx, kaCancel := context.WithCancel(context.Background())
 	ka, err := c.cli.KeepAlive(kaCtx, lease.ID)
@@ -282,7 +313,7 @@ func (c *Client) Register(ctx context.Context, key, value string, ttl int64) (fu
 			select {
 			case _, ok := <-ka:
 				if !ok {
-					c.log.Warn("etcd keepalive 已结束，租约将到期", "key", key)
+					c.log.Warn("etcd keepalive 已结束，租约将到期", "keys", keys)
 					return
 				}
 			case <-kaCtx.Done():
@@ -290,13 +321,13 @@ func (c *Client) Register(ctx context.Context, key, value string, ttl int64) (fu
 			}
 		}
 	}()
-	c.log.Info("etcd 服务已注册", "key", key, "ttl", ttl)
+	c.log.Info("etcd 服务已注册", "keys", keys, "ttl", ttl)
 	stop := func() {
 		kaCancel()
 		revokeCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if _, err := c.cli.Revoke(revokeCtx, lease.ID); err != nil {
-			c.log.Warn("etcd 注销服务失败", "key", key, "err", err)
+			c.log.Warn("etcd 注销服务失败", "keys", keys, "err", err)
 		}
 	}
 	return stop, nil

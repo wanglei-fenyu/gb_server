@@ -10,29 +10,34 @@ C++ 服务器（`server/`、`src/`）之外的独立 Go 服务放在这里。**�
 go_services/
 ├── go.mod / go.sum           # 单一 module: gbserver/go_services
 ├── Makefile / Dockerfile     # 全部服务构建与镜像（--build-arg SERVICE=login|mail|chat）
-├── bin/                      # login-server(.exe)、mail-server(.exe)、chat-server(.exe)
+├── bin/                      # login-server(.exe)、mail-server(.exe)、chat-server(.exe)、robot(.exe)
 ├── protobuf/                 # res/proto/*.proto 生成的 Go 代码（msg.pb.go，勿手改）
 ├── cmd/
 │   ├── login/main.go         # 薄入口：lifecycle.Run(appconst.AppLogin, login.New)
 │   ├── mail/main.go          # 薄入口：lifecycle.Run(appconst.AppMail, mail.New)
-│   └── chat/main.go          # 薄入口：lifecycle.Run(appconst.AppChat, chat.New)
+│   ├── chat/main.go          # 薄入口：lifecycle.Run(appconst.AppChat, chat.New)
+│   └── robot/main.go         # 自测机器人入口（客户端，不监听 HTTP / 不注册 etcd）
 └── internal/
     ├── common/               # 公共层（所有服务共享，不写业务）
     │   ├── appconst/         # 与 C++ src/app/types.h 对齐的 APP_TYPE 常量
     │   ├── config/           # .env + config.yml、按 app_type 查端口表（含单测）
     │   ├── protocol/         # 30 字节 gb::Meta 线协议（含单测 + protobuf 互操作测试）
+    │   ├── tcpframe/         # TCP 帧：24B MessageHeader + 30B Meta + body（含单测）
+    │   ├── msgids/            # message_ids.yml 视图：编号常量、段位、黑名单、subject
     │   ├── natsclient/       # 连接/重连、Handle、Call、PublishEvent（含集成测试 + 埋点）
     │   ├── httpapi/          # /healthz、/readyz、请求日志、panic 恢复、JSON 辅助、
     │   │                     #   /admin/log/level（运行时改日志级别）、HTTP 指标中间件
     │   ├── logging/          # zap + lumberjack 结构化日志、slog 兼容层、AtomicLevel
     │   ├── metrics/          # Prometheus gb_go_* 指标注册表与 /metrics Handler
-    │   ├── etcdclient/       # clientv3 封装：Get/Put/Delete/Watch/Lease/Register
+    │   ├── etcdclient/       # clientv3 封装：Get/Put/Delete/Watch/Lease/Register；
+    │   │                     #   registry.go 定义与 C++ 共用的结构化注册契约
     │   ├── module/           # Module 接口与 Deps 依赖注入（Log/Config/Nats/Etcd/HTTP）
     │   └── lifecycle/        # 统一启动、参数解析、日志/指标/etcd 装配、优雅退出
     └── modules/
-        ├── login/            # APP_LOGIN=5：POST /api/login，转发 C++ db_server 校验
+        ├── login/            # APP_LOGIN=5：/api/register + /api/login，NATS 串 db 与 game
         ├── mail/             # APP_MAIL=6：subject、业务、HTTP/webhook
-        └── chat/             # APP_CHAT=7：subject、业务、HTTP
+        ├── chat/             # APP_CHAT=7：subject、业务、HTTP
+        └── robot/            # 全链路自测（注册→登录→gate→game，HTTP/TCP 可注入）
 ```
 
 ## 统一的 APP_TYPE 与端口槽位
@@ -70,7 +75,7 @@ C++ 与 Go 服务启动参数完全统一：`-t <APP_TYPE> -i <实例号> -e <.e
 | 运行时改级别 | `GET/POST /admin/log/level`（Bearer `admin.token`） | C++ admin 面同名端点 |
 | 指标 | `metrics`：`gb_go_http_*` / `gb_go_nats_*` / `gb_go_etcd_*` / `gb_go_build_info` / `gb_go_uptime_seconds`，`GET /metrics` | `gb_*`（`src/observability/`） |
 | 抓取与看板 | `deploy/prometheus/prometheus.yml` + `alert_rules.yml`、`deploy/grafana/dashboards/gb_go_services.json` | `gb_server_overview.json` |
-| 服务发现 | `etcdclient`：lease + KeepAlive、注册到 `/gb/services/<name>/<instance>`、Watch | `src/middleware/etcd/`（EtcdManager） |
+| 服务发现 | `etcdclient`：lease + KeepAlive、结构化 `ServiceInstance` JSON 写入 `/gb/services/<name>/<instance>`（分组时加 `/gb/groups/<group>/...`）、Watch | `src/middleware/etcd/service_registry.*`（`GbServiceInstance`，9 字段同构） |
 | 协议契约 | `protobuf/msg.pb.go` + `internal/common/protocol`（30B `Meta`） | `protobuf/*.pb.{h,cc}`、`gb::Meta` |
 
 `/metrics` 与 `/admin/log/level` 在 `admin.token` 非空时要求 `Authorization: Bearer <token>`，

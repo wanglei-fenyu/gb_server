@@ -26,16 +26,20 @@
 
 ```bash
 cp res/config/.env.example res/config/.env
-# 填入 GB_ADMIN_TOKEN（≥16 字符）、GB_PG_PASSWORD、GB_REDIS_PASSWORD、各 HOST / URL
+# 填入 GB_ADMIN_TOKEN（≥16 字符）、GB_PG_PASSWORD、GB_REDIS_PASSWORD、各 HOST / URL，
+# 以及 GB_ADVERTISE_IP（本机真实可达 IP，不能是 0.0.0.0）
 ```
 
 `.env` 里 `GB_ADMIN_TOKEN` 为空或短于 16 字符时进程启动失败；`db_server` 还要求 PG / Redis 口令非空。
+`GB_BIND_IP` 只用于 socket 监听（可填 `0.0.0.0`）；`GB_ADVERTISE_IP` 是其他进程连接、etcd 注册、
+下发给客户端的 gate 地址，必须是具体可达 IP，填通配地址会在配置校验阶段直接 fail-fast。
 `start_process.bat/.sh` 启动前会检查 `.env` 是否存在。
 
 ## config.yml 主要段落速查
 
 ```yaml
-bind_ip: "${GB_BIND_IP}"          # 不再区分 Windows / Linux
+bind_ip: "${GB_BIND_IP}"          # 监听地址，可为 0.0.0.0（不再区分 Windows / Linux）
+advertise_ip: "${GB_ADVERTISE_IP}" # 对外宣告地址：互连 / etcd 注册 / 下发给客户端，必须具体可达
 port_stride: 100                  # 每类服务预留 100 个端口
 port_bases:                       # 按端点类别分带，彼此不重叠
   tcp: 11000

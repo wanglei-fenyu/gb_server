@@ -26,6 +26,32 @@ enum MessageType : uint32_t
 	// HTTP 模块（Lua 路由，30000 % 10000 = 0 → Normal worker）
 	MT_Http					= 30000,
 
+	// 段 0：进程内 / 服务间管理协议（gate 不转发；编号以 message_ids.yml 为准）
+	MT_Heartbeat_Ping		= 10,
+	MT_Heartbeat_Pong		= 11,
+	MT_Auth_Register		= 20,
+	MT_Auth_Login			= 21,
+	MT_Player_Load			= 22,
+	MT_Route_Pick			= 23,
+	MT_Route_Get			= 24,
+	MT_Route_Set			= 25,
+	MT_Route_Del			= 26,
+	MT_Player_Login			= 27,
+	MT_Internal_Probe		= 28,
+
+	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
+	MT_Segment_Game_Begin	= 40000,
+	MT_Segment_Scene_Begin	= 50000,
+	MT_Segment_Mail_Begin	= 60000,
+	MT_Segment_Chat_Begin	= 70000,
+
+	// 具体跨进程协议（type = segment * stride + index）
+	MT_Game_ClientMsg		= 40001,
+	MT_Game_ClientEcho		= 40002,
+	MT_Scene_ClientMsg		= 50001,
+	MT_Mail_Send			= 60001,
+	MT_Chat_Message			= 70001,
+
 	MT_End,
 
 };

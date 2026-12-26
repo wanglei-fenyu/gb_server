@@ -32,7 +32,8 @@
 | 工具 | `curl` | `curl --version` |
 
 > 只跑单元测试不需要 NATS / etcd：`cd go_services && go test ./...`。
-> Go `login` 需要 C++ `db_server` 的 `/api/login` 上游可达（默认 `http://127.0.0.1:20100`）。
+> Go `login` 不再 HTTP 转发 db：注册 / 校验 / 选址 / 玩家登录全部走 NATS，需要 NATS 与
+> C++ `db_server`、`game_server` 就绪（详见第 10 节「全链路自测机器人」）。
 
 ---
 
@@ -46,7 +47,8 @@ cd go_services
 go build -trimpath -o bin/login-server.exe ./cmd/login
 go build -trimpath -o bin/mail-server.exe ./cmd/mail
 go build -trimpath -o bin/chat-server.exe ./cmd/chat
-# Windows 无 make 时可直接用上面三条；有 make 的环境可执行 make build
+go build -trimpath -o bin/robot.exe ./cmd/robot          # 全链路自测机器人
+# Windows 无 make 时可直接用上面几条；有 make 的环境可执行 make build
 
 # 启动（与 C++ 完全一致的启动参数）
 ./bin/login-server.exe -t 5 -i 1 -e ../../res/config/.env -r ../../res
@@ -70,8 +72,11 @@ curl -s http://127.0.0.1:18600/metrics | grep '^gb_go_'     # 指标
 ```
 
 响应都带 `X-Request-ID`，访问日志为单行 JSON（zap），按大小轮转到 `log.dir`。
-`/api/login` 返回 `{"code":0,"msg":"ok","data":{"gateway":"<网关 TCP 地址>"}}`，
-凭据校验在 C++ `db_server` 完成。
+`/api/login` 返回
+`{"code":0,"msg":"ok","data":{"player_id":...,"token":"...","gateway":"<同组网关 TCP 地址>","group":1,"game_instance":1,"epoch":7,"expires_in":86400}}`。
+登录链路：login → db(`gb.auth.login`) → db(`gb.player.route.pick`) →
+game(`gb.game.<g>.<i>.player.login`) → 返回该 game 同组的 gate 地址；
+`/api/register` 走 db(`gb.auth.register`)。
 
 ---
 
@@ -145,7 +150,8 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 | `SVC_LOG_MAX_SIZE_MB` / `SVC_LOG_MAX_FILES` | `100` / `10` | lumberjack 按大小轮转 |
 | `GB_ADMIN_TOKEN` | `admin.token` | `/metrics`、`/admin/log/level` 的 Bearer 鉴权；为空不鉴权 |
 | `GB_ETCD_URL` | `etcd.url` | 逗号分隔多端点；为空不启用 etcd |
-| `GB_LOGIN_DB_HTTP_ADDR` | 从端口表推导 `:20100` | Go login 转发 `/api/login` 的上游 |
+| `GB_ADVERTISE_IP` | `config.yml` 的 `advertise_ip` | etcd 服务注册地址；通配地址回退 `127.0.0.1`（C++ 侧则直接 fail-fast） |
+| ~~`GB_LOGIN_DB_HTTP_ADDR`~~ | 已废弃 | login 已改为 NATS 直连 db，不再需要 db HTTP 上游 |
 | `SVC_NATS_URL` | `nats://127.0.0.1:4222` | 仅 `nats.url` 缺失时兜底 |
 | `SVC_HTTP_ADDR` | `:8080` | **仅纯 env 回退模式生效**；有 config.yml 时被忽略 |
 
@@ -213,8 +219,18 @@ curl -s -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 ### 5.3 etcd 服务发现
 
 `GB_ETCD_URL` 非空时，`lifecycle` 用 `internal/common/etcdclient` 连接（失败只告警不阻断启动），
-以 lease + KeepAlive 把本实例 HTTP 地址注册到 `/gb/services/<name>/<instance>`，
-优雅退出时注销。`deps.Etcd` 注入业务模块，可继续用 `Get/Put/Delete/Watch`。
+以 lease + KeepAlive 注册本实例，优雅退出时注销。
+
+注册契约与 C++ `src/middleware/etcd/service_registry.*` 共用（`etcdclient/registry.go`）：
+value 是 9 字段 `ServiceInstance` JSON —— `service / app_type / instance / group /
+tcp_addr / http_addr / admin_addr / load / capacity`，两侧都写出全部字段（不省略空值），
+任一侧都能解码另一侧写出的值。键：主键 `/gb/services/<name>/<instance>` 必有；
+`group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；`group < 0`（未分组，
+如 login/mail/chat）不写组键，避免 `/gb/groups/-1/...` 脏键。
+
+Go 服务的 `http_addr` 由 `GB_ADVERTISE_IP` + HTTP 端口构造；`group` 由 config.yml
+的 `groups:` 段推导（仅 game / gateway 参与分组）。`deps.Etcd` 注入业务模块，
+可继续用 `Get/Put/Delete/Watch`。
 
 ---
 
@@ -266,8 +282,9 @@ mail / chat 分别用 `-t 6` / `-t 7` 与 `18600` / `18700`。
 | `readyz` 返回 503 | NATS 未连上 | 检查 `GB_NATS_URL` / 网络；运行期断线自动重连 |
 | `/metrics` 或 `/admin/log/level` 返回 401 | 配了 `admin.token` 但没带 Bearer | 请求头加 `Authorization: Bearer $GB_ADMIN_TOKEN` |
 | 日志里出现 `etcd 连接失败，服务继续启动` | `GB_ETCD_URL` 不通 | 可选中间件，不影响主流程；检查地址或置空 |
-| `/api/login` 返回 502/类似上游错误 | C++ `db_server` 的 `:20100` 不可达 | 先起 db_server，或覆盖 `GB_LOGIN_DB_HTTP_ADDR` |
+| `/api/login` 返回 502 / 503 / 504 | NATS 未连上，或 db / 目标 game 未订阅对应 subject | 先起 NATS + `db_server` + `game_server`；看 `gb_go_nats_call_duration_seconds` 与 login 日志 |
 | 启动失败: `SVC_REQUEST_TIMEOUT 必须大于 0` | duration 写错（如 `2` 而非 `2s`） | 用 Go duration 格式：`2s` / `500ms` |
+| C++ 启动失败: `advertise_ip 不能是通配地址` | `GB_ADVERTISE_IP` 没填或填了 `0.0.0.0` | 填本机真实可达 IP；`GB_BIND_IP` 仍可保持 `0.0.0.0` |
 | 生成目录里 `start.sh` 提示 exe 找不到 | 未编译或 `--go-bin-dir` 指错 | `go build -o bin/<svc>-server ./cmd/<svc>` 后重跑生成器 |
 
 ---
@@ -283,3 +300,38 @@ SVC_TEST_NATS_URL=nats://host:4222 go test ./internal/common/natsclient -run Int
 cd res/proto && ./proto_go.sh                    # 重新生成 go_services/protobuf/*.pb.go
 python3 ../tools/gen_deploy.py --login 1 --mail 1 --chat 1 --go-bin-dir go_services/bin  # 项目根执行
 ```
+
+---
+
+## 10. 全链路自测机器人
+
+`cmd/robot` 与 `internal/modules/robot` 与其他 Go 服务同构（复用 `common/msgids`、
+`common/protocol`、`common/tcpframe`），区别只是**主动发起请求的客户端**：不监听 HTTP、不注册 etcd，
+跑一遍就退出，成功打印 `PASS` 并返回 0，适合 CI / 本地一键自测。
+
+```bash
+# 先启动整套服务（项目根）
+start_all.bat            # Windows；Linux 用 ./start_all.sh
+
+# 一键自测（会按端口公式推导 login 的 go_http 地址）
+start_robot.bat -n 3      # Windows；Linux 用 ./start_robot.sh -n 3
+# 或直接
+go_services/bin/robot -login http://127.0.0.1:18500 -u robot -p robot_pass -n 3
+```
+
+链路（每一步失败都会打印 `FAIL` 并返回 1）：
+
+```
+POST /api/register  → login → db gb.auth.register（查重并创建账号）
+POST /api/login      → login → db gb.auth.login → db gb.player.route.pick
+                     → game gb.game.<g>.<i>.player.login
+                       （game 记录玩家 → 加载数据 → 选同组 gate → 写花名册）
+                     ← 返回 gate 地址
+TCP 连 gate         → 协议层 ping / pong（gate 轻量路径秒回）
+                     → ClientMessage(type 40001) → gate 查花名册绑定会话
+                     → 同组 game 的 TCP 专线 → EchoMessage(type 40002) 原路回包
+```
+
+帧格式由 `internal/common/tcpframe` 实现：`Magic(322122) + meta_size(30) + data_size +
+message_size` 共 24B 头，接 30B `Meta` 与 protobuf body，与 C++ `gb::MessageStream` 一致。
+`internal/modules/robot` 的 HTTP / TCP 均可注入，单测用 `net.Pipe` 覆盖全链路，不需要真实服务。

@@ -60,6 +60,14 @@ target_sources(${TARGET_NAME} PRIVATE
     ${ALL_INC_SRC}
     ${PROT_INC_SRC}
     ${MY_INC_SRC_MAIN}
+    # 服务专属纯逻辑模块：单测直接链接（不含网络/HTTP 依赖）
+    ${CMAKE_SOURCE_DIR}/server/db_server/auth_logic.cpp
+    ${CMAKE_SOURCE_DIR}/server/db_server/route_store.cpp
+    ${CMAKE_SOURCE_DIR}/server/game_server/game_state.cpp
+    ${CMAKE_SOURCE_DIR}/server/game_server/game_protocol.cpp
+    ${CMAKE_SOURCE_DIR}/server/game_server/game_login_service.cpp
+    ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_state.cpp
+    ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_route.cpp
 )
 
 # ========== 包含目录 ==========
@@ -67,6 +75,9 @@ target_include_directories(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
+    ${CMAKE_SOURCE_DIR}/server/db_server
+    ${CMAKE_SOURCE_DIR}/server/game_server
+    ${CMAKE_SOURCE_DIR}/server/gateway_server
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

@@ -1,4 +1,4 @@
-// Package mail 是邮件服务模块（APP_MAIL=5）。
+// Package mail 是邮件服务模块（APP_MAIL=6）。
 // 负责邮件发送命令、发送结果事件与渠道回调入口；公共启动流程由 common/lifecycle 负责。
 package mail
 

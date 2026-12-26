@@ -249,3 +249,54 @@ TEST_CASE("config_loader: 类型化读取与非法值", "[unit][config]")
     REQUIRE_FALSE(loader->GetPort("extra.p", p, err));
     REQUIRE(err.find("非法") != std::string::npos);
 }
+
+TEST_CASE("config_loader: 监听地址与对外宣告地址分离", "[unit][config]")
+{
+    const std::string needle = "bind_ip: \"${GB_BIND_IP}\"\n";
+    std::string       yml    = MinimalConfigYml();
+    REQUIRE(yml.find(needle) != std::string::npos);
+    yml.replace(yml.find(needle), needle.size(),
+                needle + "advertise_ip: \"${GB_ADVERTISE_IP}\"\n");
+
+    SECTION("bind_ip 通配 + 具体 advertise_ip：监听与端点表分离")
+    {
+        std::string env = MinimalEnv();
+        const std::string bind = "GB_BIND_IP=127.0.0.1";
+        env.replace(env.find(bind), bind.size(), "GB_BIND_IP=0.0.0.0");
+        env += "GB_ADVERTISE_IP=192.168.31.124\n";
+
+        ConfigFixture fix(yml, env);
+        std::string   err;
+        REQUIRE(fix.Load(err));
+        auto* loader = fix.Loader();
+        REQUIRE(loader->BindIp() == "0.0.0.0");
+        REQUIRE(loader->AdvertiseIp() == "192.168.31.124");
+
+        std::string ip;
+        uint16_t    port = 0;
+        REQUIRE(loader->GetEndpoint(APP_GATEWAY, gb::config::EndpointKind::Tcp, 1, ip, port, err));
+        REQUIRE(ip == "192.168.31.124");
+        REQUIRE(port == 11400);
+        REQUIRE_FALSE(loader->Endpoints().empty());
+        for (const auto& e : loader->Endpoints())
+            REQUIRE(e.ip == "192.168.31.124");
+    }
+
+    SECTION("未配置 advertise_ip 时回退 bind_ip")
+    {
+        ConfigFixture fix(MinimalConfigYml(), MinimalEnv());
+        std::string   err;
+        REQUIRE(fix.Load(err));
+        REQUIRE(fix.Loader()->BindIp() == "127.0.0.1");
+        REQUIRE(fix.Loader()->AdvertiseIp() == "127.0.0.1");
+    }
+
+    SECTION("advertise_ip 为通配地址时 fail-fast")
+    {
+        ConfigFixture fix(yml, MinimalEnv() + "GB_ADVERTISE_IP=0.0.0.0\n");
+        std::string   err;
+        REQUIRE_FALSE(fix.Load(err));
+        REQUIRE(err.find("advertise_ip") != std::string::npos);
+        REQUIRE(err.find("GB_ADVERTISE_IP") != std::string::npos);
+    }
+}

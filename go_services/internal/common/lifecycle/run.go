@@ -114,7 +114,9 @@ func Run(appType int, factory module.Factory) error {
 		} else {
 			etcd = ec
 			defer etcd.Close()
-			host := cfg.BindIP
+			// etcd 注册用对外宣告地址（bind_ip 可能是 0.0.0.0，不可用于被连接），
+			// 值结构与 C++ GbServiceInstance 完全一致（lifecycle 只负责组装）。
+			host := cfg.AdvertiseIP
 			if host == "" || host == "0.0.0.0" || host == "::" {
 				host = "127.0.0.1"
 			}
@@ -124,8 +126,14 @@ func Run(appType int, factory module.Factory) error {
 			} else {
 				addr = "http://" + addr
 			}
-			stop, err := etcd.Register(context.Background(),
-				etcdclient.ServiceKey(cfg.ServiceName, cfg.ServiceID), addr, 10)
+			inst := etcdclient.ServiceInstance{
+				Service:  cfg.ServiceName,
+				AppType:  cfg.AppType,
+				Instance: cfg.ServiceID,
+				Group:    cfg.Group,
+				HTTPAddr: addr,
+			}
+			stop, err := etcd.RegisterInstance(context.Background(), inst, 10)
 			if err != nil {
 				log.Warn("etcd 服务注册失败", "err", err)
 			} else {

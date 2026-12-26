@@ -188,6 +188,8 @@ void ConfigLoader::Reset()
     env_file_.clear();
     flat_.clear();
     endpoints_.clear();
+    bind_ip_.clear();
+    advertise_ip_.clear();
     loaded_ = false;
 }
 
@@ -458,6 +460,25 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         return false;
     }
 
+    // ---- 2b. 对外宣告地址（advertise_ip）与监听地址（bind_ip）分离 ----
+    // bind_ip 允许通配（0.0.0.0 / ::），只用于 socket 监听；
+    // 其他进程连接、etcd 注册、下发给客户端的 gate 地址必须用具体可达 IP，
+    // 否则会出现「连 0.0.0.0:port 失败」这类运行期专线故障。
+    std::string advertise_ip;
+    if (!GetString("advertise_ip", advertise_ip, err, false))
+        return false;
+    if (std::string(strutil::trim_view(advertise_ip)).empty())
+        advertise_ip = bind_ip;
+    if (advertise_ip == "0.0.0.0" || advertise_ip == "::" || advertise_ip == "[::]" ||
+        advertise_ip == "::0")
+    {
+        err = "config.yml: advertise_ip 不能是通配地址 \"" + advertise_ip +
+              "\"（应在 .env 中把 GB_ADVERTISE_IP 填为真实可达 IP；bind_ip 可继续用 0.0.0.0）";
+        return false;
+    }
+    bind_ip_      = bind_ip;
+    advertise_ip_ = advertise_ip;
+
     // ---- 3. instances.<service>.<index> = instance_id（1..kMaxInstanceId）----
     std::map<std::string, std::vector<int>> instances;
     for (const auto& [path, value] : flat_)
@@ -521,7 +542,7 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
                 e.service     = name;
                 e.kind        = static_cast<EndpointKind>(k);
                 e.instance_id = id;
-                e.ip          = bind_ip;
+                e.ip          = advertise_ip_;
                 e.port        = static_cast<uint16_t>(port);
                 const auto prev = used.find(e.port);
                 if (prev != used.end())

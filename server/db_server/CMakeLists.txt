@@ -1,22 +1,19 @@
 # ============================================================
 # db_server
 # ============================================================
-# 提供 HTTP 注册/登录接口，存储用户凭证到 PostgreSQL，
-# 登录成功后返回网关地址。网关（gateway_server）负责
-# 转发消息到场景，场景恢复也经过网关返回客户端。
+# 账号与玩家路由的业务核心，HTTP 与 NATS 两套入口共用纯逻辑模块：
+#   auth_logic / auth_service  注册、登录、会话、玩家数据（PostgreSQL + Redis）
+#   route_store                玩家路由花名册（Redis player_route:<id>）
+#   db_nats_handlers           7 个 subject 的薄适配层
+#   DbWorkerLogic             逻辑 Worker（OnStartup 注册订阅）
 #
-# 架构：
-#   db_server → HTTP 注册/登录 → PostgreSQL + Redis
-#   login-server（Go）→ HTTP 转发 db_server → 验证登录 → 返回 gateway 地址
-#   gateway_server → 转发消息到 scene_server
-#   scene_server → 处理场景逻辑
+# 对外契约：
+#   HTTP  POST /api/register, /api/login, /api/session/verify, /api/logout
+#   NATS  gb.auth.register / gb.auth.login / gb.player.load
+#         gb.player.route.get / set / del / pick
 #
-# 客户端流程：
-#   1. 客户端 HTTP POST /api/login → db_server 返回 gateway 地址
-#   2. 客户端连接 gateway_server
-#   3. gateway_server 转发消息到 scene_server
-#   4. scene_server 恢复 → 响应网关 → 网关 → 客户端
-#
+# Go login 服务通过 NATS 调用上述 subject；gateway 首包通过 route.get
+# 校验玩家落点，game 登录后通过 route.set 写花名册。
 # 依赖：PostgreSQL（pg middleware）、Redis（redis middleware）
 # ============================================================
 

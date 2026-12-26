@@ -32,6 +32,7 @@
 | 调认证接口 | [安全模块](../src/security/README.md)、[服务器进程](../server/README.md) |
 | 排查连接断了 / 消息丢了 | [中间件模块](../src/middleware/README.md)、[网络模块](../src/network/README.md) |
 | 加测试 / 跑回归 | [测试手册](../tests/README.md)（含"按模块找用例"速查表） |
+| 跑「注册→登录→gate→game」全链路自测 | [Go 使用手册·全链路自测机器人](../go_services/USAGE.md#10-全链路自测机器人)、根 `start_robot.bat` / `start_robot.sh` |
 | 检查模块耦合 / 依赖方向 | [工具手册·check_deps.py](../tools/README.md) |
 | 第一次跑 Go 服务 / 配 Go 服务 | [Go 服务使用手册](../go_services/USAGE.md)、[配置说明](../res/config/README.md) |
 | 写新的 Go 服务 | [go_services 约定](../go_services/README.md)、[Go protobuf 生成物](../go_services/protobuf/README.md) |
@@ -118,7 +119,7 @@
 - **错误处理**：返回 `0` 成功、`-1` 失败；启动校验失败由 `main` 检测 `App::Init() != 0` 并以退出码 `1` 结束。
 - **代码风格**：C++23、`#pragma once`、`gb` 命名空间、4 空格缩进、指针对齐靠左
   （详见 [全局定义](../src/define/README.md)）。
-- **测试基线**：`[unit]` 231 cases / 1609 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试）、
+- **测试基线**：`[unit]` 274 cases / 1853 assertions（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 测试、db/game/gateway 模块化新增用例）、
   `[lua-unit]` 7 files / 40 cases、`[lua-integration]` 4 files / 30 cases、
   `[microbench]` 6 cases、`[macrobench]` 3 cases / 3075 assertions，全通过。
   `gb_tests` 不带筛选参数时按套件分进程运行（各套件对 main worker / thread_local 状态的假设互斥），
@@ -128,7 +129,9 @@
 
 - 旧口令 `fengyu` 与旧证书曾进入 Git 历史，**需要人工轮换**；仓库内脚本已无写死口令
   （历史脚本归档到 `tests/lua/legacy/` 并改为读取环境变量，旧 `test/` 目录已删除），见 [安全模块](../src/security/README.md)。
-- `gateway_server` 仍是空壳，尚未在客户端握手中调用 `/api/session/verify`。
+- `gateway_server` 已模块化（`SessionTable` / `ForwardRouter` / `GameLinkManager` /
+  `GatewayHandlers`），会话绑定改为首包经 `gb.player.route.get` 查共享花名册并做同组校验；
+  尚未接入 `/api/session/verify` 的 token 二次校验（本期机器人链路只用 player_id + 花名册）。
 - trace_id 尚未覆盖自定义 KCP/TCP 帧、RPC 调用、Worker 间普通消息投递。
 - Lua 全局/闭包状态不跨热重载保留，需用 `OnHotLeave` / `OnHotEnter` 持久化。
 - 模块边界目前靠 `tools/check_deps.py` 静态守卫，**尚未拆成静态库**；`collectAllSrcFiles`

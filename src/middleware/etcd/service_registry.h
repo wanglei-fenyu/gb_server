@@ -1,0 +1,107 @@
+#pragma once
+// ============================================================================
+// src/middleware/etcd/service_registry.h — 结构化服务注册与发现缓存
+//
+// etcd 键约定（与 Go 侧 internal/common/etcdclient/registry.go 共用同一契约）：
+//   /gb/services/<name>/<instance>            → ServiceInstance JSON（必有）
+//   /gb/groups/<group>/<name>/<instance>      → 同上（group >= 0 时附加，便于按组发现）
+// 注册值由 C++ / Go 共用：字段名/顺序与本结构一致，C++ glaze 与 Go encoding/json
+// 都写出全部 9 个字段（不省略空值），保证任一侧都能解码另一侧写出的值。
+//
+// 分层：键/JSON/缓存是纯逻辑（可单测）；ServiceRegistry 只负责用 EtcdManager
+// 发起 lease + keepalive + put，不承载业务。
+// ============================================================================
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// glaze 反射要求外部链接（与 db_server 的 LoginBody 一致），故放全局命名空间。
+struct GbServiceInstance
+{
+    std::string service;
+    int         app_type{0};
+    int         instance{0};
+    int         group{0};
+    std::string tcp_addr;
+    std::string http_addr;
+    std::string admin_addr;
+    int         load{0};
+    int         capacity{0};
+};
+
+namespace gb
+{
+
+using ServiceInstance = ::GbServiceInstance;
+
+constexpr const char* kServiceKeyPrefix = "/gb/services/";
+constexpr const char* kGroupKeyPrefix   = "/gb/groups/";
+
+std::string ServiceKey(const std::string& service, int instance);
+std::string GroupKey(int group, const std::string& service, int instance);
+
+/// 本实例需要写入的键：主键必有，group >= 0 时附加组键；group < 0 表示未分组，
+/// 不写组键以免产生 /gb/groups/-1/... 脏键。与 Go InstanceKeys 语义一致。
+std::vector<std::string> RegistrationKeys(const ServiceInstance& inst);
+
+bool EncodeServiceInstance(const ServiceInstance& in, std::string& out);
+bool DecodeServiceInstance(const std::string& json, ServiceInstance& out);
+
+/// 发现缓存：接收 etcd watch 的 put/delete 事件，维护内存快照。
+/// 纯逻辑、单线程调用（由发起 Watch 的 Worker 帧循环驱动），无锁、可单测。
+class RegistryCache
+{
+public:
+    void ApplyPut(const std::string& key, const std::string& value);
+    void ApplyDelete(const std::string& key);
+    void Clear();
+
+    /// 同组且健康的 game 实例（按 group/instance 排序）。
+    std::vector<ServiceInstance> HealthyGames(int group) const;
+    /// 同组且健康的 gateway 实例。
+    std::vector<ServiceInstance> HealthyGateways(int group) const;
+    std::vector<ServiceInstance> All() const;
+    std::size_t                  Size() const { return entries_.size(); }
+
+private:
+    std::vector<std::pair<std::string, ServiceInstance>> entries_;
+};
+
+/// 服务注册器：Connect → lease+keepalive → put 结构化 value。
+/// 回调由 EtcdManager 在发起调用的 Worker 线程执行；失败写日志并返回 false。
+class ServiceRegistry
+{
+public:
+    struct Options
+    {
+        std::string etcd_url;
+        int         ttl_sec{10};
+    };
+
+    ~ServiceRegistry();
+
+    /// 连接 etcd 并申请租约（同步等待回调结果，带超时兜底）。
+    bool Start(const Options& opts, std::string& err);
+    /// 注册/更新一个实例（写主键 + 组键，均挂同一 lease）。
+    bool Register(const ServiceInstance& inst, std::string& err);
+    /// 更新负载字段（load/capacity），复用已注册实例的其他字段。
+    bool UpdateLoad(int load, int capacity, std::string& err);
+    /// 撤销租约，键由 lease 到期自动删除。
+    void Stop();
+
+    bool        Started() const { return started_; }
+    int64_t     LeaseId() const { return lease_id_; }
+    const ServiceInstance& Local() const { return local_; }
+
+private:
+    bool WriteKeys(std::string& err);
+
+    bool        started_{false};
+    int64_t     lease_id_{0};
+    std::string etcd_url_;
+    ServiceInstance local_;
+    std::shared_ptr<void> keepalive_;
+};
+
+} // namespace gb

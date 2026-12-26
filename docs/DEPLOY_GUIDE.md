@@ -260,6 +260,8 @@ cp res/config/.env.example res/config/.env
 ```ini
 # 服务监听 IP（已取消 win/linux 区分）
 GB_BIND_IP=0.0.0.0
+# 对外宣告 IP：其他服务互连、etcd 注册、下发给客户端的 gate 地址，必须是本机真实可达 IP
+GB_ADVERTISE_IP=192.168.31.124
 
 # admin 管理面 Bearer token，至少 16 字符；Prometheus 也用这个
 GB_ADMIN_TOKEN=<至少16字符的随机串>
@@ -302,7 +304,8 @@ export GB_ADMIN_TOKEN=override-token-20261225-abcdef
 ### 5.3 `config.yml` 逐段说明
 
 ```yaml
-bind_ip: "${GB_BIND_IP}"                 # 不再区分 win/linux IP
+bind_ip: "${GB_BIND_IP}"                 # 监听地址，可为 0.0.0.0（不再区分 win/linux IP）
+advertise_ip: "${GB_ADVERTISE_IP}"       # 对外宣告地址：互连 / etcd 注册 / 下发 gate，不可通配
 
 port_stride: 100                         # 每类服务预留 100 个端口
 port_bases:                              # 按端点类别分带

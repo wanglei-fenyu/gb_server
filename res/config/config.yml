@@ -9,7 +9,11 @@
 #       展开后全部端口仍校验全局唯一，冲突直接 fail-fast。
 # ============================================================================
 
+# 监听地址：可以是 0.0.0.0 / :: 通配，只用于 socket bind。
 bind_ip: "${GB_BIND_IP}"
+# 对外宣告地址：其他进程连接、etcd 注册、下发给客户端的 gate 地址都用它，
+# 必须是具体可达 IP，不能是 0.0.0.0 / ::。
+advertise_ip: "${GB_ADVERTISE_IP}"
 
 # ---- 端口分块参数（按服务类型自动算块，无需手工排端口）----
 port_stride: 100
@@ -95,3 +99,41 @@ lua:
   dir: ../script
   # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua
   entry: ""
+
+# ---- 分组（显式 group_id；一个组挂若干 game 与 gate，gate 只连同组 game） ----
+# weight 是一致性 hash 环的容量权重（虚拟节点数 = weight * virtual_nodes）。
+groups:
+  1: { weight: 1, game: [1], gateway: [1] }
+
+# ---- 消息编号与路由（编号清单在 res/config/message_ids.yml） ----
+message_stride: 10000
+virtual_nodes: 64
+message_routes:
+  4: { app_type: 2, name: game,  transport: tcp,  group_scoped: true }
+  5: { app_type: 3, name: scene, transport: tcp,  group_scoped: true }
+  6: { app_type: 6, name: mail,  transport: nats, group_scoped: false, subject: mail.cmd.send }
+  7: { app_type: 7, name: chat,  transport: nats, group_scoped: false, subject: chat.cmd.message }
+
+# ---- 黑名单（运行时热更新走 etcd /gb/config/blacklist；protected 见 message_ids.yml） ----
+blacklist:
+  types: []
+  segments: []
+
+# ---- 心跳（客户端公网 / 内网专线分开配，切勿共用一个超时值） ----
+heartbeat:
+  client:
+    interval_sec: 10
+    miss: 3
+    idle_timeout_sec: 45
+  internal:
+    tcp_keepalive_idle_sec: 30
+    tcp_keepalive_interval_sec: 10
+    tcp_keepalive_count: 3
+
+# ---- 玩家路由花名册（Redis，由 db 的 gb.player.route.* 统一读写） ----
+player_route:
+  key_prefix: "player_route:"
+  ttl_sec: 86400
+  pick_strategy: "consistent_hash"
+  load_report_interval_sec: 5
+  capacity_per_game: 1000

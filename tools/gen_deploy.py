@@ -103,19 +103,30 @@ def read_port_config(config_path: Path) -> dict:
         raise SystemExit(f"{config_path} 缺少 port_bases 端口基准表")
 
     # service_types.<app_type>: { name: xxx, kind: cpp|go, kinds: [...] }
+    # 注意：config.yml 里还有其他「数字键 + 花括号」的段（groups / message_routes
+    # / instances 等），必须限定在 service_types: 段内解析，否则 groups 的
+    # "1: { weight: 1, game: [1] ... }" 会覆盖 service_types[1]。
     types: dict[int, dict] = {}
+    in_types = False
     for line in text.replace("\r\n", "\n").split("\n"):
-        tm = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
-        if not tm:
+        if re.match(r"^service_types:\s*$", line):
+            in_types = True
             continue
-        app_type = int(tm.group(1))
-        body = tm.group(2)
-        nm = re.search(r"name:\s*([\w-]+)", body)
-        km = re.search(r"kinds:\s*\[([^\]]*)\]", body)
-        types[app_type] = {
-            "name": nm.group(1) if nm else "",
-            "kinds": [k.strip() for k in km.group(1).split(",") if k.strip()] if km else [],
-        }
+        if in_types:
+            if line and not line[0].isspace():
+                in_types = False  # 进入下一个顶层段
+                continue
+            tm = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
+            if not tm:
+                continue
+            app_type = int(tm.group(1))
+            body = tm.group(2)
+            nm = re.search(r"name:\s*([\w-]+)", body)
+            km = re.search(r"kinds:\s*\[([^\]]*)\]", body)
+            types[app_type] = {
+                "name": nm.group(1) if nm else "",
+                "kinds": [k.strip() for k in km.group(1).split(",") if k.strip()] if km else [],
+            }
     if not types:
         raise SystemExit(f"{config_path} 缺少 service_types 表")
 

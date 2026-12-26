@@ -58,6 +58,7 @@ c++ 网络游戏服务器框架
 >
 > 未设置或长度不足时进程在启动阶段 fail-fast（退出码 1）。仓库内不保存任何明文口令/私钥。
 
+- **监听 / 宣告地址分离**：`GB_BIND_IP` 只用于 socket 监听（可为 `0.0.0.0`）；`GB_ADVERTISE_IP` 是服务互连、etcd 注册、下发给客户端 gate 的对外地址，必须是具体可达 IP（填通配地址启动即 fail-fast）。
 - **运维管理面**：每个进程按 `config.yml` 端口分块规则（`port_bases.admin + app_type * port_stride + (实例号 - 1)`）监听 `GB_BIND_IP`（默认 `0.0.0.0`）
   （实例 1：`db`:30100、`game`:30200、`scene`:30300、`gateway`:30400）。
   - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
@@ -1037,9 +1038,12 @@ void HttpServer::Stop();
 返回 `{"code":0,"msg":"ok","data":{"gateway":"ip:port","token":"...","expires_in":86400}}`。
 
 面向客户端的登录入口在 Go 侧（`go_services/internal/modules/login/login.go`，`APP_LOGIN=5`，
-`go_http` 18500）：`POST /api/login` 只做 JSON 参数校验，随后把请求转发给 C++ `db_server`
-的 `/api/login` 并透传响应（含 gateway）；上游地址由 `config.yml` 的 db(http) 端点推导，
-也可用 `GB_LOGIN_DB_HTTP_ADDR` 覆盖。
+`go_http` 18500）：`/api/register` 与 `/api/login` 先做 JSON 参数校验，随后全部走 NATS：
+注册 → db `gb.auth.register`；登录 → db `gb.auth.login`（校验凭据）→ db `gb.player.route.pick`
+（一致性 hash 选址）→ 目标 game `gb.game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
+写 Redis 花名册），最后把该 game 同组的 gate 地址返回客户端。
+`gb.player.route.get/set/del` 由 gateway 首包绑会话与 game 写花名册共用。
+旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
 ## HttpClient（src/network/http/client_http.hpp）
 

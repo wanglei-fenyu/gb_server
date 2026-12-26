@@ -2,8 +2,11 @@
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
 #include "misc/config_loader.h"
+#include "misc/runtime_config.h"
 #include "misc/process_io_context.h"
 #include "misc/util_string.h"
+#include "network/router/message_catalog.h"
+#include "middleware/nats/nats_manager.h"
 #include "log/log_config.h"
 #include "observability/admin_config.h"
 #include "script/lua_reload.h"
@@ -37,6 +40,108 @@ int DefaultWorkerLogic::OnCleanup()
 }
 
 // ---------------------------------------------------------------------------
+// ServerApp — 配置引导与逻辑 Worker 扩展点
+// ---------------------------------------------------------------------------
+std::shared_ptr<gb::IWorkerLogic> ServerApp::CreateWorkerLogic()
+{
+    return std::make_shared<DefaultWorkerLogic>();
+}
+
+bool ServerApp::BootstrapConfig()
+{
+    std::string err;
+    const std::string yml = ResPath::Instance()->FindResPath("config/config.yml");
+    if (!gb::config::LoadRuntimeConfig(yml, runtime_, err))
+    {
+        LOG_ERROR("ServerApp: {}", err);
+        return false;
+    }
+    catalog_ = std::make_shared<gb::net::MessageCatalog>();
+    const std::string ids = ResPath::Instance()->FindResPath("config/message_ids.yml");
+    if (!catalog_->Load(ids, err))
+    {
+        LOG_ERROR("ServerApp: {}", err);
+        return false;
+    }
+    if (runtime_.message_stride != catalog_->Stride())
+    {
+        LOG_ERROR("ServerApp: message_stride 不一致 config.yml={} message_ids.yml={}",
+                  runtime_.message_stride, catalog_->Stride());
+        return false;
+    }
+    if (!catalog_->ValidateSegments(runtime_.RegisteredSegments(), err))
+    {
+        LOG_ERROR("ServerApp: {}", err);
+        return false;
+    }
+    if (!catalog_->ApplyBlacklist(runtime_.blacklist.types, runtime_.blacklist.segments, err))
+    {
+        LOG_ERROR("ServerApp: {}", err);
+        return false;
+    }
+    LOG_INFO("ServerApp: runtime config ok groups={} routes={} messages={} stride={}",
+             runtime_.groups.size(), runtime_.routes.size(), catalog_->Entries().size(),
+             catalog_->Stride());
+    return true;
+}
+
+void ServerApp::BootstrapServices()
+{
+    auto* loader = gb::config::ConfigLoader::Instance();
+    std::string err;
+
+    // NATS：所有 C++ 服务统一连接（外部依赖不可达只告警，不阻断启动）
+    std::string nats_url;
+    if (loader->GetString("nats.url", nats_url, err, false) && !nats_url.empty())
+    {
+        if (const int rc = gb::NatsManager::Instance()->Connect(nats_url); rc != 0)
+            LOG_WARN("ServerApp: NATS 连接失败 url={} code={}", nats_url, rc);
+        else
+            LOG_INFO("ServerApp: NATS connected url={}", nats_url);
+    }
+    else
+    {
+        LOG_WARN("ServerApp: nats.url 未配置，跳过 NATS 连接");
+    }
+
+    // etcd：结构化注册（lease + keepalive + 组键），失败只告警
+    std::string etcd_url;
+    if (!loader->GetString("etcd.url", etcd_url, err, false) || etcd_url.empty())
+    {
+        LOG_WARN("ServerApp: etcd.url 未配置，跳过服务注册");
+        return;
+    }
+    gb::ServiceRegistry::Options opts;
+    opts.etcd_url = etcd_url;
+    opts.ttl_sec  = 10;
+    if (!registry_.Start(opts, err))
+    {
+        LOG_WARN("ServerApp: {}", err);
+        return;
+    }
+
+    gb::ServiceInstance inst;
+    inst.service  = AppTypeMgr::Instance()->GetAppName(appType_);
+    inst.app_type = appType_;
+    inst.instance = loader->InstanceId();
+    inst.group    = runtime_.GroupOf(inst.service, inst.instance);
+    if (inst.group < 0)
+        LOG_WARN("ServerApp: 实例 {}[{}] 未归属任何 group", inst.service, inst.instance);
+
+    std::pair<std::string, std::string> ep;
+    std::string ep_err;
+    if (AppTypeMgr::Instance()->TryGetServerIpPort(appType_,
+            gb::config::EndpointKind::Tcp, ep, ep_err))
+        inst.tcp_addr = ep.first + ":" + ep.second;
+    inst.capacity = runtime_.player_route.capacity_per_game;
+    if (!registry_.Register(inst, err))
+        LOG_WARN("ServerApp: {}", err);
+    else
+        LOG_INFO("ServerApp: etcd registered {}[{}] group={} tcp={}",
+                 inst.service, inst.instance, inst.group, inst.tcp_addr);
+}
+
+// ---------------------------------------------------------------------------
 // ServerApp — 服务器应用
 // ---------------------------------------------------------------------------
 ServerApp::ServerApp(int argc, char* argv[])
@@ -44,7 +149,7 @@ ServerApp::ServerApp(int argc, char* argv[])
 {
     cxxopts::Options options("server", "game server");
     options.add_options()
-        ("t,type", "process type (APP_TYPE enum: 1=db, 2=game, 3=gateway, 4=login, 5=mail, 6=chat)", cxxopts::value<std::string>())
+        ("t,type", "process type (APP_TYPE enum: 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat)", cxxopts::value<std::string>())
         ("r,res",  "resource path", cxxopts::value<std::string>())
         ("i,instance", "instance id (1..100), port = port_bases[kind] + app_type * port_stride + id - 1", cxxopts::value<int>())
         ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
@@ -154,12 +259,17 @@ int ServerApp::OnInit()
         LOG_ERROR("ServerApp: {}", cfg_err);
         return -1;
     }
-    const std::string& ip   = endpoint.first;
+    // 监听用 bind_ip（可通配 0.0.0.0），对外宣告地址由端点表 / advertise_ip 负责。
+    const std::string& ip   = gb::config::ConfigLoader::Instance()->BindIp();
     const std::string& port = endpoint.second;
 
-    // --- worker — 创建工作线程 ---
+    // --- 配置引导：groups / message_routes / 编号清单 / 黑名单（纯文件，失败即启动失败）---
+    if (!BootstrapConfig())
+        return -1;
+
+    // --- worker — 创建工作线程（子类通过 CreateWorkerLogic 注入自己的逻辑）---
     auto* work_mng = gb::WorkerManager::Instance();
-    auto  worker   = work_mng->CreateWorker(std::make_shared<DefaultWorkerLogic>(), gb::SWT_Normal);
+    auto  worker   = work_mng->CreateWorker(CreateWorkerLogic(), gb::SWT_Normal);
     // 注册到 Router（Worker 自身已携带 service_type，此处保持显式注册便于后续扩展）
     gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, worker);
 
@@ -229,6 +339,9 @@ int ServerApp::OnInit()
                  AppTypeMgr::Instance()->GetAppName(appType_), cfg_path);
     }
 
+    // --- 服务引导：NATS 统一连接 + etcd 结构化注册（外部依赖不可达只告警）---
+    BootstrapServices();
+
     // 子类钩子（此时 IO 池已就绪）
     if (int ret = OnServerInit(); ret != 0)
     {
@@ -291,6 +404,7 @@ int ServerApp::OnCleanup()
     // 中间件与共享 IO 池清理（普通 worker 的 OnCleanup 已由各自线程退出前执行）
     ::CloseRedisPool();
     ::ClosePgConnection();
+    registry_.Stop();
     gb::ProcessIoContext::Clear();
     return 0;
 }

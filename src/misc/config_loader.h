@@ -87,8 +87,15 @@ public:
                  bool required = true) const;
 
     /// 按 (app_type, kind, instance_id) 取端点 ip + 端口。
+    /// ip 为「对外宣告地址」advertise_ip（供其他进程连接、etcd 注册、下发给客户端），
+    /// 不是监听地址；监听一律用 BindIp()。
     bool GetEndpoint(int app_type, EndpointKind kind, int instance_id,
                      std::string& ip, uint16_t& port, std::string& err);
+
+    /// 监听地址（bind_ip，可为 0.0.0.0 / :: 通配）。
+    const std::string& BindIp() const { return bind_ip_; }
+    /// 对外宣告地址（advertise_ip；未配置时回退为 bind_ip，但不允许是通配地址）。
+    const std::string& AdvertiseIp() const { return advertise_ip_; }
 
     const std::vector<Endpoint>& Endpoints() const { return endpoints_; }
     const std::string&           YmlPath() const { return yml_path_; }
@@ -104,6 +111,8 @@ private:
     EnvMap               env_file_;
     std::map<std::string, std::string> flat_; ///< 展开后的扁平配置
     std::vector<Endpoint> endpoints_;
+    std::string          bind_ip_;      ///< 监听地址
+    std::string          advertise_ip_; ///< 对外宣告地址（端点表 ip）
     int                  instance_id_     = 1;
     bool                 instance_id_set_ = false;
     bool                 loaded_          = false;

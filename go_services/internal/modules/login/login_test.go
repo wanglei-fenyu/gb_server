@@ -1,7 +1,13 @@
+// ============================================================================
+// login 模块单测：用 fake Caller 覆盖「注册 → 登录 → 选址 → game 玩家登录」全链路，
+// 不启动 NATS / HTTP 服务（HTTP handler 用 httptest）。
+// ============================================================================
 package login
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,69 +16,265 @@ import (
 	"testing"
 	"time"
 
-	"gbserver/go_services/internal/common/config"
 	"gbserver/go_services/internal/common/httpapi"
 	"gbserver/go_services/internal/common/module"
+	"gbserver/go_services/internal/common/msgids"
+	"gbserver/go_services/internal/common/natsclient"
+	"gbserver/go_services/internal/common/protocol"
+	msgpb "gbserver/go_services/protobuf"
+	"google.golang.org/protobuf/proto"
 )
 
-func newTestModule(t *testing.T, upstream string) (*Module, http.Handler) {
-	t.Helper()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	api := httpapi.New(log, "login", nil)
-	m := &Module{
-		log:    log,
-		dbAddr: strings.TrimRight(upstream, "/"),
-		client: &http.Client{Timeout: 2 * time.Second},
-	}
-	if err := m.Init(module.Deps{
-		Log:    log,
-		Config: config.Config{DBHTTPAddr: upstream, RequestTimeout: 2 * time.Second},
-		HTTP:   api,
-	}); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
-	return m, api.Handler()
+type callRecord struct {
+	subject string
+	msgType uint32
+	body    []byte
 }
 
-func TestLoginForwardsCredentialsAndGateway(t *testing.T) {
-	var gotPath string
-	var gotBody map[string]string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"code":0,"msg":"ok","data":{"gateway":"127.0.0.1:11400","token":"t","expires_in":86400}}`))
-	}))
-	defer upstream.Close()
+type fakeCaller struct {
+	replies map[string][]byte
+	errors  map[string]error
+	calls   []callRecord
+}
 
-	_, handler := newTestModule(t, upstream.URL)
-	req := httptest.NewRequest(http.MethodPost, "/api/login",
-		strings.NewReader(`{"username":"alice","password":"secret"}`))
+func (f *fakeCaller) Call(_ context.Context, subject string, msgType uint32, body []byte) (protocol.Meta, []byte, error) {
+	f.calls = append(f.calls, callRecord{subject: subject, msgType: msgType, body: append([]byte(nil), body...)})
+	if err := f.errors[subject]; err != nil {
+		return protocol.Meta{}, nil, err
+	}
+	out, ok := f.replies[subject]
+	if !ok {
+		return protocol.Meta{}, nil, errors.New("unexpected subject: " + subject)
+	}
+	return protocol.Meta{Mode: protocol.ModeResponse}, out, nil
+}
+
+func mustMarshal(t *testing.T, m proto.Message) []byte {
+	t.Helper()
+	b, err := proto.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func newTestModule(caller Caller) *Module {
+	return &Module{log: testLogger(), calls: caller, timeout: 2 * time.Second}
+}
+
+// newTestHandler 手动挂路由，避免测试依赖真实 NATS 客户端。
+func newTestHandler(caller Caller) http.Handler {
+	api := httpapi.New(testLogger(), "login", nil)
+	m := newTestModule(caller)
+	mux := api.Mux()
+	mux.HandleFunc("POST /api/register", m.handleRegister)
+	mux.HandleFunc("POST /api/login", m.handleLogin)
+	return api.Handler()
+}
+
+func TestInitRequiresNats(t *testing.T) {
+	log := testLogger()
+	api := httpapi.New(log, "login", nil)
+	m := New()
+	if err := m.Init(module.Deps{Log: log, HTTP: api}); err == nil {
+		t.Fatal("期望缺少 NATS 客户端时报错")
+	}
+}
+
+func TestDoRegister(t *testing.T) {
+	f := &fakeCaller{replies: map[string][]byte{
+		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 0, Message: "ok", PlayerId: 1001}),
+	}}
+	m := newTestModule(f)
+	id, err := m.doRegister(context.Background(), "alice", "secret")
+	if err != nil || id != 1001 {
+		t.Fatalf("doRegister = %d, %v", id, err)
+	}
+	if len(f.calls) != 1 || f.calls[0].subject != msgids.SubjectAuthRegister ||
+		f.calls[0].msgType != msgids.TypeAuthRegister {
+		t.Fatalf("调用记录异常: %+v", f.calls)
+	}
+	var req msgpb.RegisterReq
+	if err := proto.Unmarshal(f.calls[0].body, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.GetUsername() != "alice" || req.GetPassword() != "secret" {
+		t.Fatalf("注册请求体错误: %+v", &req)
+	}
+}
+
+func TestDoRegisterRejected(t *testing.T) {
+	f := &fakeCaller{replies: map[string][]byte{
+		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 1, Message: "username taken"}),
+	}}
+	m := newTestModule(f)
+	_, err := m.doRegister(context.Background(), "alice", "secret")
+	var fe *flowError
+	if !errors.As(err, &fe) || fe.status != http.StatusConflict || fe.msg != "username taken" {
+		t.Fatalf("期望 409 冲突，得到 %v", err)
+	}
+}
+
+func TestDoLoginFullFlow(t *testing.T) {
+	loginSubject := msgids.PlayerLoginSubject(1, 1)
+	f := &fakeCaller{replies: map[string][]byte{
+		msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk-1"}),
+		msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{
+			Code: 0, Group: 1, GameInstance: 1, Epoch: 7, Subject: msgids.SubjectForGame(1, 1),
+		}),
+		loginSubject: mustMarshal(t, &msgpb.PlayerLoginResp{
+			Code: 0, PlayerId: 1001, GateAddr: "127.0.0.1:11401", Group: 1, GameInstance: 1, Epoch: 7,
+		}),
+	}}
+	m := newTestModule(f)
+	res, err := m.doLogin(context.Background(), "alice", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PlayerID != 1001 || res.Gateway != "127.0.0.1:11401" || res.Token != "tk-1" ||
+		res.Group != 1 || res.GameInstance != 1 || res.Epoch != 7 || res.ExpiresIn != sessionTTLSec {
+		t.Fatalf("登录结果错误: %+v", res)
+	}
+
+	if len(f.calls) != 3 {
+		t.Fatalf("期望 3 次调用，实际 %d: %+v", len(f.calls), f.calls)
+	}
+	wantSubjects := []string{msgids.SubjectAuthLogin, msgids.SubjectRoutePick, loginSubject}
+	wantTypes := []uint32{msgids.TypeAuthLogin, msgids.TypeRoutePick, msgids.TypePlayerLogin}
+	for i, c := range f.calls {
+		if c.subject != wantSubjects[i] || c.msgType != wantTypes[i] {
+			t.Errorf("第 %d 次调用 subject/type = %s/%d", i+1, c.subject, c.msgType)
+		}
+	}
+	var pick msgpb.RouteRequest
+	if err := proto.Unmarshal(f.calls[1].body, &pick); err != nil || pick.GetPlayerId() != 1001 {
+		t.Fatalf("选址请求错误: %+v %v", &pick, err)
+	}
+	var pl msgpb.PlayerLoginReq
+	if err := proto.Unmarshal(f.calls[2].body, &pl); err != nil {
+		t.Fatal(err)
+	}
+	if pl.GetPlayerId() != 1001 || pl.GetUsername() != "alice" || pl.GetToken() != "tk-1" || pl.GetEpoch() != 7 {
+		t.Fatalf("玩家登录请求错误: %+v", &pl)
+	}
+}
+
+func TestDoLoginFailureBranches(t *testing.T) {
+	loginSubject := msgids.PlayerLoginSubject(1, 1)
+	type tc struct {
+		name    string
+		replies map[string][]byte
+		errs    map[string]error
+		status  int
+	}
+	cases := []tc{
+		{
+			name: "bad credentials",
+			replies: map[string][]byte{
+				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 1, Message: "wrong password"}),
+			},
+			status: http.StatusUnauthorized,
+		},
+		{
+			name: "no game available",
+			replies: map[string][]byte{
+				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{Code: 1, Message: "no node"}),
+			},
+			status: http.StatusServiceUnavailable,
+		},
+		{
+			name: "game login failed",
+			replies: map[string][]byte{
+				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7}),
+				loginSubject:            mustMarshal(t, &msgpb.PlayerLoginResp{Code: 3, Message: "load failed"}),
+			},
+			status: http.StatusServiceUnavailable,
+		},
+		{
+			name:   "auth nats timeout",
+			errs:   map[string]error{msgids.SubjectAuthLogin: natsclient.ErrTimeout},
+			status: http.StatusGatewayTimeout,
+		},
+		{
+			name: "pick no responders",
+			replies: map[string][]byte{
+				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+			},
+			errs:   map[string]error{msgids.SubjectRoutePick: natsclient.ErrNoResponders},
+			status: http.StatusServiceUnavailable,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeCaller{replies: c.replies, errors: c.errs}
+			m := newTestModule(f)
+			if _, err := m.doLogin(context.Background(), "alice", "secret"); err == nil {
+				t.Fatal("期望失败")
+			}
+			// 通过 HTTP 层验证状态码映射（fake 的调用记录会累加，不影响断言）
+			handler := newTestHandler(f)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
+				strings.NewReader(`{"username":"alice","password":"secret"}`)))
+			if rec.Code != c.status {
+				t.Fatalf("status = %d, want %d, body=%s", rec.Code, c.status, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestHTTPRegisterAndLogin(t *testing.T) {
+	loginSubject := msgids.PlayerLoginSubject(2, 3)
+	f := &fakeCaller{replies: map[string][]byte{
+		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 0, PlayerId: 1001}),
+		msgids.SubjectAuthLogin:    mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+		msgids.SubjectRoutePick:    mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
+		loginSubject:               mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
+	}}
+	handler := newTestHandler(f)
+
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/register",
+		strings.NewReader(`{"username":"alice","password":"secret"}`)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("register status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if gotPath != "/api/login" || gotBody["username"] != "alice" || gotBody["password"] != "secret" {
-		t.Fatalf("upstream got path=%q body=%+v", gotPath, gotBody)
-	}
-	var resp struct {
+	var reg struct {
 		Code int `json:"code"`
 		Data struct {
-			Gateway string `json:"gateway"`
+			PlayerID uint64 `json:"player_id"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode response: %v", err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &reg); err != nil || reg.Code != 0 || reg.Data.PlayerID != 1001 {
+		t.Fatalf("register response: %s", rec.Body.String())
 	}
-	if resp.Code != 0 || resp.Data.Gateway != "127.0.0.1:11400" {
-		t.Fatalf("unexpected response: %s", rec.Body.String())
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
+		strings.NewReader(`{"username":"alice","password":"secret"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Code int         `json:"code"`
+		Data loginResult `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Code != 0 || resp.Data.Gateway != "10.0.0.1:11403" || resp.Data.Group != 2 ||
+		resp.Data.GameInstance != 3 || resp.Data.Epoch != 9 {
+		t.Fatalf("login response: %s", rec.Body.String())
 	}
 }
 
-func TestLoginValidation(t *testing.T) {
+func TestHTTPValidation(t *testing.T) {
 	cases := []struct {
 		name   string
 		body   string
@@ -82,61 +284,21 @@ func TestLoginValidation(t *testing.T) {
 		{"empty username", `{"username":"","password":"x"}`, http.StatusUnauthorized},
 		{"empty password", `{"username":"alice","password":""}`, http.StatusUnauthorized},
 		{"username too long", `{"username":"` + strings.Repeat("a", 65) + `","password":"x"}`, http.StatusUnauthorized},
+		{"password too long", `{"username":"alice","password":"` + strings.Repeat("x", 257) + `"}`, http.StatusUnauthorized},
 		{"body too large", `{"username":"alice","password":"` + strings.Repeat("x", 9000) + `"}`, http.StatusRequestEntityTooLarge},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			called := false
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				called = true
-			}))
-			defer upstream.Close()
-
-			_, handler := newTestModule(t, upstream.URL)
+			f := &fakeCaller{}
+			handler := newTestHandler(f)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(tc.body)))
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tc.status, rec.Body.String())
 			}
-			if called {
-				t.Fatal("上游不应收到非法请求")
+			if len(f.calls) != 0 {
+				t.Fatal("非法请求不应触发下游调用")
 			}
 		})
 	}
-}
-
-func TestLoginUpstreamStatusAndFailure(t *testing.T) {
-	t.Run("401 passthrough", func(t *testing.T) {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"code":1,"msg":"invalid credentials"}`))
-		}))
-		defer upstream.Close()
-		_, handler := newTestModule(t, upstream.URL)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
-			strings.NewReader(`{"username":"alice","password":"wrong"}`)))
-		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid credentials") {
-			t.Fatalf("got %d %s", rec.Code, rec.Body.String())
-		}
-	})
-	t.Run("upstream down", func(t *testing.T) {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-		upstream.Close()
-		_, handler := newTestModule(t, upstream.URL)
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
-			strings.NewReader(`{"username":"alice","password":"secret"}`)))
-		if rec.Code != http.StatusBadGateway {
-			t.Fatalf("status = %d, want 502", rec.Code)
-		}
-	})
-	t.Run("missing db addr", func(t *testing.T) {
-		log := slog.New(slog.NewTextHandler(io.Discard, nil))
-		api := httpapi.New(log, "login", nil)
-		m := New()
-		if err := m.Init(module.Deps{Log: log, HTTP: api}); err == nil {
-			t.Fatal("期望缺少上游地址时报错")
-		}
-	})
 }

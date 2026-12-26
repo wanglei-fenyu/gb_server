@@ -64,7 +64,7 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{
 		"SVC_NAME", "SVC_HTTP_ADDR", "SVC_NATS_URL", "SVC_NATS_QUEUE",
 		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
-		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_LOGIN_DB_HTTP_ADDR",
+		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_ADVERTISE_IP", "GB_LOGIN_DB_HTTP_ADDR",
 	} {
 		old, existed := os.LookupEnv(k)
 		if err := os.Unsetenv(k); err != nil {
@@ -313,5 +313,100 @@ func TestLoadRejectsBadDuration(t *testing.T) {
 	t.Setenv("SVC_REQUEST_TIMEOUT", "abc")
 	if _, err := loadFromEnvOnly(appMail, "mail"); err == nil || !strings.Contains(err.Error(), "SVC_REQUEST_TIMEOUT") {
 		t.Fatalf("err = %v, want SVC_REQUEST_TIMEOUT error", err)
+	}
+}
+
+func TestAdvertiseIP(t *testing.T) {
+	clearEnv(t)
+	yml := strings.Replace(minimalYml, `bind_ip: "${GB_BIND_IP}"`,
+		`bind_ip: "${GB_BIND_IP}"`+"\n"+`advertise_ip: "${GB_ADVERTISE_IP}"`, 1)
+
+	cases := []struct {
+		name string
+		yml  string
+		env  string
+		want string
+	}{
+		{"显式宣告地址", yml, minimalEnv + "GB_ADVERTISE_IP=192.168.31.124\n", "192.168.31.124"},
+		{"通配宣告地址回退回环", yml, minimalEnv + "GB_ADVERTISE_IP=0.0.0.0\n", "127.0.0.1"},
+		{"未配置时回退 bind_ip", minimalYml, minimalEnv, "127.0.0.1"},
+		{"env-only 模式读 GB_ADVERTISE_IP", "", "GB_ADVERTISE_IP=10.0.0.7\n", "10.0.0.7"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg Config
+			var err error
+			if tc.yml == "" {
+				t.Setenv("GB_ADVERTISE_IP", "10.0.0.7")
+				cfg, err = loadFromEnvOnly(appLogin, "login")
+			} else {
+				ymlPath, envPath := writeFiles(t, tc.yml, tc.env)
+				cfg, err = LoadFrom(ymlPath, envPath, appLogin, "login")
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.AdvertiseIP != tc.want {
+				t.Errorf("AdvertiseIP = %q, want %q", cfg.AdvertiseIP, tc.want)
+			}
+		})
+	}
+}
+
+func TestGroupOf(t *testing.T) {
+	flat := map[string]string{
+		"groups.1.weight":      "1",
+		"groups.1.game.0":      "1",
+		"groups.1.gateway.0":   "1",
+		"groups.3.weight":      "2",
+		"groups.3.game.0":      "2",
+		"groups.3.gateway.0":   "1",
+		"groups.3.gateway.1":   "2",
+		"service_types.5.name": "login",
+	}
+	cases := []struct {
+		service string
+		id      int
+		want    int
+	}{
+		{"game", 1, 1},
+		{"gateway", 1, 1}, // 命中 1 和 3，取最小组（与 C++ std::map 遍历一致）
+		{"gateway", 2, 3},
+		{"game", 99, -1}, // 未登记实例
+		{"login", 1, -1}, // 非 game/gateway 不参与分组
+		{"mail", 1, -1},
+	}
+	for _, tc := range cases {
+		if got := groupOf(flat, tc.service, tc.id); got != tc.want {
+			t.Errorf("groupOf(%q, %d) = %d, want %d", tc.service, tc.id, got, tc.want)
+		}
+	}
+	if got := groupOf(nil, "game", 1); got != -1 {
+		t.Errorf("空配置 groupOf = %d, want -1", got)
+	}
+}
+
+func TestConfigGroupFromYml(t *testing.T) {
+	clearEnv(t)
+	// 给 gateway 补一个 go_http 端点，才能以 app_type=4 走 LoadFrom 的端口表校验。
+	yml := strings.Replace(minimalYml,
+		"4: { name: gateway, kind: cpp, kinds: [tcp, admin] }",
+		"4: { name: gateway, kind: cpp, kinds: [tcp, admin, go_http] }", 1)
+	yml += "groups:\n  1: { weight: 1, game: [1], gateway: [1] }\n"
+	ymlPath, envPath := writeFiles(t, yml, minimalEnv)
+
+	cfg, err := LoadFrom(ymlPath, envPath, 4, "gateway")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.Group != 1 {
+		t.Errorf("gateway[1] Group = %d, want 1", cfg.Group)
+	}
+	cfgLogin, err := LoadFrom(ymlPath, envPath, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom login: %v", err)
+	}
+	if cfgLogin.Group != -1 {
+		t.Errorf("login[1] Group = %d, want -1", cfgLogin.Group)
 	}
 }

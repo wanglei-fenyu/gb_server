@@ -1,6 +1,8 @@
-.PHONY: build build-login build-mail build-chat run-login run-mail run-chat test test-nats vet tidy clean
+.PHONY: build build-login build-mail build-chat build-robot run-login run-mail run-chat run-robot test test-nats vet tidy clean
 
 SERVICES := login mail chat
+# robot 是本地/CI 自测客户端，不部署，但与其他 cmd 一样纳入统一构建
+TOOLS := robot
 BIN_DIR := bin
 ifeq ($(OS),Windows_NT)
 EXT := .exe
@@ -9,7 +11,10 @@ EXT :=
 endif
 NATS_URL ?= nats://127.0.0.1:4222
 
-build: $(addprefix build-,$(SERVICES))
+build: $(addprefix build-,$(SERVICES)) $(addprefix build-,$(TOOLS))
+
+build-robot:
+	go build -trimpath -o $(BIN_DIR)/robot$(EXT) ./cmd/robot
 
 build-login:
 	go build -trimpath -o $(BIN_DIR)/login-server$(EXT) ./cmd/login
@@ -28,6 +33,9 @@ run-mail:
 
 run-chat:
 	go run ./cmd/chat -t 7 -i 1
+
+run-robot:
+	go run ./cmd/robot -login http://127.0.0.1:18500 -n 3
 
 test:
 	go test ./...
