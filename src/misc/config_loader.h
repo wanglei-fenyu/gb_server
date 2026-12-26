@@ -92,6 +92,10 @@ public:
     bool GetEndpoint(int app_type, EndpointKind kind, int instance_id,
                      std::string& ip, uint16_t& port, std::string& err);
 
+    /// 该服务类型是否在 service_types.kinds 中声明了某类端点（不产生错误日志）。
+    /// 可选端点探测（如给 etcd 注册填 http_addr）先用它判断，未声明直接跳过。
+    bool HasEndpointKind(int app_type, EndpointKind kind);
+
     /// 监听地址（bind_ip，可为 0.0.0.0 / :: 通配）。
     const std::string& BindIp() const { return bind_ip_; }
     /// 对外宣告地址（advertise_ip；未配置时回退为 bind_ip，但不允许是通配地址）。

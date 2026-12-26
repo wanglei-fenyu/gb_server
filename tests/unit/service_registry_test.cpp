@@ -62,14 +62,15 @@ TEST_CASE("service_registry 可解码 Go 侧注册值", "[unit]")
 {
     // Go etcdclient.EncodeServiceInstance 的实际输出（字段顺序/空值均不省略）。
     const std::string go_json =
-        R"({"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"http://192.168.31.124:18500","admin_addr":"","load":0,"capacity":0})";
+        R"({"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0})";
     ServiceInstance out;
     REQUIRE(gb::DecodeServiceInstance(go_json, out));
     CHECK(out.service == "login");
     CHECK(out.app_type == 5);
     CHECK(out.instance == 1);
     CHECK(out.group == -1);
-    CHECK(out.http_addr == "http://192.168.31.124:18500");
+    CHECK(out.http_addr == "192.168.31.124:18500");
+    CHECK(out.admin_addr == "192.168.31.124:18500");
     CHECK(out.tcp_addr.empty());
     CHECK(out.load == 0);
 

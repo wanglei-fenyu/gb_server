@@ -2,13 +2,12 @@
 # -*- coding: utf-8 -*-
 """gen_deploy.py — 生成多实例部署目录（env + yml + exe + 启动脚本）。
 
-与 C++ / Go 的配置体系完全对齐：
-  - 敏感信息只在 .env，config.yml 用 ${KEY} 引用
-  - 端口按 (服务类型, 实例号) 自动分块：
+服务清单（服务名、app_type、exe、cpp/go、监听端点类别）来自 tools/services.json，
+与 res/config/config.yml 的 service_types 对齐校验；本脚本不再单独维护一份服务表。
+敏感信息只在 .env，config.yml 用 ${KEY} 引用；端口按 (服务类型, 实例号) 自动分块：
       port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
-    app_type 为连续 APP_TYPE 枚举值（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）
-    每一类服务的实例号都从 1 开始，无需手工排端口
-  - 生成后仍校验端口全局唯一
+    app_type 为连续 APP_TYPE 枚举值（1..64），每一类服务的实例号都从 1 开始，无需手工排端口；
+    生成后仍校验端口全局唯一。
 
 示例：启动 3 个 login
   python tools/gen_deploy.py --login 3
@@ -19,8 +18,10 @@
 
 输出（默认 out = deploy/）：
   deploy/
-    res/config/config.yml        # instances: 段按实例数生成的 yml
+    res/config/config.yml        # instances: 段按实例数生成，groups: 不匹配时自动修正
     res/config/.env              # 共用敏感信息（从源 .env 拷贝）
+    res/config/message_ids.yml   # C++ 运行时必需，从源配置目录拷贝
+    script/                      # Lua 脚本（config.yml 的 lua.dir: ../script）
     login1/  login-server(.exe)  .env  start.sh / start.bat
     login2/  ...
     login3/  ...
@@ -38,31 +39,23 @@ import shutil
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from service_catalog import CatalogError, load_catalog  # noqa: E402
+
 MAX_APP_TYPE = 64
-MAX_INSTANCE_ID = 100
 KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
 
-# service name -> (app_type, exe 名, kind, 监听端点类别)
-# app_type 与 kinds 必须与 res/config/config.yml 的 service_types 一致。
-SERVICES = {
-    "db":      {"app_type": 1, "exe": "db_server",      "kind": "cpp",
-                 "kinds": ["tcp", "http", "admin"]},
-    "game":    {"app_type": 2, "exe": "game_server",    "kind": "cpp",
-                 "kinds": ["tcp", "admin"]},
-    "scene":   {"app_type": 3, "exe": "scene_server",   "kind": "cpp",
-                 "kinds": ["tcp", "admin"]},
-    "gateway": {"app_type": 4, "exe": "gateway_server", "kind": "cpp",
-                 "kinds": ["tcp", "admin"]},
-    "login":   {"app_type": 5, "exe": "login-server",   "kind": "go",
-                 "kinds": ["go_http"]},
-    "mail":    {"app_type": 6, "exe": "mail-server",    "kind": "go",
-                 "kinds": ["go_http"]},
-    "chat":    {"app_type": 7, "exe": "chat-server",    "kind": "go",
-                 "kinds": ["go_http"]},
-}
-ORDER = ["db", "game", "scene", "gateway", "login", "mail", "chat"]
-# 启动顺序：db 提供认证接口先起（Go login 依赖它）；中间件自带重连，其余顺序不敏感。
-START_ORDER = ["db", "game", "scene", "gateway", "login", "mail", "chat"]
+# 服务目录（tools/services.json）：名字、app_type、exe、cpp/go、监听端点类别、是否参与分组。
+# 数组顺序即启动顺序；app_type 与 kinds 必须与 res/config/config.yml 的 service_types 一致。
+try:
+    CATALOG = load_catalog()
+except CatalogError as e:
+    raise SystemExit(str(e))
+SERVICES: dict[str, dict] = CATALOG["services"]
+ORDER: list[str] = CATALOG["order"]
+START_ORDER: list[str] = CATALOG["order"]
+GROUP_KEYS: list[str] = CATALOG["group_keys"]
+MAX_INSTANCE_ID: int = CATALOG["max_instance_id"]
 
 
 def app_type_slot(app_type: int) -> int:
@@ -188,28 +181,84 @@ def render_env(values: dict[str, str], header: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def replace_instances(yml_text: str, instances: dict[str, list[int]]) -> str:
-    """替换 config.yml 的顶级 instances: 段（不依赖第三方 YAML 库）。"""
+def _replace_top_section(yml_text: str, section: str, block: list[str]) -> str:
+    """替换 config.yml 的顶层段，保留其它段及段尾属于下一段的注释/空行。"""
     lines = yml_text.replace("\r\n", "\n").split("\n")
     start = None
     for i, line in enumerate(lines):
-        if line.startswith("instances:"):
+        if line.startswith(section + ":"):
             start = i
             break
     if start is None:
-        raise SystemExit("config.yml 缺少 instances: 段")
+        raise SystemExit(f"config.yml 缺少 {section}: 段")
     end = len(lines)
     for j in range(start + 1, len(lines)):
         s = lines[j]
         if s and not s[0].isspace() and not s.lstrip().startswith("#"):
             end = j
             break
+    while end > start + 1 and (not lines[end - 1].strip() or
+                               lines[end - 1].lstrip().startswith("#")):
+        end -= 1
+    tail = lines[end:]
+    if tail and tail[0].strip():
+        block = block + [""]
+    return "\n".join(lines[:start] + block + tail)
+
+
+def replace_instances(yml_text: str, instances: dict[str, list[int]]) -> str:
+    """替换 config.yml 的顶级 instances: 段（不依赖第三方 YAML 库）。"""
     block = ["instances:"]
     for name in ORDER:
         if name in instances and instances[name]:
             ids = ", ".join(str(v) for v in instances[name])
             block.append(f"  {name}: [{ids}]")
-    return "\n".join(lines[:start] + block + [""] + lines[end:])
+    return _replace_top_section(yml_text, "instances", block)
+
+
+def parse_groups(yml_text: str) -> dict[int, dict[str, list[int]]]:
+    """只读解析 groups: 段，返回 {组号: {成员服务名: 实例列表}}。"""
+    groups: dict[int, dict[str, list[int]]] = {}
+    in_groups = False
+    for line in yml_text.replace("\r\n", "\n").split("\n"):
+        if re.match(r"^groups:\s*$", line):
+            in_groups = True
+            continue
+        if not in_groups:
+            continue
+        if line and not line[0].isspace():
+            break
+        m = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
+        if not m:
+            continue
+        body = m.group(2)
+        members: dict[str, list[int]] = {}
+        for key in GROUP_KEYS:
+            km = re.search(rf"{re.escape(key)}:\s*\[([^\]]*)\]", body)
+            members[key] = [int(x) for x in km.group(1).split(",") if x.strip()] if km else []
+        groups[int(m.group(1))] = members
+    return groups
+
+
+def ensure_groups(yml_text: str, instances: dict[str, list[int]]) -> tuple[str, bool]:
+    """保证生成实例的分组成员都在 groups 里，否则重写成单组并返回 True。
+
+    源 config.yml 的 groups 往往只覆盖旧实例（例如只有 [1]），多开后新实例不在
+    任何组里，gate 不会连它、db 选址也看不到它。这里仅在每类分组服务都被恰好覆盖时
+    保留原分组；否则统一并成 1 组，能跑起来比保留矛盾配置更重要。
+    """
+    want = {key: sorted(instances.get(key, [])) for key in GROUP_KEYS}
+    if not GROUP_KEYS or any(not ids for ids in want.values()):
+        return yml_text, False
+    seen = {key: [] for key in GROUP_KEYS}
+    for members in parse_groups(yml_text).values():
+        for key in GROUP_KEYS:
+            seen[key] += members.get(key, [])
+    if all(sorted(seen[key]) == want[key] for key in GROUP_KEYS):
+        return yml_text, False
+    body = ", ".join(f"{key}: [{', '.join(map(str, want[key]))}]" for key in GROUP_KEYS)
+    block = ["groups:", f"  1: {{ weight: 1, {body} }}"]
+    return _replace_top_section(yml_text, "groups", block), True
 
 
 def allocate(counts: dict[str, int], cfg: dict) -> tuple[dict[str, list[int]], dict[str, dict[int, dict[str, int]]], dict[int, str]]:
@@ -391,11 +440,13 @@ def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
     if platform == "windows":
         write_text_exact(dest / "start.bat",
                          '@echo off\r\n'
+                         'cd /d "%~dp0"\r\n'
                          f'"%~dp0{exe_name}" -t {spec["app_type"]} -i {instance_id} '
                          f'-e "%~dp0.env" -r "{res_arg}"\r\n')
     else:
         (dest / "start.sh").write_text(
             f'#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
+            f'cd "$DIR"\n'
             f'exec "$DIR/{exe_name}" -t {spec["app_type"]} -i {instance_id} '
             f'-e "$DIR/.env" -r "{res_arg}"\n', encoding="utf-8")
         (dest / "start.sh").chmod(0o755)
@@ -471,7 +522,20 @@ def main() -> int:
 
     instances, ports, used = allocate(counts, cfg)
     yml_text = config_src.read_text(encoding="utf-8")
-    (cfg_dir / "config.yml").write_text(replace_instances(yml_text, instances), encoding="utf-8")
+    yml_text = replace_instances(yml_text, instances)
+    yml_text, groups_fixed = ensure_groups(yml_text, instances)
+    (cfg_dir / "config.yml").write_text(yml_text, encoding="utf-8")
+
+    # C++ 启动时还会读 <res>/config/message_ids.yml 与 <res>/../script（lua.dir），
+    # 少了会在 BootstrapConfig / Lua 加载阶段直接 fail-fast。
+    ids_src = config_src.parent / "message_ids.yml"
+    if not ids_src.exists():
+        raise SystemExit(f"缺少消息编号清单: {ids_src}")
+    shutil.copyfile(ids_src, cfg_dir / "message_ids.yml")
+    script_src = root / "script"
+    if not script_src.is_dir():
+        raise SystemExit(f"找不到 Lua 脚本目录: {script_src}")
+    shutil.copytree(script_src, out / "script", dirs_exist_ok=True)
 
     base_env = parse_env_text(env_src.read_text(encoding="utf-8"))
     for key in ("GB_INSTANCE_ID", "GB_ENV_FILE", "GB_CONFIG_FILE"):
@@ -524,6 +588,9 @@ def main() -> int:
         "# 部署目录（由 tools/gen_deploy.py 生成）", "",
         f"- 平台：`{platform}`",
         f"- config.yml：`res/config/config.yml`（instances 段由脚本生成）",
+        "- 同目录已带上 C++ 需要的 `message_ids.yml`，以及 `<部署目录>/script/`（Lua 脚本）",
+        *(["- 源 config.yml 的 groups 未覆盖生成的分组实例，已自动合并为 1 组（成员全量）"]
+          if groups_fixed else []),
         f"- 共用敏感信息：`res/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
         f"- 端口公式：`port = port_bases[kind] + app_type * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
         f"- 端口参数来自源 `{config_src}`（`port_stride` / `port_bases`），已校验与 `service_types` 一致",
@@ -532,7 +599,7 @@ def main() -> int:
         "| 实例 | app_type | instance_id | 端口 |", "|---|---|---|---|",
     ] + rows + [
         "", "## 启动 / 停止", "",
-        f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 db → game → scene → gateway → login → mail → chat 顺序）",
+        f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 {' → '.join(START_ORDER)} 顺序）",
         f"- 全部停止：`{'stop_all.bat' if platform == 'windows' else './stop_all.sh'}`",
         f"- 单个：进入 `login1/` 等目录，运行 `{'start.bat' if platform == 'windows' else './start.sh'}`",
         "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；",

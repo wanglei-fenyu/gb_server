@@ -44,9 +44,10 @@ func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 		AppType:  5,
 		Instance: 1,
 		Group:    -1,
-		HTTPAddr: "http://192.168.31.124:18500",
+		HTTPAddr:  "192.168.31.124:18500",
+		AdminAddr: "192.168.31.124:18500", // Go 管理端点挂在 go_http 上
 	}
-	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"http://192.168.31.124:18500","admin_addr":"","load":0,"capacity":0}`
+	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0}`
 	got, err := EncodeServiceInstance(in)
 	if err != nil {
 		t.Fatalf("EncodeServiceInstance: %v", err)

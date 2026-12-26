@@ -2,6 +2,7 @@
 setlocal enabledelayedexpansion
 
 set "PROJECT_ROOT=%~dp0"
+cd /d "%PROJECT_ROOT%"
 set RES_PATH=%PROJECT_ROOT%res
 set BUILD_TYPE=
 set EXE_NAME=
@@ -143,7 +144,7 @@ if not exist "%CLIENT_EXE%" (
     exit /b 1
 )
 
-:: 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
+:: Secrets are read from res/config/.env by default (process env vars take priority, .env is the fallback).
 if not exist "%ENV_FILE%" (
     echo ERROR: %ENV_FILE% not found.
     echo        Copy res/config/.env.example to res/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.

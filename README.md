@@ -3,6 +3,8 @@ c++ 网络游戏服务器框架
 
 > 🚀 **第一次部署**：先看 [从 0 到部署启动 · 全流程教程](docs/DEPLOY_GUIDE.md)（环境 → 编译 → 中间件 → 配置 → 运维检测 → 脚本启动）。
 > 📖 **帮助手册**：[docs/README.md](docs/README.md) 是模块化手册总索引。
+> 📜 **启动 / 部署脚本速查**：[docs/SCRIPTS.md](docs/SCRIPTS.md) —— 所有 `.bat` / `.sh` / `.py` 的用法、参数、典型流水线与坑。
+> 🖥️ **启服面板**：`server_panel.bat`（Linux `./server_panel.sh`）—— 一个窗口里看实例状态、启停、翻日志、巡检、单独增删实例、编辑分组、切多实例布局，服务不再弹黑框，说明见 [docs/PANEL.md](docs/PANEL.md)。
 > 项目里每个主要目录下都有自己的 `README.md`（`src/`、`res/config/`、`script/`、`server/`、
 > `deploy/`、`tests/` 等），讲"这个模块是干什么的、里面有什么、平时怎么用"。
 > 常用入口：[运维手册](docs/operations/README.md) · [配置说明](res/config/README.md) ·
@@ -63,9 +65,11 @@ c++ 网络游戏服务器框架
   （实例 1：`db`:30100、`game`:30200、`scene`:30300、`gateway`:30400）。
   - 免鉴权探针：`GET /healthz`、`GET /livez`、`GET /readyz`（逐项就绪检查 JSON，未就绪返回 503）
   - Bearer token：`GET /metrics`（Prometheus 文本）、`GET /version`、`POST /admin/log/level`（`{"level":"debug"}` 或 `?level=debug`）、`POST /admin/lua/reload`、`POST /admin/lua/rollback`、`GET /admin/lua/status`
-- **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）；
-  未配置时按 `APP_TYPE` 写入 `log4/<app>.log`（C++：db.log / game.log / scene.log / gateway.log），按大小轮转；
-  Go 服务用 zap + lumberjack 共用同一 `log:` 段，并在 `go_http` 端口提供 `/metrics`（`gb_go_*`）与 `/admin/log/level`。
+- **日志**：`config.yml` 可选 `log:` 段（`level` / `dir` / `console` / `async` / `max_size_mb` / `max_files`）。
+  C++（包括 Lua 脚本）和 Go 服务写同一套路径：项目根 `logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`，
+  比如 `logs/game/game2_20261226_173000.log`，按大小轮转。`GB_LOG_ROOT` 可以改根目录，
+  `GB_LOG_STAMP` 用来给一批服务指定同一个时间戳。Go 服务用 zap + lumberjack 写文件，
+  管理端点 `/metrics`（`gb_go_*`）和 `/admin/log/level` 挂在 `go_http` 端口上。
 - **密钥注入**：`<pgsql>/<password>`、`<redis>/<password>`、`<admin>/<token>` 支持 `env:VAR` 与 `file:PATH` 前缀，
   避免口令写入仓库；PG 必须配置口令、非本机 Redis 必须配置口令，否则启动失败。
 - **日志脱敏**：HTTP 登录接口不再把含密码的请求体写入日志。
@@ -108,7 +112,7 @@ c++ 网络游戏服务器框架
 
 Go 服务共用单一 `go_services/go.mod`：`internal/common` 公共层 + `internal/modules/<name>` 业务模块 +
 `cmd/<name>/main.go` 薄入口，与 C++ 通过 NATS（Request/Reply + Publish/Subscribe）和 HTTP 通信。
-当前包含 **login**（`APP_LOGIN=5`，`go_http` 18500，客户端登录 HTTP 入口，转发 C++ `db_server` 校验）、
+当前包含 **login**（`APP_LOGIN=5`，`go_http` 18500，客户端登录 HTTP 入口，经 NATS 串起 db 校验和 game 登录）、
 **mail**（6，18600）、**chat**（7，18700）。目录约定、线协议（30 字节 `Meta` 头）与检查清单见
 [go_services/README.md](go_services/README.md)。
 
@@ -225,7 +229,7 @@ App (src/app/app.h)                     — 帧循环、生命周期、优雅关
 main(argc, argv)
   └─ MyApp app(argc, argv)
        └─ app.Init()
-            ├─ log.Init()                           — spdlog 初始化（ResPath 定位 log4/test.log）
+            ├─ log.Init()                           — spdlog 初始化（logs/<服务名>/<服务名><编号>_<时间戳>.log）
             ├─ WorkerManager::InitMainWorker()       — 创建 Main Worker（管理 + 系统消息）
             ├─ ShutdownManager::Initialize()         — 注册 4 阶段关闭回调
             ├─ SignalHandler::Initialize()           — Ctrl+C / SIGTERM
@@ -1132,7 +1136,8 @@ timer.UnRegister(id)                                     -- 反注册
 
 ## 日志（src/log/log.h）
 
-spdlog 封装 `GbLog`：支持异步模式、控制台/文件输出、按天轮转（`res/log4/test_YYYY-MM-DD.log`）。
+spdlog 封装 `GbLog`：支持异步模式、控制台/文件输出、按大小轮转，落盘规则为
+`logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`（详见 [src/log/README.md](src/log/README.md)）。
 
 | 宏 | 级别 |
 |---|---|
@@ -1470,7 +1475,7 @@ res/
     proto.sh               — protoc 代码生成（descriptors.pb + protobuf/*.pb.h/.pb.cc）
     proto_to_sol.py        — sol2 绑定生成器
   ssl/                     — 自签名 CA/服务器/客户端证书
-  log4/                    — 运行时日志
+  logs/                    — 运行时日志（logs/<服务名>/ 下按服务名+编号+时间戳分文件）
 
 protobuf/                  — 生成的 .pb.h/.pb.cc（根目录，gitignore）
 3rd/                       — 三方包引导（packages.json、setup 脚本）

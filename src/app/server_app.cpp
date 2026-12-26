@@ -14,6 +14,7 @@
 #include "middleware/postgres/register_postgresql.h"
 #include <cxxopts.hpp>
 #include <charconv>
+#include <filesystem>
 #include <utility>
 
 #ifndef GB_GIT_SHA
@@ -128,17 +129,31 @@ void ServerApp::BootstrapServices()
     if (inst.group < 0)
         LOG_WARN("ServerApp: 实例 {}[{}] 未归属任何 group", inst.service, inst.instance);
 
-    std::pair<std::string, std::string> ep;
-    std::string ep_err;
-    if (AppTypeMgr::Instance()->TryGetServerIpPort(appType_,
-            gb::config::EndpointKind::Tcp, ep, ep_err))
-        inst.tcp_addr = ep.first + ":" + ep.second;
-    inst.capacity = runtime_.player_route.capacity_per_game;
+    // 每个服务按 service_types.kinds 填齐自己的地址字段（统一为 host:port，
+    // 与 Go 侧一致）；没有该类端点就留空串，不写假地址。
+    auto fill_addr = [&](gb::config::EndpointKind kind, std::string& out) {
+        // 未在 service_types.kinds 声明的端点直接留空（如 game 无 http），
+        // 不做可选探测以免把「未声明」误报成配置错误日志。
+        if (!loader->HasEndpointKind(static_cast<int>(appType_), kind))
+            return;
+        std::pair<std::string, std::string> ep;
+        std::string ep_err;
+        if (AppTypeMgr::Instance()->TryGetServerIpPort(appType_, kind, ep, ep_err))
+            out = ep.first + ":" + ep.second;
+    };
+    fill_addr(gb::config::EndpointKind::Tcp, inst.tcp_addr);
+    fill_addr(gb::config::EndpointKind::Http, inst.http_addr);
+    fill_addr(gb::config::EndpointKind::Admin, inst.admin_addr);
+    // capacity 只对 game 有意义（玩家容量选址），其它服务保持 0，避免把
+    // capacity_per_game 撒到 db / scene / gateway 上造成语义不一致。
+    if (appType_ == APP_GAME)
+        inst.capacity = runtime_.player_route.capacity_per_game;
     if (!registry_.Register(inst, err))
         LOG_WARN("ServerApp: {}", err);
     else
-        LOG_INFO("ServerApp: etcd registered {}[{}] group={} tcp={}",
-                 inst.service, inst.instance, inst.group, inst.tcp_addr);
+        LOG_INFO("ServerApp: etcd registered {}[{}] group={} tcp={} http={} admin={}",
+                 inst.service, inst.instance, inst.group,
+                 inst.tcp_addr, inst.http_addr, inst.admin_addr);
 }
 
 // ---------------------------------------------------------------------------
@@ -231,10 +246,42 @@ GbLogOptions ServerApp::BuildLogOptions()
     {
         log_cfg_error_ = err;
         GbLogOptions fallback;
-        fallback.file_path = ResPath::Instance()->FindResPath("log4/test.log");
+        fallback.file_path = gb::logcfg::BuildLogFilePath("logs", "server", 1, gb::logcfg::MakeLogStamp());
         return fallback;
     }
-    opts.file_path = ResPath::Instance()->FindResPath(opts.file_path);
+
+    // 日志根目录：GB_LOG_ROOT > log.dir 为绝对路径 > 项目根/log.dir。
+    // 项目根由 -r 指定的资源根推导（资源根即 <项目根>/res），不落到 res/log4；
+    // 相对路径一律相对项目根解析，和 Go 侧 resolveLogDir 保持一致（不依赖 cwd）。
+    std::string res = ResPath::Instance()->FindResPath("");
+    while (!res.empty() && (res.back() == '/' || res.back() == '\\'))
+        res.pop_back();
+    std::error_code ec;
+    std::filesystem::path project_root;
+    if (!res.empty())
+    {
+        std::filesystem::path res_abs = std::filesystem::absolute(res, ec);
+        if (ec)
+            res_abs = res;
+        project_root = res_abs.parent_path();
+    }
+    else
+    {
+        // 没传 -r 且恰好在 res 目录里启动时，退回当前目录作为基准。
+        project_root = std::filesystem::current_path(ec);
+        if (ec)
+            project_root = ".";
+    }
+
+    std::string root = gb::logcfg::LogRootOverride();
+    if (root.empty())
+        root = opts.log_dir;
+    const std::filesystem::path root_path(root);
+    const std::filesystem::path resolved_root =
+        root_path.is_absolute() ? root_path : (project_root / root_path);
+    opts.file_path = gb::logcfg::BuildLogFilePath(
+        resolved_root.string(), app_name, gb::config::ConfigLoader::Instance()->InstanceId(),
+        gb::logcfg::MakeLogStamp());
     return opts;
 }
 
@@ -281,11 +328,12 @@ int ServerApp::OnInit()
     opts.io_service_pool_size = 2;
     server_ = std::make_unique<gb::Server>(opts);
 
+    // 每来一个连接打一条 INFO 会在高频接入/健康探测时刷屏，降到 DEBUG（默认 info 级别不落盘）。
     server_->SetConnnectCallBack([](const gb::SessionPtr& session) {
-        LOG_INFO("Accept:{}", session->remote_endpoint().address().to_string());
+        LOG_DEBUG("Accept:{}", session->remote_endpoint().address().to_string());
     });
     server_->SetCloseCallBack([](const gb::SessionPtr& session) {
-        LOG_INFO("Close:{}", session->remote_endpoint().address().to_string());
+        LOG_DEBUG("Close:{}", session->remote_endpoint().address().to_string());
     });
 
     gb::NetworkManager::Instance()->Init(server_.get());

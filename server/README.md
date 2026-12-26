@@ -12,8 +12,9 @@
 | `scene_server/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服 | 11300 / — | 30300 |
 | `gateway_server/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关 | 11400 / — | 30400 |
 
-> 登录服已迁移到 Go（`go_services/cmd/login`，`APP_LOGIN=5`，`go_http` 18500），
-> 接收 `POST /api/login` 并转发给 `db_server` 的 `/api/login` 校验用户名密码、返回网关地址。
+> 登录服已经移到 Go（`go_services/cmd/login`，`APP_LOGIN=5`，`go_http` 18500）。
+> 它在 `/api/register`、`/api/login` 校验完请求参数后，通过 NATS 调 db 做注册 / 密码校验 / 选组，
+> 再让选中的 game 记录玩家并选同组 gateway，最后把 gateway 地址和 token 返回客户端。
 
 每个目录固定三个文件：`main.cpp`、`XxxApp.h/.cpp`（db_server 是 `DbServer.h/.cpp`）、`CMakeLists.txt`。
 

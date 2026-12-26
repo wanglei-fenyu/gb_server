@@ -120,18 +120,18 @@ func Run(appType int, factory module.Factory) error {
 			if host == "" || host == "0.0.0.0" || host == "::" {
 				host = "127.0.0.1"
 			}
+			// 地址统一为 host:port（不带 scheme），与 C++ tcp_addr/admin_addr 一致。
 			addr := cfg.HTTPAddr
 			if strings.HasPrefix(addr, ":") {
-				addr = "http://" + host + addr
-			} else {
-				addr = "http://" + addr
+				addr = host + addr
 			}
 			inst := etcdclient.ServiceInstance{
-				Service:  cfg.ServiceName,
-				AppType:  cfg.AppType,
-				Instance: cfg.ServiceID,
-				Group:    cfg.Group,
-				HTTPAddr: addr,
+				Service:   cfg.ServiceName,
+				AppType:   cfg.AppType,
+				Instance:  cfg.ServiceID,
+				Group:     cfg.Group,
+				HTTPAddr:  addr,
+				AdminAddr: addr, // Go 无独立 admin 端口，管理端点挂在 go_http 上
 			}
 			stop, err := etcd.RegisterInstance(context.Background(), inst, 10)
 			if err != nil {

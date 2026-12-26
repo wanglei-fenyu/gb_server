@@ -6,8 +6,10 @@
 // 双写（控制台 + 文件）、轮转、异步刷盘与运行时改级别由本包集中处理。
 //
 // 配置项与 C++ 侧共用 res/config/config.yml 的 log: 段（level/dir/console/
-// async/max_size_mb/max_files），SVC_* 环境变量可覆盖；日志文件名按服务名
-// <service>.log，与 C++ 按 APP_TYPE 命名（login.log/gateway.log/...）一致。
+// async/max_size_mb/max_files），SVC_* 环境变量可覆盖；落盘规则与 C++ 完全一致：
+// <dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log，
+// 由服务名、实例号与启动时间共同确定，一次启动一个文件。
+// <dir> 可用进程环境变量 GB_LOG_ROOT 覆盖，便于把多套实例统一收拢到项目根 logs/。
 package logging
 
 import (
@@ -29,9 +31,10 @@ import (
 type Options struct {
 	// Level 日志级别：debug / info / warn / error。
 	Level string
-	// Dir 日志目录；为空表示不写文件（只输出控制台）。
+	// Dir 日志根目录；为空表示不写文件（只输出控制台）。
 	Dir string
-	// Service 服务名，同时作为日志文件名 <service>.log。
+	// Service 服务名：既是日志里的 service 字段，也是子目录名和文件名前缀
+	// （<dir>/<service>/<service><instance>_<时间戳>.log）。
 	Service string
 	// AppType / InstanceID 写入每条日志的固定字段，便于与 C++ 日志对齐检索。
 	AppType    int
@@ -43,6 +46,8 @@ type Options struct {
 	// MaxSizeMB 单个日志文件大小上限（MB），MaxFiles 轮转保留份数。
 	MaxSizeMB int
 	MaxFiles  int
+	// StartTime 本次进程启动时间，决定日志文件名中的时间戳；为零值取 time.Now()。
+	StartTime time.Time
 }
 
 // Controller 暴露运行时日志控制（对齐 C++ /admin/log/level）。
@@ -83,15 +88,20 @@ func New(opts Options) (*slog.Logger, *Controller, error) {
 	}
 	var lj *lumberjack.Logger
 	if dir := strings.TrimSpace(opts.Dir); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, nil, fmt.Errorf("创建日志目录 %s 失败: %w", dir, err)
+		sub := filepath.Join(dir, sanitize(opts.Service))
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			return nil, nil, fmt.Errorf("创建日志目录 %s 失败: %w", sub, err)
 		}
 		maxSize := opts.MaxSizeMB
 		if maxSize <= 0 {
 			maxSize = 100
 		}
+		stamp := opts.StartTime
+		if stamp.IsZero() {
+			stamp = startupTime()
+		}
 		lj = &lumberjack.Logger{
-			Filename:   filepath.Join(dir, sanitize(opts.Service) + ".log"),
+			Filename:   logFilePath(dir, opts.Service, opts.InstanceID, stamp),
 			MaxSize:    maxSize,
 			MaxBackups: opts.MaxFiles,
 			LocalTime:  true,
@@ -163,6 +173,24 @@ func (c *Controller) Close() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// startupTime 返回本次启动时间：编排脚本可用 GB_LOG_STAMP 注入统一时间戳
+// （格式 YYYYMMDD_HHMMSS），非法值退回 time.Now()。与 C++ MakeLogStamp 一致。
+func startupTime() time.Time {
+	if v := os.Getenv("GB_LOG_STAMP"); v != "" {
+		if t, err := time.ParseInLocation("20060102_150405", v, time.Local); err == nil {
+			return t
+		}
+	}
+	return time.Now()
+}
+
+// logFilePath 生成统一日志路径：<dir>/<service>/<service><instance>_<stamp>.log。
+// 与 C++ gb::logcfg::BuildLogFilePath 规则一致（服务名、实例号、启动时间戳）。
+func logFilePath(dir, service string, instance int, stamp time.Time) string {
+	s := sanitize(service)
+	return filepath.Join(dir, s, fmt.Sprintf("%s%d_%s.log", s, instance, stamp.Format("20060102_150405")))
 }
 
 // sanitize 把服务名限制为文件名安全字符，避免 log.dir 被路径穿越利用。

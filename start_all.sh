@@ -7,6 +7,7 @@
 set -e
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
 BUILD_TYPE="Debug"
 INSTANCE_ID="1"
 

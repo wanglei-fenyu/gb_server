@@ -1,6 +1,6 @@
 @echo off
-rem 一键运行 tests/ 下的测试；参数透传给 run_tests.py
-rem 用法:
+rem Run tests under tests/ with one command; arguments are passed through to run_tests.py
+rem Usage:
 rem   tests\scripts\run_tests.bat unit
 rem   tests\scripts\run_tests.bat all
 python "%~dp0run_tests.py" %*

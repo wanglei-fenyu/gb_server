@@ -4,6 +4,7 @@
 #include "network/io/session.h"
 #include "network/manager/network_manager.h"
 #include "log/log.h"
+#include "script/lua_log_source.h"
 #include "network/io/message_meta.h"
 #include <filesystem>
 #include "buffer/compressed_def.h"
@@ -163,31 +164,18 @@ static void register_log(std::shared_ptr<Script>& scriptPtr)
         return;
     static thread_local LuaSourceCache lua_files;
 
-    // 注意：按值捕获 scriptPtr（不要捕获栈上引用），重载热更新时新 state 共用同一绑定实现；
-    // 同时兼容生产沙箱关闭 debug 库的情况：无 debug.getinfo 时退化为普通日志。
+    // 注意：按值捕获 scriptPtr（不要捕获栈上引用），重载热更新时新 state 共用同一绑定实现。
+    // 来源信息用 gb::LuaLogSourceAt（Lua 核心 API），不再依赖 debug.getinfo：
+    // 生产沙箱会执行 debug = nil，旧实现因此退化成无文件名/行号的普通日志。
     auto write_log = [scriptPtr, logger](spdlog::level::level_enum lvl, const std::string& str) {
-        sol::state_view lua(scriptPtr->lua_state());
-        sol::object dbg_obj = lua["debug"];
-        if (dbg_obj.valid() && dbg_obj.is<sol::table>())
+        const gb::LuaLogSource src = gb::LuaLogSourceAt(scriptPtr->lua_state(), 1);
+        if (!src.file.empty())
         {
-            sol::table debug_tbl = dbg_obj.as<sol::table>();
-            sol::protected_function getinfo = debug_tbl["getinfo"];
-            if (getinfo.valid())
-            {
-                sol::protected_function_result info_res = getinfo(2, "Sl");
-                if (info_res.valid() && info_res.return_count() > 0 && info_res.get_type(0) == sol::type::table)
-                {
-                    sol::table debug_info = info_res.get<sol::table>(0);
-                    sol::object ss_obj = debug_info["short_src"];
-                    std::string file_path = (ss_obj.valid() && ss_obj.is<std::string>()) ? ss_obj.as<std::string>() : "";
-                    std::string file_name = std::filesystem::path(file_path).filename().string();
-                    sol::object line_obj = debug_info["currentline"];
-                    int line = (line_obj.valid() && line_obj.is<int>()) ? line_obj.as<int>() : 0;
-                    spdlog::source_loc loc(lua_files.Intern(file_name), line, nullptr);
-                    logger->log(loc, lvl, str);
-                    return;
-                }
-            }
+            // spdlog 的 %s 只取 basename，这里仍传完整脚本路径，方便日后切到 %g 看全路径。
+            // Intern 把字符串驻留到 thread_local 缓存，保证 source_loc.filename 的生命周期。
+            spdlog::source_loc loc(lua_files.Intern(src.file), src.line, nullptr);
+            logger->log(loc, lvl, str);
+            return;
         }
         logger->log(lvl, str);
     };

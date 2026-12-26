@@ -143,7 +143,7 @@ bool GbLog::Init(const char* nFileName, const int nMaxFileSize, const int nMaxFi
 	static const char* kLevelNames[] = { "trace", "debug", "info", "warn", "error", "critical", "off" };
 
 	GbLogOptions opts;
-	opts.file_path      = (nFileName && nFileName[0]) ? nFileName : "log4/test.log";
+	opts.file_path      = (nFileName && nFileName[0]) ? nFileName : "logs/test.log";
 	opts.max_size_bytes = nMaxFileSize > 0 ? static_cast<std::size_t>(nMaxFileSize) : 10ull * 1024ull * 1024ull;
 	opts.max_files      = nMaxFile > 0 ? static_cast<std::size_t>(nMaxFile) : 10;
 	opts.async          = (outMode == ASYNC);

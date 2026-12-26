@@ -151,7 +151,7 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <res>` CLI; no OS-specific IP or win/linux tags.
 - Go services: single `go_services/go.mod` — `internal/common` (appconst/config/protocol/natsclient/httpapi/logging/metrics/etcdclient/module/lifecycle) + `internal/modules/<name>` + `cmd/<name>/main.go` thin entry; generated protobuf code lives in `go_services/protobuf/` (from `res/proto/*.proto` via `res/proto/proto_go.sh|.bat`). Common layer provides zap+lumberjack logging, `gb_go_*` Prometheus metrics with `/metrics` and `/admin/log/level` (Bearer `admin.token`), and optional etcd clientv3 service registration injected via `module.Deps`. Add a service by registering its APP_TYPE and adding one module + thin entry; common code needs no changes.
-- Login (`APP_LOGIN=5`) is a Go HTTP service (`POST /api/login` on `go_http` 18500). It validates request shape and forwards credentials to C++ `db_server` (`POST /api/login` on http 20100), which performs PG Argon2id verification and returns the client gateway address (`gateway` in `data`, plus session token). `GB_LOGIN_DB_HTTP_ADDR` overrides the derived upstream address.
+- Login (`APP_LOGIN=5`) is a Go HTTP service (`/api/register`, `/api/login` on `go_http` 18500). It validates the JSON body, then talks to `db_server` and `game_server` over NATS: register → `gb.auth.register`; login → `gb.auth.login` → `gb.player.route.pick` (consistent-hash group pick) → `gb.game.<group>.<instance>.player.login` on the chosen game, which records the player, picks a gateway in the same group, writes the Redis roster, and returns the gateway TCP address plus session token to the client. The legacy `GB_LOGIN_DB_HTTP_ADDR` config key is kept for compatibility only; login no longer calls db over HTTP.
 
 ## Code conventions
 
@@ -305,7 +305,7 @@ res/
     proto_to_sol.py   — Python script for sol2 binding codegen
     register_sol.bat  — bat to run proto_to_sol.py
   ssl/                — self-signed CA, server, client certs
-  log4/               — runtime logs (test_YYYY-MM-DD.log)
+  logs/               — runtime logs, logs/<service>/<service><instance>_<stamp>.log
 
 script/               — Lua business scripts (top level, moved from res/script/)
   common/bootstrap.lua  — shared bootstrap example: timer/msgpack self-tests, RPC, net.Listen
@@ -430,6 +430,12 @@ where `app_type` is the contiguous APP_TYPE enum value (1..64) and
 `(app_type, kind, instance_id)`, fail-fasts on undefined `${KEY}`, invalid app_type,
 out-of-range or duplicate ports. `tools/gen_deploy.py` generates multi-instance
 directories (e.g. `--login 3` → login1/login2/login3, each with an exe and its own `.env`).
+
+The tools-side service catalog lives in `tools/services.json` (name / app_type / exe / kind / kinds /
+category / grouped / watch_groups_of), loaded by `tools/service_catalog.py` and shared by
+`quick_start.py`, `gen_deploy.py` and the local panel (`tools/server_panel.py` + `tools/panel_ui/`,
+docs in `docs/PANEL.md`). Adding a service type means adding one entry to `service_types` above **and**
+one object to `services.json`; the tools fail fast if the two disagree.
 
 ## Thread model
 

@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gb_server 启服台</title>
+<style>
+:root{
+  --bg:#f2f4f7; --panel:#ffffff; --panel-2:#f8f9fb; --line:#e3e6eb; --line-strong:#cfd5df;
+  --text:#18202b; --sub:#687385; --accent:#2463eb; --accent-fg:#ffffff;
+  --ok:#15803d; --ok-bg:#e7f5ec; --warn:#b45309; --warn-bg:#fdf2df; --err:#c02626; --err-bg:#fdecec;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#101318; --panel:#181c23; --panel-2:#1e232c; --line:#2a303b; --line-strong:#3b4352;
+    --text:#e7ebf1; --sub:#98a2b3; --accent:#3f7bf0; --accent-fg:#ffffff;
+    --ok:#4ade80; --ok-bg:#13281c; --warn:#fbbf24; --warn-bg:#2b2211; --err:#f87171; --err-bg:#2c1616;
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--text); overflow:hidden;
+  font:13px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+button,select,input,textarea{font:inherit;color:inherit}
+button{
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  height:28px;padding:0 11px;border-radius:7px;border:1px solid var(--line-strong);
+  background:var(--panel);cursor:pointer;white-space:nowrap;
+}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:disabled{opacity:.45;cursor:not-allowed;border-color:var(--line);color:var(--sub)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+button.primary:hover{filter:brightness(1.06);color:var(--accent-fg)}
+button.danger:hover{border-color:var(--err);color:var(--err)}
+select,input[type=text],input[type=search]{
+  height:28px;padding:0 8px;border-radius:7px;border:1px solid var(--line-strong);background:var(--panel);outline:none;
+}
+select:focus,input:focus,textarea:focus{border-color:var(--accent)}
+body.busy button.act{opacity:.45;pointer-events:none}
+
+/* 顶栏 */
+.top{
+  height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;
+  background:var(--panel);border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.logo{
+  width:32px;height:32px;border-radius:9px;background:var(--accent);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;letter-spacing:.5px;flex:none;
+}
+.brand-name{font-size:14px;font-weight:600;line-height:1.2}
+.brand-sub{font-size:11px;color:var(--sub);white-space:nowrap}
+.top-mid{display:flex;align-items:center;gap:8px;margin-left:6px}
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 9px;border-radius:999px;font-size:12px;white-space:nowrap}
+.pill.ok{background:var(--ok-bg);color:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn)}
+.pill.err{background:var(--err-bg);color:var(--err)}
+.pill.mute{background:var(--panel-2);color:var(--sub)}
+.spacer{flex:1}
+.top-acts{display:flex;align-items:center;gap:7px}
+
+/* 主体 */
+.main{height:calc(100% - 56px);display:grid;grid-template-columns:228px minmax(0,1fr)}
+.side{
+  background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:8px 8px 14px;
+}
+.side-title{display:flex;justify-content:space-between;padding:4px 8px 6px;font-size:11px;color:var(--sub);letter-spacing:.04em}
+.side-add{
+  width:100%;height:28px;margin:0 0 6px;border:1px dashed var(--line-strong);border-radius:7px;
+  background:transparent;color:var(--sub);font-size:12px;
+}
+.side-add:hover:not(:disabled){color:var(--accent);border-color:var(--accent);background:var(--panel-2)}
+.side-add:disabled{opacity:.45;cursor:not-allowed}
+.side-group{margin-top:8px;font-size:11px;color:var(--sub);padding:0 8px 4px}
+.inst{
+  width:100%;height:34px;border:0;background:transparent;border-radius:8px;
+  display:flex;align-items:center;gap:8px;padding:0 8px;text-align:left;cursor:pointer;color:var(--text);
+}
+.inst:hover{background:var(--panel-2);color:var(--text)}
+.inst.sel{background:var(--panel-2);font-weight:600}
+.inst .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--sub);opacity:.55}
+.inst.running .dot{background:var(--ok);opacity:1}
+.inst.starting .dot{background:var(--warn);opacity:1}
+.inst .iname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inst .iport{font-family:var(--mono);font-size:11px;color:var(--sub);font-weight:400}
+.inst.stopped .iname{color:var(--sub)}
+
+.content{min-width:0;display:flex;flex-direction:column;padding:12px 16px 14px;gap:10px;overflow:hidden}
+.banner{
+  padding:8px 12px;border-radius:8px;background:var(--err-bg);color:var(--err);
+  border:1px solid color-mix(in srgb, var(--err) 25%, transparent);white-space:pre-wrap;font-size:12px;
+}
+.hidden{display:none !important}
+
+.detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex:none}
+.detail-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.detail-title .name{font-size:17px;font-weight:600}
+.group-edit{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;color:var(--sub)}
+.group-edit select{height:26px;font-size:12px;padding:0 6px}
+.detail-meta{margin-top:3px;font-size:12px;color:var(--sub);font-family:var(--mono);word-break:break-all}
+.detail-acts{display:flex;gap:7px;flex:none}
+
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;flex:none}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.card .clabel{font-size:11px;color:var(--sub)}
+.card .cvalue{font-size:20px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
+.card .cvalue small{font-size:12px;font-weight:400;color:var(--sub);margin-left:2px}
+.card .cvalue.ok{color:var(--ok)} .card .cvalue.warn{color:var(--warn)} .card .cvalue.err{color:var(--err)}
+
+.work{
+  flex:1;min-height:0;display:flex;flex-direction:column;background:var(--panel);
+  border:1px solid var(--line);border-radius:10px;overflow:hidden;
+}
+.tabs{display:flex;gap:2px;padding:6px 10px 0;border-bottom:1px solid var(--line);flex:none;align-items:center}
+.tab{
+  border:0;background:transparent;height:32px;padding:0 12px;border-radius:7px 7px 0 0;
+  color:var(--sub);border-bottom:2px solid transparent;cursor:pointer;
+}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--text);font-weight:600;border-bottom-color:var(--accent);background:var(--panel-2)}
+.tabs .hint{margin-left:auto;font-size:11px;color:var(--sub);padding-right:4px;font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:55%}
+
+.pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.pane.pad{padding:12px 14px}
+.log-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.log-bar select{height:26px;font-size:12px}
+.log-bar input[type=search]{height:26px;flex:1;min-width:140px;font-size:12px}
+.log-bar label{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--sub);cursor:pointer;user-select:none}
+.log-box{
+  flex:1;min-height:0;overflow:auto;padding:8px 0;background:var(--panel);
+  font-family:var(--mono);font-size:12px;line-height:1.68;
+}
+.log-line{padding:0 14px;white-space:pre-wrap;word-break:break-all;color:var(--text)}
+.log-line.warn{color:var(--warn);background:var(--warn-bg)}
+.log-line.err{color:var(--err);background:var(--err-bg)}
+.log-line.dim{color:var(--sub)}
+.log-empty{padding:26px 16px;color:var(--sub);text-align:center;font-family:inherit;font-size:13px}
+
+pre.plain{
+  margin:0;flex:1;min-height:0;overflow:auto;padding:12px 14px;font-family:var(--mono);
+  font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;background:var(--panel);
+}
+.check-head{padding:8px 14px 0;font-size:12px;color:var(--sub);display:flex;gap:10px;align-items:center}
+.check-badge{font-weight:600}
+.check-badge.ok{color:var(--ok)} .check-badge.err{color:var(--err)}
+
+.layout-wrap{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:0}
+.layout-edit{display:flex;flex-direction:column;min-height:0;padding:10px 12px;gap:8px;border-right:1px solid var(--line)}
+.layout-edit textarea{
+  flex:1;min-height:0;resize:none;border:1px solid var(--line-strong);border-radius:8px;padding:10px 12px;
+  font-family:var(--mono);font-size:12px;line-height:1.65;background:var(--panel-2);outline:none;tab-size:2;
+}
+.layout-side{display:flex;flex-direction:column;min-height:0;padding:10px 12px;gap:8px;overflow:auto}
+.layout-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.layout-actions input{width:150px;height:28px}
+.layout-msg{font-size:12px;white-space:pre-wrap;min-height:18px}
+.layout-msg.ok{color:var(--ok)} .layout-msg.err{color:var(--err)} .layout-msg.info{color:var(--sub)}
+.preview{font-family:var(--mono);font-size:11px;line-height:1.7;color:var(--sub);white-space:pre;overflow:auto}
+.field-note{font-size:11px;color:var(--sub);line-height:1.6}
+
+/* 分组页签 */
+.groups-toolbar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);flex:none;flex-wrap:wrap}
+.groups-toolbar .field-note{flex:1;min-width:220px}
+.groups-msg{flex:none;font-size:12px;line-height:1.6;padding:8px 14px 0;white-space:pre-wrap;min-height:12px}
+.groups-msg.info{color:var(--sub)} .groups-msg.ok{color:var(--ok)}
+.groups-msg.warn{color:var(--warn)} .groups-msg.err{color:var(--err)}
+.groups-list{flex:1;min-height:0;overflow:auto;padding:10px 14px 14px;display:flex;flex-direction:column;gap:10px}
+.group-card{border:1px solid var(--line);border-radius:10px;background:var(--panel-2);padding:10px 12px;display:flex;flex-direction:column;gap:9px}
+.group-head{display:flex;align-items:center;gap:10px}
+.group-id{font-weight:600;font-size:13px}
+.group-weight{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--sub)}
+.group-weight input{width:62px;height:26px;text-align:center}
+.group-del{margin-left:auto;height:26px;border-color:var(--line);color:var(--sub)}
+.group-members{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.group-key{font-size:12px;color:var(--sub);min-width:58px}
+.member{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-family:var(--mono);cursor:pointer;user-select:none}
+.member input{margin:0}
+
+.modal{position:fixed;inset:0;z-index:40;background:rgba(15,20,28,.42);display:flex;align-items:center;justify-content:center}
+.modal-card{
+  width:430px;max-width:calc(100vw - 32px);background:var(--panel);border:1px solid var(--line-strong);
+  border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.28);padding:16px 18px;
+  display:flex;flex-direction:column;gap:11px;
+}
+.modal-title{font-size:15px;font-weight:600}
+.form-row{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:10px;font-size:12px}
+.form-row label{color:var(--sub)}
+.form-row input,.form-row select{width:100%;height:30px}
+.form-hint{
+  font-size:12px;color:var(--sub);line-height:1.65;background:var(--panel-2);
+  border-radius:8px;padding:8px 10px;white-space:pre-wrap;min-height:44px;
+}
+.form-hint.warn{color:var(--warn);background:var(--warn-bg)}
+.modal-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
+
+#toast{
+  position:fixed;right:18px;bottom:18px;z-index:20;max-width:420px;padding:9px 13px;border-radius:9px;
+  background:var(--panel);border:1px solid var(--line-strong);box-shadow:0 6px 24px rgba(0,0,0,.14);
+  font-size:12px;opacity:0;transform:translateY(6px);transition:opacity .16s, transform .16s;pointer-events:none;
+}
+#toast.show{opacity:1;transform:none}
+#toast.err{border-color:var(--err);color:var(--err)}
+#toast.ok{border-color:var(--ok);color:var(--ok)}
+
+#bye{
+  position:fixed;inset:0;z-index:30;background:var(--bg);display:flex;align-items:center;justify-content:center;
+  flex-direction:column;gap:8px;color:var(--sub);font-size:14px;
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <div class="logo">gb</div>
+    <div>
+      <div class="brand-name">gb_server 启服台</div>
+      <div class="brand-sub" id="meta">连接中…</div>
+    </div>
+  </div>
+  <div class="top-mid">
+    <span class="pill mute" id="badgeRun">运行 0/0</span>
+    <span class="pill mute" id="badgeErr">错误 0</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="top-acts">
+    <select id="profileSel" title="布局配置（instances / groups）"></select>
+    <button class="act primary" id="btnStartAll">全部启动</button>
+    <button class="act" id="btnRestartAll">全部重启</button>
+    <button class="act danger" id="btnStopAll">全部停止</button>
+    <button class="act" id="btnCheck">巡检</button>
+    <button class="act" id="btnRobot">robot 自测</button>
+    <button id="btnQuit" title="只退出面板，服务进程继续运行">退出面板</button>
+  </div>
+</header>
+
+<div class="main">
+  <aside class="side">
+    <div class="side-title"><span>实例</span><span id="sideSummary">0/0</span></div>
+    <button class="side-add" id="btnAddInst" type="button" title="单独加一个新实例到当前布局并启动">＋ 添加实例</button>
+    <div id="instList"></div>
+  </aside>
+
+  <section class="content">
+    <div class="banner hidden" id="banner"></div>
+
+    <div class="detail-head">
+      <div>
+        <div class="detail-title">
+          <span class="name" id="selName">未选择实例</span>
+          <span class="pill mute" id="selBadge">—</span>
+          <span class="group-edit hidden" id="groupEdit">
+            <label for="selGroup">所属组</label>
+            <select id="selGroup" title="换到另一个组（会写回布局并重启受影响的运行中进程）"></select>
+          </span>
+        </div>
+        <div class="detail-meta" id="selMeta">从左侧选择一个实例查看状态与日志</div>
+      </div>
+      <div class="detail-acts">
+        <button class="act" id="btnStart">启动</button>
+        <button class="act" id="btnRestart">重启</button>
+        <button class="act danger" id="btnStop">停止</button>
+        <button class="act" id="btnOpenDir">日志目录</button>
+        <button class="act danger" id="btnRemoveInst" title="从当前布局移除这个实例">删除实例</button>
+      </div>
+    </div>
+
+    <div class="cards">
+      <div class="card"><div class="clabel">运行中</div><div class="cvalue" id="cardRun">0<small>/ 0</small></div></div>
+      <div class="card"><div class="clabel">端口就绪</div><div class="cvalue" id="cardReady">0<small>/ 0</small></div></div>
+      <div class="card"><div class="clabel">错误日志（当前）</div><div class="cvalue" id="cardErr">0</div></div>
+      <div class="card"><div class="clabel">最近巡检</div><div class="cvalue" id="cardCheck" style="font-size:16px;padding-top:3px">未巡检</div></div>
+    </div>
+
+    <div class="work">
+      <div class="tabs">
+        <button class="tab active" data-tab="log">日志</button>
+        <button class="tab" data-tab="check">巡检结果</button>
+        <button class="tab" data-tab="groups">分组</button>
+        <button class="tab" data-tab="layout">布局</button>
+        <span class="hint" id="logPath"></span>
+      </div>
+
+      <div class="pane" id="tab-log">
+        <div class="log-bar">
+          <select id="levelSel" title="日志级别">
+            <option value="all">全部级别</option>
+            <option value="info">info 及以上</option>
+            <option value="warn">warn / error</option>
+            <option value="error">仅 error</option>
+          </select>
+          <input type="search" id="qInput" placeholder="过滤关键字，例如 player / etcd / gateway">
+          <label><input type="checkbox" id="followChk" checked> 跟随滚动</label>
+        </div>
+        <div class="log-box" id="logBox"><div class="log-empty">选择左侧实例查看日志</div></div>
+      </div>
+
+      <div class="pane hidden" id="tab-check">
+        <div class="check-head" id="checkHead">尚未巡检</div>
+        <pre class="plain" id="checkBox">点顶部「巡检」检查各服务 admin / go_http 端点；「robot 自测」会多加一轮登录选服全链路。</pre>
+      </div>
+
+      <div class="pane hidden" id="tab-groups">
+        <div class="groups-toolbar">
+          <div class="field-note">
+            一个组是一套能独立工作的组合：组里的 gateway 只把玩家转到同组 game，db 按组选 game。
+            勾选实例到别的组时会自动从原来的组里去掉；改完点「保存分组」才写回当前布局并重启受影响的运行中进程。
+          </div>
+          <div class="layout-actions">
+            <button id="btnGroupAdd" type="button">＋ 新建组</button>
+            <button id="btnGroupReload" type="button">重新载入</button>
+            <button id="btnGroupSave" class="primary" type="button">保存分组</button>
+          </div>
+        </div>
+        <div class="groups-msg" id="groupsMsg"></div>
+        <div class="groups-list" id="groupsList"></div>
+      </div>
+
+      <div class="pane hidden" id="tab-layout">
+        <div class="layout-wrap">
+          <div class="layout-edit">
+            <textarea id="layoutText" spellcheck="false" placeholder="instances: ... / groups: ..."></textarea>
+            <div class="layout-actions">
+              <button id="btnValidate">校验</button>
+              <input type="text" id="profileName" placeholder="新配置名，如 local">
+              <button id="btnSaveProfile">保存为配置</button>
+              <button id="btnReloadDefault">载入 default</button>
+              <button id="btnReloadActive">重新载入</button>
+            </div>
+            <div class="layout-msg info" id="layoutMsg"></div>
+          </div>
+          <div class="layout-side">
+            <div class="field-note">
+              instances 决定每类服务开哪些实例号，groups 决定哪些 game / gateway 属同一组，两处必须一致。
+              服务类型清单来自 tools/services.json（新增服务类型改那里）。分组平时直接到「分组」页签点选修改，
+              这里适合整段粘贴或另存配置：校验通过后可另存为配置，再在顶部配置下拉里切换（切换前要先停止全部实例）。
+              保存只写 tools/profiles/&lt;名字&gt;.yml，不改 tools/quick_start.py 里的 LAYOUT。
+            </div>
+            <div class="preview" id="layoutPreview"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="modal hidden" id="addModal">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="modal-title" id="addTitle">添加实例</div>
+    <div class="form-row">
+      <label for="addService">服务</label>
+      <select id="addService"></select>
+    </div>
+    <div class="form-row">
+      <label for="addInstance">实例号</label>
+      <input type="number" id="addInstance" min="1" max="100" step="1">
+    </div>
+    <div class="form-row" id="addGroupRow">
+      <label for="addGroup">所属组</label>
+      <select id="addGroup"></select>
+    </div>
+    <div class="form-hint" id="addHint"></div>
+    <div class="modal-acts">
+      <button type="button" id="addCancel">取消</button>
+      <button type="button" class="primary" id="addConfirm">添加并启动</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const TOKEN = "__PANEL_TOKEN__";
+const qs = (id) => document.getElementById(id);
+let state = null;
+let selected = null;
+let tab = "log";
+let busy = false;
+let addBusy = false;
+let stateSeq = 0;
+let logSig = "";
+let logSeq = 0;
+let layoutProfileLoaded = null;
+let groupsLoaded = false;
+let groupsProfile = null;
+let groupDraft = null;
+let pollTimer = null;
+let logTimer = null;
+
+async function api(path, opts) {
+  const init = Object.assign({ headers: { "X-Panel-Token": TOKEN }, cache: "no-store" }, opts || {});
+  if (init.body && typeof init.body !== "string") {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(init.body);
+  }
+  const resp = await fetch(path, init);
+  let data = {};
+  try {
+    const text = await resp.text();
+    data = text ? JSON.parse(text) : {};
+  } catch (e) {
+    data = { ok: false, error: `响应解析失败（HTTP ${resp.status}）` };
+  }
+  if (!resp.ok || data.ok === false) throw new Error(data.error || ("HTTP " + resp.status));
+  return data;
+}
+
+function toast(msg, kind) {
+  const el = qs("toast");
+  el.textContent = msg;
+  el.className = "show " + (kind || "");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.className = ""; }, 3600);
+}
+
+function showBanner(msg) {
+  const el = qs("banner");
+  if (!msg) { el.classList.add("hidden"); return; }
+  el.textContent = msg;
+  el.classList.remove("hidden");
+}
+
+function fmtUptime(sec) {
+  sec = Math.max(0, sec | 0);
+  const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return h + ":" + m + ":" + s;
+}
+
+function fmtClock(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+function displayName(row) {
+  return row.name + " " + row.instance;
+}
+
+function primaryPort(row) {
+  const p = row.ports || {};
+  return p.tcp ?? p.go_http ?? Object.values(p)[0] ?? "-";
+}
+
+function rowByLabel(label) {
+  return state ? state.rows.find((r) => r.label === label) : null;
+}
+
+function catalogServices() {
+  return (state && state.catalog && state.catalog.services) || [];
+}
+
+function serviceMeta(name) {
+  return catalogServices().find((s) => s.name === name) ||
+    { name, title: name, category: "", grouped: false, watch_groups_of: [] };
+}
+
+function groupKeys() {
+  return (state && state.catalog && state.catalog.group_keys) || [];
+}
+
+function setBusy(v) {
+  busy = v;
+  document.body.classList.toggle("busy", v);
+}
+
+function updateActionButtons() {
+  const row = rowByLabel(selected);
+  qs("btnStart").disabled = !row || row.alive;
+  qs("btnRestart").disabled = !row || !row.alive;
+  qs("btnStop").disabled = !row || !row.alive;
+  qs("btnOpenDir").disabled = !row;
+  qs("btnRemoveInst").disabled = !row;
+  const hasRows = !!(state && state.rows.length);
+  qs("btnAddInst").disabled = !hasRows || busy;
+  qs("btnStartAll").disabled = !hasRows;
+  qs("btnRestartAll").disabled = !hasRows;
+  qs("btnStopAll").disabled = !hasRows;
+  qs("btnCheck").disabled = !hasRows;
+  qs("btnRobot").disabled = !hasRows;
+}
+
+function appendInstanceButton(host, r) {
+  const btn = document.createElement("button");
+  btn.className = "inst " + r.state + (r.label === selected ? " sel" : "");
+  btn.dataset.label = r.label;
+  btn.type = "button";
+  btn.innerHTML = "";
+  const dot = document.createElement("span"); dot.className = "dot";
+  const nm = document.createElement("span"); nm.className = "iname"; nm.textContent = displayName(r);
+  const pt = document.createElement("span"); pt.className = "iport"; pt.textContent = primaryPort(r);
+  btn.append(dot, nm, pt);
+  btn.addEventListener("click", () => selectInstance(r.label));
+  host.appendChild(btn);
+}
+
+function renderSidebar() {
+  const host = qs("instList");
+  host.textContent = "";
+  const rows = state ? state.rows : [];
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "log-empty";
+    empty.textContent = "当前布局没有实例";
+    host.appendChild(empty);
+    return;
+  }
+  // 分类顺序和标题来自 tools/services.json 的 category；目录读不到时按原顺序平铺
+  const services = catalogServices();
+  const cats = [];
+  for (const s of services) {
+    const title = s.category || "其它";
+    let cat = cats.find((c) => c.title === title);
+    if (!cat) { cat = { title, names: [] }; cats.push(cat); }
+    cat.names.push(s.name);
+  }
+  if (!cats.length) cats.push({ title: "实例", names: rows.map((r) => r.name) });
+  const placed = new Set();
+  for (const cat of cats) {
+    const items = rows.filter((r) => cat.names.includes(r.name) && !placed.has(r.label));
+    if (!items.length) continue;
+    items.forEach((r) => placed.add(r.label));
+    const title = document.createElement("div");
+    title.className = "side-group";
+    title.textContent = cat.title;
+    host.appendChild(title);
+    for (const r of items) appendInstanceButton(host, r);
+  }
+  const rest = rows.filter((r) => !placed.has(r.label));
+  if (rest.length) {
+    const title = document.createElement("div");
+    title.className = "side-group";
+    title.textContent = "其它";
+    host.appendChild(title);
+    for (const r of rest) appendInstanceButton(host, r);
+  }
+}
+
+function selectInstance(label) {
+  if (selected === label) return;
+  selected = label;
+  logSig = "";
+  qs("logBox").innerHTML = '<div class="log-empty">正在读取日志…</div>';
+  renderSidebar();
+  renderDetail();
+  updateActionButtons();
+  refreshLogs();
+}
+
+function renderDetail() {
+  const row = rowByLabel(selected);
+  if (!row) {
+    qs("selName").textContent = "未选择实例";
+    qs("selBadge").className = "pill mute";
+    qs("selBadge").textContent = "—";
+    qs("groupEdit").classList.add("hidden");
+    qs("selMeta").textContent = "从左侧选择一个实例查看状态与日志";
+    qs("logPath").textContent = "";
+    return;
+  }
+  qs("selName").textContent = displayName(row);
+  const badge = qs("selBadge");
+  if (row.state === "running") { badge.className = "pill ok"; badge.textContent = "运行中"; }
+  else if (row.state === "starting") { badge.className = "pill warn"; badge.textContent = "启动中 · 端口未就绪"; }
+  else { badge.className = "pill mute"; badge.textContent = "已停止"; }
+
+  const editableGroup = row.group >= 0 && groupKeys().includes(row.name);
+  qs("groupEdit").classList.toggle("hidden", !editableGroup);
+  if (editableGroup) {
+    const sel = qs("selGroup");
+    const groups = (state.layout && state.layout.groups) || [];
+    const sig = groups.map((g) => g.id + ":" + (g[row.name] || []).join(",")).join("|") + "#" + row.group;
+    if (sel.dataset.sig !== sig) {
+      sel.textContent = "";
+      for (const g of groups) {
+        const opt = document.createElement("option");
+        opt.value = String(g.id);
+        opt.textContent = "组 " + g.id;
+        sel.appendChild(opt);
+      }
+      sel.dataset.sig = sig;
+    }
+    sel.value = String(row.group);
+  }
+
+  const parts = [];
+  const host = state.advertise_ip && state.advertise_ip !== "0.0.0.0" ? state.advertise_ip + ":" : "";
+  for (const [kind, port] of Object.entries(row.ports || {})) parts.push(kind + " " + host + port);
+  if (row.pid) parts.push("pid " + row.pid);
+  if (row.started_at) parts.push("已运行 " + fmtUptime((state.now || 0) - row.started_at));
+  if (row.group >= 0) parts.push("group " + row.group);
+  qs("selMeta").textContent = parts.join(" · ");
+}
+
+function renderCards() {
+  const s = state.summary;
+  const setCard = (id, text, cls) => {
+    const el = qs(id);
+    el.innerHTML = text;
+    if (cls !== undefined) el.className = "cvalue " + cls;
+  };
+  setCard("cardRun", `${s.running}<small>/ ${s.total}</small>`, s.running === s.total && s.total > 0 ? "ok" : "");
+  setCard("cardReady", `${s.ready}<small>/ ${s.total}</small>`, s.ready === s.total && s.total > 0 ? "ok" : (s.running > s.ready ? "warn" : ""));
+  setCard("cardErr", `${s.errors}`, s.errors > 0 ? "err" : "");
+  const ck = state.last_check;
+  if (!ck) setCard("cardCheck", "未巡检", "");
+  else if (ck.rc === 0) setCard("cardCheck", "通过", "ok");
+  else setCard("cardCheck", "未通过", "err");
+
+  const badgeRun = qs("badgeRun");
+  badgeRun.textContent = `运行 ${s.running}/${s.total}`;
+  badgeRun.className = "pill " + (s.total > 0 && s.running === s.total ? "ok" : (s.running > 0 ? "warn" : "mute"));
+  const badgeErr = qs("badgeErr");
+  badgeErr.textContent = `错误 ${s.errors}`;
+  badgeErr.className = "pill " + (s.errors > 0 ? "err" : "mute");
+  qs("sideSummary").textContent = `${s.running}/${s.total}`;
+}
+
+function renderProfiles() {
+  const sel = qs("profileSel");
+  const cur = state.profile;
+  const names = state.profiles;
+  if (sel.dataset.sig !== names.join("|") + "|" + cur) {
+    sel.textContent = "";
+    for (const name of names) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name === "default" ? "布局：default（脚本）" : "布局：" + name;
+      sel.appendChild(opt);
+    }
+    sel.dataset.sig = names.join("|") + "|" + cur;
+  }
+  sel.value = cur;
+}
+
+function renderAll() {
+  if (!state) return;
+  qs("meta").textContent = `${state.build_type} · ${state.rows.length} 个实例 · 配置 ${state.profile} · out=${state.out}`;
+  showBanner(state.config_error || "");
+  if (!selected || !rowByLabel(selected)) {
+    const firstRunning = state.rows.find((r) => r.alive);
+    selected = state.rows.length ? (firstRunning || state.rows[0]).label : null;
+  }
+  renderProfiles();
+  renderSidebar();
+  renderDetail();
+  renderCards();
+  renderCheck(state.last_check);
+  updateActionButtons();
+  if (!busy) renderCheck(state.last_check);
+  if (tab === "layout" && layoutProfileLoaded !== state.profile) {
+    loadLayoutText(state.profile);
+  }
+  if (tab === "groups") {
+    if (!groupsLoaded || groupsProfile !== state.profile) loadGroupsDraft();
+    else renderGroups();
+  }
+  if (!qs("addModal").classList.contains("hidden")) updateAddForm(false);
+}
+
+async function refreshState() {
+  if (document.hidden) return;
+  const seq = ++stateSeq;
+  try {
+    let next;
+    try {
+      next = await api("/api/state");
+    } catch (e) {
+      // 面板刚重启或连接被瞬断时重试一次，避免偶发失败就把页面标成红色报错
+      await new Promise((r) => setTimeout(r, 300));
+      next = await api("/api/state");
+    }
+    // 早发的轮询响应可能晚到：丢掉过期的，否则刚添加/删除后设好的选中项会被旧列表冲掉
+    if (seq !== stateSeq) return;
+    state = next;
+    renderAll();
+  } catch (e) {
+    if (seq === stateSeq) {
+      showBanner("无法连接面板后端：" + e.message +
+        "（如果面板刚重启过，刷新页面即可恢复）");
+    }
+  }
+}
+
+function renderCheck(result) {
+  const head = qs("checkHead");
+  const box = qs("checkBox");
+  if (!result) {
+    head.textContent = "尚未巡检";
+    box.textContent = "点顶部「巡检」检查各服务 admin / go_http 端点；「robot 自测」会多加一轮登录选服全链路。";
+    return;
+  }
+  const when = fmtClock(result.at);
+  const kind = result.robot ? "巡检 + robot 自测" : "巡检";
+  if (result.rc === 0) {
+    head.innerHTML = `<span class="check-badge ok">通过</span><span>${when} · ${kind}</span>`;
+  } else {
+    head.innerHTML = `<span class="check-badge err">未通过（退出码 ${result.rc}）</span><span>${when} · ${kind}</span>`;
+  }
+  box.textContent = (result.lines || []).join("\n");
+}
+
+function renderLogs(data, label) {
+  const box = qs("logBox");
+  if (label !== selected) return;
+  const lines = data.lines || [];
+  qs("logPath").textContent = data.path ? "日志：" + data.path : "";
+  if (!data.path || !lines.length) {
+    const sig = "empty:" + (data.path || "") + ":" + label;
+    if (sig === logSig) return;
+    logSig = sig;
+    box.innerHTML = "";
+    const div = document.createElement("div");
+    div.className = "log-empty";
+    div.textContent = data.missing || !data.path
+      ? "还没有日志文件（实例可能尚未启动过）"
+      : "当前过滤条件下没有匹配的日志行";
+    box.appendChild(div);
+    return;
+  }
+  const sig = data.path + "|" + lines.map((l) => l.level + "\u0001" + l.text).join("\u0002");
+  if (sig === logSig) return;
+  logSig = sig;
+  const follow = qs("followChk").checked;
+  const prevTop = box.scrollTop;
+  const frag = document.createDocumentFragment();
+  for (const l of lines) {
+    const div = document.createElement("div");
+    const lv = (l.level || "info").toLowerCase();
+    div.className = "log-line" + (lv === "warn" || lv === "warning" ? " warn" : (lv === "error" || lv === "critical" ? " err" : (lv === "debug" || lv === "trace" ? " dim" : "")));
+    div.textContent = l.text;
+    frag.appendChild(div);
+  }
+  box.textContent = "";
+  box.appendChild(frag);
+  if (follow) box.scrollTop = box.scrollHeight;
+  else box.scrollTop = prevTop;
+}
+
+async function refreshLogs(force) {
+  if (tab !== "log" || !selected || !state) return;
+  if (!force && document.hidden) return;
+  const label = selected;
+  const seq = ++logSeq;
+  const params = new URLSearchParams({
+    label,
+    lines: "400",
+    level: qs("levelSel").value,
+    q: qs("qInput").value.trim(),
+  });
+  try {
+    const data = await api("/api/logs?" + params.toString());
+    if (seq !== logSeq || label !== selected) return;
+    renderLogs(data, label);
+  } catch (e) {
+    /* 瞬时失败不打断轮询 */
+  }
+}
+
+async function refreshCurrentTab() {
+  if (tab === "log") await refreshLogs(true);
+}
+
+async function runAction(fn, okFallback) {
+  if (busy) return;
+  setBusy(true);
+  updateActionButtons();
+  try {
+    const res = await fn();
+    toast(res.message || okFallback || "完成", "ok");
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    setBusy(false);
+    await refreshState();
+    updateActionButtons();
+    await refreshCurrentTab();
+  }
+}
+
+async function doCheck(robot) {
+  if (busy) return;
+  setBusy(true);
+  updateActionButtons();
+  switchTab("check");
+  qs("checkHead").textContent = robot ? "正在巡检并执行 robot 自测…" : "正在巡检…";
+  qs("checkBox").textContent = "请稍候，巡检会逐个探测 admin / go_http 端点。";
+  try {
+    const res = await api("/api/check", { method: "POST", body: { robot } });
+    renderCheck(res.result);
+    toast(res.result.rc === 0 ? "巡检通过" : "巡检未通过", res.result.rc === 0 ? "ok" : "err");
+  } catch (e) {
+    qs("checkHead").textContent = "巡检失败";
+    qs("checkBox").textContent = e.message;
+    toast(e.message, "err");
+  } finally {
+    setBusy(false);
+    await refreshState();
+    updateActionButtons();
+  }
+}
+
+function switchTab(name) {
+  tab = name;
+  document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  qs("logPath").style.display = name === "log" ? "" : "none";
+  qs("tab-log").classList.toggle("hidden", name !== "log");
+  qs("tab-check").classList.toggle("hidden", name !== "check");
+  qs("tab-groups").classList.toggle("hidden", name !== "groups");
+  qs("tab-layout").classList.toggle("hidden", name !== "layout");
+  if (name === "log") refreshLogs(true);
+  if (name === "check" && state) renderCheck(state.last_check);
+  if (name === "groups") {
+    if (!groupsLoaded || groupsProfile !== (state ? state.profile : null)) loadGroupsDraft();
+    else renderGroups();
+  }
+  if (name === "layout") {
+    const want = state ? state.profile : null;
+    if (layoutProfileLoaded !== want) loadLayoutText(want);
+  }
+}
+
+function setLayoutMsg(text, kind) {
+  const el = qs("layoutMsg");
+  el.textContent = text || "";
+  el.className = "layout-msg " + (kind || "info");
+}
+
+async function loadLayoutText(profile) {
+  try {
+    const q = profile ? ("?profile=" + encodeURIComponent(profile)) : "";
+    const data = await api("/api/layout" + q);
+    if (data.error) {
+      setLayoutMsg("读取布局失败：" + data.error, "err");
+      return;
+    }
+    const active = state ? state.profile : "default";
+    const label = profile || active;
+    qs("layoutText").value = data.text || "";
+    layoutProfileLoaded = label === active ? active : "__manual__";
+    setLayoutMsg("当前编辑：" + (label === active ? "布局配置 " + label : label + " 的文本（未切换配置）"), "info");
+    qs("layoutPreview").textContent = "";
+  } catch (e) {
+    setLayoutMsg(e.message, "err");
+  }
+}
+
+async function validateLayout() {
+  const text = qs("layoutText").value;
+  setLayoutMsg("校验中…", "info");
+  try {
+    const res = await api("/api/layout/validate", { method: "POST", body: { text } });
+    if (!res.ok) {
+      setLayoutMsg(res.errors.join("\n"), "err");
+      qs("layoutPreview").textContent = "";
+      return;
+    }
+    setLayoutMsg(`校验通过：${res.preview.length} 个实例`, "ok");
+    const lines = res.preview.map((p) => {
+      const ports = Object.entries(p.ports).map(([k, v]) => k + " " + v).join("  ");
+      return p.label.padEnd(10) + " group=" + (p.group >= 0 ? p.group : "-").toString().padEnd(3) + " " + ports;
+    });
+    qs("layoutPreview").textContent = lines.join("\n");
+    if (res.text) qs("layoutText").value = res.text;
+  } catch (e) {
+    setLayoutMsg(e.message, "err");
+  }
+}
+
+async function saveProfile() {
+  const name = qs("profileName").value.trim();
+  if (!name) { setLayoutMsg("先填一个配置名，例如 local 或 two-games", "err"); return; }
+  const text = qs("layoutText").value;
+  try {
+    const res = await api("/api/layout/save", { method: "POST", body: { name, text } });
+    setLayoutMsg(res.message + "；到顶部布局下拉里切换（需先停止全部实例）", "ok");
+    toast(res.message, "ok");
+    await refreshState();
+  } catch (e) {
+    setLayoutMsg(e.message, "err");
+    toast(e.message, "err");
+  }
+}
+
+// ---- 单个实例的添加 / 删除 ----
+
+// 某个分组服务的成员在某个组里增减时，会连带重启哪些运行中实例：
+// 同组其它分组成员 + services.json 里 watch_groups_of 含该服务的（db 盯 game）
+function groupChangeAffected(service, gid) {
+  if (!state || gid < 0) return [];
+  return state.rows.filter((r) => {
+    if (!r.alive) return false;
+    const meta = serviceMeta(r.name);
+    if ((meta.watch_groups_of || []).includes(service)) return true;
+    return meta.grouped && r.name !== service && r.group === gid;
+  }).map((r) => r.label);
+}
+
+function moveAffected(row, targetGid) {
+  const set = new Set([
+    row.label,
+    ...groupChangeAffected(row.name, row.group),
+    ...groupChangeAffected(row.name, targetGid),
+  ]);
+  return [...set];
+}
+
+function nextInstanceId(service) {
+  const used = (state && state.layout && state.layout.instances[service]) || [];
+  let n = 1;
+  while (used.includes(n)) n += 1;
+  return n;
+}
+
+function closeAddModal() {
+  qs("addModal").classList.add("hidden");
+  updateActionButtons();
+}
+
+function openAddModal() {
+  if (!state || state.config_error || !state.layout || !state.catalog) {
+    toast(state && state.config_error ? "当前布局/配置有错，先到「布局」页签修好：" + state.config_error : "状态还没就绪", "err");
+    return;
+  }
+  const sel = qs("addService");
+  sel.textContent = "";
+  const services = catalogServices();
+  for (const s of services) {
+    const opt = document.createElement("option");
+    opt.value = s.name;
+    opt.textContent = s.title || s.name;
+    sel.appendChild(opt);
+  }
+  if (services.some((s) => s.name === "game")) sel.value = "game";
+  qs("addGroup").value = "";
+  qs("addModal").classList.remove("hidden");
+  updateAddForm(true);
+  qs("addInstance").focus();
+  qs("addInstance").select();
+}
+
+function updateAddForm(resetId) {
+  if (!state || !state.layout) return;
+  const layout = state.layout;
+  const service = qs("addService").value;
+  if (resetId) qs("addInstance").value = String(nextInstanceId(service));
+  const raw = qs("addInstance").value.trim();
+  const instance = Number(raw);
+  const validNum = /^\d+$/.test(raw) && instance >= 1 && instance <= 100;
+  const used = layout.instances[service] || [];
+  const info = catalogServices().find((s) => s.name === service) || null;
+  const needsGroup = !!(info && info.grouped);
+
+  qs("addGroupRow").classList.toggle("hidden", !needsGroup);
+  if (needsGroup) {
+    const gsel = qs("addGroup");
+    const prev = gsel.value;
+    gsel.textContent = "";
+    for (const g of layout.groups) {
+      const opt = document.createElement("option");
+      const members = groupKeys().map((k) => `${k} [${(g[k] || []).join(", ")}]`).join(" · ");
+      opt.value = String(g.id);
+      opt.textContent = `组 ${g.id}（${members}）`;
+      gsel.appendChild(opt);
+    }
+    if (prev && layout.groups.some((g) => String(g.id) === prev)) gsel.value = prev;
+  }
+
+  const lines = [];
+  let bad = false;
+  if (!validNum) {
+    lines.push("实例号填 1 到 100 之间的整数。");
+    bad = true;
+  } else if (used.includes(instance)) {
+    lines.push(`${service}${instance} 已经在布局里了，换一个编号。`);
+    bad = true;
+  }
+  const cat = state.catalog;
+  if (validNum && info) {
+    const ports = info.kinds.map((k) => `${k} ${cat.bases[k] + info.app_type * cat.stride + instance - 1}`).join(" · ");
+    lines.push("端口：" + ports);
+    if (!info.exe_exists) {
+      lines.push(`注意：还没编译 ${service} 的可执行文件，启动会失败。`);
+      bad = true;
+    }
+  }
+  if (validNum && !used.includes(instance)) {
+    if (needsGroup) {
+      const gid = Number(qs("addGroup").value);
+      lines.push(`将把 ${service}${instance} 加入组 ${gid} 并启动。`);
+      const affected = groupChangeAffected(service, gid);
+      if (affected.length) lines.push(`正在运行的 ${affected.join("、")} 需要重启才能加载新分组，在线连接会短暂断开。`);
+      else lines.push("当前没有需要重启的相关进程。");
+    } else {
+      lines.push(`将启动 ${service}${instance}，不影响其它已运行的进程。`);
+    }
+  }
+  const hint = qs("addHint");
+  hint.textContent = lines.join("\n");
+  hint.className = "form-hint" + (bad ? " warn" : "");
+  qs("addConfirm").disabled = bad || addBusy;
+}
+
+async function submitAdd() {
+  if (addBusy) return;
+  const service = qs("addService").value;
+  const raw = qs("addInstance").value.trim();
+  const body = { service, instance: Number(raw) };
+  if (serviceMeta(service).grouped) body.group = Number(qs("addGroup").value);
+  addBusy = true;
+  qs("addConfirm").disabled = true;
+  try {
+    const res = await api("/api/layout/add", { method: "POST", body });
+    closeAddModal();
+    selected = res.label;
+    logSig = "";
+    layoutProfileLoaded = null;
+    groupsLoaded = false;
+    toast(res.message, "ok");
+    await refreshState();
+    await refreshLogs(true);
+  } catch (e) {
+    toast(e.message, "err");
+    await refreshState();
+  } finally {
+    addBusy = false;
+    if (!qs("addModal").classList.contains("hidden")) updateAddForm(false);
+    updateActionButtons();
+  }
+}
+
+// ---- 分组编辑 ----
+
+function savedGroupsModel() {
+  const keys = groupKeys();
+  return ((state && state.layout && state.layout.groups) || []).map((g) => {
+    const members = {};
+    for (const key of keys) members[key] = (g[key] || []).slice().sort((a, b) => a - b);
+    return { id: g.id, weight: g.weight, members };
+  });
+}
+
+function cloneGroups(list) {
+  return list.map((g) => {
+    const members = {};
+    for (const key of Object.keys(g.members)) members[key] = g.members[key].slice();
+    return { id: g.id, weight: g.weight, members };
+  });
+}
+
+function loadGroupsDraft() {
+  if (!state || !state.layout || !state.catalog) {
+    groupDraft = null;
+    groupsLoaded = false;
+    groupsProfile = null;
+    if (tab === "groups") renderGroups();
+    return;
+  }
+  groupDraft = cloneGroups(savedGroupsModel());
+  groupsLoaded = true;
+  groupsProfile = state.profile;
+  renderGroups();
+}
+
+function groupDraftIssues() {
+  const keys = groupKeys();
+  const instances = (state.layout && state.layout.instances) || {};
+  const issues = [];
+  if (!groupDraft || !groupDraft.length) issues.push("至少要有一个组");
+  const seen = new Set();
+  for (const g of groupDraft || []) {
+    if (seen.has(g.id)) issues.push("组号重复：" + g.id);
+    seen.add(g.id);
+    const w = Number(g.weight);
+    if (!Number.isInteger(w) || w < 1) issues.push(`组 ${g.id} 的权重必须是不小于 1 的整数`);
+  }
+  const unassigned = [];
+  for (const key of keys) {
+    for (const iid of (instances[key] || [])) {
+      const owners = (groupDraft || []).filter((g) => (g.members[key] || []).includes(iid));
+      if (!owners.length) unassigned.push(key + iid);
+      else if (owners.length > 1) issues.push(`${key}${iid} 同时属于组 ${owners.map((g) => g.id).join("、")}`);
+    }
+    for (const g of groupDraft || []) {
+      if (!(g.members[key] || []).length) issues.push(`组 ${g.id} 里至少需要一个 ${key} 实例`);
+    }
+  }
+  return { issues, unassigned, keys };
+}
+
+function groupDraftImpact() {
+  const saved = savedGroupsModel();
+  const keys = groupKeys();
+  const changedGids = {};
+  for (const key of keys) {
+    const set = new Set();
+    const gids = new Set([...saved.map((g) => g.id), ...(groupDraft || []).map((g) => g.id)]);
+    for (const gid of gids) {
+      const a = saved.find((g) => g.id === gid);
+      const b = (groupDraft || []).find((g) => g.id === gid);
+      const as = ((a && a.members[key]) || []).slice().sort((x, y) => x - y).join(",");
+      const bs = ((b && b.members[key]) || []).slice().sort((x, y) => x - y).join(",");
+      if (as !== bs) set.add(gid);
+    }
+    changedGids[key] = set;
+  }
+  let weightChanged = false;
+  for (const g of groupDraft || []) {
+    const a = saved.find((x) => x.id === g.id);
+    if (a && Number(a.weight) !== Number(g.weight)) weightChanged = true;
+  }
+  const affected = [];
+  const groupOf = (model, key, iid) => {
+    const g = model.find((x) => (x.members[key] || []).includes(iid));
+    return g ? g.id : -1;
+  };
+  for (const r of state.rows) {
+    if (!r.alive) continue;
+    const meta = serviceMeta(r.name);
+    let hit = false;
+    if (meta.grouped && groupOf(saved, r.name, r.instance) !== groupOf(groupDraft, r.name, r.instance)) hit = true;
+    for (const key of keys) {
+      if (!changedGids[key].size) continue;
+      if ((meta.watch_groups_of || []).includes(key)) hit = true;
+      if (meta.grouped && r.name !== key && changedGids[key].has(r.group)) hit = true;
+    }
+    if (hit) affected.push(r.label);
+  }
+  const changed = Object.values(changedGids).some((s) => s.size > 0) ||
+    weightChanged || saved.length !== (groupDraft || []).length;
+  return { changed, affected };
+}
+
+function renderGroupMsg() {
+  if (!groupDraft || !state || !state.catalog) return;
+  const el = qs("groupsMsg");
+  const { issues, unassigned } = groupDraftIssues();
+  const imp = groupDraftImpact();
+  const lines = [];
+  let kind = "info";
+  if (issues.length) { lines.push(...issues); kind = "err"; }
+  if (unassigned.length) {
+    lines.push("还没归组的实例：" + unassigned.join("、") + "（每个实例必须恰好属于一个组）");
+    kind = "err";
+  }
+  if (!issues.length && !unassigned.length) {
+    if (!imp.changed) lines.push("分组没有改动");
+    else {
+      lines.push("有未保存的改动，保存后会写回当前布局并重新生成配置。");
+      if (imp.affected.length) lines.push("受影响的运行中实例会重启：" + imp.affected.join("、") + "（在线连接会短暂断开）");
+      else lines.push("当前没有需要重启的运行中实例。");
+      kind = "warn";
+    }
+  }
+  el.textContent = lines.join("\n");
+  el.className = "groups-msg " + kind;
+  qs("btnGroupSave").disabled = issues.length > 0 || unassigned.length > 0;
+}
+
+function renderGroups() {
+  const list = qs("groupsList");
+  const msg = qs("groupsMsg");
+  if (!groupDraft || !state || !state.catalog) {
+    list.textContent = "";
+    const empty = document.createElement("div");
+    empty.className = "log-empty";
+    empty.textContent = state && state.config_error
+      ? "当前布局/配置有错，先到「布局」页签修好：" + state.config_error
+      : "当前布局没有分组";
+    list.appendChild(empty);
+    msg.textContent = "";
+    msg.className = "groups-msg";
+    qs("btnGroupSave").disabled = true;
+    qs("btnGroupAdd").disabled = true;
+    qs("btnGroupReload").disabled = true;
+    return;
+  }
+  qs("btnGroupAdd").disabled = false;
+  qs("btnGroupReload").disabled = false;
+  const keys = groupKeys();
+  const instances = (state.layout && state.layout.instances) || {};
+  list.textContent = "";
+  if (!groupDraft.length) {
+    const empty = document.createElement("div");
+    empty.className = "log-empty";
+    empty.textContent = "还没有分组，点上方「＋ 新建组」，再把 game 和 gateway 勾选进去。";
+    list.appendChild(empty);
+  }
+  for (const g of groupDraft) {
+    const card = document.createElement("div");
+    card.className = "group-card";
+    card.dataset.gid = String(g.id);
+
+    const head = document.createElement("div");
+    head.className = "group-head";
+    const title = document.createElement("span");
+    title.className = "group-id";
+    title.textContent = "组 " + g.id;
+    head.appendChild(title);
+    const wl = document.createElement("label");
+    wl.className = "group-weight";
+    wl.textContent = "权重 ";
+    const wi = document.createElement("input");
+    wi.type = "number";
+    wi.min = "1";
+    wi.step = "1";
+    wi.value = String(g.weight);
+    wi.title = "一致性 hash 的容量权重，正整数；越大分到的流量越多";
+    wi.addEventListener("input", () => { g.weight = wi.value; renderGroupMsg(); });
+    wl.appendChild(wi);
+    head.appendChild(wl);
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "group-del danger";
+    del.textContent = "删除本组";
+    del.title = "从草稿里去掉这个组；组里还有实例时要先把它们移到别的组或一起删掉";
+    del.addEventListener("click", () => {
+      const idx = groupDraft.findIndex((x) => x.id === g.id);
+      if (idx >= 0) groupDraft.splice(idx, 1);
+      renderGroups();
+    });
+    head.appendChild(del);
+    card.appendChild(head);
+
+    const mem = document.createElement("div");
+    mem.className = "group-members";
+    for (const key of keys) {
+      const klabel = document.createElement("span");
+      klabel.className = "group-key";
+      klabel.textContent = key;
+      mem.appendChild(klabel);
+      const ids = instances[key] || [];
+      if (!ids.length) {
+        const none = document.createElement("span");
+        none.className = "group-key";
+        none.textContent = "（布局里没有 " + key + " 实例）";
+        mem.appendChild(none);
+      }
+      for (const iid of ids) {
+        const label = document.createElement("label");
+        label.className = "member";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = (g.members[key] || []).includes(iid);
+        cb.addEventListener("change", () => {
+          for (const other of groupDraft) {
+            other.members[key] = (other.members[key] || []).filter((x) => x !== iid);
+          }
+          if (cb.checked) {
+            g.members[key] = [...(g.members[key] || []), iid].sort((a, b) => a - b);
+          }
+          renderGroups();
+        });
+        label.appendChild(cb);
+        const txt = document.createElement("span");
+        txt.textContent = key + iid;
+        label.appendChild(txt);
+        mem.appendChild(label);
+      }
+    }
+    card.appendChild(mem);
+    list.appendChild(card);
+  }
+  renderGroupMsg();
+}
+
+function addGroupDraft() {
+  if (!groupDraft || !state || !state.catalog) return;
+  const nextId = groupDraft.reduce((m, g) => Math.max(m, g.id), 0) + 1;
+  const members = {};
+  for (const key of groupKeys()) members[key] = [];
+  groupDraft.push({ id: nextId, weight: 1, members });
+  renderGroups();
+  const cards = qs("groupsList").querySelectorAll(".group-card");
+  if (cards.length) cards[cards.length - 1].scrollIntoView({ block: "nearest" });
+  renderGroupMsg();
+}
+
+async function saveGroupsDraft() {
+  if (!groupDraft || busy || addBusy) return;
+  const groups = groupDraft.map((g) => {
+    const item = { id: g.id, weight: Number(g.weight) };
+    for (const key of groupKeys()) item[key] = (g.members[key] || []).slice().sort((a, b) => a - b);
+    return item;
+  });
+  setBusy(true);
+  updateActionButtons();
+  const el = qs("groupsMsg");
+  try {
+    const res = await api("/api/layout/groups/save", { method: "POST", body: { groups } });
+    toast(res.message, "ok");
+    groupsLoaded = false;
+    await refreshState();
+    if (tab === "groups") {
+      loadGroupsDraft();
+      el.textContent = res.message;
+      el.className = "groups-msg ok";
+    }
+  } catch (e) {
+    el.textContent = e.message;
+    el.className = "groups-msg err";
+    toast(e.message, "err");
+  } finally {
+    setBusy(false);
+    updateActionButtons();
+  }
+}
+
+async function moveSelectedGroup() {
+  const row = rowByLabel(selected);
+  if (!row || busy) return;
+  const targetGid = Number(qs("selGroup").value);
+  if (targetGid === row.group) return;
+  const affected = moveAffected(row, targetGid);
+  const lines = [`把 ${row.label} 从组 ${row.group} 移到组 ${targetGid}？`, "• 会写回当前布局并重新生成配置"];
+  if (affected.length) lines.push(`• 需要重启 ${affected.join("、")} 才能加载新分组，在线连接会短暂断开`);
+  else lines.push("• 当前没有需要重启的运行中实例");
+  if (!confirm(lines.join("\n"))) { renderDetail(); return; }
+  setBusy(true);
+  updateActionButtons();
+  try {
+    const res = await api("/api/layout/group/move", { method: "POST", body: { label: row.label, group: targetGid } });
+    toast(res.message, "ok");
+    groupsLoaded = false;
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    setBusy(false);
+    await refreshState();
+    updateActionButtons();
+    renderDetail();
+  }
+}
+
+async function removeSelected() {
+  const row = rowByLabel(selected);
+  if (!row || busy) return;
+  const lines = [`从当前布局移除 ${row.label}？`];
+  if (row.alive) lines.push(`• 会先停止正在运行的 ${row.label}（日志文件保留）`);
+  if (serviceMeta(row.name).grouped) {
+    lines.push(`• 同时从 group ${row.group} 的 ${row.name} 列表移除`);
+    const affected = groupChangeAffected(row.name, row.group);
+    if (affected.length) lines.push(`• 需要重启 ${affected.join("、")} 才能丢掉旧分组，在线连接会断开`);
+  } else if (state.rows.filter((r) => r.name === row.name).length === 1) {
+    lines.push(`• 这是 ${row.name} 唯一的实例，移除后布局里不再有 ${row.name}`);
+  }
+  lines.push(state.profile === "default"
+    ? "• 会回写 tools/quick_start.py 顶部的 LAYOUT（和手工改脚本一样）"
+    : `• 会写回 tools/profiles/${state.profile}.yml`);
+  if (!confirm(lines.join("\n"))) return;
+  setBusy(true);
+  updateActionButtons();
+  try {
+    const res = await api("/api/layout/remove", { method: "POST", body: { label: row.label } });
+    toast(res.message, "ok");
+    selected = null;
+    logSig = "";
+    layoutProfileLoaded = null;
+    groupsLoaded = false;
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    setBusy(false);
+    await refreshState();
+    updateActionButtons();
+    await refreshLogs(true);
+  }
+}
+
+qs("profileSel").addEventListener("change", async () => {
+  const target = qs("profileSel").value;
+  try {
+    const res = await api("/api/layout/apply", { method: "POST", body: { profile: target } });
+    toast(res.message, "ok");
+    selected = null;
+    logSig = "";
+    layoutProfileLoaded = null;
+    groupsLoaded = false;
+    await refreshState();
+    if (tab === "layout") loadLayoutText(state.profile);
+  } catch (e) {
+    toast(e.message, "err");
+    await refreshState();
+  }
+});
+
+qs("btnStartAll").addEventListener("click", () => runAction(() => api("/api/all/start", { method: "POST", body: {} })));
+qs("btnStopAll").addEventListener("click", () => {
+  if (!confirm("停止全部实例？（进程会被直接结束）")) return;
+  runAction(() => api("/api/all/stop", { method: "POST", body: {} }));
+});
+qs("btnRestartAll").addEventListener("click", () => {
+  if (!confirm("重启全部实例？")) return;
+  runAction(() => api("/api/all/restart", { method: "POST", body: {} }));
+});
+qs("btnCheck").addEventListener("click", () => doCheck(false));
+qs("btnRobot").addEventListener("click", () => doCheck(true));
+
+qs("btnStart").addEventListener("click", () => { if (selected) runAction(() => api("/api/start", { method: "POST", body: { label: selected } })); });
+qs("btnStop").addEventListener("click", () => { if (selected) runAction(() => api("/api/stop", { method: "POST", body: { label: selected } })); });
+qs("btnRestart").addEventListener("click", () => { if (selected) runAction(() => api("/api/restart", { method: "POST", body: { label: selected } })); });
+qs("btnOpenDir").addEventListener("click", () => { if (selected) runAction(() => api("/api/open_log_dir", { method: "POST", body: { label: selected } })); });
+
+qs("btnQuit").addEventListener("click", async () => {
+  if (!confirm("退出面板？已启动的服务进程会继续运行。")) return;
+  try { await api("/api/panel/quit", { method: "POST", body: {} }); } catch (e) { /* 关闭时连接可能直接断开 */ }
+  clearInterval(pollTimer);
+  clearInterval(logTimer);
+  const bye = document.createElement("div");
+  bye.id = "bye";
+  bye.innerHTML = '<div style="font-size:16px;color:var(--text)">面板已退出</div><div>服务进程仍在后台运行，可以直接关闭这个窗口。</div>';
+  document.body.appendChild(bye);
+});
+
+document.querySelectorAll(".tab").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+qs("levelSel").addEventListener("change", () => refreshLogs(true));
+let qDebounce = null;
+qs("qInput").addEventListener("input", () => {
+  clearTimeout(qDebounce);
+  qDebounce = setTimeout(() => refreshLogs(true), 260);
+});
+qs("followChk").addEventListener("change", () => { if (qs("followChk").checked) refreshLogs(true); });
+
+qs("btnValidate").addEventListener("click", validateLayout);
+qs("btnSaveProfile").addEventListener("click", saveProfile);
+qs("btnReloadDefault").addEventListener("click", () => loadLayoutText("default"));
+qs("btnReloadActive").addEventListener("click", () => loadLayoutText(state ? state.profile : "default"));
+qs("btnAddInst").addEventListener("click", openAddModal);
+qs("btnRemoveInst").addEventListener("click", removeSelected);
+qs("addService").addEventListener("change", () => updateAddForm(true));
+qs("addInstance").addEventListener("input", () => updateAddForm(false));
+qs("addGroup").addEventListener("change", () => updateAddForm(false));
+qs("addCancel").addEventListener("click", () => { if (!addBusy) closeAddModal(); });
+qs("addConfirm").addEventListener("click", submitAdd);
+qs("selGroup").addEventListener("change", moveSelectedGroup);
+qs("btnGroupAdd").addEventListener("click", addGroupDraft);
+qs("btnGroupReload").addEventListener("click", () => {
+  if (groupDraft && state && state.layout) {
+    const imp = groupDraftImpact();
+    const { issues, unassigned } = groupDraftIssues();
+    if (imp.changed || issues.length || unassigned.length) {
+      if (!confirm("放弃还没保存的分组改动，重新载入当前分组？")) return;
+    }
+  }
+  groupsLoaded = false;
+  loadGroupsDraft();
+});
+qs("btnGroupSave").addEventListener("click", saveGroupsDraft);
+qs("addModal").addEventListener("click", (ev) => { if (ev.target === qs("addModal") && !addBusy) closeAddModal(); });
+qs("addModal").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") { ev.preventDefault(); if (!addBusy) closeAddModal(); }
+  else if (ev.key === "Enter") { ev.preventDefault(); if (!qs("addConfirm").disabled) submitAdd(); }
+});
+
+refreshState().then(() => {
+  refreshLogs(true);
+});
+pollTimer = setInterval(refreshState, 2000);
+logTimer = setInterval(() => refreshLogs(false), 1200);
+</script>
+</body>
+</html>

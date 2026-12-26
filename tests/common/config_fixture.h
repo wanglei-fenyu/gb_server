@@ -112,7 +112,7 @@ session:
   ttl_sec: 86400
 log:
   level: info
-  dir: log4
+  dir: logs
   console: true
   async: true
   max_size_mb: 100

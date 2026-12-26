@@ -1,9 +1,9 @@
 @echo off
 setlocal enabledelayedexpansion
 
-:: start_robot.bat — 一键全链路自测机器人
-:: 流程：注册 → 登录（含选址 / game 玩家登录）→ 连 gate → ping/pong → 客户端消息 → echo 回包
-:: 前置：start_all.bat 启动的 db/game/gateway/login 已就绪，且 go_services\bin\robot.exe 已编译。
+:: start_robot.bat - one-shot end-to-end self-test robot
+:: Flow: register, login (pick game / game player login), connect gate, ping/pong, client messages, echo reply
+:: Prereq: db/game/gateway/login from start_all.bat are ready, and go_services\bin\robot.exe is built.
 
 set "PROJECT_ROOT=%~dp0"
 set "INSTANCE_ID=1"
@@ -33,8 +33,8 @@ set /a "LOGIN_HTTP=GO_HTTP_BASE+5*PORT_STRIDE+INSTANCE_ID-1"
 
 set "ROBOT_EXE=%PROJECT_ROOT%go_services\bin\robot.exe"
 if not exist "%ROBOT_EXE%" (
-    echo ERROR: 未找到 %ROBOT_EXE%
-    echo        先编译：cd go_services ^&^& go build -trimpath -o bin\robot.exe .\cmd\robot
+    echo ERROR: %ROBOT_EXE% not found
+    echo        Build first: cd go_services ^&^& go build -trimpath -o bin\robot.exe .\cmd\robot
     exit /b 1
 )
 
@@ -44,10 +44,10 @@ exit /b %ERRORLEVEL%
 
 :show_help
 echo Usage: %~nx0 [OPTIONS]
-echo   -i ID        实例号（默认 1，决定 login 的 go_http 端口）
-echo   -u USERNAME  自测账号（默认 robot）
-echo   -p PASSWORD  自测密码（默认 robot_pass）
-echo   -n COUNT     业务消息条数（默认 3）
-echo   -t TIMEOUT   单次网络超时（默认 5s）
-echo   -h           本帮助
+echo   -i ID        Instance id (default 1, decides login go_http port)
+echo   -u USERNAME  Test account (default robot)
+echo   -p PASSWORD  Test password (default robot_pass)
+echo   -n COUNT     Number of business messages (default 3)
+echo   -t TIMEOUT   Per-request network timeout (default 5s)
+echo   -h           Show this help
 exit /b 0

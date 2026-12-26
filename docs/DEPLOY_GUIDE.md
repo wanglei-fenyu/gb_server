@@ -335,7 +335,7 @@ session: { ttl_sec: 86400 }              # 会话 token 有效期
 
 log:                                     # 日志（第 7.3 节）
   level: info
-  dir: log4
+  dir: logs
   console: true
   async: true
   max_size_mb: 100
@@ -371,8 +371,9 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 | mail-server（Go） | 6 (`APP_MAIL`) | — | 18600 (`go_http`) | — |
 | chat-server（Go） | 7 (`APP_CHAT`) | — | 18700 (`go_http`) | — |
 
-> 登录入口：`POST http://<host>:18500/api/login`（Go `login-server`），校验用户名/密码后转发给
-> C++ `db_server` 的 `POST :20100/api/login`，响应含客户端应连接的 `data.gateway`（网关 TCP 地址）。
+> 登录入口是 `POST http://<host>:18500/api/login`（Go `login-server`）。它校验完请求参数后走 NATS：
+> db 校验账号密码并用一致性 hash 选组，选中的 game 记录玩家、选同组 gateway，响应里的
+> `data.gateway` 是客户端要连的网关 TCP 地址，`data.token` 是会话 token。
 
 同类多实例依次 +1（如 `gateway1..3` 的 admin 为 `30400 / 30401 / 30402`，`scene1..3` 为 `30300 / 30301 / 30302`），
 每类都从 1 开始，无需手工避让其它服务类型。
@@ -467,7 +468,7 @@ curl -s http://127.0.0.1:30400/readyz      # {"status":"ready",...,"checks":[{"n
 ```
 
 - 启动失败：`App::Init() != 0` → 打印原因 → 退出码 `1`（不会崩溃、不会 139）。
-- 日志默认写在 `log4/<app>.log`（C++：`db.log` / `game.log` / `scene.log` / `gateway.log`），按大小轮转；Go 服务用 zap + lumberjack 写同一 `log.dir`（服务名 `login` / `mail` / `chat`），运行时可用 `POST /admin/log/level` 改级别。
+- 日志统一写在项目根 `logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`（如 `logs/game/game2_20261226_173000.log`），按大小轮转；C++（含 Lua 脚本）用 spdlog、Go 服务用 zap + lumberjack，规则完全一致。运行时可用 `POST /admin/log/level` 改级别。
 
 ---
 
@@ -529,13 +530,18 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" \
 ```yaml
 log:
   level: info            # trace/debug/info/warn/error/critical/off
-  dir: log4              # C++ 按 APP_TYPE 命名：db.log / game.log / scene.log / gateway.log；Go 侧共用
+  dir: logs              # 项目根下；C++ 与 Go 共用同一套落盘规则
   console: true
   async: true
   max_size_mb: 100       # 单文件轮转大小
   max_files: 10          # 保留份数
 ```
 
+- 一次启动写一个文件：`<dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log`，
+  按大小轮转（`max_size_mb` / `max_files`）。`GB_LOG_ROOT` 可以改日志根目录，
+  `GB_LOG_STAMP` 用来指定文件名里的时间戳；`quick_start.py` 启动时会同时传这两个变量，
+  这一批服务的文件名时间戳就是同一个。
+- 每条日志都带 `文件名:行号`（`%s:%#`），Lua 脚本日志也一样。
 - 非法级别 / 布尔 / 大小 / 路径穿越会在 `ServerApp::OnInit` fail-fast。
 - 运行时改级别：`POST /admin/log/level`（不用重启）。
 - **trace_id**：HTTP 入口读 `X-Trace-Id`（合法 16..32 位 hex 沿用并回写响应头，非法重新生成），
@@ -543,7 +549,7 @@ log:
   `LOG_*` 宏在有上下文时加 `tid=<id>| ` 前缀。跨服务排障按 tid 检索日志：
 
 ```bash
-grep 'tid=' log4/*.log | head
+grep 'tid=' logs/*/*.log | head
 curl -s -H 'X-Trace-Id: AABBCCDDEEFF00112233445566778899' http://127.0.0.1:20100/api/... -i | grep -i x-trace
 ```
 
@@ -781,7 +787,7 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 - [ ] Alertmanager / node_exporter 按需接入
 - [ ] Grafana 看板（可选）：`deploy/grafana/docker-compose.yml` 起栈或挂载其 provisioning，数据源 `gb-prometheus` 测试通过、《gb_server 运行总览》有数据（7.6.1）
 - [ ] `check_health.py` 全通过，并接入 cron / CI
-- [ ] 日志目录 `log4/` 可写、轮转生效、trace_id 前缀正常
+- [ ] `logs/<服务名>/` 可写、文件名含服务名+编号+时间戳、轮转生效、trace_id 前缀正常
 
 ---
 
@@ -816,8 +822,10 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 
 ```
 deploy_prod/
-├── res/config/config.yml       # instances: 段按实例数重写
+├── res/config/config.yml       # instances: 段按实例数重写，groups 不匹配时自动合并成 1 组
 ├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
+├── res/config/message_ids.yml  # C++ 必需的消息编号清单
+├── script/                     # Lua 脚本（lua.dir: ../script）
 ├── login1/
 │   ├── login-server            # 从 --go-bin-dir 拷贝/链接（C++ 从 --bin-dir）
 │   ├── .env                    # 含 GB_INSTANCE_ID / GB_ENV_FILE / GB_CONFIG_FILE
@@ -835,12 +843,16 @@ C++ 实例：
 ```sh
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR"
 exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
 ```
 
 Go 实例（与 C++ 统一 `-t/-i/-e/-r`，另设三个环境变量供配置加载）：
 
 ```sh
+#!/bin/sh
+DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$DIR"
 export GB_CONFIG_FILE="/abs/path/deploy_prod/res/config/config.yml"
 export GB_ENV_FILE="$DIR/.env"
 export GB_INSTANCE_ID=1
@@ -949,7 +961,7 @@ deploy_prod\stop_all.bat    :: 或根目录 stop_all.bat（taskkill /F）
 sleep 3
 python tools/check_health.py --ports 30100,30200,30300,30400   # C++ admin；按生成器 README 改
 curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"' | wc -l
-tail -20 log4/gateway.log
+tail -20 logs/gateway/gateway1_*.log
 ```
 
 ### 9.6 重启 / 回滚
@@ -1000,7 +1012,7 @@ sleep 3 && python tools/check_health.py --ports 30100,30200,30300,30400
 | 现象 | 先看哪里 |
 |---|---|
 | 启动即退出，退出码 1 | 启动日志的 fail-fast 原因：缺 `GB_ADMIN_TOKEN` / PG/Redis 口令 / 端口冲突 / yml 非法 |
-| `/readyz` 503 | 响应体 `checks` 逐项；再看 `log4/<app>.log` 的 `[Server]` |
+| `/readyz` 503 | 响应体 `checks` 逐项；再看 `logs/<服务名>/` 下本次启动的日志文件 |
 | `/metrics` 401 | Bearer token 与 `.env`/`admin_token` 不一致 |
 | Prometheus target DOWN + 401 / refused | token 文件末尾换行 / 容器未用 `--network host` |
 | 中间件连不上 | 第 4.3 节自检；进程内会自动重连，看 `gb_redis_connected` 等指标 |

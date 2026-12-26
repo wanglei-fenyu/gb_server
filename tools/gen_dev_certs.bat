@@ -1,8 +1,8 @@
 @echo off
 setlocal enabledelayedexpansion
-rem 生成开发/测试用自签证书到 res\ssl（CA + server + client）。
-rem 生成物（*.key/*.crt/*.csr/*.srl）已被 .gitignore 忽略，禁止提交到仓库；
-rem 生产环境请使用正式 CA 签发，并通过部署系统注入，不要走本脚本。
+rem Generate self-signed dev/test certificates into res\ssl (CA + server + client).
+rem Output (*.key/*.crt/*.csr/*.srl) is gitignored and must never be committed;
+rem For production use certificates signed by a real CA, injected by the deploy system.
 
 set "ROOT_DIR=%~dp0.."
 set "SSL_DIR=%ROOT_DIR%\res\ssl"

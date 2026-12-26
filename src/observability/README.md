@@ -46,14 +46,14 @@ AdminServer::Instance().SetCheck("server", [] { return std::make_pair(ok, detail
 
 源码 `src/log/log_config.*`、`src/log/log.*`、`src/app/app.*`。
 
-```xml
-<log level="info" dir="log4" console="true" async="true" max_size_mb="100" max_files="10"/>
+```yaml
+log: { level: info, dir: logs, console: true, async: true, max_size_mb: 100, max_files: 10 }
 ```
 
 | 属性 | 默认 | 说明 |
 |---|---|---|
 | `level` | `info` | `trace/debug/info/warn/warning/error/critical/off`（忽略大小写） |
-| `dir` / `file` | `log4` / `<app>.log` | 按 `APP_TYPE` 命名：`login.log`/`gateway.log`/`game.log`/`db.log`；支持 `dir`、`file` 属性（或旧式单属性），拒绝路径穿越 |
+| `dir` / `file` | `logs` / 按规则生成 | 落盘为 `<dir>/<service>/<service><instance>_<时间戳>.log`；`GB_LOG_ROOT` 可覆盖根目录；拒绝路径穿越 |
 | `console` | `true` | 是否同时输出到控制台 |
 | `async` | `true` | 异步 logger |
 | `max_size_mb` | `100` | 单文件轮转大小 |
@@ -162,7 +162,7 @@ TCP 建连后 `gb_connections_total 1`、发送未注册 type 帧后 `gb_message
 | `tests/unit/metrics_test.cpp` | Counter/Gauge/Histogram、标签隔离与转义、HELP、类型冲突、`Reset`、并发递增 |
 | `tests/unit/metrics_instrumentation_test.cpp` | LoopbackServer 连接/消息/字节计数与断链回落；`RpcCall` 无会话失败；NATS 未连接发布 dropped |
 | `tests/unit/trace_test.cpp` | trace 生成/校验/归一化、`ScopedTrace` 嵌套、`WrapCallback` 线程还原、`LOG_*` 前缀、回环 HTTP 头继承/生成/非法忽略/Client 自动附带 |
-| `tests/unit/log_config_test.cpp` | 级别解析、`<log>` 属性与非法配置、运行时改级别 |
+| `tests/unit/log_config_test.cpp` | 级别解析、`log:` 段与非法配置、日志路径规则、运行时改级别 |
 | `tests/unit/admin_config_test.cpp` | admin 配置加载与 token 校验 |
 
 实机冒烟：`X-Trace-Id: AABB...` 登录响应头归一化为小写并回写，日志出现 `tid=aabb...|`；无头请求自动生成 32 位 hex；

@@ -146,7 +146,8 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 | `SVC_REQUEST_TIMEOUT` | `2s` | 一次 NATS 请求超时（Go duration 格式） |
 | `SVC_SHUTDOWN_TIMEOUT` | `10s` | 优雅退出上限 |
 | `SVC_LOG_LEVEL` | `info`（`config.yml` 的 `log.level`） | debug / info / warn / error，运行时可改 |
-| `SVC_LOG_DIR` / `SVC_LOG_CONSOLE` / `SVC_LOG_ASYNC` | `log4` / `true` / `true` | 日志目录、控制台双写、异步刷盘 |
+| `SVC_LOG_DIR` / `SVC_LOG_CONSOLE` / `SVC_LOG_ASYNC` | `logs` / `true` / `true` | 日志根目录、控制台双写、异步刷盘 |
+| `GB_LOG_ROOT` / `GB_LOG_STAMP` | 未设置 | 覆盖日志根目录、指定日志文件名里的时间戳（`YYYYMMDD_HHMMSS`）；`GB_LOG_ROOT` 优先于 `SVC_LOG_DIR` |
 | `SVC_LOG_MAX_SIZE_MB` / `SVC_LOG_MAX_FILES` | `100` / `10` | lumberjack 按大小轮转 |
 | `GB_ADMIN_TOKEN` | `admin.token` | `/metrics`、`/admin/log/level` 的 Bearer 鉴权；为空不鉴权 |
 | `GB_ETCD_URL` | `etcd.url` | 逗号分隔多端点；为空不启用 etcd |
@@ -157,6 +158,10 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 
 日志段、admin token、etcd URL 均与 C++ 共用 `config.yml`，`SVC_*` 只是可选覆盖。
 改 `.env` / `config.yml` 后**必须重启进程**（只有 Lua 脚本与日志级别支持运行时变更）。
+
+日志写成 `<日志根>/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`，和 C++ 同一套命名。
+`SVC_LOG_DIR` / `log.dir` 写相对路径时按 `config.yml` 位置（`<根>/res/config/config.yml`）
+向上推出项目根再拼；纯环境变量模式没有 config.yml，就按当前目录解析。绝对路径原样使用。
 
 ### 4.3 端口公式
 
@@ -228,9 +233,16 @@ tcp_addr / http_addr / admin_addr / load / capacity`，两侧都写出全部字�
 `group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；`group < 0`（未分组，
 如 login/mail/chat）不写组键，避免 `/gb/groups/-1/...` 脏键。
 
-Go 服务的 `http_addr` 由 `GB_ADVERTISE_IP` + HTTP 端口构造；`group` 由 config.yml
-的 `groups:` 段推导（仅 game / gateway 参与分组）。`deps.Etcd` 注入业务模块，
-可继续用 `Get/Put/Delete/Watch`。
+两侧填字段的规则一样：地址都写成 `<advertise_ip>:<port>`，不带 scheme；按
+`service_types.kinds` 填 `tcp_addr / http_addr / admin_addr`，服务类型没声明的端点留空串。
+`group` 从 `config.yml` 的 `groups:` 读，只有 game 和 gateway 参与分组；`capacity`
+只有 game 填 `capacity_per_game`，其他服务是 0；`load` 目前也只有 game 上报。
+Go 服务没有单独的 admin 端口，管理端点挂在 `go_http` 上，所以 `admin_addr` 和 `http_addr` 值相同。
+
+旧版本那种直接写 URL 字符串的注册值已经不用了，login / mail / chat 也都通过
+`RegisterInstance` 写 9 字段 JSON。如果在 etcd 里看到某个键还是 `http://...` 字符串，
+说明跑的是旧编译产物，重新 `go build` 即可。`deps.Etcd` 仍然注入给业务模块，
+可以用 `Get/Put/Delete/Watch`。
 
 ---
 

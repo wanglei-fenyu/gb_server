@@ -13,6 +13,7 @@ set -e
 
 # 项目根目录 = 本脚本所在目录
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$PROJECT_ROOT"
 RES_PATH="$PROJECT_ROOT/res"
 ENV_FILE=""
 

@@ -83,7 +83,7 @@ void ByteStream::close(const std::string& reason)
         on_closed();
         if (_remote_endpoint != Endpoint())
 		{
-            NETWORK_LOG("connection closed: {}:{}", EndpointToString(_remote_endpoint), reason);
+            NET_LOG_DEBUG("connection closed: {}:{}", EndpointToString(_remote_endpoint), reason);
 		}
 	}
 

@@ -181,7 +181,7 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
                         }
 
                         if (!session->is_closed())
-                            NETWORK_LOG("on_accept(): accept connection at: {} : {}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()));
+                            NET_LOG_DEBUG("on_accept(): accept connection at: {} : {}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()));
                     }
                     else
                     {
@@ -208,7 +208,7 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
 			}
 			
 			if (!session->is_closed())
-				NETWORK_LOG("on_accept(): accept connection at: {} : {}", EndpointToString(_endpoint),EndpointToString(session->remote_endpoint()));
+				NET_LOG_DEBUG("on_accept(): accept connection at: {} : {}", EndpointToString(_endpoint),EndpointToString(session->remote_endpoint()));
         }
 		async_accept();
     

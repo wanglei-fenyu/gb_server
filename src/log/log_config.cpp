@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -69,6 +71,57 @@ std::string LevelName(spdlog::level::level_enum lv)
     }
 }
 
+std::string MakeLogStamp()
+{
+    // 编排脚本可为「一次启动的一整套服务」注入统一时间戳，避免各进程相差一两秒
+    // 生成不同文件名；格式必须是 YYYYMMDD_HHMMSS，非法值直接忽略。
+    const char* injected = std::getenv("GB_LOG_STAMP");
+    if (injected)
+    {
+        const std::string s(injected);
+        bool ok = s.size() == 15 && s[8] == '_';
+        for (std::size_t i = 0; ok && i < s.size(); ++i)
+            ok = (i == 8) || std::isdigit(static_cast<unsigned char>(s[i]));
+        if (ok)
+            return s;
+    }
+
+    const std::time_t now = std::time(nullptr);
+    std::tm           tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char buf[32]{};
+    std::strftime(buf, sizeof(buf), "%Y%m%d_%H%M%S", &tm);
+    return std::string(buf);
+}
+
+std::string BuildLogFilePath(const std::string& dir, const std::string& service,
+                             int instance, const std::string& stamp)
+{
+    std::string root = dir;
+    while (!root.empty() && (root.back() == '/' || root.back() == '\\'))
+        root.pop_back();
+    std::replace(root.begin(), root.end(), '\\', '/');
+
+    std::string safe;
+    for (const char c : (service.empty() ? std::string("server") : service))
+        safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-') ? c : '_';
+    if (safe.empty())
+        safe = "server";
+
+    const std::string name = safe + std::to_string(instance) + "_" + stamp + ".log";
+    return root.empty() ? (safe + "/" + name) : (root + "/" + safe + "/" + name);
+}
+
+std::string LogRootOverride()
+{
+    const char* v = std::getenv("GB_LOG_ROOT");
+    return (v && *v) ? std::string(v) : std::string();
+}
+
 bool LoadOptions(const std::string& /*config_path*/,
                  const std::string& default_file_name,
                  GbLogOptions& out,
@@ -76,7 +129,7 @@ bool LoadOptions(const std::string& /*config_path*/,
 {
     out = GbLogOptions{};
     const std::string default_file = default_file_name.empty() ? "test.log" : default_file_name;
-    out.file_path = "log4/" + default_file;
+    out.file_path = "logs/" + default_file;
 
     auto* loader = gb::config::ConfigLoader::Instance();
     if (!loader->Load(err))
@@ -127,7 +180,7 @@ bool LoadOptions(const std::string& /*config_path*/,
     }
     else return false;
 
-    std::string dir = "log4";
+    std::string dir = "logs";
     if (get("log.dir", val, present))
     {
         if (present)
@@ -172,6 +225,7 @@ bool LoadOptions(const std::string& /*config_path*/,
 
     while (!dir.empty() && (dir.back() == '/' || dir.back() == '\\'))
         dir.pop_back();
+    out.log_dir   = dir;
     out.file_path = dir.empty() ? file : (dir + "/" + file);
     err.clear();
     return true;

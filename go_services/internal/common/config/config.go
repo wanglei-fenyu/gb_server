@@ -36,8 +36,10 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	// LogLevel 日志级别：debug / info / warn / error（config.yml 的 log.level）。
 	LogLevel string
-	// LogDir 日志目录，为空表示不写文件；LogConsole / LogAsync 控制双写与异步刷盘；
-	// LogMaxSizeMB / LogMaxFiles 为 lumberjack 轮转参数，均与 C++ 共用 config.yml 的 log: 段。
+	// LogDir 日志根目录，为空表示不写文件；GB_LOG_ROOT 环境变量优先于它。
+	// 实际文件为 <LogDir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log。
+	// LogConsole / LogAsync 控制双写与异步刷盘；LogMaxSizeMB / LogMaxFiles
+	// 为 lumberjack 轮转参数，均与 C++ 共用 config.yml 的 log: 段。
 	LogDir       string
 	LogConsole   bool
 	LogAsync     bool
@@ -56,7 +58,8 @@ type Config struct {
 	// EtcdURL etcd 端点（config.yml 的 etcd.url / GB_ETCD_URL），为空时不启用 Go etcd 模块。
 	// 支持逗号分隔多个端点。
 	EtcdURL string
-	// DBHTTPAddr C++ db_server 的 HTTP 地址（Go login 转发 /api/login 的上游），如 "http://127.0.0.1:20100"。
+	// DBHTTPAddr 旧版 login 通过 HTTP 调 db_server 用的上游地址（如 "http://127.0.0.1:20100"）。
+	// login 已改成走 NATS，这个字段只为兼容旧配置保留，新代码不要再依赖它。
 	DBHTTPAddr string
 	// ConfigPath / EnvPath 实际使用的配置文件路径（便于日志与排障）。
 	ConfigPath string

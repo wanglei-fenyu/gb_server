@@ -9,6 +9,7 @@
 #include <thread>
 #include <cstdio>
 #include "misc/res_path.h"
+#include "log/log_config.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -59,7 +60,8 @@ void App::SetFrameRate(int fps)
 GbLogOptions App::BuildLogOptions()
 {
     GbLogOptions opts;
-    opts.file_path = ResPath::Instance()->FindResPath("log4/test.log");
+    // 非服务进程（如单测主入口）也遵循统一规则：logs/test/test1_<启动时间戳>.log
+    opts.file_path = gb::logcfg::BuildLogFilePath("logs", "test", 1, gb::logcfg::MakeLogStamp());
     opts.level     = "info";
     opts.console   = true;
     opts.async     = true;

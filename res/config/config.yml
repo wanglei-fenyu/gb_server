@@ -82,9 +82,13 @@ session:
   ttl_sec: 86400
 
 # ---- 日志 ----
+# 所有 C++ / Go 服务共用同一套落盘规则（相对项目根）：
+#   <dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log
+# 例如 logs/game/game2_20261226_173000.log。dir 可用 GB_LOG_ROOT 覆盖；
+# 时间戳可用 GB_LOG_STAMP 统一注入（quick_start 等编排脚本一次启动共用一个）。
 log:
   level: info
-  dir: log4
+  dir: logs
   console: true
   async: true
   max_size_mb: 100

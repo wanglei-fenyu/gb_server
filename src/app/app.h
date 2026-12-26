@@ -31,7 +31,7 @@ protected:
     virtual int OnUnInit() = 0;
 
     /// 子类可覆盖以定制日志配置（App::Init 初始化日志前调用）。
-    /// 默认：log4/test.log，info，控制台+文件，异步。
+    /// 默认：logs/test/test1_<时间戳>.log，info，控制台+文件，异步。
     virtual GbLogOptions BuildLogOptions();
 
     /// 关闭第 1 阶段：停止网络（关闭监听、断开连接、停止网络 IO 线程）。

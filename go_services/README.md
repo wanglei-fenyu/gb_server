@@ -71,7 +71,7 @@ C++ 与 Go 服务启动参数完全统一：`-t <APP_TYPE> -i <实例号> -e <.e
 
 | 能力 | Go 实现 | 对齐的 C++ 侧 |
 |---|---|---|
-| 日志库 | `logging`：zap core + lumberjack 按大小轮转、异步 BufferedWriteSyncer、`slog` 兼容层、`AtomicLevel` | `src/log/`（log4 风格轮转） |
+| 日志库 | `logging`：zap core + lumberjack 按大小轮转、异步 BufferedWriteSyncer、`slog` 兼容层、`AtomicLevel` | `src/log/`（按大小轮转，同构日志路径规则） |
 | 运行时改级别 | `GET/POST /admin/log/level`（Bearer `admin.token`） | C++ admin 面同名端点 |
 | 指标 | `metrics`：`gb_go_http_*` / `gb_go_nats_*` / `gb_go_etcd_*` / `gb_go_build_info` / `gb_go_uptime_seconds`，`GET /metrics` | `gb_*`（`src/observability/`） |
 | 抓取与看板 | `deploy/prometheus/prometheus.yml` + `alert_rules.yml`、`deploy/grafana/dashboards/gb_go_services.json` | `gb_server_overview.json` |
@@ -92,8 +92,8 @@ C++ 与 Go 服务启动参数完全统一：`-t <APP_TYPE> -i <实例号> -e <.e
 
 C++ 客户端负责游戏逻辑与发货，Go 服务负责外部业务与渠道集成；两边只通过 NATS
 消息和（少量）HTTP 调用交互，不共享数据库表。典型例子：Go `login-server` 收到
-`POST /api/login` 后转发 C++ `db_server` 的 `POST :20100/api/login`，把响应里的
-`data.gateway`（客户端应连的网关 TCP 地址）原样返回；密码校验、会话 token 仍在 C++ 侧。
+`POST /api/login` 后走 NATS，由 `db_server` 校验密码并选组，再让选中的 game 记录玩家、
+选同组 gateway，响应里的 `data.gateway`（客户端应连的网关 TCP 地址）原样返回给客户端。
 
 ## 与 C++ 的通信方式
 
@@ -102,7 +102,7 @@ C++ 客户端负责游戏逻辑与发货，Go 服务负责外部业务与渠道�
 | 同步命令（发信、下单、查单） | NATS Request/Reply | `NatsManager::Request<T>` | `nc.Handle` + `nc.Call` |
 | 异步通知（发送成功、退款） | NATS Publish/Subscribe | `NatsManager::Publish` / `Subscribe` | `PublishEvent` / `Handle` |
 | 第三方回调 / 后台接口 | HTTP | 不经过 C++（渠道直连 Go） | 模块在 `deps.HTTP.Mux()` 注册 `/api/v1/webhook/{channel}` |
-| 登录校验 | HTTP | `db_server` 的 `/api/login` | `login` 模块转发 `DBHTTPAddr` |
+| 登录校验 | NATS | `gb.auth.login` / `gb.player.route.pick` / `game.player.login` | `login` 模块用 `nc.Call` 串起来 |
 | 内部诊断 | HTTP | 运维/探活 | `/healthz`、`/readyz`、`/metrics` |
 
 **关键约束**：C++ 的 `NatsManager` 在每条 NATS 消息前都会拼一个 30 字节的 `gb::Meta`

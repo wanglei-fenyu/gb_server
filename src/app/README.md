@@ -77,6 +77,6 @@ int main(int argc, char* argv[]) {
 
 - **`App::Init()` 失败路径已修**：以前直接 `return -1`，线程池/Worker 还在访问已析构静态对象导致退出码 139；
   现在逆序 Cleanup 后返回 -1，`main` 检查后以退出码 1 结束。新增可执行文件务必照抄上面的 main 写法。
-- 日志配置在 `OnInit` 里通过 `BuildLogOptions()` 读取 `<log>` 节点，非法配置 fail-fast，见 [日志模块](../log/README.md)。
+- 日志配置在 `OnInit` 里通过 `BuildLogOptions()` 读取 `config.yml` 的 `log:` 段，非法配置 fail-fast，见 [日志模块](../log/README.md)。
 - 就绪探针 `/readyz` 的 `server` 项由 `ServerApp` 注册，见 [可观测模块](../observability/README.md)。
 - 进程清单与启动方式见 [服务器进程说明](../../server/README.md)、[运维手册](../../docs/operations/README.md)。

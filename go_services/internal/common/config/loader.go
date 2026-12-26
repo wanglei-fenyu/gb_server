@@ -116,7 +116,10 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 	cfg.NatsQueueGroup = es.Get("SVC_NATS_QUEUE", cfg.ServiceName+"-svc")
 	// 日志段与 C++ 共用 config.yml 的 log:，SVC_* 可覆盖；解析失败交给 Validate 报错。
 	cfg.LogLevel = es.Get("SVC_LOG_LEVEL", firstNonEmpty(flat["log.level"], "info"))
-	cfg.LogDir = es.Get("SVC_LOG_DIR", flat["log.dir"])
+	// GB_LOG_ROOT 覆盖 log.dir：quick_start 等编排脚本用它把各套实例的日志
+	// 统一收拢到项目根 logs/，与 C++ 侧 gb::logcfg::LogRootOverride 语义一致。
+	cfg.LogDir = resolveLogDir(
+		firstNonEmpty(os.Getenv("GB_LOG_ROOT"), es.Get("SVC_LOG_DIR", flat["log.dir"])), ymlPath)
 	cfg.LogConsole = boolFrom(es, "SVC_LOG_CONSOLE", flat["log.console"], true)
 	cfg.LogAsync = boolFrom(es, "SVC_LOG_ASYNC", flat["log.async"], true)
 	cfg.LogMaxSizeMB = intFrom(es, "SVC_LOG_MAX_SIZE_MB", flat["log.max_size_mb"], 100)
@@ -154,7 +157,7 @@ func loadFromEnvOnly(appType int, defaultName string) (Config, error) {
 		RequestTimeout:  durationFrom(es, "SVC_REQUEST_TIMEOUT", 2*time.Second),
 		ShutdownTimeout: durationFrom(es, "SVC_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        es.Get("SVC_LOG_LEVEL", "info"),
-		LogDir:          es.Get("SVC_LOG_DIR", ""),
+		LogDir:          resolveLogDir(firstNonEmpty(os.Getenv("GB_LOG_ROOT"), es.Get("SVC_LOG_DIR", "")), ""),
 		LogConsole:      boolFrom(es, "SVC_LOG_CONSOLE", "", true),
 		LogAsync:        boolFrom(es, "SVC_LOG_ASYNC", "", true),
 		LogMaxSizeMB:    intFrom(es, "SVC_LOG_MAX_SIZE_MB", "", 100),
@@ -230,6 +233,32 @@ func durationFrom(es envSource, key string, def time.Duration) time.Duration {
 		return time.Duration(-1) // 交给 Validate 报错
 	}
 	return d
+}
+
+// resolveLogDir 把相对日志根目录解析为绝对路径，基准是项目（或部署目录）根。
+// config.yml 固定位于 <root>/res/config/config.yml，因此向上三级即为 <root>；
+// 与 C++ 侧由 -r 资源根推导项目根一致。纯环境变量模式没有 config.yml，按 cwd 解析。
+// 已是绝对路径（含 GB_LOG_ROOT 注入的绝对路径）原样返回；空值表示不写文件。
+func resolveLogDir(dir, ymlPath string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" || filepath.IsAbs(dir) {
+		return dir
+	}
+	root := ""
+	if ymlPath != "" {
+		if abs, err := filepath.Abs(ymlPath); err == nil {
+			root = filepath.Dir(filepath.Dir(filepath.Dir(abs)))
+		}
+	}
+	if root == "" {
+		if wd, err := os.Getwd(); err == nil {
+			root = wd
+		}
+	}
+	if root == "" {
+		return dir
+	}
+	return filepath.Clean(filepath.Join(root, dir))
 }
 
 func firstNonEmpty(values ...string) string {

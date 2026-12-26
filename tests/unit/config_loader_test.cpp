@@ -140,6 +140,30 @@ TEST_CASE("config_loader: ${KEY} 递归展开", "[unit][config]")
     REQUIRE(v == "deep-suffix");
 }
 
+TEST_CASE("config_loader: 可选端点探测不把未声明类别当错误", "[unit][config]")
+{
+    ConfigFixture fix(
+        "bind_ip: \"${GB_BIND_IP}\"\n"
+        "port_stride: 100\n"
+        "port_bases:\n  tcp: 11000\n  http: 20000\n  admin: 30000\n"
+        "service_types:\n"
+        "  1: { name: db,   kinds: [tcp, http, admin] }\n"
+        "  2: { name: game, kinds: [tcp, admin] }\n"
+        "instances:\n  db: [1]\n  game: [1]\n",
+        "GB_BIND_IP=127.0.0.1\n");
+    std::string err;
+    REQUIRE(fix.Load(err));
+    auto* loader = fix.Loader();
+
+    REQUIRE(loader->HasEndpointKind(APP_DB, gb::config::EndpointKind::Http));
+    REQUIRE(loader->HasEndpointKind(APP_DB, gb::config::EndpointKind::Admin));
+    REQUIRE(loader->HasEndpointKind(APP_GAME, gb::config::EndpointKind::Tcp));
+    REQUIRE(loader->HasEndpointKind(APP_GAME, gb::config::EndpointKind::Admin));
+    // game 未声明 http：探测返回 false，且不产生「未找到端点」错误日志路径
+    REQUIRE_FALSE(loader->HasEndpointKind(APP_GAME, gb::config::EndpointKind::Http));
+    REQUIRE_FALSE(loader->HasEndpointKind(APP_GAME, gb::config::EndpointKind::GoHttp));
+}
+
 TEST_CASE("config_loader: 端口 = 类型块 + 实例号", "[unit][config]")
 {
     ConfigFixture fix(

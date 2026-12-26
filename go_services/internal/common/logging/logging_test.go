@@ -8,7 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+var testStamp = time.Date(2026, 12, 26, 17, 30, 0, 0, time.Local)
+
+func testLogFile(dir string) string {
+	return logFilePath(dir, "mail", 1, testStamp)
+}
 
 func testOptions(dir string) Options {
 	return Options{
@@ -20,6 +27,7 @@ func testOptions(dir string) Options {
 		Console:    false, // 单测只写文件，避免污染 stdout
 		MaxSizeMB:  1,
 		MaxFiles:   2,
+		StartTime:  testStamp,
 	}
 }
 
@@ -60,7 +68,7 @@ func TestNewWritesStructuredJSON(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	lines := readLines(t, filepath.Join(dir, "mail.log"))
+	lines := readLines(t, testLogFile(dir))
 	if len(lines) != 3 {
 		t.Fatalf("日志条数 = %d, want 3: %+v", len(lines), lines)
 	}
@@ -116,12 +124,24 @@ func TestSetLevelFiltersAndRestores(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	lines := readLines(t, filepath.Join(dir, "mail.log"))
+	lines := readLines(t, testLogFile(dir))
 	if len(lines) != 2 {
 		t.Fatalf("应只保留 2 条 (debug + info), got %d: %+v", len(lines), lines)
 	}
 	if lines[0]["msg"] != "已开启" || lines[1]["msg"] != "信息" {
 		t.Errorf("级别过滤结果异常: %+v", lines)
+	}
+}
+
+func TestLogFilePathLayout(t *testing.T) {
+	// 与 C++ gb::logcfg::BuildLogFilePath 完全同构：<dir>/<service>/<service><实例号>_<时间戳>.log
+	want := filepath.Join("logs", "game", "game2_20261226_173000.log")
+	if got := logFilePath("logs", "game", 2, testStamp); got != want {
+		t.Errorf("日志路径 = %q, want %q", got, want)
+	}
+	wantSafe := filepath.Join("logs", "___evil", "___evil1_20261226_173000.log")
+	if got := logFilePath("logs", "../evil", 1, testStamp); got != wantSafe {
+		t.Errorf("服务名消毒后路径 = %q, want %q", got, wantSafe)
 	}
 }
 
@@ -157,7 +177,7 @@ func TestAsyncFlushAndClose(t *testing.T) {
 	if err := ctl.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	lines := readLines(t, filepath.Join(dir, "mail.log"))
+	lines := readLines(t, testLogFile(dir))
 	if len(lines) != 1 || !strings.Contains(lines[0]["msg"].(string), "异步日志") {
 		t.Fatalf("异步刷盘失败: %+v", lines)
 	}
@@ -176,7 +196,7 @@ func TestSlogInterfaceCompat(t *testing.T) {
 	if err := ctl.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	lines := readLines(t, filepath.Join(dir, "mail.log"))
+	lines := readLines(t, testLogFile(dir))
 	if len(lines) != 1 || lines[0]["k"] != "v" {
 		t.Fatalf("LogAttrs 异常: %+v", lines)
 	}

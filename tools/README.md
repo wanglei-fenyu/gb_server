@@ -12,8 +12,17 @@
 | `luasocket/` | LuaSocket 源码（LuaPanda 调试器依赖 `socket.core`） |
 | `utf8.py` | 源码编码辅助脚本 |
 | `check_deps.py` | 模块依赖方向检查（防劣化守卫） |
-| `gen_deploy.py` | 生成多实例部署目录（`config.yml` / `.env` / exe / 启动脚本） |
+| `services.json` | 服务目录：工具链认识的服务类型清单（名字、app_type、exe、cpp/go、端点类别、分类、分组），见下面「新增一种服务类型」 |
+| `service_catalog.py` | 读取并校验 `services.json`，`quick_start` / `gen_deploy` / `server_panel` 共用 |
+| `gen_deploy.py` | 生成多实例部署目录（`config.yml` / `.env` / `message_ids.yml` / `script/` / exe / 启动脚本） |
+| `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop），生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#4-多实例快速启动quick_start) |
+| `server_panel.py` | 本地启服面板后端（`127.0.0.1:8899`）：状态探测、单实例/整批启停、日志尾部、巡检、布局配置、单实例增删、分组编辑，用法见 [启服面板手册](../docs/PANEL.md) |
+| `panel_ui/index.html` | 面板前端单页，无外部依赖 |
+| `profiles/` | 面板里另存的布局配置（`<名字>.yml`），第一次保存时才创建 |
 | `check_health.py` | 一键巡检所有进程的 admin 探针 / metrics / version |
+
+> 所有启动 / 部署脚本（含根目录 `start_all.*` / `quick_start.*` / `build.*` 与本目录工具）的
+> 统一速查见 [**启动与部署脚本手册**](../docs/SCRIPTS.md)。
 
 ## 最常用的：生成开发证书
 
@@ -39,8 +48,10 @@ Go 生成物由 `go_services/go.mod` 管理，见 [Go protobuf 生成物](../go_
 
 按 `port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`
 为每一类服务从 1 开始编号（按类型自动分块、互不冲突），
-生成 `config.yml`（`instances:` 段）、共用 `.env`、每个实例目录（exe + 专属 `.env` + 启动脚本）
-和端口清单。敏感信息只在 `.env`，yml 用 `${KEY}` 引用，与 C++ / Go 加载器语义一致。
+生成 `config.yml`（`instances:` 段）、共用 `.env`、`message_ids.yml`、`script/`、每个实例目录
+（exe + 专属 `.env` + 启动脚本）和端口清单。敏感信息只在 `.env`，yml 用 `${KEY}` 引用，
+与 C++ / Go 加载器语义一致。源 `config.yml` 的 `groups:` 覆盖不了生成的 game / gateway 实例时，
+生成器会把它们合并成一个组，并在生成目录的 `README.md` 里写明。
 
 ```bash
 python tools/gen_deploy.py --login 3                     # login1 / login2 / login3
@@ -65,7 +76,8 @@ python tools/gen_deploy.py --login 3 --gateway 1 --scene 1 --mail 1 --chat 1 \
 > 生成器把 exe 拷贝（或 `--link` 符号链接）到各实例目录，启动脚本使用 `%~dp0<exe>` / `$DIR/<exe>`；
 > 只要 `--bin-dir` / `--go-bin-dir` 找得到，无需手工把 Go exe 拷进 C++ 构建目录。
 > `port_stride` / `port_bases` 从源 `config.yml` 读取，并校验 `service_types` 的 `name` / `kinds`
-> 与生成器内置服务表一致，端口参数不会与配置漂移。
+> 与 `tools/services.json` 一致，端口参数不会与配置漂移；`--<服务名> N` 快捷参数也是按
+> `services.json` 生成的，加了新服务后自动可用。
 
 生成物示例（`--login 3`）：
 
@@ -86,6 +98,38 @@ Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，�
 即向全部实例转发 `SIGTERM`（最多等 15s 后兜底 `KILL`）；`stop_all.sh` 据此精确关闭，
 不会误杀其它部署目录的同名进程。Windows 的 `stop_all.bat` 用 `taskkill /F`（控制台程序无法优雅 TERM，
 需要四阶段关闭请在各窗口按 Ctrl+C）。详见 [配置说明](../res/config/README.md)。
+
+## 新增一种服务类型：改 `tools/services.json`
+
+`tools/services.json` 是工具链认识「服务有哪些类型」的唯一入口。`quick_start.py`、`gen_deploy.py`
+和启服面板（左列分类、添加弹窗、分组编辑）都从它读，不再各自写死一份服务表。加新服务时：
+
+1. 把可执行文件编出来（C++ 放 `build/<类型>/<类型>/bin`，Go 放 `go_services/bin`），记下
+   `app_type` 和要监听的端点类别。
+2. 在 `res/config/config.yml` 的 `service_types` 加一行（键就是新的 `app_type`，`kinds` 要和下面一致）；
+   用到新的端点类别时在 `port_bases` 里补基准端口。需要走消息路由的，同时补 `message_routes` 和
+   `message_ids.yml`（C++ 侧还要实现对应的服务逻辑，见 [配置说明](../res/config/README.md)）。
+3. 在 `tools/services.json` 的 `services` 数组里加一条对象。
+4. `python tools/quick_start.py plan` 会校验两边是否对齐；重启面板后新服务自动出现在左列、
+   添加实例弹窗和分组页签（进程已经在跑的话要重启面板进程才能读到新目录）。
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `name` | 是 | 服务名，和 `service_types.name`、`instances` 的键一致 |
+| `app_type` | 是 | 连续 `APP_TYPE` 枚举值，和 `service_types` 的键一致，1..64 且不能和其他服务重复 |
+| `exe` | 是 | 可执行文件名，不带目录和 `.exe`（`db_server`、`login-server` 这样） |
+| `kind` | 是 | `cpp` 或 `go`，决定去哪个构建目录找 exe |
+| `kinds` | 是 | 监听的端点类别数组：`tcp` / `http` / `admin` / `go_http`，必须和 `service_types.<type>.kinds` 一致 |
+| `title` | 否 | 面板里显示的名字（如 `db · 数据库`），默认同 `name` |
+| `category` | 否 | 面板左列分类标题，按第一次出现的顺序排，默认「其它」 |
+| `grouped` | 否 | `true` 表示这个服务要归属某个 group；组里成员键就是服务名（现在只有 `game` / `gateway`） |
+| `watch_groups_of` | 否 | 数组；列出的分组服务成员一变，本服务就要重启（`db` 填 `["game"]`：它的选址候选是启动时读的） |
+
+数组顺序就是启动顺序（也是面板里的显示顺序）。`max_instance_id` 默认 100，和 C++ / Go 加载器的上限一致。
+
+> 分组目前是 C++ 配置里的固定结构（`groups.<id>` 里 `game` / `gateway` 两个数组），所以 `grouped` 只对
+> `game` / `gateway` 有意义；以后新增分组型服务，要先把 C++/Go 的 `groups` 解析和选址/转发一起改掉。
+> 不参与分组的新服务（例如 match、rank 这类）只需要加 JSON 和 `service_types` 两处。
 
 ## 运维巡检：`check_health.py`
 

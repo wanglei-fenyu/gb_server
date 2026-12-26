@@ -42,7 +42,7 @@ protected:
     virtual void OnStopNetwork() override;
     virtual int OnCleanup() override;
     virtual int OnUnInit() override;
-    /// 读取 server_config.xml <log> 配置日志（缺省时按 APP_TYPE 命名 log4/<app>.log）
+    /// 读取 config.yml 的 log: 段，按 logs/<service>/<service><实例号>_<时间戳>.log 落盘
     virtual GbLogOptions BuildLogOptions() override;
 
     /// 子类可重写以注册自定义的 Listen/Register 处理器。

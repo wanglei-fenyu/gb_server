@@ -60,6 +60,12 @@ lua: { watch: false, debug: false, watch_interval_ms: 500, debounce_ms: 400, dir
 （移除动态加载入口、收敛 `os`、剥离 `package`、包装 `require` 校验模块名）；`ConfigureRequire`
 设置 `package.path = <root>/?.lua;<root>/?/init.lua`。加固 prelude 执行失败直接抛异常暴露，不静默降级。
 
+`log.Info` / `log.Warning` / `log.Error` 的文件名和行号由 `src/script/lua_log_source.cpp` 提供：
+用 Lua 核心 API `lua_getstack` / `lua_getinfo` 取调用帧（栈层 1 就是调用日志函数的那层 Lua 帧），
+再作为 `spdlog::source_loc` 传给命名 logger，显示在日志 pattern 的 `%s:%#` 里。
+这里不用 `debug.getinfo`，因为生产沙箱（`lua.debug=false`）会把 `debug` 置成 nil。
+落盘路径规则见 [日志手册](../log/README.md)。
+
 ### 3.2 脚本加载路径（`Worker::SetupScript`）
 
 ```
@@ -73,7 +79,7 @@ Worker::InitLua()
             └─ sp->LoadFromMemory(root + "/" + entry, content, err)
 ```
 
-- `log` 绑定改为按值捕获 `scriptPtr`，且 `debug` 库不存在时退化为普通日志 —— 沙箱下 `log.Info` 仍可用。
+- `log` 绑定按值捕获 `scriptPtr`，文件名和行号由 `LuaLogSourceAt` 取，不依赖 `debug` 库。
 - 单元测试通过 `gb::lua_sandbox::SetTestCompat(true)`（见 `tests/lua/lua_runner.cpp`）使用完整标准库，
   不影响生产；`tests/lua/**` 的 30 个集成用例与 40 个单元用例保持通过。
 

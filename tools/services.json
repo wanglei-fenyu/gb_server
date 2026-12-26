@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "max_instance_id": 100,
+  "services": [
+    {
+      "name": "db",
+      "title": "db · 数据库",
+      "category": "核心",
+      "app_type": 1,
+      "kind": "cpp",
+      "exe": "db_server",
+      "kinds": ["tcp", "http", "admin"],
+      "watch_groups_of": ["game"]
+    },
+    {
+      "name": "game",
+      "title": "game · 游戏逻辑",
+      "category": "核心",
+      "app_type": 2,
+      "kind": "cpp",
+      "exe": "game_server",
+      "kinds": ["tcp", "admin"],
+      "grouped": true
+    },
+    {
+      "name": "scene",
+      "title": "scene · 场景",
+      "category": "核心",
+      "app_type": 3,
+      "kind": "cpp",
+      "exe": "scene_server",
+      "kinds": ["tcp", "admin"]
+    },
+    {
+      "name": "gateway",
+      "title": "gateway · 网关",
+      "category": "接入",
+      "app_type": 4,
+      "kind": "cpp",
+      "exe": "gateway_server",
+      "kinds": ["tcp", "admin"],
+      "grouped": true
+    },
+    {
+      "name": "login",
+      "title": "login · 登录（Go）",
+      "category": "登录与业务",
+      "app_type": 5,
+      "kind": "go",
+      "exe": "login-server",
+      "kinds": ["go_http"]
+    },
+    {
+      "name": "mail",
+      "title": "mail · 邮件（Go）",
+      "category": "登录与业务",
+      "app_type": 6,
+      "kind": "go",
+      "exe": "mail-server",
+      "kinds": ["go_http"]
+    },
+    {
+      "name": "chat",
+      "title": "chat · 聊天（Go）",
+      "category": "登录与业务",
+      "app_type": 7,
+      "kind": "go",
+      "exe": "chat-server",
+      "kinds": ["go_http"]
+    }
+  ]
+}

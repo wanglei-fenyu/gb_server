@@ -7,6 +7,7 @@ setlocal enabledelayedexpansion
 :: that id, or use tools/gen_deploy.py to generate a deployment directory first.
 
 set "PROJECT_ROOT=%~dp0"
+cd /d "%PROJECT_ROOT%"
 set "BUILD_TYPE=Debug"
 set "INSTANCE_ID=1"
 
@@ -71,8 +72,8 @@ if "!MISSING!"=="1" (
     exit /b 1
 )
 
-:: 端口提示按 config.yml 的 port_bases + app_type * port_stride + (id - 1) 计算，不写死基准端口。
-:: app_type 为连续 APP_TYPE：db=1 game=2 scene=3 gateway=4 login=5 mail=6 chat=7
+:: Port hints are computed from config.yml: port_bases + app_type * port_stride + (id - 1); no hardcoded bases.
+:: APP_TYPE is contiguous: db=1 game=2 scene=3 gateway=4 login=5 mail=6 chat=7
 set "PORT_STRIDE=100"
 set "ADMIN_BASE=30000"
 set "GO_HTTP_BASE=18000"
@@ -98,25 +99,25 @@ echo   mail    go_http=127.0.0.1:%MAIL_HTTP%   (if built)
 echo   chat    go_http=127.0.0.1:%CHAT_HTTP%   (if built)
 echo.
 
-start "db (admin %DB_ADM%)" cmd /k ""%BIN_DIR%\db_server.exe" -t 1 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "game (admin %GAME_ADM%)" cmd /k ""%BIN_DIR%\game_server.exe" -t 2 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "scene (admin %SCENE_ADM%)" cmd /k ""%BIN_DIR%\scene_server.exe" -t 3 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "gateway (admin %GW_ADM%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 4 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "db%INSTANCE_ID% (admin %DB_ADM%)" cmd /k ""%BIN_DIR%\db_server.exe" -t 1 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "game%INSTANCE_ID% (admin %GAME_ADM%)" cmd /k ""%BIN_DIR%\game_server.exe" -t 2 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "scene%INSTANCE_ID% (admin %SCENE_ADM%)" cmd /k ""%BIN_DIR%\scene_server.exe" -t 3 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "gateway%INSTANCE_ID% (admin %GW_ADM%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 4 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
 
 if exist "%GO_BIN_DIR%\login-server.exe" (
-    start "login (http %LOGIN_HTTP%)" cmd /k ""%GO_BIN_DIR%\login-server.exe" -t 5 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
+    start "login%INSTANCE_ID% (http %LOGIN_HTTP%)" cmd /k ""%GO_BIN_DIR%\login-server.exe" -t 5 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
 ) else (
     echo [SKIP] Go login-server.exe not found: %GO_BIN_DIR%\login-server.exe
     echo        Build it with: cd go_services ^&^& go build -o bin\login-server.exe .\cmd\login
 )
 if exist "%GO_BIN_DIR%\mail-server.exe" (
-    start "mail (http %MAIL_HTTP%)" cmd /k ""%GO_BIN_DIR%\mail-server.exe" -t 6 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
+    start "mail%INSTANCE_ID% (http %MAIL_HTTP%)" cmd /k ""%GO_BIN_DIR%\mail-server.exe" -t 6 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
 ) else (
     echo [SKIP] Go mail-server.exe not found: %GO_BIN_DIR%\mail-server.exe
     echo        Build it with: cd go_services ^&^& go build -o bin\mail-server.exe .\cmd\mail
 )
 if exist "%GO_BIN_DIR%\chat-server.exe" (
-    start "chat (http %CHAT_HTTP%)" cmd /k ""%GO_BIN_DIR%\chat-server.exe" -t 7 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
+    start "chat%INSTANCE_ID% (http %CHAT_HTTP%)" cmd /k ""%GO_BIN_DIR%\chat-server.exe" -t 7 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
 ) else (
     echo [SKIP] Go chat-server.exe not found: %GO_BIN_DIR%\chat-server.exe
     echo        Build it with: cd go_services ^&^& go build -o bin\chat-server.exe .\cmd\chat

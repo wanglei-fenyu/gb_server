@@ -4,6 +4,8 @@
 "这个模块是干什么的、里面有什么、平时怎么用、有哪些坑"。本文件是索引，负责把它们串起来。
 
 - 想**从零到部署启动（照抄执行）**：看 [**从 0 到部署启动 · 全流程教程**](DEPLOY_GUIDE.md)（环境 → 编译 → 测试 → 中间件 → 配置 → 运维检测 → 多实例 → 脚本启动）。
+- 想**用启动 / 部署脚本**（一键启停、多实例、生成部署目录）：看 [**启动与部署脚本手册**](SCRIPTS.md)。
+- 想**在一个窗口里启停、看日志、巡检、单独增删实例、编辑分组、改多实例布局**：看 [**启服面板手册**](PANEL.md)，入口是根目录 `server_panel.bat`。
 - 想**编译运行**：看 [根目录 README](../README.md) 与 [运维手册](operations/README.md)。
 - 想**改配置**：看 [配置说明](../res/config/README.md)。
 - 想**改 Lua 脚本 / 做热更新**：看 [脚本目录](../script/README.md) 与 [Lua 实现手册](../src/script/README.md)。
@@ -20,7 +22,9 @@
 |---|---|
 | **从 0 到部署启动（完整教程）** | [**全流程教程**](DEPLOY_GUIDE.md) |
 | 第一次构建 / 跑起来 | [运维手册·启动前置](operations/README.md)、[构建配置](../cmake/README.md)、[profiles](../profiles/README.md) |
-| 一键启动 / 停止整套服务 | [全流程教程·脚本启动](DEPLOY_GUIDE.md)、根 `start_all.sh` / `stop_all.sh` / `start_all.bat` / `stop_all.bat` |
+| 一键启动 / 停止整套服务 | [**启动与部署脚本手册**](SCRIPTS.md)、[全流程教程·脚本启动](DEPLOY_GUIDE.md)、根 `start_all.*` / `stop_all.*` |
+| 改两行参数就开多个实例 | [脚本手册·quick_start](SCRIPTS.md#4-多实例快速启动quick_start)、`quick_start.bat` |
+| 不想对着一排黑窗口启停 / 看日志 / 切布局 | [启服面板手册](PANEL.md)、根 `server_panel.bat` |
 | 接监控 / 配告警 / 一键巡检 | [全流程教程·运维检测](DEPLOY_GUIDE.md)、[Prometheus 说明](../deploy/prometheus/README.md)、[工具手册·check_health.py](../tools/README.md) |
 | 接 Grafana 看板 / 看指标图 | [Grafana 看板接入](../deploy/prometheus/README.md#7-grafana-看板接入)、[Grafana 资源](../deploy/grafana/README.md)（Go 侧看板 `gb_go_services.json`） |
 | 设置环境变量、端口、密钥 | [配置说明](../res/config/README.md)、[安全模块](../src/security/README.md) |

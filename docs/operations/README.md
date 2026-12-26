@@ -111,7 +111,7 @@ C++ 与 Go 统一使用 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`
 ```yaml
 log:
   level: info
-  dir: log4
+  dir: logs
   console: true
   async: true
   max_size_mb: 100
@@ -162,7 +162,7 @@ lua:
 
 | 现象 | 排查 |
 |---|---|
-| 启动即退出，退出码 1 | 看日志：缺 `GB_ADMIN_TOKEN`/`GB_PG_PASSWORD`/`GB_REDIS_PASSWORD`、admin token 短于 16 字符、`<log>`/`<lua>`/地址配置非法，或 CLI `-t`/`-r` 非法 |
+| 启动即退出，退出码 1 | 看日志：缺 `GB_ADMIN_TOKEN`/`GB_PG_PASSWORD`/`GB_REDIS_PASSWORD`、admin token 短于 16 字符、`log:`/`lua:`/地址配置非法，或 CLI `-t`/`-r` 非法 |
 | `/readyz` 返回 503 | 响应体逐项列出未就绪项（如 `server` 未启动完成）；看启动日志中的 `[Server]`/admin 日志 |
 | `/metrics` 401 | 缺少或错误的 `Authorization: Bearer <GB_ADMIN_TOKEN>`；Prometheus 检查 `secrets/admin_token` 文件内容与进程 token 一致 |
 | db_server 认证接口 429 | 触发了限流：登录 IP 30/min、用户名 10/min、注册 IP 10/min；等待窗口过期或调整配置后重试 |

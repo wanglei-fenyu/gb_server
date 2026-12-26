@@ -62,7 +62,7 @@ redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
 nats:     { url: "${GB_NATS_URL}", ... }
 etcd:     { url: "${GB_ETCD_URL}" }
 session:  { ttl_sec: 86400 }
-log:      { level: info, dir: log4, ... }
+log:      { level: info, dir: logs, ... }   # 落盘 logs/<服务名>/<服务名><实例号>_<时间戳>.log
 lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry 留空按服务推导 server/<service>/main.lua
 ```
 
@@ -91,6 +91,9 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
   因不同服务类型之间隔着 `port_stride=100`，**无需手工排端口，也不会跨类型撞车**
 - 加载器会展开全部 `(app_type, kind, instance_id)` 并校验：**端口全局唯一**、
   `app_type` 必须是 1..64、`instances` 里的服务名必须在 `service_types` 登记，冲突直接 fail-fast
+- 新增一种服务类型：在 `service_types` 登记一行（键 = 新的 `app_type`，`kinds` 写它监听的端点），
+  并同步在 `tools/services.json` 加一条；启服脚本、部署生成器和面板都从 `services.json` 读服务清单，
+  `quick_start.py` 会核对两边的名字和 `kinds` 是否一致，详见 [新增一种服务类型](../../tools/README.md#新增一种服务类型改-toolsservicesjson)
 
 单实例（instance_id = 1）端口：
 
@@ -115,13 +118,15 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 
 ```
 deploy/
-  res/config/config.yml     # instances: 段按实例数重写
-  res/config/.env           # 共用敏感信息
+  res/config/config.yml       # instances: 段按实例数重写；原 groups 覆盖不了新实例时合并成 1 组
+  res/config/.env             # 共用敏感信息
+  res/config/message_ids.yml  # C++ 运行时必需，从源配置目录复制
+  script/                     # Lua 脚本（对应 config.yml 的 lua.dir: ../script）
   login1/  login-server(.exe)  .env  start.sh|start.bat
   login2/  ...
   start_all.sh|start_all.bat   # 一键全启（按 db → game → scene → gateway → login → mail → chat）
-  stop_all.sh|stop_all.bat     # 一键优雅关闭
-  README.md                 # 端口清单与启停/巡检说明
+  stop_all.sh|stop_all.bat     # 一键关闭
+  README.md                    # 端口清单与启停/巡检说明
 ```
 
 ```bash

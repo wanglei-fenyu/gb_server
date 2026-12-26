@@ -72,7 +72,7 @@ TEST_CASE("log_config: LoadOptions 缺省与合法配置", "[unit][log]")
         yml = yml.substr(0, a) + yml.substr(b);
         ConfigFixture fix(yml, MinimalEnv());
         REQUIRE(gb::logcfg::LoadOptions("", "gateway.log", opts, err));
-        REQUIRE(opts.file_path == "log4/gateway.log");
+        REQUIRE(opts.file_path == "logs/gateway.log");
         REQUIRE(opts.level == "info");
     }
 
@@ -120,6 +120,21 @@ TEST_CASE("log_config: LoadOptions 拒绝非法配置", "[unit][log]")
     expect_fail("log:\n  file: ../escape.log\n", "log.file");
     expect_fail("log:\n  file: a/b.log\n", "log.file");
     expect_fail("log:\n  dir: ../logs\n", "log.dir");
+}
+
+TEST_CASE("log_config: 统一日志路径规则", "[unit][log]")
+{
+    CHECK(gb::logcfg::BuildLogFilePath("logs", "game", 2, "20261226_173000")
+          == "logs/game/game2_20261226_173000.log");
+    CHECK(gb::logcfg::BuildLogFilePath("D:/work_space/gb_server/logs/", "gateway", 1, "20261226_173000")
+          == "D:/work_space/gb_server/logs/gateway/gateway1_20261226_173000.log");
+    // 服务名不允许路径穿越，非法字符一律替换为下划线
+    CHECK(gb::logcfg::BuildLogFilePath("logs", "../evil", 1, "s") == "logs/___evil/___evil1_s.log");
+    CHECK(gb::logcfg::BuildLogFilePath("", "db", 3, "t") == "db/db3_t.log");
+
+    const std::string stamp = gb::logcfg::MakeLogStamp();
+    REQUIRE(stamp.size() == 15); // YYYYMMDD_HHMMSS
+    CHECK(stamp[8] == '_');
 }
 
 TEST_CASE("log_config: 运行时切换日志级别", "[unit][log]")

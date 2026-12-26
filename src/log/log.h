@@ -69,7 +69,8 @@ inline void LogCall(const std::shared_ptr<spdlog::logger>& logger,
 /// 日志初始化选项（来自 server_config.xml <log .../> 或程序默认值）。
 struct GbLogOptions
 {
-	std::string      file_path      = "log4/test.log";                  ///< 日志文件路径（支持相对/绝对）
+	std::string      file_path      = "logs/test.log";                  ///< 日志文件路径（支持相对/绝对）
+	std::string      log_dir        = "logs";                            ///< config.yml 的 log.dir（日志根目录，相对项目根或绝对）
 	std::string      level          = "info";                           ///< trace/debug/info/warn/error/critical/off
 	bool             console        = true;                            ///< 是否同时输出到控制台
 	bool             write_file     = true;                            ///< 是否写文件

@@ -560,6 +560,22 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
     return true;
 }
 
+bool ConfigLoader::HasEndpointKind(int app_type, EndpointKind kind)
+{
+    if (!loaded_)
+    {
+        std::string err;
+        if (!Load(err))
+            return false;
+    }
+    for (const auto& e : endpoints_)
+    {
+        if (e.app_type == app_type && e.kind == kind)
+            return true;
+    }
+    return false;
+}
+
 bool ConfigLoader::GetEndpoint(int app_type, EndpointKind kind, int instance_id,
                                std::string& ip, uint16_t& port, std::string& err)
 {

@@ -64,6 +64,7 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{
 		"SVC_NAME", "SVC_HTTP_ADDR", "SVC_NATS_URL", "SVC_NATS_QUEUE",
 		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
+		"SVC_LOG_DIR", "GB_LOG_ROOT",
 		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_ADVERTISE_IP", "GB_LOGIN_DB_HTTP_ADDR",
 	} {
 		old, existed := os.LookupEnv(k)
@@ -113,6 +114,46 @@ func TestLoadFromBasics(t *testing.T) {
 	}
 	if cfg.RequestTimeout != 2*time.Second || cfg.ShutdownTimeout != 10*time.Second {
 		t.Errorf("unexpected timeouts: %+v", cfg)
+	}
+}
+
+func TestLogDirOverridePriority(t *testing.T) {
+	clearEnv(t)
+	yml, env := writeFiles(t, minimalYml+"log:\n  dir: from_yml\n", minimalEnv)
+
+	cfg, err := LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	// 相对 log.dir 按 config.yml 位置推导项目根，不再依赖进程 cwd
+	if !filepath.IsAbs(cfg.LogDir) || filepath.Base(cfg.LogDir) != "from_yml" {
+		t.Errorf("log.dir 应解析为项目根下的绝对路径, got %q", cfg.LogDir)
+	}
+
+	if err := os.Setenv("SVC_LOG_DIR", "from_svc_env"); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Unsetenv("SVC_LOG_DIR")
+	cfg, err = LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom(SVC_LOG_DIR): %v", err)
+	}
+	if !filepath.IsAbs(cfg.LogDir) || filepath.Base(cfg.LogDir) != "from_svc_env" {
+		t.Errorf("SVC_LOG_DIR 覆盖后 = %q", cfg.LogDir)
+	}
+
+	// GB_LOG_ROOT 由编排脚本注入，优先级最高（把日志收拢到项目根 logs/）
+	rootOverride := filepath.Join(t.TempDir(), "logs")
+	if err := os.Setenv("GB_LOG_ROOT", rootOverride); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Unsetenv("GB_LOG_ROOT")
+	cfg, err = LoadFrom(yml, env, appMail, "mail")
+	if err != nil {
+		t.Fatalf("LoadFrom(GB_LOG_ROOT): %v", err)
+	}
+	if cfg.LogDir != rootOverride {
+		t.Errorf("GB_LOG_ROOT 覆盖后 = %q, want %q", cfg.LogDir, rootOverride)
 	}
 }
 

@@ -7,6 +7,10 @@
 //   /gb/groups/<group>/<name>/<instance>      → 同上（group >= 0 时附加，便于按组发现）
 // 注册值由 C++ / Go 共用：字段名/顺序与本结构一致，C++ glaze 与 Go encoding/json
 // 都写出全部 9 个字段（不省略空值），保证任一侧都能解码另一侧写出的值。
+// 字段填充规则（两侧一致）：地址一律 <advertise_ip>:<port>，按 service_types.kinds
+// 填对应的 tcp_addr / http_addr / admin_addr，没有该类端点就留空串；Go 无独立
+// admin 端口时 admin_addr 与 http_addr 同值；capacity 仅 game 填 capacity_per_game，
+// 其它服务为 0，load 仅 game 上报。
 //
 // 分层：键/JSON/缓存是纯逻辑（可单测）；ServiceRegistry 只负责用 EtcdManager
 // 发起 lease + keepalive + put，不承载业务。

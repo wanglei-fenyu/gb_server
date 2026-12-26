@@ -28,6 +28,7 @@ CMakeUserPresets.json
 
 
 #log
+logs/
 log4/
 
 # Local secrets — .env 不入库（只提交 .env.example 模板），C++ 与 Go 共用
@@ -48,6 +49,9 @@ deploy/prometheus/secrets/
 
 # WorkBuddy 会话数据与临时产物（本地辅助脚本、日志、同步包，禁止入库）
 .workbuddy/
+
+# quick_start / 启服面板的默认运行输出目录（生成的配置、脚本、日志、pid，可随时删）
+tools/quickstart/
 
 # Python 工具脚本的字节码缓存
 __pycache__/
