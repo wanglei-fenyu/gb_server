@@ -176,7 +176,7 @@ def main() -> int:
         tok_path.parent.mkdir(parents=True, exist_ok=True)
         tok_path.write_text(token, encoding="utf-8", newline="")
         try:
-            os.chmod(tok_path, 0o600)
+            os.chmod(tok_path, 0o644)  # 644：Prometheus 容器以 nobody 运行，600 会 permission denied
         except OSError:
             pass
         print(f"prometheus token: {tok_path}")

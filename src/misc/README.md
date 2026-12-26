@@ -53,9 +53,9 @@ NetworkManager::Instance()->Dispatch(...);
 
 注意：单例创建**不是线程安全的**（依赖 C++17 inline static），框架保证在启动阶段单线程初始化完成后才被并发访问。
 
-## 修过的坑
+## 注意点
 
-- `strutil::format` 结果短于 SSO capacity 时返回空串的问题已修复。
+- `strutil::format` 结果短于 SSO capacity 时返回空串的问题已修复，有涉及格式化路径时可加用例兜底。
 - `AppTypeMgr::TryGetServerIpPort` 对缺失节点、非法字段、语法错误、文件缺失都给出明确报错
   （`tests/unit/config_validate_test.cpp` 覆盖）。
 

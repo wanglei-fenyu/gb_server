@@ -17,12 +17,14 @@
 
 ```
 IO 线程收到消息
-   └─ NetworkManager::Dispatch → Router（按 MessageType % 10000 映射 ServiceWorkerType）
+   └─ NetworkManager::Dispatch → Router::ResolveWorkerIndex(type, uid)
+        │   uid == 0 → 主线程（Worker 0）
+        │   其它 → 实体路由表查绑定；未绑定且是入口类消息则按 uid hash 兜底选 Normal Worker
         └─ Worker::Post(任务)  → concurrentqueue 无锁队列
              └─ Worker 线程帧循环取出执行（可能调 Lua 函数、发 RPC、起定时器）
 ```
 
-`ServiceWorkerType`：`Normal=0`、`AI=1`、`Navigation=2`。
+`ServiceWorkerType`：`Normal=0`、`AI=1`、`Navigation=2`，由各服务注册的 resolver 按消息类型决定；没有默认的 `% 10000` 映射，未显式设置 resolver 的消息统一走 Normal Worker。
 用 `WorkerManager::Instance()->GetCurWorker()` 可以拿到当前线程所属的 Worker。
 
 ## 多逻辑 Worker（分片）
@@ -32,7 +34,7 @@ IO 线程收到消息
 - 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
 - 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；网络消息由 `Router::ResolveWorkerIndex(type, uid)` 选目标 Worker，与 NATS 分片订阅的取模规则一致。
-- 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../docs/NATS_ROUTING.md#5-多逻辑-worker-分片进程内)。
+- 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
 
 ## Lua 状态与热重载
 

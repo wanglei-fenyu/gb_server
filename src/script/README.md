@@ -1,143 +1,115 @@
-# Lua 模块：沙箱收紧与热重载（lua）
+# Lua 模块：脚本怎么加载、沙箱管什么、热重载怎么生效
 
-源码：`src/script/lua_sandbox.{h,cpp}`、`src/script/lua_reload.{h,cpp}`、`src/worker/worker.*`、
-`src/timer/timer*`、`src/network/manager/network_manager.*`、`src/observability/admin_server.cpp`。
-测试：`tests/unit/lua_sandbox_reload_test.cpp`、`tests/unit/timer_test.cpp`、`tests/lua/**`。
+一句话：**业务脚本放 `script/`，改完原文件即可热更**——开发机保存约 1 秒自动生效，线上用一条 GM 命令触发，
+失败不切换、成功可回滚，生产模式下脚本碰不到操作系统。
 
-## 1. 设计要点
+相关代码：`src/script/lua_sandbox.*`、`lua_reload.*`、`script.*`、`src/worker/worker.*`、`src/observability/admin_server.cpp`。
 
-- **脚本以 `script/` 源文件为唯一来源**：没有版本目录、没有 `manifest.json`、不需要发布脚本；
-  改完原文件即可热更。
-- **两种触发方式**：debug 用 watcher 自动检测（约 1 秒生效）；release 关闭 watcher，用 GM 命令
-  `POST /admin/lua/reload` 触发。
-- **失败不切换**：先在临时 Lua 状态把全部脚本预检编译一遍，再逐 Worker 在帧边界切换；任一失败旧版本继续服务。
-- **可回滚**：每次成功在内存保留 last-good 快照，`POST /admin/lua/rollback` 一键切回。
-- **沙箱兜底**：生产模式关闭 `io/debug/ffi/jit`、`os` 只留时间函数、`require` 限定在脚本目录内。
+## 1. 入口脚本怎么选
 
-## 2. 配置
+每个 Worker 启动/热重载时执行一个入口脚本，规则在 `lua_reload::ResolveWorkerEntry(cfg, is_main)`：
 
-`res/config/config.yml` 的 `lua:` 段（敏感信息不在这里，见 [配置说明](../../res/config/README.md)）：
+| Worker 类型 | 配置键 | 默认入口 |
+|---|---|---|
+| 普通业务 Worker（1..N） | `lua.entry` | `server/<服务>/main.lua`（db / game / scene / gateway） |
+| 主线程 Worker（0） | `lua.main_entry` | `common/main_worker.lua` |
+
+- `entry` / `main_entry` 都相对脚本根目录 `lua.dir`（默认 `../script`），用 `/` 分隔；路径会被归一化，拒绝 `..` 和绝对路径。
+- 主线程入口是**所有 C++ 服务共用的通用脚本**，不放具体业务；也可以随时在 `config.yml` 里把 `main_entry` 改成任意路径切换（改完重启该服务生效）。
+- 主线程与普通 Worker 的入口互相独立，热重载时各自重新加载自己的入口。
+- Go 服务（login / mail / chat）不加载 Lua。
+
+## 2. 配置（`res/config/config.yml` 的 `lua:` 段）
 
 ```yaml
-# 开发：改 script/ 下任意 .lua（common/ 或 server/<服务>/）保存后约 1s 自动生效，完整标准库 + LuaPanda
-lua: { watch: true, debug: true, watch_interval_ms: 500, debounce_ms: 400, dir: ../script, entry: "" }
+# 开发：保存 script/ 下任意 .lua 约 1s 自动生效，完整标准库 + LuaPanda
+lua: { watch: true, debug: true, watch_interval_ms: 500, debounce_ms: 400, dir: ../script, entry: "", main_entry: "" }
 
 # 线上：不监听文件，GM 命令触发，生产沙箱
-lua: { watch: false, debug: false, watch_interval_ms: 500, debounce_ms: 400, dir: ../script, entry: "" }
+lua: { watch: false, debug: false, watch_interval_ms: 500, debounce_ms: 400, dir: ../script, entry: "", main_entry: "" }
 ```
 
-| 键 | 缺省（Debug / Release） | 说明 |
+| 键 | 默认（Debug / Release） | 说明 |
 |---|---|---|
-| `watch` | `true` / `false` | 是否轮询脚本目录自动热载（默认跟随 `MY_DEBUG_MODE`） |
-| `debug` | `true` / `false` | `true`：完整标准库 + `socket.core` + `debug/start_debug.lua`；`false`：生产沙箱 |
-| `watch_interval_ms` | 500 | 轮询间隔（100..10000，越界截断） |
-| `debounce_ms` | 400 | 目录变更去抖窗口 |
+| `watch` | `true` / `false` | 是否轮询脚本目录并自动热载（默认跟随 `MY_DEBUG_MODE`） |
+| `debug` | `true` / `false` | `true`：完整标准库 + `socket.core` + LuaPanda；`false`：生产沙箱 |
+| `watch_interval_ms` | 500 | 轮询间隔，100..10000（越界截断） |
+| `debounce_ms` | 400 | 文件变更去抖窗口 |
 | `dir` | `../script` | 脚本根目录（相对 res 根解析） |
-| `entry` | `""`（自动推导） | 入口脚本（相对 `dir`，`/` 分隔）。留空按当前服务名推导：`db→server/db/main.lua`、`game→server/game/main.lua`、`scene→server/scene/main.lua`、`gateway→server/gateway/main.lua`；无服务上下文（单测）时回退 `main.lua` |
+| `entry` | `""`（按服务推导） | 普通 Worker 入口，见上表 |
+| `main_entry` | `""`（用 `common/main_worker.lua`） | 主线程入口 |
 
-> 未配置 `lua:` 段时行为取代码缺省值（`src/script/lua_reload.cpp`：`debug = MY_DEBUG_MODE`、
-> `watch = debug`，入口仍按服务名推导）。线上部署建议显式写 `watch: false`、`debug: false`。
->
-> 脚本目录分层：`script/common/`（共用库/引导，如 `common.bootstrap`）、`script/server/<service>/main.lua`（各服务入口）、`script/debug/`（LuaPanda）。历史测试脚本归档在 `tests/lua/legacy/`。
+没配 `lua:` 段时取代码默认值（`debug = MY_DEBUG_MODE`、`watch = debug`）。线上部署建议显式写 `watch: false`、`debug: false`。
+脚本目录分层：`script/common/`（公共库，如 `main_worker.lua`、`bootstrap.lua`）、`script/server/<服务>/main.lua`（各服务入口）、
+`script/debug/`（LuaPanda，仅 `debug=true` 加载）。
 
-## 3. 沙箱（`debug=false`）
+## 3. 生产沙箱（`debug=false`）能写什么
 
-### 3.1 标准库矩阵
-
-| 能力 | 生产沙箱（`debug=false`） | 开发（`debug=true`） |
+| 能力 | 生产沙箱 | 开发（`debug=true`） |
 |---|---|---|
-| `base` / `string` / `table` / `math` / `bit32` / `coroutine` / `utf8` / `package` | 保留 | 保留 |
-| `io` / `debug` / `ffi` / `jit` | **不打开**（全局置 nil） | 按原行为全开 |
-| `os` | 仅保留 `time`、`clock`、`date` | 全量 `os` |
-| `os.execute/remove/rename/getenv/...` | 移除 | 可用 |
-| `load` / `loadstring` / `loadfile` / `dofile` | 禁用（全局置 nil） | 可用 |
-| `string.dump` | 禁用 | 可用 |
-| `package.loadlib` / `package.cpath` | 剥离，仅保留 preload/Lua 两个 searcher | 可用 |
-| `require` | 仅允许脚本根目录下的 `.lua`；拒绝 `..`、绝对路径、反斜杠、非法字符、空名 | 原有 `package.path` 行为 |
-| `socket.core` / `debug/start_debug.lua`（LuaPanda） | 不加载 | 加载（缺失仅告警） |
+| `base` / `string` / `table` / `math` / `bit32` / `coroutine` / `utf8` | 保留 | 保留 |
+| `io` / `debug` / `ffi` / `jit` | 不打开（全局置 nil） | 全开 |
+| `os` | 只留 `time`、`clock`、`date` | 全量 |
+| `load` / `loadstring` / `loadfile` / `dofile` / `string.dump` | 禁用 | 可用 |
+| `package.loadlib` / `package.cpath` | 剥离，只留 preload + Lua 两个 searcher | 可用 |
+| `require` | 只允许脚本根目录内 `.lua`；拒绝 `..`、绝对路径、反斜杠、非法字符、空名 | 原有 `package.path` |
+| `socket.core` / LuaPanda | 不加载 | 加载（缺失只告警） |
 
-实现方式：`OpenLibraries(sol::state&, bool debug)` 只打开必要库，随后执行内嵌 Lua prelude
-（移除动态加载入口、收敛 `os`、剥离 `package`、包装 `require` 校验模块名）；`ConfigureRequire`
-设置 `package.path = <root>/?.lua;<root>/?/init.lua`。加固 prelude 执行失败直接抛异常暴露，不静默降级。
+实现上由 `lua_sandbox::OpenLibraries(state, debug)` 只打开必要库，再跑一段内嵌 Lua prelude 收掉危险入口；
+生产模式另用 `ConfigureRequire` 把 `package.path` 限定在 `<root>/?.lua;<root>/?/init.lua`。加固脚本执行失败直接抛异常，不静默降级。
 
-`log.Info` / `log.Warning` / `log.Error` 的文件名和行号由 `src/script/lua_log_source.cpp` 提供：
-用 Lua 核心 API `lua_getstack` / `lua_getinfo` 取调用帧（栈层 1 就是调用日志函数的那层 Lua 帧），
-再作为 `spdlog::source_loc` 传给命名 logger，显示在日志 pattern 的 `%s:%#` 里。
-这里不用 `debug.getinfo`，因为生产沙箱（`lua.debug=false`）会把 `debug` 置成 nil。
-落盘路径规则见 [日志手册](../log/README.md)。
+`log.Info/Warning/Error` 的文件名和行号由 `lua_log_source.cpp` 用 Lua C API（`lua_getstack`/`lua_getinfo`）取调用帧，
+不依赖 `debug` 库，所以沙箱里也能正常打印 `文件:行号`。测试环境用 `SetTestCompat(true)` 打开完整标准库，不影响生产。
 
-### 3.2 脚本加载路径（`Worker::SetupScript`）
+## 4. 热重载怎么工作
 
 ```
-Worker::InitLua()
-  └─ 读取 <root>/<entry> 内容（entry = cfg.entry，默认 server/<service>/main.lua）
-       └─ SetupScript(scriptPtr_, content, err)
-            ├─ lua_sandbox::OpenLibraries(*sp, cfg.debug)
-            ├─ 非 legacy（生产沙箱）: lua_sandbox::ConfigureRequire(*sp, root, err)
-            ├─ _lua_(sp)                    — 注册 log/msgpack/proto/net/rpc/redis/pg/nats/etcd/timer/http 绑定
-            ├─ legacy（debug=true 或测试兼容）: socket.core + debug/start_debug.lua
-            └─ sp->LoadFromMemory(root + "/" + entry, content, err)
+触发：开发模式 watcher 轮询（watch=true）｜ 线上 POST /admin/lua/reload
+  └─ LuaReloadManager::Reload(dry_run, workers)
+       ├─ 扫描 root 下全部 *.lua → 内容快照 + sha256 → 版本号 src#<前8位>
+       ├─ 在临时 Lua 状态里把全部脚本预检编译一遍（不执行）→ 失败直接返回 file:line，旧版本不动
+       ├─ dry_run=true 到此结束
+       └─ 逐 Worker 在帧边界切换：
+            OnHotLeave()（可选）→ 新建 sol::state（沙箱 + 绑定 + 新入口脚本）
+            → OnHotEnter()（可选）→ 取消旧脚本代定时器 → 换上新状态
 ```
 
-- `log` 绑定按值捕获 `scriptPtr`，文件名和行号由 `LuaLogSourceAt` 取，不依赖 `debug` 库。
-- 单元测试通过 `gb::lua_sandbox::SetTestCompat(true)`（见 `tests/lua/lua_runner.cpp`）使用完整标准库，
-  不影响生产；`tests/lua/**` 的 30 个集成用例与 40 个单元用例保持通过。
+- **失败不切换**：预检失败、入口脚本执行失败，都不会动任何 Worker，旧版本继续服务。
+- **可回滚**：每次成功后把快照记为 `last_good`，`POST /admin/lua/rollback` 切回；没有 `last_good` 时回滚被拒绝。
+- **旧状态延迟释放**：最近 8 个旧 `sol::state` 留在内存里（防在途异步回调悬空），超过后丢弃最早的。
+- **状态不保留**：新版本是全新的 Lua 状态，全局变量/闭包计数器会清零；需要保留就用钩子。
+- **定时器自动清理**：Lua 注册的定时器带 `owner = worker 的脚本代`，切换时只取消旧脚本代注册的，C++ 侧（`owner=0`）不受影响。
+- **网络注册自动恢复**：`net.Listen` / `http` / `timer.Register` 等在新入口脚本执行时重新注册，立即生效。
+- 版本标识：`src#<所有 .lua 合并后的 sha256 前 8 位>`。
 
-## 4. 热重载
+### 钩子（可选）
 
-### 4.1 完整流程
-
-```
-触发源：DevWatcher（watch=true，轮询 + 去抖）  |  POST /admin/lua/reload（GM 命令）
-  └─ LuaReloadManager::Reload(dry_run, only_workers)
-       ├─ ScanScripts(root)：递归扫描 *.lua → 内容快照 + sha256 指纹（版本号 src#xxxxxxxx）
-       ├─ CompileSnapshot：临时 sol::state 编译全部脚本（不执行）→ 失败直接返回 file:line，旧版本不动
-       ├─ dry_run=true：到此返回
-       └─ 逐 Worker（默认全部，或 only_workers 指定）投递到 Worker 线程、帧边界执行：
-            ├─ OnHotLeave()（旧脚本，可选；出错仅告警）
-            ├─ 新建 sol::state：沙箱 + 绑定 + 新入口脚本 main.lua（使用快照内容）
-            │    失败 → 取消新脚本代定时器，失败 state 放进 retired，旧版本继续服务
-            ├─ OnHotEnter()（新脚本，可选；出错仅告警，不回滚）
-            ├─ TimerManager::UnRegisterTimersByOwner(旧脚本代)
-            ├─ scriptPtr_ = 新 state；旧 state 放进 retired（最多保留 8 个，防在途异步回调悬空）
-            └─ LOG_INFO("[LuaReload] worker=N switched to src#xxxxxxxx (cancelled_old_timers=.. retired=..)")
-       ├─ 成功后：last_good = 当前快照；记录 [LuaReload] action=reload from=.. to=.. workers=.. result=ok
-       └─ 指标：gb_lua_reload_total{result="ok|fail"}、gb_lua_version_info{worker,version}=1
-```
-
-### 4.2 钩子（可选）
-
-在入口脚本（`server/<service>/main.lua`）中导出两个全局函数即可；不导出则不调用：
+在入口脚本里导出这两个全局函数即可，不导出就不调用：
 
 ```lua
--- 旧脚本销毁前执行：保存需要保留的状态（写 Redis/PG/落盘或交给 C++ 侧）
-function OnHotLeave()
-    save_player_cache_to_redis()
+function OnHotLeave()   -- 旧脚本销毁前：保存要保留的状态
+    save_cache_to_redis()
 end
 
--- 新入口脚本执行成功后执行：恢复状态、重建动态数据
-function OnHotEnter()
-    load_player_cache_from_redis()
+function OnHotEnter()   -- 新入口脚本执行成功后：恢复状态
+    load_cache_from_redis()
     log.Info("lua hot-reloaded")
 end
 ```
 
-- `OnHotLeave` 报错：记日志告警，继续切换。
-- `OnHotEnter` 报错：记日志告警，不回滚（此时入口脚本的注册已生效）。
-- 入口脚本自身执行失败或预检失败：**不切换任何 Worker，旧版本继续服务**。
+`OnHotLeave` / `OnHotEnter` 报错只记告警，不回滚；入口脚本自身失败才是不切换。
 
-### 4.3 Watcher（仅 `watch=true`）
+### Watcher（仅 `watch=true`）
 
-- `ServerApp::OnStartup` 中调用 `LuaReloadManager::StartWatcher()`；启动时无论是否开启 watch 都会先
-  记录一次初始脚本快照（作为首次 reload 的 last-good）。`OnStopNetwork` / `OnCleanup` 中 `StopWatcher()`。
-- 线程每 `watch_interval_ms` 扫描目录；发现 mtime/size/sha256 变化后等待 `debounce_ms` 去抖，
-  确认文件写完再触发 Reload。预检失败时只记录错误、不反复重试，旧版本继续服务。
-- 进程间独立：db/game/gateway/login 各自 watcher。
+`ServerApp::OnStartup` 启动 watcher，`OnStopNetwork` / `OnCleanup` 停掉；启动时先记一次初始快照作为首次 reload 的 `last_good`。
+线程每 `watch_interval_ms` 扫目录，发现 mtime/size/sha256 变化后等 `debounce_ms` 去抖再触发；预检失败只记日志，不反复重试。
+每个进程各自 watcher，互不影响。
 
-### 4.4 GM 命令（admin 接口）
+## 5. GM 命令（admin 端口）
 
-所有命令走 admin 端口（instance_id=1：db `30100` / game `30200` / scene `30300` / gateway `30400`），
+所有命令走 admin 端口（实例 1：db 30100 / game 30200 / scene 30300 / gateway 30400），
 需 `Authorization: Bearer $GB_ADMIN_TOKEN`，并写审计日志 `[Admin] op=lua.reload|rollback ...`。
+多实例/多机需要逐个端口下发同一条命令。
 
 ```bash
 # 预检（只编译不切换）
@@ -145,66 +117,49 @@ curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"dry_run":true}'
 
-# 灰度单个 Worker
+# 灰度一个 Worker
 curl -X POST http://127.0.0.1:30400/admin/lua/reload \
   -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
   -d '{"workers":[0]}'
 
 # 全量（不传 workers 或空数组）
 curl -X POST http://127.0.0.1:30400/admin/lua/reload \
-  -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{}'
+  -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
-# 回滚到上次成功版本（可带 workers 灰度）
+# 回滚到上次成功版本（也可带 workers 灰度）
 curl -X POST http://127.0.0.1:30400/admin/lua/rollback \
-  -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" \
-  -d '{}'
+  -H "Authorization: Bearer $GB_ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}'
 
-# 状态
+# 当前版本 / last_good / watcher 状态
 curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua/status
 ```
 
 | 接口 | 请求体 | 响应 |
 |---|---|---|
-| `POST /admin/lua/reload` | `{"dry_run":bool,"workers":[int]}`（均可省略/空） | `{"ok","dry_run","from","to","error","workers":[{"worker","ok","error"}]}`；失败返回 400 |
-| `POST /admin/lua/rollback` | `{"workers":[int]}`（可省略） | 同上（`from/to` 为回退前后版本） |
+| `POST /admin/lua/reload` | `{"dry_run":bool,"workers":[int]}`（都可省） | `{"ok","dry_run","from","to","error","workers":[{"worker","ok","error"}]}`，失败 400 |
+| `POST /admin/lua/rollback` | `{"workers":[int]}`（可省） | 同上，`from/to` 为回退前后版本 |
 | `GET /admin/lua/status` | — | `{"current","last_good","watch","last_action","last_result","last_time"}` |
 
-版本标识：`src#<sha256 前 8 位>`（所有 `.lua` 文件内容合并指纹）。没有 last-good 时 rollback 拒绝并返回错误。
+指标：`gb_lua_reload_total{result="ok|fail"}`、`gb_lua_version_info{worker,version}=1`。
 
-### 4.5 热重载相关的基础设施改造
+## 6. 能热更什么、不能热更什么
 
-| 位置 | 改造 |
+| 能 | 不能 |
 |---|---|
-| `src/timer/timer.h/.cpp`、`timer_manager.*` | `Timer` 增加 `owner_` 归属标签；`RegisterTimer/RegisterSystemTimer` 增加 `owner` 参数；新增 `UnRegisterTimersByOwner(owner)`（`owner=0` 的 C++ 定时器永不批量清理） |
-| `src/timer/register_timer.cpp` | Lua 定时器注册传入 `worker->GetLuaGeneration()`，热重载时只取消旧脚本代定时器 |
-| `src/worker/worker.h/.cpp` | 新增 `lua_generation_`（初始 1，成功切换 +1）、`GetLuaGeneration()`、`ReloadLua(fingerprint, files, err)`、退役状态列表 `retired_scripts_`（最多 8 个）、`SetupScript`、`RunLuaHook`；`InitLua` 改为从快照/磁盘读入口脚本（`cfg.entry`，默认 `server/<service>/main.lua`）内容并走 `SetupScript`，调试器路径为 `debug/start_debug.lua` |
-| `src/app/server_app.cpp` | 构造期在 `-t` 合法后调 `gb::lua_reload::SetServiceName(AppTypeMgr::GetAppName(appType_))`，用于推导缺省入口 |
-| `src/network/manager/network_manager.*` | `Freeze()` 后 `ListenOption`/`UnListen`/`RegisterOption`/`UnRegister` 写时复制发布新的只读快照，热重载重新注册 `net.Listen`/`net.Register` 立即生效（旧快照不释放，读端无锁安全） |
-| `src/script/script.h/.cpp` | 新增 `LoadFromMemory(chunk_name, content, err)`：`luaL_loadbufferx(..., "t")`（仅文本）+ `lua_pcall`，错误返回 `@<root>/<entry>:line` 定位 |
-| `src/script/register_script.cpp` | `register_log` 按值捕获 `scriptPtr`（避免重载后悬空引用），无 `debug` 库时退化普通日志 |
-| `src/app/server_app.cpp` | `OnStartup` 启动 watcher；`OnStopNetwork`/`OnCleanup` 停止 watcher |
-| `src/observability/admin_server.cpp` / `metric_help.cpp` | 三个 Lua 端点 + `gb_lua_*` 指标 HELP |
+| 入口脚本、`common/`、任意 `.lua` 逻辑、定时器回调、HTTP/RPC/NATS 处理器 | C++ 绑定签名变化、Lua C 扩展（如 `socket.core`） |
+| 通过钩子持久化后恢复的 Lua 状态 | 不写钩子就想跨版本保留的全局变量/闭包状态 |
 
-### 4.6 使用与边界
+- 切换点在 Worker 帧边界；正在跑的异步回调先用旧状态跑完。
+- 开发模式：保存 `script/` 下任意 `.lua` → 约 1 秒 → 日志出现 `[LuaReload] switched to src#xxxxxxxx` 与 `action=reload ... result=ok`；
+  启动日志里的 `entry=...` 可确认各 Worker 加载的入口。
+- 线上：改原文件 → `dry_run` 预检 → `workers:[0]` 灰度 → `{}` 全量 → 有问题 `rollback`。
 
-- **开发**：直接编辑本服务的 `script/server/<service>/main.lua` 或 `script/common/` 下 `.lua`，保存后约 1 秒（500ms 轮询 + 400ms 去抖）自动生效；
-  日志出现 `[LuaReload] switched to src#xxxxxxxx` 与 `action=reload ... result=ok`，启动日志有 `entry=server/<service>/main.lua`。
-- **线上**：改完原文件 → `dry_run` 预检 → `workers:[0]` 灰度 → `{}` 全量；有问题 `rollback`。
-- **能热更**：所有 `.lua` 逻辑（入口脚本、`common/`、定时器回调、HTTP/RPC/NATS 处理器）。
-- **不能热更**：C++ 绑定签名变化、C 扩展、需要跨版本保留的 Lua 全局/闭包状态（用钩子持久化恢复）。
-- Lua 全局与闭包状态不跨版本保留；新状态是全新的 `sol::state`，`require` 模块整份重载，无旧模块缓存串味。
-- 旧状态在内存中保留最近 8 个（避免在途异步回调悬空），超过后释放最早一个。
-- 切换点在 Worker 帧边界；`OnHotEnter` 报错只告警不回滚；预检或入口脚本失败不切换任何 Worker。
+## 7. 测试
 
-## 5. 验证记录
+| 文件 | 覆盖 |
+|---|---|
+| `tests/unit/lua_sandbox_reload_test.cpp` | 沙箱开关、`require` 路径限制、指纹变化、预检定位、dry_run 与无 `last_good` 回滚拒绝、主线程入口默认与外部切换 |
+| `tests/unit/timer_test.cpp` | 定时器按 owner 批量取消 |
+| `tests/lua/unit/`、`tests/lua/integration/` | Lua 侧接口（msgpack、net、proto、timer、log、注册、Redis/PG/NATS/etcd） |
 
-- 单测：`tests/unit/lua_sandbox_reload_test.cpp`（5 cases / 50 assertions）覆盖沙箱、`require` 约束、指纹变化、
-  预检编译定位、`dry_run`/无 last-good 回滚拒绝；`timer_test.cpp` 增加 owner 清理用例。
-- 全量五套件：`[unit]` 126 / 1222、`[lua-unit]` 40、`[lua-integration]` 30、微基准 6、宏基准 3 / 3075，全通过。
-- 实机冒烟（gateway_server）：
-  - debug：保存 `script/server/gateway/main.lua` 约 1 秒后自动热载 2 个 Worker，`OnHotLeave`/`OnHotEnter` 正常；
-  - 语法错误：watcher 预检拦截、旧版本继续服务、不反复重试；admin reload 返回 400 与 `compile failed: ...: ...`；
-  - admin reload/rollback/status 与 `gb_lua_*` 指标正常；
-  - `debug=false` 沙箱模式：`mode=sandbox` 启动正常，日志/定时器/热载正常，旧脚本代 60 秒定时器在重载时
-    `cancelled_old_timers=1` 被取消且未触发。
+完整跑法与基线见 [测试手册](../../tests/README.md)。

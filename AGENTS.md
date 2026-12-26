@@ -151,7 +151,7 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 - Each worker has its own Lua state (sol::state). Main worker (index 0, main thread) runs the frame loop and handles `uid == 0` system messages; Normal Workers (indexes 1..N) each run their own thread/frame loop/Lua state.
 - **Multi-worker sharding**: `config.yml` `worker: {db: 2, game: 4, scene: 2, gateway: 4}` sets Normal Worker count per service (1..64, default 1, restart to apply). `ShardSet<T>` in `src/worker/sharding.h` holds one state object per shard; shard = `key % N`, worker index = shard + 1. Same rule on both paths: Router Stateless `ResolveWorkerIndex(type, uid)` / `GetExecutor` and NATS `ShardIndexOf(key, N)`. `NetworkManager` keeps `ListenMap`/`RpcInterfaceMap` per worker slot (registered by current thread's worker slot; lookup falls back to slot 0, frozen per slot). NATS sharded subscription `NatsManager::RegisterShardSlot(subject, queue, worker_index, key_of, handler)` creates one NATS subscription per `(queue, subject)` per process; `ActivateSharded()` is called at the end of `ServerApp::OnStartup`; Lua uses `nats.SubscribeSharded(subject, queue, handler[, mode])`. Services split per-shard state in `server/*/ *_shard.h` (`gateway`: SessionTable/PendingReplyTable/GatewayHandlers; `game`: PlayerTable/GateSelector/GameLoginService/handlers, load report only from shard 0 aggregating atomic `PlayerTable::Size()`; `db`: RouteTable with mutex, 7 subjects queue `db-svc`, key from body player_id or `MakePlayerId(username)`; `scene`: `SceneShard` per worker, router policy `Stateful`, scene owner = `scene_id % N`, player bound via `Router::SubmitBindSingle(player_id, owner_worker, on_applied)` after enter and unbound via `SubmitUnbind` after leave; unbound `MT_Scene_ClientMsg` falls back to uid hash via `AllowUnboundTypes`, then forwarded to the scene owner worker; in-scene action broadcasts locally). TCP/NATS handlers validate `meta.user_unique_id == msg.player_id()` (TCP via 3-arg `MakeNetHandler(meta, session, proto)`). Router runtime binding APIs: `SubmitBindSingle/SubmitUnbind` (thread-safe queue drained in main-thread `FreezeEntityRoutes`, `on_applied` after snapshot publish), `AllowUnboundTypes` (Stateful unbound fallback to Stateless hash for entry message types).
 - Offline notification path: gateway detects disconnect (TCP close via `ServerApp::OnSessionClosed` hook, heartbeat miss, idle timeout) and calls `GatewayHandlers::NotifyOffline`: same-group game over TCP `MT_Game_PlayerOffline` (29) -> `RemovePlayerOnOffline` with epoch guard; scene over NATS group broadcast `gb.scene.<group>.broadcast.player.offline` (`MT_Scene_PlayerOffline`=30). scene has no group assignment (`RuntimeConfig::GroupOf` only knows game/gateway), so `ScenePlayerOfflineSubscribeSubject(group)` falls back to wildcard `gb.scene.*.broadcast.player.offline`; `SceneHandlers` shard subscription keys on `player_id`, forwards via entity route table to the owning worker, evicts with `EvictPlayer` + `SubmitUnbind` and ignores players not in a scene. Metrics: `gb_gateway_offline_notify_total`, `gb_game_player_offline_total`, `gb_scene_offline_removed_total`, `gb_scene_offline_ignored_total`.
-- Router maps `MessageType % 10000` → `ServiceWorkerType` (Normal=0, AI=1, Navigation=2), then within the Normal worker pool selects by key hash / entity route table.
+- Router resolves `MessageType → ServiceWorkerType` via the per-service resolver (default Normal), then selects a worker by entity route table or key hash (`uid == 0` → main worker 0).
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <res>` CLI; no OS-specific IP or win/linux tags.
@@ -513,25 +513,13 @@ struct Meta {
 
 ### Router — ServiceWorkerType resolution
 
-```
-MessageType % 10000 → ServiceWorkerType
-       0 % 10000 = 0  → Normal     (SWT_Normal = 0)
-   10000 % 10000 = 0  → Normal
-   10001 % 10000 = 1  → AI         (SWT_AI = 1)
-   20000 % 10000 = 0  → Normal
-   20001 % 10000 = 2  → Navigation (SWT_Navigation = 2)
-```
+No default `% 10000` mapping anymore: each service registers a resolver via
+`SetServiceTypeResolver(MessageType → ServiceWorkerType)`; without a resolver everything goes to Normal.
+`ResolveWorkerIndex(type, uid)` sends `uid == 0` to Worker 0 (main thread), otherwise looks up the
+entity route table and falls back to a uid hash for entry messages.
 
-**MessageType enum:**
 ```cpp
-enum MessageType : uint32_t {
-    MT_Login          = 0,       // → Normal
-    MT_EnterScene     = 1,       // → Normal
-    MT_AI_Run         = 10000,   // → Normal
-    MT_AI_Skill       = 10001,   // → AI
-    MT_AStar          = 20000,   // → Normal
-    MT_LineFindPath   = 20001,   // → Navigation
-};
+enum class ServiceWorkerType { SWT_Normal = 0, SWT_AI = 1, SWT_Navigation = 2 };
 ```
 
 **Worker selection (PickWorker):** default: `route_id % workers.size()`. Customizable via `SetWorkerIndexSelector`.

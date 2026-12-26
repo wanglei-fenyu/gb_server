@@ -1,9 +1,8 @@
 # tests/ — 单元测试 / Lua 绑定测试 / 微基准 / 宏基准
 
-项目唯一的测试体系，产出单个可执行文件 **`gb_tests`**，基于 Catch2 v3。
-旧 `test/` 目录已删除，其中 97 个细粒度用例与 KCP 多连接测试均已迁入本目录。
-`[unit]` / `[microbench]` / `[macrobench]` / `[lua-unit]` 进程内自包含；
-`[lua-integration]` 需要外部 Redis / PostgreSQL / NATS / ETCD 服务。
+项目唯一的测试体系：一个可执行文件 **`gb_tests`**（Catch2 v3），用 tag 划分五套用例。
+`[unit]` / `[microbench]` / `[macrobench]` / `[lua-unit]` 自己就能跑；
+`[lua-integration]` 需要外部 Redis / PostgreSQL / NATS / ETCD，且要在 `.env` 或环境变量里提供口令。
 
 > 📖 想看"这个模块是干什么的、平时怎么用"，请从 [项目手册总索引](../docs/README.md) 进入各模块目录下的 README；
 > 本文件只讲测试体系本身。
@@ -122,7 +121,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/password_hasher_test.cpp` | `PasswordHasher`：Argon2id PHC 格式前缀与校验、随机盐（同密码两次哈希不同）、错误密码/空输入失败、历史 MD5 兼容并返回 `OkNeedsRehash`、旧参数 Argon2id 标记需重算、非法格式失败、`DummyHash` 合法且不接受任意密码；`ValidateUsername`/`ValidatePassword` 规则与通用错误文案 |
 | `unit/session_token_test.cpp` | `GenerateSessionToken` 64 位小写十六进制且每次不同、格式校验拒绝非法输入、SHA-256 标准向量与 `HashSessionToken`、`ConstantTimeEquals` 语义、`RandomHex` 长度/上限 |
 | `unit/rate_limiter_test.cpp` | `FixedWindowLimiter`：窗口内放行 limit 次后拒绝、窗口滚动重置、不同 key 隔离、`Prune` 清理过期、`max_keys` 超限时有界、非法参数拒绝、`Reset` |
-| `unit/lua_sandbox_reload_test.cpp` | Lua 生产沙箱（io/debug/ffi/jit 关闭、os 白名单、load/dofile/string.dump 禁用、package.loadlib 剥离）；require 仅允许脚本根目录模块并拒绝 `../` 与绝对路径；脚本快照 sha256 指纹随修改变化；预检编译定位语法错误且不执行脚本；`LuaReloadManager` dry_run 成功/失败与无 last-good 时回滚拒绝 |
+| `unit/lua_sandbox_reload_test.cpp` | Lua 生产沙箱（io/debug/ffi/jit 关闭、os 白名单、load/dofile/string.dump 禁用、package.loadlib 剥离）；require 仅允许脚本根目录模块并拒绝 `../` 与绝对路径；脚本快照 sha256 指纹随修改变化；预检编译定位语法错误且不执行脚本；`LuaReloadManager` dry_run 成功/失败与无 last-good 时回滚拒绝；主线程入口默认 `common/main_worker.lua` 与 `lua.main_entry` 外部切换、路径归一化 |
 | `unit/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`LOG_*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
 | `unit/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
 | `unit/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
@@ -183,7 +182,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | 路由 / RPC / 连接指标 | `route_table`、`metrics_instrumentation`、`metrics` |
 | 定时器 / 线程池 / 关闭流程 | `timer`、`thread_pool`、`shutdown` |
 | 多逻辑 Worker / 分片 / NATS 路由 | `sharding`、`scene_shard`、`route`、`nats_subject`；`[lua-integration]` 的 `nats_test` |
-| Lua 沙箱 / 热重载 | `lua_sandbox_reload`、`timer`（按 owner 清理）、`[lua-unit]` 全套 |
+| Lua 沙箱 / 热重载 | `lua_sandbox_reload`（含主线程入口默认值与外部切换）、`timer`（按 owner 清理）、`[lua-unit]` 全套 |
 | 认证 / 密钥 / 限流 | `password_hasher`、`session_token`、`rate_limiter`、`config_value`、`admin_config`、`admin_server` |
 | 日志 / 链路追踪 / 指标 | `log_config`、`trace`、`metrics`、`metrics_instrumentation` |
 | HTTP / JSON 应答 | `json_response`、`trace`（HTTP 头部分）、`admin_server` |
@@ -225,5 +224,5 @@ Release 构建请重新运行基准获取数值。
   使用 `redis.Await` / `pg.Await` / `nats.Await` / `etcd.Await` 协程风格。
 - `[lua]` 用例首次运行时懒初始化 main worker 与 Lua 绑定（不启动完整服务器），
   进程退出前由 `luatest::ShutdownEnv()` 关闭中间件连接。
-- 旧 `script/` 下的 8 个历史测试脚本已归档到 `tests/lua/legacy/` 作参考（不参与测试收集，写死的旧口令已改为环境变量占位），
-  场景已被本目录的 Lua 集成测试覆盖；旧 `test/` 目录已删除。
+- 历史脚本已归档到 `tests/lua/legacy/` 仅作参考（不参与测试收集，写死的旧口令已改为环境变量占位），
+  对应场景由本目录的 Lua 集成测试覆盖。

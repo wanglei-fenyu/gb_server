@@ -33,7 +33,7 @@ int main(int argc, char* argv[]) {
 }
 ```
 
-命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 3 -r "../res"`。
+命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 4 -r "../res"`。
 可选 `-i <实例号>`（1..100，端口 = `port_bases[kind] + app_type * port_stride + (实例号 - 1)`）、`-e <.env 路径>`（实例专属敏感信息）。
 `ServerApp` 用 cxxopts 解析，按 `APP_TYPE` 与实例号去 `res/config/config.yml` 的端口表找 IP/端口启动 TCP 服务；
 同时读取同文件的 `worker.<服务名>`（1..64，缺省 1），用 `CreateWorkerLogic(shard_index, shard_count)` 为每片创建一个 Normal Worker 并注册到 Router；
@@ -76,8 +76,8 @@ int main(int argc, char* argv[]) {
 
 ## 需要注意
 
-- **`App::Init()` 失败路径已修**：以前直接 `return -1`，线程池/Worker 还在访问已析构静态对象导致退出码 139；
-  现在逆序 Cleanup 后返回 -1，`main` 检查后以退出码 1 结束。新增可执行文件务必照抄上面的 main 写法。
+- **`Init()` 失败也要清理**：失败时先逆序 Cleanup 再返回 -1，`main` 检查返回值并以退出码 1 结束；
+  新增可执行文件请照抄上面的 `main` 写法，不要自己直接 `return -1`。
 - 日志配置在 `OnInit` 里通过 `BuildLogOptions()` 读取 `config.yml` 的 `log:` 段，非法配置 fail-fast，见 [日志模块](../log/README.md)。
 - 就绪探针 `/readyz` 的 `server` 项由 `ServerApp` 注册，见 [可观测模块](../observability/README.md)。
 - 进程清单与启动方式见 [服务器进程说明](../../server/README.md)、[运维手册](../../docs/operations/README.md)。

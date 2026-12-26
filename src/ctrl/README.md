@@ -19,16 +19,14 @@
 | 3 | 排空：等 Worker 任务排空，清理在所属线程幂等执行 | — |
 | 4 | 清理：逆序释放 admin → server → worker → 线程池 → 信号处理器 | `OnCleanup()` |
 
-`LoginApp` / `DbServer` 会在第 2 阶段提前关闭各自的 HTTP 与中间件，避免子类悬垂引用。
+`DbServer` 等带额外 HTTP/中间件的子类会在第 2 阶段提前关闭自己的资源，避免被网络层回调时拿到悬垂引用。
 
-## 为什么以前会崩
+## 两条容易出错的约束
 
-`App::Init()` 失败时原先直接 `return -1`，而线程池/Worker 线程还在访问已析构的静态对象，
-导致段错误（退出码 139）。现在按逆序 `Cleanup` 后返回 -1，各 `main` 检查 `app.Init() != 0`
-后打印错误并以退出码 1 结束。实测 gateway/login/db 均可在 0.01~1.5 秒内退出码 0。
-
-另外 `src/network/io/server.cpp` 的 `Stop()` 保留 `io_service_pool` 与维护线程至析构，
-避免 HTTP / Redis / PG 子类在被网络层回调时拿到悬垂引用。
+- **`App::Init()` 失败必须先清理**：失败时按逆序 `Cleanup` 后再返回 -1，`main` 检查 `app.Init() != 0`
+  后打印错误并以退出码 1 结束，否则 Worker/线程池线程可能访问已析构的静态对象导致退出段错误。
+- **`Server::Stop()` 不提前释放 IO 池**：`src/network/io/server.cpp` 把 `io_service_pool` 与维护线程保留到析构，
+  避免 HTTP / Redis / PG 子类在回调里遇到悬垂引用。
 
 ## 怎么用
 

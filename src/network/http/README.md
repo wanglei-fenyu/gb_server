@@ -19,8 +19,7 @@ JSON 应答统一用 glaze 生成，不再手工拼字符串。
 
 ## 1. JSON 应答：不要手拼字符串
 
-以前代码里用 `std::string` 拼 `{"code":0,"msg":"..."}`，遇到引号、反斜杠、中文、换行就容易产出非法 JSON。
-现在统一用 `src/network/http/json_response.h`：
+不要手拼 JSON 字符串（引号、反斜杠、中文、换行很容易拼出非法 JSON），统一用 `src/network/http/json_response.h`：
 
 ```cpp
 #include "network/http/json_response.h"

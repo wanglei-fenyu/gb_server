@@ -22,7 +22,7 @@
 | 4 | 中间件准备 | PG / Redis / NATS / etcd 容器 | `docker ps` 4 个 healthy |
 | 5 | 配置 | `res/config/.env` + `config.yml` | 启动不 fail-fast |
 | 6 | 首次启动 | 单进程 | `/healthz` = 200 |
-| 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 / Grafana 看板（可选） | `/targets` 4 个 UP、巡检脚本全 OK |
+| 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 / Grafana 看板（可选） | `/targets` 全部 UP（单实例 7 个 / 多实例 10 个）、巡检脚本全 OK |
 | 8 | 多实例部署 | `deploy/` 目录（生成器产物） | 端口清单无冲突 |
 | 9 | **脚本启动** | `start_all.*` / `stop_all.*` | 一键拉起 + 一键巡检 + 优雅关闭 |
 
@@ -178,8 +178,8 @@ export GB_TEST_PG_PASSWORD=... GB_TEST_REDIS_PASSWORD=...
 $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 章）
 ```
 
-**基线**：`[unit]` 231 cases / 1601 assertions；`[lua-unit]` 7 文件 40 cases；
-`[lua-integration]` 4 文件 30 cases；`[microbench]` 6 cases；`[macrobench]` 3 cases / 3075 assertions。
+**基线**：`[unit]` 299 cases / 1967 assertions；`[lua-unit]` 7 文件 40 cases；
+`[lua-integration]` 4 文件 32 cases；`[microbench]` 6 cases；`[macrobench]` 3 cases / 3075 assertions。
 不带筛选参数时 `gb_tests` 会**按套件分进程**运行（各套件对 main worker / thread_local 的假设互斥）。
 
 > 验收标准：五套件全部 `All tests passed`。任何失败先别往下走。
@@ -580,7 +580,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30400/metrics | grep 
 ```bash
 sudo mkdir -p /etc/prometheus/secrets
 printf '%s' "$TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
-sudo chmod 600 /etc/prometheus/secrets/admin_token
+sudo chmod 644 /etc/prometheus/secrets/admin_token   # 运行 Prometheus 的用户（容器内是 nobody）必须可读
 ```
 
 也可以放到仓库内 `deploy/prometheus/secrets/admin_token`（已被 `.gitignore` 忽略）。
@@ -650,13 +650,14 @@ docker run -d --name gb-prometheus --network host \
 **Step 5 — 验收**：
 
 ```bash
-curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 "health":"up"
-# 或浏览器打开 http://127.0.0.1:9090/targets，查询 up{job="gb_server"}
+curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均 "health":"up"（当前配置 10 个）
+# 或浏览器打开 http://127.0.0.1:9091/targets，查询 up{job="gb_server"}
 ```
 
 | target 状态 | 原因 |
 |---|---|
 | DOWN + 401 | `admin_token` 文件与进程 token 不一致（注意末尾换行） |
+| DOWN + `permission denied` | token 文件是 600 且属主不是容器用户（Prometheus 容器以 nobody 运行），`chmod 644` 后重启 prometheus |
 | DOWN + connection refused | 进程没起 / 端口没监听 / 容器没用 `--network host` |
 | UP 但没 `gb_*` | 无流量，指标按需出现 |
 
@@ -674,6 +675,7 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 
 通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
 多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
+仓库自带的 `deploy/prometheus/prometheus.yml` 已经列了 game/scene/gateway 的 1、2 号实例（30200/30201、30300/30301、30400/30401，带 `instance_name` 标签）；只跑单实例时删掉 2 号 target 即可。完整上线/验收/排障步骤见 [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)。
 
 > 想直接看图：下一节 7.6.1 用仓库自带的 `deploy/grafana/` 把 Grafana 看板接上
 > （Linux 下与 Prometheus 一起用一条 compose 命令启动）。
@@ -687,16 +689,17 @@ curl -s http://127.0.0.1:9090/api/v1/targets | head -c 500   # 4 个 target 均 
 # 1) token 文件（也可继续用 /etc/prometheus/secrets/admin_token，compose 挂载的是仓库内路径）
 mkdir -p deploy/prometheus/secrets
 printf '%s' "$GB_ADMIN_TOKEN" > deploy/prometheus/secrets/admin_token
-chmod 600 deploy/prometheus/secrets/admin_token
+chmod 644 deploy/prometheus/secrets/admin_token   # 容器内 Prometheus 以 nobody 运行，600 会 permission denied
 
 # 2) 可选：Grafana 管理员密码（不设默认 admin，仅限本地/内网）
 export GB_GRAFANA_PASSWORD='换成你的强口令'
 
 # 3) 一键起 Prometheus + Grafana（Linux host 网络；如已按 7.5 Step 4 起过 gb-prometheus 先 docker rm -f gb-prometheus）
+#    默认 Grafana 端口 3300；要换端口用 GB_GRAFANA_PORT=3001 docker compose ... up -d 重建容器
 docker compose -f deploy/grafana/docker-compose.yml up -d
 ```
 
-打开 `http://127.0.0.1:3000`（`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
+打开 `http://127.0.0.1:3300`（或 `GB_GRAFANA_PORT` 指定的端口；`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
 **Dashboards → gb_server → gb_server 运行总览**：
 
 | 看板行 | 内容 |
@@ -709,7 +712,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 | 中间件连接 | redis/pg/nats/etcd 连接状态、重连与失败速率、NATS 发布/丢弃 |
 | Lua 热重载 | 1 小时重载次数（ok/fail）、各 Worker 生效版本 |
 
-- 验证：`curl -s http://127.0.0.1:3000/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 `/targets` 4 个 UP。
+- 验证：`curl -s http://127.0.0.1:3300/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 targets 全部 UP（单实例 7 个，2 号实例齐全时 10 个）。
 - **No data 属正常**：指标按首次使用出现（要有连接/消息/RPC/认证等事件），把时间范围拉到 1h 或先制造流量。
 - 面板查询用 `$__rate_interval`（Grafana 按 15s 抓取间隔自动取 ≥4 个采样点），告警规则仍用固定 `[5m]`。
 - **Docker Desktop（Windows/macOS）不支持 host 网络**：按 `deploy/prometheus/README.md` 7.2 节方式 B
@@ -960,7 +963,7 @@ deploy_prod\stop_all.bat    :: 或根目录 stop_all.bat（taskkill /F）
 ```bash
 sleep 3
 python tools/check_health.py --ports 30100,30200,30300,30400   # C++ admin；按生成器 README 改
-curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"up"' | wc -l
+curl -s http://127.0.0.1:9091/api/v1/targets | grep -o '"health":"up"' | wc -l
 tail -20 logs/gateway/gateway1_*.log
 ```
 
@@ -992,7 +995,7 @@ cp res/config/.env.example res/config/.env && $EDITOR res/config/.env
 # 6 监控 token
 TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
 sudo mkdir -p /etc/prometheus/secrets && printf '%s' "$TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
-sudo chmod 600 /etc/prometheus/secrets/admin_token
+sudo chmod 644 /etc/prometheus/secrets/admin_token   # 运行 Prometheus 的用户（容器内是 nobody）必须可读
 promtool check config deploy/prometheus/prometheus.yml && promtool check rules deploy/prometheus/alert_rules.yml
 # 7 生成部署目录
 python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 --login 3 --mail 1 --chat 1 \

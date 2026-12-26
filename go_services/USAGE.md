@@ -42,18 +42,18 @@
 在项目根目录执行：
 
 ```bash
-# 构建全部 Go 服务
 cd go_services
-go build -trimpath -o bin/login-server.exe ./cmd/login
-go build -trimpath -o bin/mail-server.exe ./cmd/mail
-go build -trimpath -o bin/chat-server.exe ./cmd/chat
-go build -trimpath -o bin/robot.exe ./cmd/robot          # 全链路自测机器人
-# Windows 无 make 时可直接用上面几条；有 make 的环境可执行 make build
+make build                      # Linux / macOS / 有 make 的 Windows 环境
+# Windows 没有 make 时逐条构建（产物在 bin/，加 .exe 后缀）
+go build -trimpath -o bin/login-server ./cmd/login
+go build -trimpath -o bin/mail-server  ./cmd/mail
+go build -trimpath -o bin/chat-server  ./cmd/chat
+go build -trimpath -o bin/robot        ./cmd/robot    # 全链路自测机器人（可选）
 
-# 启动（与 C++ 完全一致的启动参数）
-./bin/login-server.exe -t 5 -i 1 -e ../../res/config/.env -r ../../res
-./bin/mail-server.exe  -t 6 -i 1 -e ../../res/config/.env -r ../../res
-./bin/chat-server.exe  -t 7 -i 1 -e ../../res/config/.env -r ../../res
+# 手动启动（平时直接用根目录的 quick_start.sh / start_all.sh 即可）
+./bin/login-server -t 5 -i 1 -e ../../res/config/.env -r ../../res
+./bin/mail-server  -t 6 -i 1 -e ../../res/config/.env -r ../../res
+./bin/chat-server  -t 7 -i 1 -e ../../res/config/.env -r ../../res
 ```
 
 启动日志应出现 `服务已启动 app_type=6 service=mail instance=1 http=[::]:18600 ...`。
@@ -152,7 +152,6 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 | `GB_ADMIN_TOKEN` | `admin.token` | `/metrics`、`/admin/log/level` 的 Bearer 鉴权；为空不鉴权 |
 | `GB_ETCD_URL` | `etcd.url` | 逗号分隔多端点；为空不启用 etcd |
 | `GB_ADVERTISE_IP` | `config.yml` 的 `advertise_ip` | etcd 服务注册地址；通配地址回退 `127.0.0.1`（C++ 侧则直接 fail-fast） |
-| ~~`GB_LOGIN_DB_HTTP_ADDR`~~ | 已废弃 | login 已改为 NATS 直连 db，不再需要 db HTTP 上游 |
 | `SVC_NATS_URL` | `nats://127.0.0.1:4222` | 仅 `nats.url` 缺失时兜底 |
 | `SVC_HTTP_ADDR` | `:8080` | **仅纯 env 回退模式生效**；有 config.yml 时被忽略 |
 
@@ -307,7 +306,7 @@ mail / chat 分别用 `-t 6` / `-t 7` 与 `18600` / `18700`。
 cd go_services
 go test ./...                                   # 单测（不需要 NATS/etcd）
 go vet ./...                                    # 静态检查
-make build                                      # 构建全部 Go 服务（Windows 用 go build）
+make build                                      # 构建全部 Go 服务（Windows 无 make 用 go build，见第 2 节）
 SVC_TEST_NATS_URL=nats://host:4222 go test ./internal/common/natsclient -run Integration -v
 cd res/proto && ./proto_go.sh                    # 重新生成 go_services/protobuf/*.pb.go
 python3 ../tools/gen_deploy.py --login 1 --mail 1 --chat 1 --go-bin-dir go_services/bin  # 项目根执行

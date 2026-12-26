@@ -1,24 +1,23 @@
 # 服务器进程（server）
 
-一句话：**4 个可执行进程，每个目录下是 `main.cpp` + 一个 App 子类 + CMakeLists**。
-它们都继承 `src/app/server_app.h` 的 `ServerApp`，共享同一套生命周期与网络基础设施。
+一句话：**4 个 C++ 可执行程序，每个目录一个 `main.cpp` + 一个 `App` 子类 + `CMakeLists.txt`**。
+它们都继承 `src/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
+（登录/邮件/聊天已经是 Go 服务，在 `go_services/`，不在这里。）
 
-## 目录里有什么
+## 四个进程
 
-| 目录 | App 类 | APP_TYPE | 职责 | 业务 TCP / HTTP | admin（instance_id=1） |
+| 目录 | App 类 | APP_TYPE | 做什么 | 业务 TCP / HTTP（实例 1） | admin（实例 1） |
 |---|---|---|---|---|---|
-| `db_server/` | `DbServer` | 1 (`APP_DB`) | 数据库服，提供认证 HTTP 接口 | 11100 / 20100 | 30100 |
-| `game_server/` | `GameApp` | 2 (`APP_GAME`) | 游戏服 | 11200 / — | 30200 |
-| `scene_server/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服 | 11300 / — | 30300 |
-| `gateway_server/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关 | 11400 / — | 30400 |
+| `db_server/` | `DbServer` | 1 (`APP_DB`) | 数据库服：认证接口 + 共享花名册（NATS） | 11100 / 20100 | 30100 |
+| `game_server/` | `GameApp` | 2 (`APP_GAME`) | 游戏服：玩家表、处理 gateway 转来的客户端消息、掉线移出 | 11200 / — | 30200 |
+| `scene_server/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服：场景/实体分片、经 NATS 收场景事件、掉线移出玩家 | 11300 / — | 30300 |
+| `gateway_server/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关：客户端长连接、心跳、会话表、按路由转发给 game/scene | 11400 / — | 30400 |
 
-> 登录服已经移到 Go（`go_services/cmd/login`，`APP_LOGIN=5`，`go_http` 18500）。
-> 它在 `/api/register`、`/api/login` 校验完请求参数后，通过 NATS 调 db 做注册 / 密码校验 / 选组，
-> 再让选中的 game 记录玩家并选同组 gateway，最后把 gateway 地址和 token 返回客户端。
+端口公式 `port_bases[kind] + app_type * port_stride + (instance_id - 1)`；2 号实例就是上表每个端口 +1。
 
-每个目录固定三个文件：`main.cpp`、`XxxApp.h/.cpp`（db_server 是 `DbServer.h/.cpp`）、`CMakeLists.txt`。
+## 启动方式
 
-## main.cpp 统一写法
+`main.cpp` 统一写法：
 
 ```cpp
 int main(int argc, char* argv[]) {
@@ -29,20 +28,38 @@ int main(int argc, char* argv[]) {
 }
 ```
 
-启动参数最少 `-t <app_type> -r <res_path>`。日常用根目录脚本：
+最少参数 `-t <app_type> -r <res_path>`，可选 `-i <实例号 1..100>`、`-e <.env 路径>`。
+日常用根目录脚本，例如：
 
-```bat
-start_process.bat -s db      -t Debug
-start_process.bat -s game    -t Debug
-start_process.bat -s gateway -t Debug
-start_process.bat -s login   -t Debug
+```bash
+./start_process.sh -s db      -t Debug
+./start_process.sh -s game    -t Debug
+./start_process.sh -s gateway -t Debug
 ```
 
-脚本会检查 `GB_ADMIN_TOKEN` 等环境变量，详见 [运维手册](../docs/operations/README.md)。
+脚本会检查 `GB_ADMIN_TOKEN` 等必填环境变量，说明见 [运维手册](../docs/operations/README.md)。
 
-## 只有 db_server 有对外业务接口
+## 四个服务各自做什么
 
-`db_server` 基于 `server_http.hpp` 提供认证接口（**只接受 JSON 请求体，≤ 8KiB**）：
+- **db_server**：账号注册/登录/会话校验（[安全模块](../src/security/README.md)），并对外提供共享花名册——
+  `gb.player.route.get` 查玩家落在哪个组/哪个 game、`gb.auth.login` 校验密码、`gb.player.route.pick` 选组与 gateway。
+  Go 的 `login-server` 就靠这些 NATS 接口完成登录。
+- **gateway_server**：管客户端 TCP 会话。首包按 `player_id` 向 db 查路由（`gb.player.route.get`），
+  确认属于本组且有对应 game 后绑定会话；之后客户端消息走 TCP 专线转给同组 game（回包按 `sequence` 原路送回），
+  邮件/聊天走 NATS 转出去；心跳（ping/pong）和空闲超时踢线在 `GatewayWorkerLogic`；
+  会话断开会通知同组 game（TCP）和玩家当前所在的 scene（NATS 组广播，见 [NATS 路由规范](../docs/NATS_ROUTING.md)）。
+  会话按 `player_id` 分片存在对应 Worker，IO 线程断线回调再投递回该 Worker。
+- **game_server**：每个玩家一个 `PlayerTable` 槽位；收到 gateway 转来的消息按玩家分片处理，
+  收到离线通知时按 `player_id + epoch` 移出玩家（epoch 不一致说明已被顶号，不误删新会话）。
+- **scene_server**：场景与实体按 `scene_id` / 实体分片到 Worker；订阅 `gb.scene.*.broadcast.*` 事件，
+  收到 `player.offline` 时只在本片处理，玩家不在本片则按实体路由表转给绑定的 Worker。
+
+> ⚠️ 现状：gateway 还没有在握手时校验会话 token（没有调用 db 的 `/api/session/verify`），
+> 绑定依据是客户端声明的 `player_id`。接鉴权时在 `GatewayHandlers` 首包绑定前加一次校验即可，这是待补项，不是 bug。
+
+## db_server 的 HTTP 接口
+
+基于 `server_http.hpp`，**只收 JSON 请求体、≤ 8 KiB**，端口 20100（实例 1）：
 
 | 接口 | 说明 |
 |---|---|
@@ -51,15 +68,11 @@ start_process.bat -s login   -t Debug
 | `POST /api/session/verify` | 校验会话 token |
 | `POST /api/logout` | 注销（幂等） |
 
-密码用 Argon2id 存储、会话 token 存 Redis（只存 SHA-256）、登录/注册有限流。
-完整说明见 [安全模块](../src/security/README.md)。
+密码 Argon2id 存储、会话 token 只存 SHA-256 到 Redis、登录注册有限流，详见 [安全模块](../src/security/README.md)。
 
-> ⚠️ `gateway_server` 目前仍是空壳，尚未在客户端握手中调用 `/api/session/verify`。
-> 这是待补的业务功能，不是 bug。
+## 每个进程都有管理面
 
-## 管理面（每个进程都有）
-
-三个探针免鉴权，其余需 Bearer token：
+三个探针免鉴权，其余要 Bearer token：
 
 ```bash
 curl http://127.0.0.1:30400/healthz          # 存活（gateway 实例 1）
@@ -69,9 +82,9 @@ curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
   http://127.0.0.1:30400/admin/lua/reload -d '{}'
 ```
 
-端点清单见 [可观测模块](../src/observability/README.md)。
+监听地址是 `GB_BIND_IP`（常见 `0.0.0.0`，内网访问，不要暴露公网）。端点全集见 [可观测模块](../src/observability/README.md)。
 
 ## 构建约定
 
-所有可执行文件都会 glob 收集 `src/` 下**全部**源文件 + `protobuf/` 生成代码 + 自身目录源码，
-因此不存在"按文件选择性编译"；新增源文件放进 `src/` 后需要重新 `cmake` 生成。见 [构建配置](../cmake/README.md)。
+所有可执行文件都会收集 `src/` 下**全部**源文件 + `protobuf/` 生成代码 + 自身目录源码，
+新增 `.cpp` 后重跑一次 cmake 让 glob 生效即可，不存在"按文件选择编译"。见 [构建配置](../cmake/README.md)。
