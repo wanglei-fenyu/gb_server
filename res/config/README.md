@@ -25,6 +25,9 @@
 首次使用：
 
 ```bash
+# 方式一：脚本生成/补全（Linux 用 init_env.sh，Windows 用 init_env.bat）
+tools/init_env.sh --host-ip 192.168.31.186     # 自动补默认值、生成 token、同步 Prometheus admin_token
+# 方式二：手动复制后编辑
 cp res/config/.env.example res/config/.env
 # 填入 GB_ADMIN_TOKEN（≥16 字符）、GB_PG_PASSWORD、GB_REDIS_PASSWORD、各 HOST / URL，
 # 以及 GB_ADVERTISE_IP（本机真实可达 IP，不能是 0.0.0.0）
