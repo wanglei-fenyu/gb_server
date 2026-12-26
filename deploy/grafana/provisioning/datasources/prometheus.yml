@@ -2,9 +2,9 @@
 #
 # 与 ./dashboards/gb_server_overview.json 配套：
 #   - uid 固定为 gb-prometheus，看板 JSON 里的面板按该 uid 引用数据源；
-#   - url 对应 host 网络下的 Prometheus（127.0.0.1:9090）；
+#   - url 对应 host 网络下的 Prometheus（127.0.0.1:9091；默认避开常被 Clash/mihomo 占用的 9090）；
 #     若 Grafana 不是 host 网络（如 Docker Desktop 端口映射），改成
-#     http://host.docker.internal:9090 或 Prometheus 实际可达地址。
+#     http://host.docker.internal:9091 或 Prometheus 实际可达地址。
 apiVersion: 1
 
 datasources:
@@ -12,7 +12,7 @@ datasources:
     uid: gb-prometheus
     type: prometheus
     access: proxy
-    url: http://127.0.0.1:9090
+    url: http://127.0.0.1:9091
     isDefault: true
     editable: false
     jsonData:

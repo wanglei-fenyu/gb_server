@@ -11,7 +11,8 @@
 # 启动：docker compose -f deploy/grafana/docker-compose.yml up -d
 # 状态：docker compose -f deploy/grafana/docker-compose.yml ps
 # 停止：docker compose -f deploy/grafana/docker-compose.yml down
-# 入口：Grafana http://127.0.0.1:3000（admin / GB_GRAFANA_PASSWORD）
+# 入口：Grafana http://127.0.0.1:3300（admin / GB_GRAFANA_PASSWORD；换端口用 GB_GRAFANA_PORT）
+# Prometheus：http://127.0.0.1:9091（默认端口，避开 Clash/mihomo 占用的 9090）
 #       → Dashboards → gb_server → gb_server 运行总览
 #
 # 注意：
@@ -33,6 +34,8 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+      # 监听 9091：9090 常被 Clash/mihomo 等本机工具占用；改端口时同步改 provisioning/datasources/prometheus.yml 的 url
+      - --web.listen-address=:9091
     volumes:
       - ../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
@@ -49,7 +52,7 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GB_GRAFANA_PASSWORD:-admin}
-      # host 网络下即宿主机监听端口；3000 被占用时用 GB_GRAFANA_PORT=3001 覆盖
+      # host 网络下即宿主机监听端口；默认 3300（避开 3000 冲突），可用 GB_GRAFANA_PORT 覆盖
       GF_SERVER_HTTP_PORT: ${GB_GRAFANA_PORT:-3300}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"

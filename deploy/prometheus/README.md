@@ -87,7 +87,7 @@ promtool check config deploy/prometheus/prometheus.yml
 promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
-启动后访问 `http://127.0.0.1:9090/targets`，应看到 `gb_server` 任务下 4 个与 `gb_go` 任务下 3 个 target 均为 `UP`；在 `http://127.0.0.1:9090/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
+启动后访问 `http://127.0.0.1:9091/targets`，应看到 `gb_server` 任务下 4 个与 `gb_go` 任务下 3 个 target 均为 `UP`；在 `http://127.0.0.1:9091/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
 
 ## 5. 告警规则
 
@@ -116,7 +116,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 链路与鉴权边界：
 
 ```
-浏览器 → Grafana:3000 → Prometheus:9090 → 各进程 admin:<端口>/metrics（Bearer token）
+浏览器 → Grafana:3300 → Prometheus:9091 → 各进程 admin:<端口>/metrics（Bearer token）
          可视化层            抓取/存储层               gb_server
 ```
 
@@ -146,26 +146,30 @@ chmod 600 deploy/prometheus/secrets/admin_token
 export GB_GRAFANA_PASSWORD='换成你的强口令'
 
 # 3) 启动 Prometheus + Grafana
+#    默认 Grafana 端口 3300；要换端口用 GB_GRAFANA_PORT=3001（host 网络下即宿主机端口）
 docker compose -f deploy/grafana/docker-compose.yml up -d
 docker compose -f deploy/grafana/docker-compose.yml ps
 ```
 
-访问 `http://127.0.0.1:3000`，用户名 `admin`、密码为 `GB_GRAFANA_PASSWORD`（未设置则为 `admin`）→
+访问 `http://127.0.0.1:3300`（或 `GB_GRAFANA_PORT` 指定的端口），用户名 `admin`、密码为 `GB_GRAFANA_PASSWORD`（未设置则为 `admin`）→
 左侧 **Dashboards → gb_server → gb_server 运行总览**。
 （首次用默认 `admin` 登录时 Grafana 可能提示修改密码；生产请直接通过 `GB_GRAFANA_PASSWORD` 设强口令。）
 
 - 如果之前按第 3 节手工启动过容器 `gb-prometheus`，先 `docker rm -f gb-prometheus`，避免同名冲突。
 - 已有 Prometheus、只想补 Grafana：`docker compose -f deploy/grafana/docker-compose.yml up -d grafana`
-  （同样 host 网络，数据源预置指向 `http://127.0.0.1:9090`）。
+  （同样 host 网络，数据源预置指向 `http://127.0.0.1:9091`）。
 - 该 compose 只起**监控栈**，不包含 `gb_server` 进程与 Redis/PG/NATS/etcd。
+- `GB_GRAFANA_PASSWORD` / `GB_GRAFANA_PORT` 等 env 仅在重建容器时生效（`up -d` 会重建，`restart` 不会）。
+- 多实例：`prometheus.yml` 已列出 game/scene/gateway 的 1、2 号实例 admin 端口（30200/30201、30300/30301、30400/30401）；
+  只跑单实例时 2 号 target 会 down，删掉对应 target 即可。完整清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
 
 验收：
 
 ```bash
-curl -s http://127.0.0.1:3000/api/health
+curl -s http://127.0.0.1:3300/api/health
 # {"database":"ok","version":"11.2.0",...}
 
-curl -s -u "admin:${GB_GRAFANA_PASSWORD:-admin}" http://127.0.0.1:3000/api/datasources | grep -o '"uid":"gb-prometheus"'
+curl -s -u "admin:${GB_GRAFANA_PASSWORD:-admin}" http://127.0.0.1:3300/api/datasources | grep -o '"uid":"gb-prometheus"'
 # "uid":"gb-prometheus"
 ```
 
@@ -190,9 +194,9 @@ docker run -d --name gb-grafana --network host \
 
    | Grafana 形态 | URL |
    |---|---|
-   | host 网络（与 Prometheus 同机） | `http://127.0.0.1:9090` |
-   | Docker Desktop（bridge） | `http://host.docker.internal:9090` |
-   | 不同主机 | `http://<Prometheus 主机或反代>:9090` |
+   | host 网络（与 Prometheus 同机） | `http://127.0.0.1:9091` |
+   | Docker Desktop（bridge） | `http://host.docker.internal:9091` |
+   | 不同主机 | `http://<Prometheus 主机或反代>:9091` |
 
    点 **Save & test** 应显示 *Successfully queried the Prometheus API*。
 2. **导入看板**：Dashboards → New → Import → Upload `deploy/grafana/dashboards/gb_server_overview.json`。
@@ -202,7 +206,7 @@ docker run -d --name gb-grafana --network host \
 3. **Docker Desktop（Windows/macOS）注意**：容器内 `127.0.0.1` 指向容器自身，host 网络也不可用：
    - Prometheus 容器抓不到宿主机 `127.0.0.1:30300`：把 `prometheus.yml` 的 `targets` 改成
      `host.docker.internal:30300` 等（或在宿主机原生运行 Prometheus，见第 3 节宿主机方式）；
-   - Grafana 容器用 `-p 3000:3000` 发布，数据源 URL 填 `http://host.docker.internal:9090`；
+   - Grafana 容器用 `-p 3000:3000` 发布，数据源 URL 填 `http://host.docker.internal:9091`；
    - 同时修改 `deploy/grafana/provisioning/datasources/prometheus.yml` 的 `url` 才能复用预置看板。
 
 ### 7.3 预置看板结构
@@ -269,11 +273,11 @@ docker run -d --name gb-grafana --network host \
 | 现象 | 原因 / 处理 |
 |---|---|
 | 看不到「gb_server 运行总览」 | provisioning 未挂载：检查 compose 的 `./provisioning`、`./dashboards` 挂载；`docker logs gb-grafana` 看 provisioning 报错；文件夹名为 `gb_server` |
-| 数据源测试报 `dial tcp 127.0.0.1:9090: connect: connection refused` | Grafana 与 Prometheus 不在同一网络：host 网络用 `127.0.0.1:9090`；Docker Desktop 用 `http://host.docker.internal:9090`；Linux bridge 容器加 `--add-host=host.docker.internal:host-gateway` 或改 host 网络 |
+| 数据源测试报 `dial tcp 127.0.0.1:9091: connect: connection refused` | Grafana 与 Prometheus 不在同一网络：host 网络用 `127.0.0.1:9091`；Docker Desktop 用 `http://host.docker.internal:9091`；Linux bridge 容器加 `--add-host=host.docker.internal:host-gateway` 或改 host 网络 |
 | 面板提示 `Datasource gb-prometheus was not found` | 手工建的数据源 UID 随机，不是 `gb-prometheus`：挂载 provisioning（7.1/B1），或把看板 JSON 里的 uid 替换成你的数据源 UID 后重新导入 |
-| 面板全是 No data | 先在 `http://127.0.0.1:9090/targets` 确认 4 个 target UP（第 4 节）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
+| 面板全是 No data | 先在 `http://127.0.0.1:9091/targets` 确认 target 全部 UP（第 4 节，多实例配置下应为 10 个）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
 | 选 All 时个别面板为空 | 指标只在部分服务存在（`gb_auth_*` 只在有认证接口的进程、`gb_lua_*` 只在 C++ 服务），属正常 |
 | 曲线锯齿 / 跳变 | 用 `[$__rate_interval]`（不要写死 `[15s]`）；进程重启 counter 归零时 `rate` 会自动处理 |
-| 端口 3000 被占 | `ss -lntp \| grep :3000`；host 网络下无法改映射，释放端口或给 Grafana 加 `GF_SERVER_HTTP_PORT` |
+| Grafana 端口被占 | `ss -lntp \| grep :3300` 查占用者；用 `GB_GRAFANA_PORT=3001 docker compose ... up -d` 换端口（host 网络下直接换监听端口） |
 | 改了 `gb_server_overview.json` 未生效 | provider 每 30s 重扫；确认 JSON 合法、挂载路径正确；`docker logs gb-grafana` 搜 dashboard loading error |
-| Grafana 还是默认密码 | 用 `GB_GRAFANA_PASSWORD` 设置强口令；不要暴露 3000 到公网（内网 / SSH 隧道 / 反代） |
+| Grafana 还是默认密码 | 用 `GB_GRAFANA_PASSWORD` 设置强口令；不要把 Grafana 端口暴露到公网（内网 / SSH 隧道 / 反代） |

@@ -8,7 +8,7 @@
 | 路径 | 作用 |
 |---|---|
 | `docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络） |
-| `provisioning/datasources/prometheus.yml` | 预置数据源 `gb-prometheus`（uid 固定，指向 `http://127.0.0.1:9090`） |
+| `provisioning/datasources/prometheus.yml` | 预置数据源 `gb-prometheus`（uid 固定，指向 `http://127.0.0.1:9091`） |
 | `provisioning/dashboards/gb_server.yml` | 看板 provider（文件夹 `gb_server`，30s 重扫） |
 | `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` |
 
@@ -24,10 +24,12 @@ chmod 600 deploy/prometheus/secrets/admin_token
 docker compose -f deploy/grafana/docker-compose.yml up -d
 ```
 
-打开 `http://127.0.0.1:3000`（`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
+打开 `http://127.0.0.1:3300`（`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
 **Dashboards → gb_server → gb_server 运行总览**。
 
-> - 先确认 `http://127.0.0.1:9090/targets` 4 个 target 均为 UP；指标按首次使用出现，刚启动很多面板会暂时 No data。
+> - 先确认 `http://127.0.0.1:9091/targets` 全部 target 均为 UP（当前配置 10 个：db1、game1/2、scene1/2、gateway1/2、login/mail/chat）；指标按首次使用出现，刚启动很多面板会暂时 No data。
+> - 默认端口 3300；被占用或想换端口：`GB_GRAFANA_PORT=3001 docker compose -f deploy/grafana/docker-compose.yml up -d`（需重建容器才生效），访问 3001。
+> - 完整上线/验收清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
 > - Docker Desktop（Windows/macOS）不支持 host 网络，按 [第 7.2 节](../prometheus/README.md#72-方式-b手工容器--已有-grafana) 的方式 B 手工接入。
 > - 已有 Grafana、不想用 compose：直接挂载本目录 `provisioning/` 与 `dashboards/`（见第 7.2 节 B1）。
 

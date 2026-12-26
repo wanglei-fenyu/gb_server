@@ -1,0 +1,115 @@
+# 监控栈上线操作清单（Prometheus + Grafana）
+
+> 适用：Linux 单机/内网环境（例如 192.168.31.186），监控本机已启动的 gb_server 进程。
+> 相关细节：[Prometheus 接入说明](prometheus/README.md)、[Grafana 资源说明](grafana/README.md)、[部署目录说明](README.md)。
+
+以下所有命令默认在仓库根目录执行（`cd ~/workspace/gb_server`）。
+
+## 0. 准备（只需做一次）
+
+```bash
+# 生成/补全 res/config/.env（随机 GB_ADMIN_TOKEN、GB_ADVERTISE_IP 等）
+# 同时写入 deploy/prometheus/secrets/admin_token（600 权限、无换行）
+./tools/init_env.sh          # 或 python3 tools/init_env.py
+
+# 核对 token 一致（末尾必须无换行）
+tr -d '\r\n' < deploy/prometheus/secrets/admin_token \
+  | diff - <(grep '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2-) && echo TOKEN_OK
+```
+
+## 1. 编译并启动业务服务
+
+```bash
+# Go 服务（login/mail/chat）
+cd go_services && make build && cd ..
+
+# C++ 产物位置：build/Debug/Debug/bin/{db,game,scene,gateway}_server
+
+# 核对布局与端口 → 后台启动 → 查看状态
+./quick_start.sh plan
+./quick_start.sh start -b
+./quick_start.sh status       # 期望 10/10 RUNNING（2game/2gate/2scene/1db/login/mail/chat）
+```
+
+端口规律：`port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`，`instance_id` 从 1 开始。
+
+| 服务 | 实例 1 | 实例 2 |
+|---|---|---|
+| db admin | 30100 | — |
+| game admin | 30200 | 30201 |
+| scene admin | 30300 | 30301 |
+| gateway admin | 30400 | 30401 |
+| login/mail/chat go_http | 18500 / 18600 / 18700 | 各 +1 |
+
+快速确认端口监听：
+
+```bash
+ss -ltnp | grep -E ':(30100|3020[01]|3030[01]|3040[01]|18500|18600|18700)\b'
+```
+
+> C++ admin 端口由 `instance_id` 递增；`quick_start.sh plan` 表里的 `admin` 列可核对每个实例的实际端口。
+> 修改过 `.env` 的 token 后，必须重启业务服务才能生效。
+
+## 2. 启动 Prometheus + Grafana
+
+```bash
+# 可选：设置 Grafana 管理员密码（不设默认 admin）
+export GB_GRAFANA_PASSWORD='你的强口令'
+
+# 默认 3300（避开 3000 被占）；要换端口用 GB_GRAFANA_PORT 指定
+GB_GRAFANA_PORT=3001 docker compose -f deploy/grafana/docker-compose.yml up -d
+
+docker compose -f deploy/grafana/docker-compose.yml ps
+docker logs --tail 20 gb-prometheus
+docker logs --tail 20 gb-grafana
+```
+
+说明：
+- `host` 网络仅 Linux 原生 Docker 可用；Docker Desktop 请按 [prometheus/README.md 第 7.2 节](prometheus/README.md#72-方式-b手工容器--已有-grafana) 的方式 B。
+- 若之前手工起过同名容器：`docker rm -f gb-prometheus gb-grafana`。
+- `GB_GRAFANA_PASSWORD`、`GB_GRAFANA_PORT` 等 env 只在**重建容器**时生效（`up -d` 会重建，`restart` 不会）。
+
+## 3. 验收
+
+```bash
+# 1) 抓取目标是否全 up（多实例 2game/2scene/2gate 共 10 个：7 C++ + 3 Go）
+curl -s http://127.0.0.1:9091/api/v1/targets \
+  | python3 -c "import sys,json;[print(t['labels']['job'],t['labels']['instance'],t['labels'].get('instance_name',''),t['health'],t.get('lastError','')) for t in json.load(sys.stdin)['data']['activeTargets']]"
+
+# 2) 有真实指标（不是只有 up）
+curl -s 'http://127.0.0.1:9091/api/v1/query?query=gb_go_build_info' | head -c 300
+
+# 3) 告警规则已加载
+curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
+```
+
+预期：
+- 第 1 条共 10 行，全部 `up`，`lastError` 为空（`gb_server` job 7 行 + `gb_go` job 3 行）。
+- 第 3 条能看到 `TargetDown`、`LoginFailedBurst`、`RateLimitBurst`。
+
+打开 Grafana：
+- 浏览器 `http://<本机IP>:3300`（或 `GB_GRAFANA_PORT` 指定的端口）；打不开用 SSH 隧道
+  `ssh -L 3300:127.0.0.1:3300 <user>@<host>` 后访问 `http://127.0.0.1:3300`。
+- 登录 `admin` / `GB_GRAFANA_PASSWORD`（未设则 `admin`）。
+- **Dashboards → gb_server** → 《gb_server 运行总览》《Go 服务运行总览》。
+
+> 指标按首次使用出现：刚启动无流量时很多面板会暂时 No data，跑一次登录/业务请求后再看。
+
+## 4. 常见问题
+
+| 现象 | 原因 / 处理 |
+|---|---|
+| target `401` / `403` | `admin_token` 与 `.env` 的 `GB_ADMIN_TOKEN` 不一致（注意末尾换行、600 权限），或服务未重启未加载新 token |
+| target `connection refused` | 对应服务未启动 / admin 端口未监听；用 `ss -ltnp` 核对；确认容器使用 host 网络 |
+| 只有 7 个 target | `prometheus.yml` 未补 2 号实例（30201/30301/30401）；补齐后 `docker compose -f deploy/grafana/docker-compose.yml restart prometheus` |
+| 2 号实例 target down | 实际只启动了单实例；删掉对应 target，或保留作占位 |
+| Grafana 端口 3300 被占用 | `ss -ltnp \| grep ':3300\b'` 看占用者；改 `GB_GRAFANA_PORT=3001` 后重新 `up -d` |
+| Grafana 改密码/端口不生效 | env 改动需重建容器：`docker compose ... up -d`；重置数据卷：`down` 后 `docker volume rm gb-monitoring_gb-grafana-data` |
+| 看板聚合了 game1+game2 | 看板按 `app` 分组；要单看实例用 `instance_name="game2"` 或 `instance="127.0.0.1:30201"` 过滤 |
+
+## 5. 停止
+
+```bash
+docker compose -f deploy/grafana/docker-compose.yml down
+./quick_start.sh stop
+```

@@ -5,16 +5,19 @@
 
 > 🚀 想从零把服务跑起来：看 [从 0 到部署启动 · 全流程教程](../docs/DEPLOY_GUIDE.md)，
 > 其中「模块七：运维检测怎么配置」逐步讲本目录的 Prometheus 配置、token 文件、告警规则与 Grafana 看板。
+>
+> ✅ 想直接照着执行（启动服务 → 起监控 → 验收 → 排障）：看 [监控栈上线操作清单](MONITORING_CHECKLIST.md)。
 
 ## 目录里有什么
 
 | 路径 | 作用 |
 |---|---|
-| `prometheus/prometheus.yml` | 抓取配置：job `gb_server`，4 个 targets `127.0.0.1:30100/30200/30300/30400`（db/game/scene/gateway），带 `app` 标签，15s 间隔，`bearer_token_file` |
+| `MONITORING_CHECKLIST.md` | 监控栈上线/验收清单（含多实例 target、端口冲突处理、常见问题） |
+| `prometheus/prometheus.yml` | 抓取配置：job `gb_server`（db1 + game1/2 + scene1/2 + gateway1/2，多实例用 `instance_name` 标签区分）、job `gb_go`（login/mail/chat），15s 间隔，`bearer_token_file` |
 | `prometheus/alert_rules.yml` | 3 条告警：`TargetDown`（1m critical）、`LoginFailedBurst`（5m > 100）、`RateLimitBurst`（5m > 20） |
 | `prometheus/README.md` | 部署步骤、`promtool` 校验、Grafana 看板接入（第 7 节）、Docker host 网络运行、排查 |
 | `prometheus/secrets/` | 放 `admin_token` 文件，**已被 `.gitignore` 忽略**，禁止提交真实 token |
-| `grafana/docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络，仅监控栈） |
+| `grafana/docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络，仅监控栈；`GB_GRAFANA_PORT` 可换端口，默认 3300） |
 | `grafana/provisioning/` | 预置数据源 `gb-prometheus`（uid 固定）与看板 provider（文件夹 `gb_server`，30s 重扫） |
 | `grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》：8 行 23 面板，模板变量 `app`（含「登录链路与转发」行：`gate 转发与 game 回包速率`、`转发丢弃原因速率`） |
 | `grafana/README.md` | Grafana 目录说明与快速开始 |
