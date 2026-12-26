@@ -1,0 +1,76 @@
+{
+  "version": "0.2.1",
+  "defaults": {},
+  "configurations": [
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "db_server.exe (Debug\\bin\\db_server.exe)",
+      "name": "db_server -t 1 (dbmgr:1)",
+      "args": ["-t", "1", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "login_server.exe (Debug\\bin\\login_server.exe)",
+      "name": "login_server -t 8 (login:1)",
+      "args": ["-t", "8", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "scene_server.exe (Debug\\bin\\scene_server.exe)",
+      "name": "scene_server -t 32 (space:1)",
+      "args": ["-t", "32", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gateway_server.exe (Debug\\bin\\gateway_server.exe)",
+      "name": "gateway_server -t 128 (gateway:1)",
+      "args": ["-t", "128", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - all suites",
+      "args": []
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - [unit]",
+      "args": ["[unit]"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - [lua-unit]",
+      "args": ["[lua-unit]"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - [lua-integration]",
+      "args": ["[lua-integration]"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - [microbench]",
+      "args": ["[microbench]"]
+    },
+    {
+      "type": "default",
+      "project": "CMakeLists.txt",
+      "projectTarget": "gb_tests.exe (Debug\\bin\\gb_tests.exe)",
+      "name": "gb_tests - [macrobench]",
+      "args": ["[macrobench]"]
+    }
+  ]
+}
