@@ -49,6 +49,8 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GB_GRAFANA_PASSWORD:-admin}
+      # host 网络下即宿主机监听端口；3000 被占用时用 GB_GRAFANA_PORT=3001 覆盖
+      GF_SERVER_HTTP_PORT: ${GB_GRAFANA_PORT:-3300}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
