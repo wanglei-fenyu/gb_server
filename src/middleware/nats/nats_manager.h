@@ -186,12 +186,14 @@ public:
     /// 为分片订阅登记「消息编号 → 回调」（同一主题可登记多个编号）。
     /// 消息仍由 Router 按 player_id 选线程，本接口只决定目标线程里执行哪个函数。
     /// 入站 Msg / Request 均走此表；Response 由 inbox 链路处理，不进此表。
-    /// 发送方必须把 player_id 填进 meta.user_unique_id（否则按系统消息落主线程）。
+    /// key_of：meta.user_unique_id 为 0 时从 body 补齐分片身份（可按 meta.type 分派）；
+    ///         不传则要求发送方把 player_id 填进 meta.user_unique_id，否则落主线程。
     void RegisterShardTypeHandler(const std::string& subject,
                                   const std::string& queue,
                                   size_t             worker_index,
                                   uint32_t           message_type,
-                                  NatsHandler        handler);
+                                  NatsHandler        handler,
+                                  NatsShardKeyFn     key_of = {});
 
     /// 为所有已登记的分片订阅建立 NATS 订阅（幂等；已激活的跳过）。
     void ActivateSharded();

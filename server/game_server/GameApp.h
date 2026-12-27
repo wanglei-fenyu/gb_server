@@ -8,10 +8,10 @@
 // 一次登录的模块链路（按 player_id % N 落到同一分片）：
 //   login(Go) --NATS gb.game.<g>.<i>.player.login--> 分片 GameNatsHandlers
 //      -> GameLoginService
-//         -> NatsPlayerLoader   (gb.player.load)
+//         -> NatsPlayerLoader   (gb.db.req / MT_Player_Load)
 //         -> PlayerTable         (本分片玩家)
 //         -> GateSelector        (同组 gate)
-//         -> NatsRouteReporter   (gb.player.route.set，db 写花名册)
+//         -> NatsRouteReporter   (gb.db.req / MT_Route_Set，db 写花名册)
 //   gate --TCP 专线--> 分片 GameTcpHandlers -> EchoMessage 原路回包
 //   shard 0 GameWorkerLogic.OnTick -> EtcdLoadReporter (汇总全部分片负载给 route.pick)
 // ============================================================================

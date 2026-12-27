@@ -12,8 +12,10 @@
 // 队列名统一 <svc>-svc（与 Go SVC_NATS_QUEUE 默认值一致）。
 // 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段。
 // 通配符 * / > 仅允许出现在订阅端，构造器不接受含通配符的 subject。
-// 历史 subject（gb.auth.* / gb.player.* / mail.cmd.* / chat.cmd.*）不改名，
-// 不走本构造器，也不由其解析业务含义。
+// 所有 subject 统一以 gb. 开头，必须经本构造器生成（或由 message_ids.yml 声明并
+// 受 Parse 校验）；禁止在业务代码里手写无前缀或旧服务名的字符串。
+// 同段位的多种消息编号共用一个 subject（如 db 的 7 个编号共用 gb.db.req），
+// 由 meta.type 在目标 Worker 内二次分发，不按消息编号拆主题。
 // ============================================================================
 #include <string>
 

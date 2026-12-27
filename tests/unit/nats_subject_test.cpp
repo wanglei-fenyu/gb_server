@@ -125,7 +125,8 @@ TEST_CASE("nats subject prefix and helpers", "[unit][nats]")
     CHECK(Parse("gb.game.1.3.player.login").kind == SubjectKind::Fixed);
     // 实例前缀必须带 action 才能解析为固定实例（路由表只存前缀，不参与解析）
     CHECK(Parse("gb.game.1.3").kind == SubjectKind::Unknown);
-    CHECK(Parse("mail.cmd.send").kind == SubjectKind::Unknown);
+    CHECK(Parse("gb.db.req").kind == SubjectKind::Any);
+    CHECK(Parse("gb.db.2024.report").kind == SubjectKind::Unknown);
     CHECK(Parse("gb.game.1.broadcast.evt").kind == SubjectKind::GroupBroadcast);
     CHECK(Parse("gb.group.1.broadcast.evt").kind == SubjectKind::GroupAllBroadcast);
     CHECK(ScenePlayerOfflineSubject(1) == "gb.scene.1.broadcast.player.offline");

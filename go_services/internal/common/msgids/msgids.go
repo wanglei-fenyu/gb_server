@@ -26,17 +26,12 @@ const (
 	SegmentChat  = 7
 )
 
-// 服务间 NATS subject（与 message_ids.yml 的 subject 字段、C++ 侧常量表一致）
+// 服务间 NATS subject（与 message_ids.yml 的 subject 字段、C++ 侧 nats::Any 一致）
+// 全部按 gb.<svc>.<action> 命名，db 的 7 个请求编号共用 gb.db.req，按 meta.type 分发。
 const (
-	SubjectAuthRegister = "gb.auth.register"
-	SubjectAuthLogin    = "gb.auth.login"
-	SubjectPlayerLoad   = "gb.player.load"
-	SubjectRoutePick    = "gb.player.route.pick"
-	SubjectRouteGet     = "gb.player.route.get"
-	SubjectRouteSet     = "gb.player.route.set"
-	SubjectRouteDel     = "gb.player.route.del"
-	SubjectMailSend     = "mail.cmd.send"
-	SubjectChatMessage  = "chat.cmd.message"
+	SubjectDbReq       = "gb.db.req"
+	SubjectMailSend    = "gb.mail.cmd.send"
+	SubjectChatMessage = "gb.chat.cmd.message"
 )
 
 // 消息编号常量（与 res/config/message_ids.yml、C++ message_type.h 一致；

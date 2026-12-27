@@ -148,7 +148,7 @@ void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
     const std::vector<uint8_t> data(body.begin(), body.end());
     gb::Meta meta = ForwardMeta(gb::MT_Route_Get, player_id, msg.sequence());
 
-    NatsManager::Instance()->AsyncRequest("gb.player.route.get", meta, data,
+    NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), meta, data,
         [this, player_id, session, msg = std::move(msg)](int err, std::vector<uint8_t> reply) {
             if (err != NatsError::OK)
             {

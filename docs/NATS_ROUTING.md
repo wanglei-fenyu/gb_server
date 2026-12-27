@@ -32,8 +32,11 @@ subject 上：队列组正常分活，旁路的监听（监控/审计）也能�
 - `broadcast`、`group`、`all` 是保留词，不能当服务名，也不能出现在动作/主题里。
 - 组号、实例号必须是正整数；“任意实例”的动作第一段不能是纯数字（否则解析时会和组号混淆）。
 - 通配符 `*` / `>` **只能用在订阅端**，发布永远发具体 subject。想收所有组的事件，订阅 `gb.game.*.broadcast.evt`。
-- 历史 subject（`gb.auth.*`、`gb.player.*`、`mail.cmd.send`、`chat.cmd.message`）保持原名，
-  不走 `ParseSubject` 解析，只按上面的投递方式归类（如 `gb.player.load` 是“任意实例 + 队列组”）。
+- 所有 subject 统一以 `gb.` 开头，必须经 C++/Go 构造器生成或由 `message_ids.yml` 声明，
+  并接受 `Parse` / `ParseSubject` 校验；不再保留无前缀或旧服务名的历史主题。
+- 同段位的多种消息编号共用一个 subject（如 db 的 7 个编号共用 `gb.db.req`，mail/chat 分别用
+  `gb.mail.cmd.send` / `gb.chat.cmd.message`），由 `meta.type` 在目标 Worker 内查回调，
+  不按消息编号拆主题。
 - 固定实例的前缀 `gb.game.<组>.<实例>` 用 `InstancePrefix` 生成，后面再接 `.player.login` 这类动作。
 
 ## 3. 三端怎么写
@@ -105,7 +108,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 |---|---|---|---|
 | gateway | `SessionTable` / `PendingReplyTable` / `GatewayHandlers` | `ForwardRouter`、`GameLinkManager`（链路表由 etcd `/gb/groups/<group>/game/` 发现维护）、`GameDiscovery` | 不订阅 NATS；TCP 处理器校验 `meta.user_unique_id == msg.player_id()`，不一致丢弃 |
 | game | `PlayerTable` / `GateSelector` / `GameLoginService` / `GameNatsHandlers` / `GameTcpHandlers` | 路由/配置等只读依赖、`ServiceDirectory`（同组 gateway 目录，登录时实时读） | `gb.game.<组>.<实例>.player.login`（不进队列组）；key 取 `PlayerLoginReq.player_id`，解析不到用 `meta.user_unique_id` |
-| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`PlayerPicker`、运行时配置、`ServiceDirectory`（etcd 中全部服务实例目录：route.pick 读 game，HTTP 登录/会话校验读 gateway） | 7 个 subject 都用队列组 `db-svc`；key 取请求体 `player_id`；register/login 只有 username，用 `MakePlayerId(username)` 对齐路由 |
+| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`PlayerPicker`、运行时配置、`ServiceDirectory`（etcd 中全部服务实例目录：route.pick 读 game，HTTP 登录/会话校验读 gateway） | 单一 `gb.db.req` + 队列组 `db-svc`，按 `meta.type` 分发 7 个编号；key 取请求体 `player_id`；register/login 只有 username，用 `MakePlayerId(username)` 对齐路由 |
 | scene | `SceneShard`（按场景 Owner 分片，同场景玩家在同一线程） | `SceneHandlers` 只持引用；广播只在本 Worker 内遍历 | 玩家消息走 TCP；离线通知见下 |
 
 两个硬约束：
@@ -164,7 +167,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 ## 7. 路由失效怎么兜底
 
 - **登录链路（已实现）**：login 调 `gb.game.<组>.<实例>.player.login` 遇到 `503 No Responders` 或超时，
-  会：① 调 `gb.player.route.del` 清掉旧路由（幂等，失败不阻断）② 调 `gb.player.route.pick`
+  会：① 调 `gb.db.req`（`MT_Route_Del`=26）清掉旧路由（幂等，失败不阻断）② 调 `gb.db.req`（`MT_Route_Pick`=23）
   并带上 `exclude_game_instance=<刚失败的实例>` ③ 用新实例重试一次。没有别的可用实例就返回
   503 `no game available`，不会死循环。db 侧 `route.pick` 会忽略指向被排除实例的旧记录和候选。
 - **gateway 转发链路**：只做同组校验；目标 game 不在本组链路表里就丢包记日志，不自动重选
@@ -196,7 +199,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 `message_ids.yml` 是编号与段位路由的唯一事实源：`message_stride` 只在它一份，
 `virtual_nodes` 只在 `config.yml` 一份（一致性 hash 的静态精度系数，不随 etcd 在线实例变化）。
-网关按 `type` 查清单转发，**加消息不加主题、不加订阅**——主题数恒等于段位数。
+网关按 `type` 查清单转发，**加消息不加主题、不加订阅**——同段位共用同一 subject，主题数按投递形态收敛。
 
 ## 9. 相关文件与测试
 

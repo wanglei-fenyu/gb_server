@@ -27,13 +27,13 @@ messages:
   # ---- 段 0：进程内 / 服务间管理协议（gate 不转发） ----
   - { segment: 0, index: 10, name: heartbeat_ping,    proto: Ping,          transport: internal }
   - { segment: 0, index: 11, name: heartbeat_pong,    proto: Pong,          transport: internal }
-  - { segment: 0, index: 20, name: auth_register,     proto: RegisterReq,   transport: nats, app: db,   subject: gb.auth.register }
-  - { segment: 0, index: 21, name: auth_login,        proto: LoginReq,      transport: nats, app: db,   subject: gb.auth.login }
-  - { segment: 0, index: 22, name: player_load,       proto: PlayerLoadReq, transport: nats, app: db,   subject: gb.player.load }
-  - { segment: 0, index: 23, name: route_pick,        proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.pick }
-  - { segment: 0, index: 24, name: route_get,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.get }
-  - { segment: 0, index: 25, name: route_set,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.set }
-  - { segment: 0, index: 26, name: route_del,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.player.route.del }
+  - { segment: 0, index: 20, name: auth_register,     proto: RegisterReq,   transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 21, name: auth_login,        proto: LoginReq,      transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 22, name: player_load,       proto: PlayerLoadReq, transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 23, name: route_pick,        proto: RouteRequest,  transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 24, name: route_get,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 25, name: route_set,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.db.req }
+  - { segment: 0, index: 26, name: route_del,         proto: RouteRequest,  transport: nats, app: db,   subject: gb.db.req }
   - { segment: 0, index: 27, name: player_login,      proto: PlayerLoginReq, transport: nats, app: game, group_scoped: true }
   - { segment: 0, index: 28, name: internal_probe,    proto: Ping,          transport: internal, deprecated: false }
   # 玩家离线通知：gate 检测到客户端断线后发 game（同组 TCP 专线）与 scene（NATS 组广播）
@@ -49,5 +49,5 @@ messages:
   - { segment: 5, index: 2,  name: scene_reply,       proto: SceneReply,         transport: tcp, app: scene, group_scoped: true }
 
   # ---- 段 6/7：Go 服务（NATS 队列组，不限组） ----
-  - { segment: 6, index: 1,  name: mail_send,         proto: MailSend,      transport: nats, app: mail, subject: mail.cmd.send }
-  - { segment: 7, index: 1,  name: chat_message,      proto: ChatMessage,   transport: nats, app: chat, subject: chat.cmd.message }
+  - { segment: 6, index: 1,  name: mail_send,         proto: MailSend,      transport: nats, app: mail, subject: gb.mail.cmd.send }
+  - { segment: 7, index: 1,  name: chat_message,      proto: ChatMessage,   transport: nats, app: chat, subject: gb.chat.cmd.message }

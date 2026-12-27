@@ -16,10 +16,10 @@ import (
 	"gbserver/go_services/internal/common/protocol"
 )
 
-// NATS subject 命名约定：<domain>.cmd.<action> / <domain>.evt.<event>。
+// NATS subject 命名约定：gb.<svc>.cmd.<action> / gb.<svc>.evt.<event>。
+// 命令主题统一从 msgids 取，避免多处硬编码漂移。
 const (
-	SubjectCmdMessage = "chat.cmd.message"
-	SubjectEvtMessage = "chat.evt.message"
+	SubjectEvtMessage = "gb.chat.evt.message"
 )
 
 var errEmptyBody = errors.New("chat: body 不能为空")
@@ -45,7 +45,7 @@ func (m *Module) Init(deps module.Deps) error {
 	if err := d.Register(msgids.TypeChatMessage, m.handleMessage); err != nil {
 		return err
 	}
-	if _, err := deps.Nats.HandleDispatcher(SubjectCmdMessage, deps.Config.NatsQueueGroup, d); err != nil {
+	if _, err := deps.Nats.HandleDispatcher(msgids.SubjectChatMessage, deps.Config.NatsQueueGroup, d); err != nil {
 		return err
 	}
 
@@ -71,7 +71,7 @@ func (m *Module) handleHTTPMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusBadRequest, "body 不能为空")
 		return
 	}
-	_, resp, err := m.nats.Call(r.Context(), SubjectCmdMessage, msgids.TypeChatMessage, body)
+	_, resp, err := m.nats.Call(r.Context(), msgids.SubjectChatMessage, msgids.TypeChatMessage, body)
 	if err != nil {
 		httpapi.WriteCallError(m.log, w, r, "chat.message", err)
 		return

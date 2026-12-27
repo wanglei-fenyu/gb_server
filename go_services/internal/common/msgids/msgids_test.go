@@ -73,7 +73,7 @@ func TestValidateRoutes(t *testing.T) {
 		{"规则完整且同段位一致", header +
 			"  - {segment: 4, index: 1, name: a, transport: tcp, app: game, group_scoped: true}\n" +
 			"  - {segment: 4, index: 2, name: b, transport: tcp, app: game, group_scoped: true}\n" +
-			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: mail.cmd.send}\n", ""},
+			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: gb.mail.cmd.send}\n", ""},
 		{"跨进程段位 transport 非法", header +
 			"  - {segment: 4, index: 1, name: a, transport: grpc, app: game}\n", "transport"},
 		{"跨进程段位缺 app", header +
@@ -81,14 +81,14 @@ func TestValidateRoutes(t *testing.T) {
 		{"nats 缺 subject", header +
 			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail}\n", "subject"},
 		{"同段位规则不一致", header +
-			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
-			"  - {segment: 6, index: 2, name: b, transport: nats, app: mail, subject: mail.cmd.other}\n", "不一致"},
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: gb.mail.cmd.send}\n" +
+			"  - {segment: 6, index: 2, name: b, transport: nats, app: mail, subject: gb.mail.cmd.other}\n", "不一致"},
 		{"deprecated 墓碑跳过", header +
-			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: gb.mail.cmd.send}\n" +
 			"  - {segment: 6, index: 2, name: old, transport: tcp, app: ghost, deprecated: true}\n", ""},
 		{"进程内段不参与校验", header +
 			"  - {segment: 0, index: 1, name: ping, transport: internal}\n" +
-			"  - {segment: 0, index: 2, name: auth, transport: nats, app: db, subject: gb.auth.login}\n", ""},
+			"  - {segment: 0, index: 2, name: auth, transport: nats, app: db, subject: gb.db.req}\n", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,8 +205,54 @@ func TestSubjectHelpers(t *testing.T) {
 	if !IsGameSubject("gb.game.1.2.player.login") {
 		t.Error("应识别为 game 专属通道")
 	}
-	if IsGameSubject("gb.auth.login") {
-		t.Error("auth subject 不应被识别为 game 专属通道")
+	if IsGameSubject("gb.db.req") {
+		t.Error("db 请求 subject 不应被识别为 game 专属通道")
+	}
+}
+
+// 真实清单里的 subject 必须全部走 gb.<svc>.<action> 规范，且与 Go 常量一致，
+// 防止再出现无前缀或写着旧服务名的历史主题。
+func TestCatalogSubjectsFollowNamingSpec(t *testing.T) {
+	c := loadReal(t)
+	seen := map[string]bool{}
+	for _, e := range c.Entries {
+		if e.Subject == "" {
+			continue
+		}
+		if !strings.HasPrefix(e.Subject, "gb.") {
+			t.Errorf("%s 的 subject %q 缺少 gb. 前缀", e.Name, e.Subject)
+			continue
+		}
+		if p := ParseSubject(e.Subject); p.Kind == KindUnknown {
+			t.Errorf("%s 的 subject %q 不符合命名规范", e.Name, e.Subject)
+		}
+		seen[e.Subject] = true
+	}
+	if len(seen) != 3 {
+		t.Errorf("清单应收敛到 3 个 subject（db/mail/chat），实际 %d: %v", len(seen), seen)
+	}
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"auth_register", SubjectDbReq},
+		{"auth_login", SubjectDbReq},
+		{"player_load", SubjectDbReq},
+		{"route_pick", SubjectDbReq},
+		{"route_get", SubjectDbReq},
+		{"route_set", SubjectDbReq},
+		{"route_del", SubjectDbReq},
+		{"mail_send", SubjectMailSend},
+		{"chat_message", SubjectChatMessage},
+	} {
+		e := c.FindByName(tc.name)
+		if e == nil {
+			t.Errorf("清单缺少条目 %s", tc.name)
+			continue
+		}
+		if e.Subject != tc.want {
+			t.Errorf("%s: 清单 subject=%q，Go 常量=%q", tc.name, e.Subject, tc.want)
+		}
 	}
 }
 

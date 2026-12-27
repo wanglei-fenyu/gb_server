@@ -6,7 +6,7 @@
 //
 // 客户端消息链路：
 //   client --TCP--> GatewayHandlers（按玩家 hash 落到所属分片 Worker）
-//      -> SessionTable（本片玩家的本地热缓存；首包经 gb.player.route.get 校验同组）
+//      -> SessionTable（本片玩家的本地热缓存；首包经 gb.db.req（MT_Route_Get） 校验同组）
 //      -> ForwardRouter（黑名单 → 按编号查清单 → 会话绑定）
 //      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享；链路表由 GameDiscovery
 //         从 etcd /gb/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）

@@ -31,14 +31,14 @@ private:
     std::shared_ptr<gb::ServiceDirectory> directory_;
 };
 
-/// 向 db 的 gb.player.load 请求玩家数据。
+/// 向 db 的 gb.db.req（MT_Player_Load） 请求玩家数据。
 class NatsPlayerLoader : public IPlayerLoader
 {
 public:
     void Load(uint64_t player_id, const std::string& username, Done done) override;
 };
 
-/// 向 db 的 gb.player.route.set 写共享花名册。
+/// 向 db 的 gb.db.req（MT_Route_Set） 写共享花名册。
 class NatsRouteReporter : public IRouteReporter
 {
 public:

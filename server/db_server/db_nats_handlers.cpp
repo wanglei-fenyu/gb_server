@@ -3,9 +3,12 @@
 #include "protobuf/msg.pb.h"
 
 #include "log/log.h"
+#include "middleware/nats/nats_manager.h"
 #include "misc/nats_subject.h"
+#include "network/router/message_type.h"
 #include "worker/worker_manager.h"
 
+#include <iterator>
 #include <utility>
 
 namespace gb::db
@@ -73,6 +76,23 @@ uint64_t RouteRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
     return meta.user_unique_id;
 }
 
+/// gb.db.req 汇聚了 db 的全部请求编号：按 meta.type 选用对应的身份补全器，
+/// 保证未填 meta.user_unique_id 的老消息（如 Go login 的注册/登录）也能按同一玩家分片。
+uint64_t DbRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    switch (meta.type)
+    {
+    case gb::MT_Auth_Register: return RegisterReqKey(meta, data);
+    case gb::MT_Auth_Login:    return LoginReqKey(meta, data);
+    case gb::MT_Player_Load:   return PlayerLoadReqKey(meta, data);
+    case gb::MT_Route_Pick:
+    case gb::MT_Route_Get:
+    case gb::MT_Route_Set:
+    case gb::MT_Route_Del:     return RouteRequestKey(meta, data);
+    default:                   return meta.user_unique_id;
+    }
+}
+
 RouteReply MakeRouteReply(int code, const std::string& message)
 {
     RouteReply r;
@@ -95,29 +115,32 @@ void FillRouteReply(RouteReply& r, const PlayerRoute& route)
 
 void DbNatsHandlers::Register()
 {
-    // db 的账号/花名册都在外部 PG/Redis：多实例时 7 个 subject 共用队列组 db-svc
-    // （一条请求只被其中一个 db 进程处理）。进程内再多逻辑 Worker 时，本片
-    // 在自身槽位登记处理器；进程只建立一条 NATS 订阅，按 body 里的
-    // player_id/username 选中分片投递，同一玩家的 route.* 始终落在同一片。
-    auto*             mgr   = NatsManager::Instance();
-    const std::string queue = nats::QueueName("db");
-    const size_t      wi    = WorkerManager::Instance()->CurrentWorkerIndex();
+    // db 的账号/花名册都在外部 PG/Redis：全部请求统一走 gb.db.req + 队列组 db-svc
+    // （一条请求只被其中一个 db 进程处理），进程只建立一条 NATS 订阅；按 meta.type
+    // 分发到 7 个业务回调，由 Router 按 body/meta 里的 player_id 选中逻辑 Worker，
+    // 同一玩家的 register/login/load/route.* 始终落在同一片。
+    auto*             mgr     = NatsManager::Instance();
+    const std::string queue   = nats::QueueName("db");
+    const std::string subject = nats::Any("db", "req");
+    const size_t      wi      = WorkerManager::Instance()->CurrentWorkerIndex();
 
-    mgr->RegisterShardSlot("gb.auth.register", queue, wi, RegisterReqKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRegister(m, d, r); });
-    mgr->RegisterShardSlot("gb.auth.login", queue, wi, LoginReqKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnLogin(m, d, r); });
-    mgr->RegisterShardSlot("gb.player.load", queue, wi, PlayerLoadReqKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnPlayerLoad(m, d, r); });
-    mgr->RegisterShardSlot("gb.player.route.get", queue, wi, RouteRequestKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteGet(m, d, r); });
-    mgr->RegisterShardSlot("gb.player.route.set", queue, wi, RouteRequestKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); });
-    mgr->RegisterShardSlot("gb.player.route.del", queue, wi, RouteRequestKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteDel(m, d, r); });
-    mgr->RegisterShardSlot("gb.player.route.pick", queue, wi, RouteRequestKey,
-        [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); });
-    LOG_INFO("DbNatsHandlers: 7 个 subject 分片槽位已登记（worker={}，队列组 {}）", wi, queue);
+    const struct TypeHandler
+    {
+        uint32_t    type;
+        NatsHandler fn;
+    } handlers[] = {
+        {gb::MT_Auth_Register, [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRegister(m, d, r); }},
+        {gb::MT_Auth_Login,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnLogin(m, d, r); }},
+        {gb::MT_Player_Load,   [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnPlayerLoad(m, d, r); }},
+        {gb::MT_Route_Get,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteGet(m, d, r); }},
+        {gb::MT_Route_Set,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); }},
+        {gb::MT_Route_Del,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteDel(m, d, r); }},
+        {gb::MT_Route_Pick,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); }},
+    };
+    for (const auto& h : handlers)
+        mgr->RegisterShardTypeHandler(subject, queue, wi, h.type, h.fn, DbRequestKey);
+    LOG_INFO("DbNatsHandlers: {} 个消息编号已登记到 {}（worker={}，队列组 {}）",
+             std::size(handlers), subject, wi, queue);
 }
 
 gb::Meta DbNatsHandlers::ResponseMeta(const gb::Meta& req)

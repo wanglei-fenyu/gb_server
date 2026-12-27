@@ -224,11 +224,11 @@ TEST_CASE("gateway ForwardRouter internal / tcp / nats", "[unit][gateway]")
     // 段 6/7：NATS 旁路，不限组
     d = router.Decide(60001, false);
     CHECK(d.kind == ForwardKind::Nats);
-    CHECK(d.subject == "mail.cmd.send");
+    CHECK(d.subject == "gb.mail.cmd.send");
     CHECK_FALSE(d.group_scoped);
     d = router.Decide(70001, false);
     CHECK(d.kind == ForwardKind::Nats);
-    CHECK(d.subject == "chat.cmd.message");
+    CHECK(d.subject == "gb.chat.cmd.message");
 
     // 未登记编号（清单是唯一事实源，没登记就不转发）
     d = router.Decide(80001, true);

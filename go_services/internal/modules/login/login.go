@@ -1,8 +1,8 @@
 // Package login 提供面向客户端的 HTTP 注册 / 登录入口。
 //
 // 本模块不接触数据库，也不自己决定玩家落在哪台 game：
-//   - 注册 / 校验密码：NATS 请求 C++ db_server 的 gb.auth.{register,login}
-//   - 首次登录选址：NATS 请求 db 的 gb.player.route.pick（一致性 hash + 组内最闲）
+//   - 注册 / 校验密码：NATS 请求 C++ db_server 的 gb.db.req（type 区分 auth.register / auth.login）
+//   - 首次登录选址：NATS 请求 db 的 gb.db.req（route.pick：一致性 hash + 组内最闲）
 //   - 玩家登录：NATS 请求目标 game 的 gb.game.<group>.<instance>.player.login，
 //     game 负责加载玩家数据、写花名册、选同组 gate，并把 gate 地址返回
 //
@@ -143,7 +143,7 @@ func (m *Module) call(ctx context.Context, subject string, msgType uint32,
 // doRegister：login 向 db 发起注册请求，db 查重并创建账号，结果回到 login。
 func (m *Module) doRegister(ctx context.Context, username, password string) (uint64, error) {
 	var resp msgpb.RegisterResp
-	if err := m.call(ctx, msgids.SubjectAuthRegister, msgids.TypeAuthRegister,
+	if err := m.call(ctx, msgids.SubjectDbReq, msgids.TypeAuthRegister,
 		&msgpb.RegisterReq{Username: username, Password: password}, &resp); err != nil {
 		return 0, err
 	}
@@ -163,7 +163,7 @@ func routeRetryable(err error) bool {
 func (m *Module) pickRoute(ctx context.Context, playerID uint64, username string,
 	exclude int) (*msgpb.RouteReply, error) {
 	var pick msgpb.RouteReply
-	if err := m.call(ctx, msgids.SubjectRoutePick, msgids.TypeRoutePick,
+	if err := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRoutePick,
 		&msgpb.RouteRequest{
 			PlayerId:            playerID,
 			Username:            username,
@@ -196,7 +196,7 @@ func (m *Module) loginPlayer(ctx context.Context, playerID uint64, username, tok
 func (m *Module) doLogin(ctx context.Context, username, password string) (*loginResult, error) {
 	// ① 向 db 验证用户名密码
 	var auth msgpb.LoginResp
-	if err := m.call(ctx, msgids.SubjectAuthLogin, msgids.TypeAuthLogin,
+	if err := m.call(ctx, msgids.SubjectDbReq, msgids.TypeAuthLogin,
 		&msgpb.LoginReq{Username: username, Password: password}, &auth); err != nil {
 		return nil, err
 	}
@@ -224,7 +224,7 @@ func (m *Module) doLogin(ctx context.Context, username, password string) (*login
 
 		// 清掉花名册旧记录（幂等）；失败不阻断，下文 pick 带 exclude 兜底
 		var delResp msgpb.RouteReply
-		if derr := m.call(ctx, msgids.SubjectRouteDel, msgids.TypeRouteDel,
+		if derr := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRouteDel,
 			&msgpb.RouteRequest{PlayerId: playerID}, &delResp); derr != nil {
 			m.log.Warn("清理失效路由失败，继续带排除实例重选",
 				"player_id", playerID, "err", derr)

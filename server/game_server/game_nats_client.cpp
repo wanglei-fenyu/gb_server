@@ -5,6 +5,7 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "misc/nats_subject.h"
 #include "network/router/message_type.h"
 
 #include <utility>
@@ -60,7 +61,7 @@ void NatsPlayerLoader::Load(uint64_t player_id, const std::string& username, Don
     }
 
     NatsManager::Instance()->AsyncRequest(
-        "gb.player.load", MakeRequestMeta(player_id, gb::MT_Player_Load), data,
+        nats::Any("db", "req"), MakeRequestMeta(player_id, gb::MT_Player_Load), data,
         [done = std::move(done)](int err, std::vector<uint8_t> body) {
             if (err != NatsError::OK)
             {
@@ -91,7 +92,7 @@ void NatsRouteReporter::Report(const GamePlayer& player, Done done)
     }
 
     NatsManager::Instance()->AsyncRequest(
-        "gb.player.route.set",
+        nats::Any("db", "req"),
         MakeRequestMeta(player.player_id, gb::MT_Route_Set), data,
         [done = std::move(done)](int err, std::vector<uint8_t> body) {
             if (err != NatsError::OK)

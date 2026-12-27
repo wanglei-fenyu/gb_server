@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,6 +32,13 @@ type callRecord struct {
 	body    []byte
 }
 
+func (c callRecord) key() string { return callKey(c.subject, c.msgType) }
+
+// db 的 7 个编号共用 gb.db.req：fake 按 (subject, msgType) 精确区分响应。
+func callKey(subject string, msgType uint32) string {
+	return fmt.Sprintf("%s#%d", subject, msgType)
+}
+
 type fakeCaller struct {
 	replies  map[string][]byte
 	replySeq map[string][][]byte
@@ -40,16 +48,17 @@ type fakeCaller struct {
 
 func (f *fakeCaller) Call(_ context.Context, subject string, msgType uint32, body []byte) (protocol.Meta, []byte, error) {
 	f.calls = append(f.calls, callRecord{subject: subject, msgType: msgType, body: append([]byte(nil), body...)})
-	if err := f.errors[subject]; err != nil {
+	key := callKey(subject, msgType)
+	if err := f.errors[key]; err != nil {
 		return protocol.Meta{}, nil, err
 	}
-	if seq := f.replySeq[subject]; len(seq) > 0 {
-		f.replySeq[subject] = seq[1:]
+	if seq := f.replySeq[key]; len(seq) > 0 {
+		f.replySeq[key] = seq[1:]
 		return protocol.Meta{Mode: protocol.ModeResponse}, seq[0], nil
 	}
-	out, ok := f.replies[subject]
+	out, ok := f.replies[key]
 	if !ok {
-		return protocol.Meta{}, nil, errors.New("unexpected subject: " + subject)
+		return protocol.Meta{}, nil, errors.New("unexpected call: " + key)
 	}
 	return protocol.Meta{Mode: protocol.ModeResponse}, out, nil
 }
@@ -92,14 +101,14 @@ func TestInitRequiresNats(t *testing.T) {
 
 func TestDoRegister(t *testing.T) {
 	f := &fakeCaller{replies: map[string][]byte{
-		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 0, Message: "ok", PlayerId: 1001}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister): mustMarshal(t, &msgpb.RegisterResp{Code: 0, Message: "ok", PlayerId: 1001}),
 	}}
 	m := newTestModule(f)
 	id, err := m.doRegister(context.Background(), "alice", "secret")
 	if err != nil || id != 1001 {
 		t.Fatalf("doRegister = %d, %v", id, err)
 	}
-	if len(f.calls) != 1 || f.calls[0].subject != msgids.SubjectAuthRegister ||
+	if len(f.calls) != 1 || f.calls[0].key() != callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister) ||
 		f.calls[0].msgType != msgids.TypeAuthRegister {
 		t.Fatalf("调用记录异常: %+v", f.calls)
 	}
@@ -114,7 +123,7 @@ func TestDoRegister(t *testing.T) {
 
 func TestDoRegisterRejected(t *testing.T) {
 	f := &fakeCaller{replies: map[string][]byte{
-		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 1, Message: "username taken"}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister): mustMarshal(t, &msgpb.RegisterResp{Code: 1, Message: "username taken"}),
 	}}
 	m := newTestModule(f)
 	_, err := m.doRegister(context.Background(), "alice", "secret")
@@ -127,11 +136,11 @@ func TestDoRegisterRejected(t *testing.T) {
 func TestDoLoginFullFlow(t *testing.T) {
 	loginSubject := msgids.PlayerLoginSubject(1, 1)
 	f := &fakeCaller{replies: map[string][]byte{
-		msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk-1"}),
-		msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk-1"}),
+		callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): mustMarshal(t, &msgpb.RouteReply{
 			Code: 0, Group: 1, GameInstance: 1, Epoch: 7, Subject: msgids.SubjectForGame(1, 1),
 		}),
-		loginSubject: mustMarshal(t, &msgpb.PlayerLoginResp{
+		callKey(loginSubject, msgids.TypePlayerLogin): mustMarshal(t, &msgpb.PlayerLoginResp{
 			Code: 0, PlayerId: 1001, GateAddr: "127.0.0.1:11401", Group: 1, GameInstance: 1, Epoch: 7,
 		}),
 	}}
@@ -148,10 +157,10 @@ func TestDoLoginFullFlow(t *testing.T) {
 	if len(f.calls) != 3 {
 		t.Fatalf("期望 3 次调用，实际 %d: %+v", len(f.calls), f.calls)
 	}
-	wantSubjects := []string{msgids.SubjectAuthLogin, msgids.SubjectRoutePick, loginSubject}
+	wantSubjects := []string{callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(loginSubject, msgids.TypePlayerLogin)}
 	wantTypes := []uint32{msgids.TypeAuthLogin, msgids.TypeRoutePick, msgids.TypePlayerLogin}
 	for i, c := range f.calls {
-		if c.subject != wantSubjects[i] || c.msgType != wantTypes[i] {
+		if c.key() != wantSubjects[i] || c.msgType != wantTypes[i] {
 			t.Errorf("第 %d 次调用 subject/type = %s/%d", i+1, c.subject, c.msgType)
 		}
 	}
@@ -180,38 +189,38 @@ func TestDoLoginFailureBranches(t *testing.T) {
 		{
 			name: "bad credentials",
 			replies: map[string][]byte{
-				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 1, Message: "wrong password"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 1, Message: "wrong password"}),
 			},
 			status: http.StatusUnauthorized,
 		},
 		{
 			name: "no game available",
 			replies: map[string][]byte{
-				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-				msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{Code: 1, Message: "no node"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): mustMarshal(t, &msgpb.RouteReply{Code: 1, Message: "no node"}),
 			},
 			status: http.StatusServiceUnavailable,
 		},
 		{
 			name: "game login failed",
 			replies: map[string][]byte{
-				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-				msgids.SubjectRoutePick: mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7}),
-				loginSubject:            mustMarshal(t, &msgpb.PlayerLoginResp{Code: 3, Message: "load failed"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7}),
+				callKey(loginSubject, msgids.TypePlayerLogin):      mustMarshal(t, &msgpb.PlayerLoginResp{Code: 3, Message: "load failed"}),
 			},
 			status: http.StatusServiceUnavailable,
 		},
 		{
 			name:   "auth nats timeout",
-			errs:   map[string]error{msgids.SubjectAuthLogin: natsclient.ErrTimeout},
+			errs:   map[string]error{callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): natsclient.ErrTimeout},
 			status: http.StatusGatewayTimeout,
 		},
 		{
 			name: "pick no responders",
 			replies: map[string][]byte{
-				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
 			},
-			errs:   map[string]error{msgids.SubjectRoutePick: natsclient.ErrNoResponders},
+			errs:   map[string]error{callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): natsclient.ErrNoResponders},
 			status: http.StatusServiceUnavailable,
 		},
 	}
@@ -237,10 +246,10 @@ func TestDoLoginFailureBranches(t *testing.T) {
 func TestHTTPRegisterAndLogin(t *testing.T) {
 	loginSubject := msgids.PlayerLoginSubject(2, 3)
 	f := &fakeCaller{replies: map[string][]byte{
-		msgids.SubjectAuthRegister: mustMarshal(t, &msgpb.RegisterResp{Code: 0, PlayerId: 1001}),
-		msgids.SubjectAuthLogin:    mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-		msgids.SubjectRoutePick:    mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
-		loginSubject:               mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister): mustMarshal(t, &msgpb.RegisterResp{Code: 0, PlayerId: 1001}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin):    mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+		callKey(msgids.SubjectDbReq, msgids.TypeRoutePick):    mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
+		callKey(loginSubject, msgids.TypePlayerLogin):         mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
 	}}
 	handler := newTestHandler(f)
 
@@ -322,21 +331,21 @@ func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
 		t.Run(cause.name, func(t *testing.T) {
 			f := &fakeCaller{
 				replies: map[string][]byte{
-					msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-					msgids.SubjectRouteDel:  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
-					login2: mustMarshal(t, &msgpb.PlayerLoginResp{
+					callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+					callKey(msgids.SubjectDbReq, msgids.TypeRouteDel):  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
+					callKey(login2, msgids.TypePlayerLogin): mustMarshal(t, &msgpb.PlayerLoginResp{
 						Code: 0, PlayerId: 1001, GateAddr: "10.0.0.2:11402", Group: 1, GameInstance: 2, Epoch: 8,
 					}),
 				},
 				replySeq: map[string][][]byte{
-					msgids.SubjectRoutePick: {
+					callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): {
 						mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7,
 							Subject: msgids.SubjectForGame(1, 1)}),
 						mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 2, Epoch: 8,
 							Subject: msgids.SubjectForGame(1, 2)}),
 					},
 				},
-				errors: map[string]error{login1: cause.err},
+				errors: map[string]error{callKey(login1, msgids.TypePlayerLogin): cause.err},
 			}
 			m := newTestModule(f)
 			res, err := m.doLogin(context.Background(), "alice", "secret")
@@ -348,14 +357,14 @@ func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
 				t.Fatalf("登录结果错误: %+v", res)
 			}
 			wantSubjects := []string{
-				msgids.SubjectAuthLogin, msgids.SubjectRoutePick, login1,
-				msgids.SubjectRouteDel, msgids.SubjectRoutePick, login2,
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(login1, msgids.TypePlayerLogin),
+				callKey(msgids.SubjectDbReq, msgids.TypeRouteDel), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(login2, msgids.TypePlayerLogin),
 			}
 			if len(f.calls) != len(wantSubjects) {
 				t.Fatalf("调用次数 = %d, want %d: %+v", len(f.calls), len(wantSubjects), f.calls)
 			}
 			for i, want := range wantSubjects {
-				if f.calls[i].subject != want {
+				if f.calls[i].key() != want {
 					t.Errorf("第 %d 次调用 = %s, want %s", i+1, f.calls[i].subject, want)
 				}
 			}
@@ -377,16 +386,16 @@ func TestDoLoginRetryExhausted(t *testing.T) {
 	run := func(t *testing.T, secondPick *msgpb.RouteReply) {
 		f := &fakeCaller{
 			replies: map[string][]byte{
-				msgids.SubjectAuthLogin: mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-				msgids.SubjectRouteDel:  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+				callKey(msgids.SubjectDbReq, msgids.TypeRouteDel):  mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
 			},
 			replySeq: map[string][][]byte{
-				msgids.SubjectRoutePick: {
+				callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): {
 					mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 1, GameInstance: 1, Epoch: 7}),
 					mustMarshal(t, secondPick),
 				},
 			},
-			errors: map[string]error{login1: natsclient.ErrNoResponders},
+			errors: map[string]error{callKey(login1, msgids.TypePlayerLogin): natsclient.ErrNoResponders},
 		}
 		m := newTestModule(f)
 		_, err := m.doLogin(context.Background(), "alice", "secret")

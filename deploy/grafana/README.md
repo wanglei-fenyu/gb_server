@@ -12,7 +12,7 @@
 | `provisioning/datasources/loki.yml` | 预置日志数据源 `gb-loki`（uid 固定，指向 `http://127.0.0.1:3100`） |
 | `promtail-config.yml` | Promtail 按 7 个服务目录采集 `../../logs/<服务>/*.log`（排除 `*.console.log`），解析 C++ / Go 两种格式并打 `app`、`instance_name`、`level` 标签 |
 | `provisioning/dashboards/gb_server.yml` | 看板 provider（文件夹 `gb_server`，30s 重扫） |
-| `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` / `instance`，按实例展示（含每个 game/gateway 各自的 Worker 状态） |
+| `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：模板变量 `app` / `instance`，按 `instance_name` 展示全部 10 个实例（C++ `gb_server` + Go `gb_go`），含每个 game/gateway 各自的 Worker 状态；默认 10s 自动刷新 |
 
 ## 快速开始（Linux）
 
@@ -29,7 +29,8 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 打开 `http://127.0.0.1:3300`（`admin` / `GB_GRAFANA_PASSWORD`，未设则 `admin`）→
 **Dashboards → gb_server → gb_server 运行总览**。
 
-> - 先确认 `http://127.0.0.1:9091/targets` 全部 target 均为 UP（当前配置 10 个：db1、game1/2、scene1/2、gateway1/2、login/mail/chat）；指标按首次使用出现，刚启动很多面板会暂时 No data。
+> - 先确认 `http://127.0.0.1:9091/targets` 全部 target 均为 UP（当前配置 10 个：db1、game1/2、scene1/2、gateway1/2、login1、mail1、chat1）；指标按首次使用出现，刚启动很多面板会暂时 No data。
+> - 若「服务存活 (up)」里同一服务出现 0 和 1 两条，说明线上 Prometheus 有重复或失效 target；在 Prometheus 的 Targets 页（或 `curl -s http://127.0.0.1:9091/api/v1/targets | jq '.data.activeTargets[] | {job,scrapeUrl,health,instance_name:.labels.instance_name}'`）定位 DOWN 的抓取地址并删除旧条目，然后重载 Prometheus。
 > - 日志采集：启动后 `docker logs --tail 20 gb-promtail` 无报错，访问 `http://127.0.0.1:3100/ready` 返回 `ready`，再在 Grafana **Explore** 选 `gb-loki` 查询。
 > - 默认端口 3300；被占用或想换端口：`GB_GRAFANA_PORT=3001 docker compose -f deploy/grafana/docker-compose.yml up -d`（需重建容器才生效），访问 3001。
 > - 完整上线/验收清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。

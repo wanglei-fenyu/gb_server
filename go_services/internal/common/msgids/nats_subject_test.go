@@ -120,7 +120,10 @@ func TestSubjectHelpersMatchCPP(t *testing.T) {
 	if ParseSubject("gb.game.1.3").Kind != KindUnknown {
 		t.Error("实例前缀不带 action 时不应识别为 Fixed")
 	}
-	if ParseSubject("mail.cmd.send").Kind != KindUnknown {
-		t.Error("历史 subject 不应按新规范识别")
+	if ParseSubject("gb.db.req").Kind != KindAny {
+		t.Error("gb.db.req 应识别为任意实例 subject")
+	}
+	if ParseSubject("gb.db.2024.report").Kind != KindUnknown {
+		t.Error("动作首段为纯数字的 subject 不应按新规范识别")
 	}
 }

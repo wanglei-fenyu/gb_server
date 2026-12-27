@@ -209,7 +209,8 @@ void NatsManager::RegisterShardTypeHandler(const std::string& subject,
                                            const std::string& queue,
                                            size_t             worker_index,
                                            uint32_t           message_type,
-                                           NatsHandler        handler)
+                                           NatsHandler        handler,
+                                           NatsShardKeyFn     key_of)
 {
     if (worker_index >= kMaxWorkerSlots)
     {
@@ -229,6 +230,8 @@ void NatsManager::RegisterShardTypeHandler(const std::string& subject,
             entry->subject = subject;
             entry->queue   = queue;
         }
+        if (key_of && !entry->key_of)
+            entry->key_of = std::move(key_of);
         entry->handlers.RegisterType(worker_index, message_type, std::move(handler));
     }
 

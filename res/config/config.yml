@@ -134,7 +134,7 @@ lua:
 
 # ---- 消息编号与路由（编号清单在 res/config/message_ids.yml） ----
 # NATS 投递语义约定见 docs/NATS_ROUTING.md：
-#   - db 的 gb.auth.* / gb.player.* 走队列组 db-svc（多实例时一条请求只处理一次）
+#   - db 统一走 gb.db.req + 队列组 db-svc，按 meta.type 分发（多实例时一条请求只处理一次）
 #   - game 固定实例 subject：gb.game.<group>.<instance>.<action>
 #   - Go 的 mail / chat 走队列组 <服务名>-svc（SVC_NATS_QUEUE 默认值）
 #   - 广播：gb.<svc>.broadcast.<topic> / gb.<svc>.<group>.broadcast.<topic> / gb.group.<group>.broadcast.<topic>
