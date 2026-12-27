@@ -1,5 +1,6 @@
 // ============================================================================
-// tests/unit/runtime_config_test.cpp — 新增配置段结构化读取单测
+// tests/unit/runtime_config_test.cpp — 配置段结构化读取单测
+// （分组不再写在 config.yml：由 game/gateway 的 -g/-w 启动参数声明，db 从 etcd 聚合）
 // ============================================================================
 #include "common/test_common.h"
 
@@ -31,9 +32,6 @@ struct TmpYml
 
 const char* kYml = R"(message_stride: 10000
 virtual_nodes: 64
-groups:
-  1: { weight: 1, game: [1], gateway: [1] }
-  2: { weight: 2, game: [2], gateway: [2, 3] }
 message_routes:
   4: { app_type: 2, name: game, transport: tcp, group_scoped: true }
   6: { app_type: 6, name: mail, transport: nats, group_scoped: false, subject: mail.cmd.send }
@@ -62,10 +60,6 @@ TEST_CASE("runtime_config 解析全部配置段", "[unit]")
 
     CHECK(cfg.message_stride == 10000);
     CHECK(cfg.virtual_nodes == 64);
-    CHECK(cfg.groups.size() == 2);
-    CHECK(cfg.groups[2].weight == 2);
-    REQUIRE(cfg.groups[2].gateway.size() == 2);
-    CHECK(cfg.groups[2].gateway[1] == 3);
 
     const std::set<int> expected_segments{4, 6};
     CHECK(cfg.RegisteredSegments() == expected_segments);
@@ -83,28 +77,26 @@ TEST_CASE("runtime_config 解析全部配置段", "[unit]")
     CHECK(cfg.heartbeat.ka_count == 3);
     CHECK(cfg.player_route.key_prefix == "player_route:");
     CHECK(cfg.player_route.capacity_per_game == 1000);
-
-    CHECK(cfg.GroupOf("game", 2) == 2);
-    CHECK(cfg.GroupOf("gateway", 3) == 2);
-    CHECK(cfg.GroupOf("game", 99) == -1);
-    CHECK(cfg.GroupOf("db", 2) == -1);      // 非 game/gateway 不参与分组（与 Go groupOf 一致）
-    CHECK(cfg.GroupOf("login", 1) == -1);
     CHECK(RuntimeConfig::GameSubject(2, 1) == "gb.game.2.1");
+}
+
+TEST_CASE("runtime_config 不再要求 groups 段（分组由 -g/-w 声明）", "[unit]")
+{
+    // 旧配置里残留 groups: 段也不影响加载（分组以 etcd 在线实例为准）。
+    TmpYml plain("message_stride: 10000\n");
+    RuntimeConfig cfg;
+    std::string err;
+    CHECK(LoadRuntimeConfig(plain.path.string(), cfg, err));
+
+    TmpYml legacy("message_stride: 10000\ngroups:\n  1: { weight: 1, game: [1], gateway: [1] }\n");
+    CHECK(LoadRuntimeConfig(legacy.path.string(), cfg, err));
 }
 
 TEST_CASE("runtime_config 校验失败分支", "[unit]")
 {
-    SECTION("缺少 groups")
-    {
-        TmpYml tmp("message_stride: 10000\nmessage_routes: {}\n");
-        RuntimeConfig cfg;
-        std::string err;
-        CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-        CHECK(err.find("groups") != std::string::npos);
-    }
     SECTION("nats 路由缺 subject")
     {
-        TmpYml tmp("message_stride: 10000\ngroups: {1: {weight: 1, game: [1], gateway: [1]}}\nmessage_routes: {6: {app_type: 6, name: mail, transport: nats}}\n");
+        TmpYml tmp("message_stride: 10000\nmessage_routes: {6: {app_type: 6, name: mail, transport: nats}}\n");
         RuntimeConfig cfg;
         std::string err;
         CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
@@ -112,21 +104,14 @@ TEST_CASE("runtime_config 校验失败分支", "[unit]")
     }
     SECTION("stride 非法")
     {
-        TmpYml tmp("message_stride: 1\ngroups: {1: {weight: 1, game: [1], gateway: [1]}}\n");
+        TmpYml tmp("message_stride: 1\n");
         RuntimeConfig cfg;
         std::string err;
         CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
     }
     SECTION("heartbeat 参数非法")
     {
-        TmpYml tmp("message_stride: 10000\ngroups: {1: {weight: 1, game: [1], gateway: [1]}}\nheartbeat: {client: {interval_sec: 10, miss: 0, idle_timeout_sec: 5}}\n");
-        RuntimeConfig cfg;
-        std::string err;
-        CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-    }
-    SECTION("组权重非法")
-    {
-        TmpYml tmp("message_stride: 10000\ngroups: {1: {weight: 0, game: [1], gateway: [1]}}\n");
+        TmpYml tmp("message_stride: 10000\nheartbeat: {client: {interval_sec: 10, miss: 0, idle_timeout_sec: 5}}\n");
         RuntimeConfig cfg;
         std::string err;
         CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
@@ -135,8 +120,7 @@ TEST_CASE("runtime_config 校验失败分支", "[unit]")
 
 TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
 {
-    const std::string base =
-        "message_stride: 10000\ngroups: {1: {weight: 1, game: [1], gateway: [1]}}\n";
+    const std::string base = "message_stride: 10000\n";
 
     SECTION("缺省每服务 1 个")
     {

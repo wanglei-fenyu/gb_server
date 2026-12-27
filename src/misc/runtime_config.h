@@ -2,9 +2,11 @@
 // ============================================================================
 // src/misc/runtime_config.h — 新增配置段的结构化读取（C++ 侧）
 //
-// 只解析 config.yml 里的纯结构段（groups / message_routes / blacklist /
-// heartbeat / player_route），不做 ${KEY} 展开：这些段不含敏感信息，
+// 只解析 config.yml 里的纯结构段（message_routes / blacklist /
+// heartbeat / player_route / worker），不做 ${KEY} 展开：这些段不含敏感信息，
 // 展开工作由 ConfigLoader 负责其余部分。
+// 分组不再写在配置里：game/gateway 实例用启动参数 -g <组号>、-w <权重> 声明身份，
+// 当前有哪些组、每组权重由 db 从 etcd 在线实例实时聚合。
 // 职责单一：文件 → 结构体 + 校验；不连网络、不碰 etcd / NATS。
 // ============================================================================
 #include <cstdint>
@@ -24,14 +26,6 @@ struct RouteRule
     std::string transport;  ///< tcp / nats
     std::string subject;    ///< transport=nats 时有效
     bool        group_scoped{false};
-};
-
-struct GroupDef
-{
-    int              id{0};
-    int              weight{1};
-    std::vector<int> game;     ///< 组内 game 实例号
-    std::vector<int> gateway;  ///< 组内 gateway 实例号
 };
 
 struct BlacklistDef
@@ -64,7 +58,6 @@ struct RuntimeConfig
     int                   message_stride{10000};
     int                   virtual_nodes{64};
     std::map<int, RouteRule> routes;
-    std::map<int, GroupDef>  groups;
     BlacklistDef          blacklist;
     HeartbeatDef          heartbeat;
     PlayerRouteDef        player_route;
@@ -73,8 +66,6 @@ struct RuntimeConfig
 
     /// 已登记的跨进程段位集合（供 MessageCatalog::ValidateSegments 使用）。
     std::set<int> RegisteredSegments() const;
-    /// 当前实例所属组（找不到返回 -1）。
-    int GroupOf(const std::string& service, int instance) const;
     /// 某类服务配置的 Worker 数；未配置返回 1。
     int WorkerCountOf(const std::string& service) const;
     /// 构造某组某实例 game 的专属 NATS 通道前缀。

@@ -281,8 +281,17 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
             // 首次登录（或原 game 已下线）：一致性 hash 定组 + 组内挑最闲
             gb::GameNode chosen;
             std::string  err;
-            if (!deps_.picker->PickGame(req.player_id(),
-                                        CandidateNodes(req.exclude_game_instance()), chosen, err))
+            if (!deps_.ring)
+            {
+                Reply(reply_to, req_meta, MakeRouteReply(1, "group ring unavailable"));
+                return;
+            }
+            if (!deps_.ring->Sync(&err))
+                LOG_WARN("DbNatsHandlers: sync group ring failed: {}", err);
+            auto picker = deps_.ring->Picker();
+            if (!picker ||
+                !picker->PickGame(req.player_id(), CandidateNodes(req.exclude_game_instance()),
+                                  chosen, err))
             {
                 LOG_WARN("DbNatsHandlers: route pick failed: {}", err);
                 Reply(reply_to, req_meta, MakeRouteReply(1, err));
@@ -301,22 +310,28 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
 std::vector<gb::GameNode> DbNatsHandlers::CandidateNodes(int exclude_instance) const
 {
     std::vector<gb::GameNode> nodes;
-    if (!deps_.runtime)
+    if (!deps_.games)
         return nodes;
-    for (const auto& [group, def] : deps_.runtime->groups)
+    // 目录只收录存活实例（etcd 租约到期自动删键），因此出现即健康；
+    // load / capacity 由 game 的 EtcdLoadReporter 周期写回同一 JSON。
+    const auto games = deps_.games->Instances("game");
+    nodes.reserve(games.size());
+    for (const auto& inst : games)
     {
-        for (int inst : def.game)
-        {
-            if (inst == exclude_instance)
-                continue;
-            gb::GameNode n;
-            n.group     = group;
-            n.instance  = inst;
-            n.healthy   = true;
-            n.capacity  = deps_.runtime->player_route.capacity_per_game;
-            n.subject   = gb::config::RuntimeConfig::GameSubject(group, inst);
-            nodes.push_back(std::move(n));
-        }
+        if (inst.instance <= 0 || inst.group < 0 || inst.instance == exclude_instance)
+            continue;
+        gb::GameNode n;
+        n.group    = inst.group;
+        n.instance = inst.instance;
+        n.load     = inst.load;
+        n.capacity = inst.capacity > 0
+                         ? inst.capacity
+                         : (deps_.runtime ? deps_.runtime->player_route.capacity_per_game : 0);
+        n.healthy  = true;
+        // 机器性能权重（-w）：组内有效容量 = capacity * weight，权重高更闲、分更多玩家。
+        n.weight   = inst.weight > 0 ? inst.weight : 1;
+        n.subject  = gb::config::RuntimeConfig::GameSubject(n.group, n.instance);
+        nodes.push_back(std::move(n));
     }
     return nodes;
 }

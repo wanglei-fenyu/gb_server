@@ -1,5 +1,5 @@
 // ============================================================================
-// tests/unit/player_picker_test.cpp — 首次登录选址（一致性 hash + 组内负载）单测
+// tests/unit/player_picker_test.cpp — 首次登录选址（一致性 hash + 组内负载/权重）单测
 // ============================================================================
 #include "common/test_common.h"
 
@@ -15,15 +15,7 @@ using gb::PlayerPicker;
 namespace
 {
 
-gb::config::GroupDef MakeGroup(int id, int weight)
-{
-    gb::config::GroupDef g;
-    g.id     = id;
-    g.weight = weight;
-    g.game   = {id};
-    g.gateway = {id};
-    return g;
-}
+using WeightMap = std::map<int, int>;
 
 std::vector<GameNode> TwoGroupNodes()
 {
@@ -38,14 +30,12 @@ std::vector<GameNode> TwoGroupNodes()
 
 TEST_CASE("player_picker hash 环确定性", "[unit]")
 {
-    std::map<int, gb::config::GroupDef> groups;
-    groups[1] = MakeGroup(1, 1);
-    groups[2] = MakeGroup(2, 1);
+    WeightMap weights{{1, 1}, {2, 1}};
 
     PlayerPicker a, b;
     std::string err;
-    REQUIRE(a.Init(groups, 64, err));
-    REQUIRE(b.Init(groups, 64, err));
+    REQUIRE(a.Init(weights, 64, err));
+    REQUIRE(b.Init(weights, 64, err));
     REQUIRE(a.RingSize() == 128);
 
     for (uint64_t id : {1ULL, 42ULL, 1001ULL, 99999999ULL})
@@ -60,10 +50,8 @@ TEST_CASE("player_picker hash 环确定性", "[unit]")
 
 TEST_CASE("player_picker 权重与扩容迁移", "[unit]")
 {
-    std::map<int, gb::config::GroupDef> one;
-    one[1] = MakeGroup(1, 1);
-    std::map<int, gb::config::GroupDef> two = one;
-    two[2] = MakeGroup(2, 2); // 权重 2 → 虚拟节点更多
+    WeightMap one{{1, 1}};
+    WeightMap two{{1, 1}, {2, 2}}; // 组 2 权重 2 → 虚拟节点更多
 
     PlayerPicker p1, p2;
     std::string err;
@@ -88,12 +76,10 @@ TEST_CASE("player_picker 权重与扩容迁移", "[unit]")
 
 TEST_CASE("player_picker 组内选最闲且拒绝跨组/不健康/满载", "[unit]")
 {
-    std::map<int, gb::config::GroupDef> groups;
-    groups[1] = MakeGroup(1, 1);
-    groups[2] = MakeGroup(2, 1);
+    WeightMap weights{{1, 1}, {2, 1}};
     PlayerPicker p;
     std::string err;
-    REQUIRE(p.Init(groups, 64, err));
+    REQUIRE(p.Init(weights, 64, err));
 
     // 找到落在组 1 的玩家 ID
     uint64_t id = 1;
@@ -122,6 +108,17 @@ TEST_CASE("player_picker 组内选最闲且拒绝跨组/不健康/满载", "[uni
         REQUIRE(p.PickGame(id, nodes, out, err));
         CHECK(out.instance == 1);
     }
+    SECTION("机器权重放大有效容量（高配机器分更多玩家）")
+    {
+        nodes[1].load   = 20; // 与 nodes[0] 相同的负载
+        nodes[1].weight = 5;  // 高配：有效容量 100*5=500 → 20/500 < 20/100
+        REQUIRE(p.PickGame(id, nodes, out, err));
+        CHECK(out.instance == 2);
+
+        nodes[1].load = 500; // 达到 weight 后的有效容量 → 满载跳过
+        REQUIRE(p.PickGame(id, nodes, out, err));
+        CHECK(out.instance == 1);
+    }
     SECTION("只有别的组节点时失败")
     {
         std::vector<GameNode> other{GameNode{2, 1, 0, 100, true, "gb.game.2.1"}};
@@ -129,7 +126,7 @@ TEST_CASE("player_picker 组内选最闲且拒绝跨组/不健康/满载", "[uni
     }
 }
 
-TEST_CASE("player_picker 未初始化与非法参数", "[unit]")
+TEST_CASE("player_picker 未初始化、清空与非法参数", "[unit]")
 {
     PlayerPicker p;
     CHECK(p.PickGroup(1) == -1);
@@ -137,9 +134,27 @@ TEST_CASE("player_picker 未初始化与非法参数", "[unit]")
     std::string err;
     CHECK_FALSE(p.PickGame(1, TwoGroupNodes(), out, err));
 
-    std::map<int, gb::config::GroupDef> empty;
+    WeightMap empty;
     CHECK_FALSE(p.Init(empty, 64, err));
-    std::map<int, gb::config::GroupDef> one;
-    one[1] = MakeGroup(1, 1);
+    WeightMap one{{1, 1}};
     CHECK_FALSE(p.Init(one, 0, err));
+    REQUIRE(p.Init(one, 64, err));
+    CHECK(p.RingSize() == 64);
+    p.Clear();
+    CHECK(p.PickGroup(1) == -1);
+    CHECK(p.RingSize() == 0);
+}
+
+TEST_CASE("player_picker 环上限等比压缩", "[unit]")
+{
+    // 100 个组 * 权重 100 * 64 节点远超 65536 → 压缩到上限内且每组至少 1 个节点
+    WeightMap weights;
+    for (int g = 1; g <= 100; ++g)
+        weights[g] = 100;
+    PlayerPicker p;
+    std::string err;
+    REQUIRE(p.Init(weights, 64, err));
+    CHECK(p.RingSize() <= 65536);
+    CHECK(p.RingSize() >= 100);
+    CHECK(p.PickGroup(1) >= 1);
 }

@@ -394,42 +394,9 @@ func TestAdvertiseIP(t *testing.T) {
 	}
 }
 
-func TestGroupOf(t *testing.T) {
-	flat := map[string]string{
-		"groups.1.weight":      "1",
-		"groups.1.game.0":      "1",
-		"groups.1.gateway.0":   "1",
-		"groups.3.weight":      "2",
-		"groups.3.game.0":      "2",
-		"groups.3.gateway.0":   "1",
-		"groups.3.gateway.1":   "2",
-		"service_types.5.name": "login",
-	}
-	cases := []struct {
-		service string
-		id      int
-		want    int
-	}{
-		{"game", 1, 1},
-		{"gateway", 1, 1}, // 命中 1 和 3，取最小组（与 C++ std::map 遍历一致）
-		{"gateway", 2, 3},
-		{"game", 99, -1}, // 未登记实例
-		{"login", 1, -1}, // 非 game/gateway 不参与分组
-		{"mail", 1, -1},
-	}
-	for _, tc := range cases {
-		if got := groupOf(flat, tc.service, tc.id); got != tc.want {
-			t.Errorf("groupOf(%q, %d) = %d, want %d", tc.service, tc.id, got, tc.want)
-		}
-	}
-	if got := groupOf(nil, "game", 1); got != -1 {
-		t.Errorf("空配置 groupOf = %d, want -1", got)
-	}
-}
-
-func TestConfigGroupFromYml(t *testing.T) {
+func TestConfigGroupAlwaysUngrouped(t *testing.T) {
 	clearEnv(t)
-	// 给 gateway 补一个 go_http 端点，才能以 app_type=4 走 LoadFrom 的端口表校验。
+	// 旧配置里的 groups 段已废弃：即使文件里还残留，Go 服务也不分组（不写组键）。
 	yml := strings.Replace(minimalYml,
 		"4: { name: gateway, kind: cpp, kinds: [tcp, admin] }",
 		"4: { name: gateway, kind: cpp, kinds: [tcp, admin, go_http] }", 1)
@@ -440,8 +407,8 @@ func TestConfigGroupFromYml(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.Group != 1 {
-		t.Errorf("gateway[1] Group = %d, want 1", cfg.Group)
+	if cfg.Group != -1 {
+		t.Errorf("gateway[1] Group = %d, want -1", cfg.Group)
 	}
 	cfgLogin, err := LoadFrom(ymlPath, envPath, appLogin, "login")
 	if err != nil {

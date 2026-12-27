@@ -8,6 +8,7 @@
 // ============================================================================
 #include "game_nats_client.h"
 #include "game_shard.h"
+#include "middleware/etcd/service_directory.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 
@@ -23,6 +24,8 @@ public:
         const gb::ShardSet<gb::game::GameShard>*        shards{nullptr};
         size_t                                          shard_index{0};
         const std::shared_ptr<gb::game::EtcdLoadReporter>* load{nullptr};
+        /// App 成员 gate_directory_ 的地址；仅 shard 0 在 OnStartup 启动发现。
+        const std::shared_ptr<gb::ServiceDirectory>*      discovery{nullptr};
         int                                                report_interval_sec{5};
     };
 

@@ -87,9 +87,9 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 | 服务 | 每片一份的状态 | 全进程共享 | NATS 订阅与 key |
 |---|---|---|---|
-| gateway | `SessionTable` / `PendingReplyTable` / `GatewayHandlers` | `ForwardRouter`、`GameLinkManager` | 不订阅 NATS；TCP 处理器校验 `meta.user_unique_id == msg.player_id()`，不一致丢弃 |
-| game | `PlayerTable` / `GateSelector` / `GameLoginService` / `GameNatsHandlers` / `GameTcpHandlers` | 路由/配置等只读依赖 | `gb.game.<组>.<实例>.player.login`（不进队列组）；key 取 `PlayerLoginReq.player_id`，解析不到用 `meta.user_unique_id` |
-| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`PlayerPicker`、运行时配置 | 7 个 subject 都用队列组 `db-svc`；key 取请求体 `player_id`；register/login 只有 username，用 `MakePlayerId(username)` 对齐路由 |
+| gateway | `SessionTable` / `PendingReplyTable` / `GatewayHandlers` | `ForwardRouter`、`GameLinkManager`（链路表由 etcd `/gb/groups/<group>/game/` 发现维护）、`GameDiscovery` | 不订阅 NATS；TCP 处理器校验 `meta.user_unique_id == msg.player_id()`，不一致丢弃 |
+| game | `PlayerTable` / `GateSelector` / `GameLoginService` / `GameNatsHandlers` / `GameTcpHandlers` | 路由/配置等只读依赖、`ServiceDirectory`（同组 gateway 目录，登录时实时读） | `gb.game.<组>.<实例>.player.login`（不进队列组）；key 取 `PlayerLoginReq.player_id`，解析不到用 `meta.user_unique_id` |
+| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`PlayerPicker`、运行时配置、`ServiceDirectory`（etcd 中全部服务实例目录：route.pick 读 game，HTTP 登录/会话校验读 gateway） | 7 个 subject 都用队列组 `db-svc`；key 取请求体 `player_id`；register/login 只有 username，用 `MakePlayerId(username)` 对齐路由 |
 | scene | `SceneShard`（按场景 Owner 分片，同场景玩家在同一线程） | `SceneHandlers` 只持引用；广播只在本 Worker 内遍历 | 玩家消息走 TCP；离线通知见下 |
 
 两个硬约束：
@@ -111,8 +111,9 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 - **离线清理**：gateway 检测到断线（TCP 关闭 / 心跳超时 / idle 超时）后：
   - 同组 game 走 TCP 专线 `MT_Game_PlayerOffline`(29) 移出 `PlayerTable`（带 epoch，防顶号误删）；
   - scene 走 NATS 组广播 `gb.scene.<组>.broadcast.player.offline`（`MT_Scene_PlayerOffline`=30）。
-  - scene 不在 `groups:` 里，拿不到组号，所以订阅用 `ScenePlayerOfflineSubscribeSubject(group)`：
-    有组号就精确订阅，没有（<=0）就通配订阅 `gb.scene.*.broadcast.player.offline`。
+  - scene 不参与分组（`-g` 只对 game/gateway 生效，scene 的组号为 -1），所以订阅用
+    `ScenePlayerOfflineSubscribeSubject(group)`：有组号就精确订阅，没有（<=0）就通配订阅
+    `gb.scene.*.broadcast.player.offline`。
   - 收到后按 `player_id` 找挂载该玩家的场景 Owner Worker，执行 `EvictPlayer` + `SubmitUnbind`；
     不在任何场景的直接忽略。相关指标：`gb_gateway_offline_notify_total{target,result}`、
     `gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`、`gb_game_player_offline_total{result}`。
@@ -131,8 +132,9 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
   启动时拉一次全量，广播只做增量通知；要可靠就上 JetStream。
 - **广播别等回执**：`Request` 只等第一份回复。要收集多个实例的回执得自己做 scatter-gather。
 - **防自激**：广播 handler 里不要再往同一个 subject 发；需要知道自己发的广播，就带 origin 实例号并跳过自己。
-- **组归属启动时就定了**：组内广播按进程启动时的组号订阅。改分组后要重启（启服面板会自动重启受影响的）。
-- **未分组服务收组广播**：scene 不在 `groups:` 里，用通配订阅接所有组的离线通知，再靠本地状态判断
+- **组归属启动时就定了**：组号来自进程启动参数 `-g <组号>`（默认 1），组内广播按这个组号订阅。
+  改了 `-g` 要重启该实例才生效（启服面板只会自动重启组号/权重变了的那个实例）。
+- **未分组服务收组广播**：scene 不参与分组（组号 -1），用通配订阅接所有组的离线通知，再靠本地状态判断
   是否真的托管该玩家，所以不会误删别的组的玩家。
 
 ## 7. 路由失效怎么兜底

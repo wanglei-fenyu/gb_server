@@ -16,7 +16,7 @@
 | `services.json` | 服务目录：工具链认识的服务类型清单（名字、app_type、exe、cpp/go、端点类别、分类、分组），见下面「新增一种服务类型」 |
 | `service_catalog.py` | 读取并校验 `services.json`，`quick_start` / `gen_deploy` / `server_panel` 共用 |
 | `gen_deploy.py` | 生成多实例部署目录（`config.yml` / `.env` / `message_ids.yml` / `script/` / exe / 启动脚本） |
-| `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop），生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#3-自定义多实例quick_start) |
+| `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop）；groups 只是布局便签，用于生成 game/gateway 的 `-g` 和 game 的 `-w`，不写进 config.yml。生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#3-自定义多实例quick_start) |
 | `server_panel.py` | 本地启服面板后端（`127.0.0.1:8899`）：状态探测、单实例/整批启停、日志尾部、巡检、布局配置、单实例增删、分组编辑，用法见 [启服面板手册](../docs/PANEL.md) |
 | `panel_ui/index.html` | 面板前端单页，无外部依赖 |
 | `profiles/` | 面板里另存的布局配置（`<名字>.yml`），第一次保存时才创建 |
@@ -51,8 +51,8 @@ Go 生成物由 `go_services/go.mod` 管理，见 [Go protobuf 生成物](../go_
 为每一类服务从 1 开始编号（按类型自动分块、互不冲突），
 生成 `config.yml`（`instances:` 段）、共用 `.env`、`message_ids.yml`、`script/`、每个实例目录
 （exe + 专属 `.env` + 启动脚本）和端口清单。敏感信息只在 `.env`，yml 用 `${KEY}` 引用，
-与 C++ / Go 加载器语义一致。源 `config.yml` 的 `groups:` 覆盖不了生成的 game / gateway 实例时，
-生成器会把它们合并成一个组，并在生成目录的 `README.md` 里写明。
+与 C++ / Go 加载器语义一致。`config.yml` 不再包含分组配置，分组直接生成到各实例启动脚本的 `-g` / `-w`：
+默认全部 game / gateway 在组 1、权重 1，可用 `--group` / `--weight` 或 `--group-plan` / `--weight-plan` 逐台指定。
 
 ```bash
 python tools/gen_deploy.py --login 3                     # login1 / login2 / login3
@@ -72,6 +72,10 @@ python tools/gen_deploy.py --login 3 --gateway 1 --scene 1 --mail 1 --chat 1 \
 | `--bin-dir DIR` | **C++** 可执行文件目录（默认 `build/Debug/Debug/bin`） |
 | `--go-bin-dir DIR` | **Go** 可执行文件目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | 决定 exe 后缀与启动脚本格式（默认按当前系统） |
+| `--group N` | 生成的 game / gateway 都带 `-g N`（默认 1） |
+| `--weight N` | 生成的 game 都带 `-w N`（默认 1，每台 game 的机器权重） |
+| `--group-plan SVC:G1,G2,...` | 按实例号逐台指定组号，如 `--group-plan game:1,1,2 --group-plan gateway:1,1,2` |
+| `--weight-plan SVC:W1,W2,...` | 按实例号逐台指定 game 权重，如 `--weight-plan game:1,3,1` |
 | `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
 
 > 生成器把 exe 拷贝（或 `--link` 符号链接）到各实例目录，启动脚本使用 `%~dp0<exe>` / `$DIR/<exe>`；
@@ -123,13 +127,14 @@ Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，�
 | `kinds` | 是 | 监听的端点类别数组：`tcp` / `http` / `admin` / `go_http`，必须和 `service_types.<type>.kinds` 一致 |
 | `title` | 否 | 面板里显示的名字（如 `db · 数据库`），默认同 `name` |
 | `category` | 否 | 面板左列分类标题，按第一次出现的顺序排，默认「其它」 |
-| `grouped` | 否 | `true` 表示这个服务要归属某个 group；组里成员键就是服务名（现在只有 `game` / `gateway`） |
-| `watch_groups_of` | 否 | 数组；列出的分组服务成员一变，本服务就要重启（`db` 填 `["game"]`：它的选址候选是启动时读的） |
+| `grouped` | 否 | `true` 表示这个服务要归属某个 group，启动时按 LAYOUT 的 groups 便签生成 `-g`（game 再生成 `-w`）；成员键就是服务名（现在只有 `game` / `gateway`） |
+| `watch_groups_of` | 否 | 保留兼容字段，可留空：etcd 发现是实时的，分组/成员变化不再需要连带重启其它服务 |
 
 数组顺序就是启动顺序（也是面板里的显示顺序）。`max_instance_id` 默认 100，和 C++ / Go 加载器的上限一致。
 
-> 分组目前是 C++ 配置里的固定结构（`groups.<id>` 里 `game` / `gateway` 两个数组），所以 `grouped` 只对
-> `game` / `gateway` 有意义；以后新增分组型服务，要先把 C++/Go 的 `groups` 解析和选址/转发一起改掉。
+> 分组不再写进 `config.yml`：`grouped` 服务的 layout groups 只是布局便签，启动时变成 `-g` / `-w`
+> 参数，由 db 从 etcd 在线 game 的 `-w` 实时汇总组权重；所以 `grouped` 目前只对 `game` / `gateway` 有意义。
+> 以后新增分组型服务，要同时支持 C++ 的 `-g` 注册键和对应选址/转发逻辑。
 > 不参与分组的新服务（例如 match、rank 这类）只需要加 JSON 和 `service_types` 两处。
 
 ## 运维巡检：`check_health.py`

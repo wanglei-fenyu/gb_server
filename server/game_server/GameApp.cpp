@@ -6,6 +6,7 @@
 #include "log/log.h"
 #include "misc/config_loader.h"
 #include "misc/runtime_config.h"
+#include "middleware/etcd/service_directory.h"
 
 #include <string>
 #include <utility>
@@ -14,32 +15,6 @@
 GameApp::GameApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {
-}
-
-std::vector<std::string> GameApp::GroupGatewayAddrs(int group) const
-{
-    std::vector<std::string> addrs;
-    if (group < 0)
-        return addrs;
-    const auto it = Runtime().groups.find(group);
-    if (it == Runtime().groups.end())
-        return addrs;
-
-    auto* loader = gb::config::ConfigLoader::Instance();
-    for (int instance : it->second.gateway)
-    {
-        std::string ip;
-        uint16_t    port{0};
-        std::string err;
-        if (!loader->GetEndpoint(static_cast<int>(APP_GATEWAY),
-                                 gb::config::EndpointKind::Tcp, instance, ip, port, err))
-        {
-            LOG_WARN("GameApp: gateway[{}] endpoint unavailable: {}", instance, err);
-            continue;
-        }
-        addrs.push_back(ip + ":" + std::to_string(port));
-    }
-    return addrs;
 }
 
 std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
@@ -51,6 +26,7 @@ std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
     deps.shards                = &shards_;
     deps.shard_index           = shard_index;
     deps.load                  = &load_reporter_;
+    deps.discovery             = &gate_directory_;
     deps.report_interval_sec   = Runtime().player_route.load_report_interval_sec;
     return std::make_shared<GameWorkerLogic>(std::move(deps));
 }
@@ -58,16 +34,15 @@ std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
 int GameApp::OnServerInit()
 {
     const int  instance = gb::config::ConfigLoader::Instance()->InstanceId();
-    const auto service  = AppTypeMgr::Instance()->GetAppName(APP_GAME);
-    const int  group    = Runtime().GroupOf(service, instance);
-    if (group < 0)
-    {
-        LOG_WARN("GameApp: game[{}] 未归属任何 group，登录后无法选择 gate", instance);
-    }
+    const int  group    = Group();
+    const int  weight   = Weight();
 
     const std::string game_subject = gb::config::RuntimeConfig::GameSubject(group, instance);
-    const auto        gate_addrs   = GroupGatewayAddrs(group);
-    const size_t      shard_count  = WorkerShardCount();
+    // 同组 gateway 走 etcd 发现：shard 0 在 OnStartup 建立 watch，登录时实时读快照。
+    gate_directory_ = std::make_shared<gb::ServiceDirectory>(
+        gb::GroupServicePrefix(group, "gateway"));
+    auto gate_directory = std::make_shared<gb::game::EtcdGatewayDirectory>(group, gate_directory_);
+    const size_t shard_count = WorkerShardCount();
 
     shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
         auto state = std::make_shared<gb::game::GameShard>();
@@ -81,9 +56,9 @@ int GameApp::OnServerInit()
         deps.selector      = state->selector;
         deps.loader        = std::make_shared<gb::game::NatsPlayerLoader>();
         deps.reporter      = std::make_shared<gb::game::NatsRouteReporter>(game_subject);
+        deps.gates         = gate_directory;
         deps.group         = group;
         deps.game_instance = instance;
-        deps.gate_addrs    = gate_addrs;
         state->login_service = std::make_shared<gb::game::GameLoginService>(std::move(deps));
 
         // ---- IO 适配层 ----
@@ -116,8 +91,16 @@ int GameApp::OnServerInit()
         },
         Runtime().player_route.capacity_per_game);
 
-    LOG_INFO("GameApp: group={} instance={} shards={} subject={} gates={} capacity={}",
-             group, instance, shard_count, game_subject, gate_addrs.size(),
+    LOG_INFO("GameApp: group={} weight={} instance={} shards={} subject={} gate_dir={} capacity={}",
+             group, weight, instance, shard_count, game_subject, gate_directory_->Prefix(),
              Runtime().player_route.capacity_per_game);
     return 0;
+}
+
+int GameApp::OnCleanup()
+{
+    // 所有 Worker 线程已退出后再取消发现 watch，避免与分片线程并发。
+    if (gate_directory_)
+        gate_directory_->Stop();
+    return ServerApp::OnCleanup();
 }

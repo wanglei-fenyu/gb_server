@@ -127,8 +127,14 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
 | `unit/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
 | `unit/scene_shard_test.cpp` | scene 分片纯逻辑：场景 Owner `scene_id % N` 与 Worker 下标、一进程多 Worker 各管场景、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
-| `unit/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、掉线通知（game TCP 专线 + scene NATS 组广播） |
-| `unit/game_module_test.cpp` | game 模块：PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验（旧连接离线通知不删顶号后的新会话） |
+| `unit/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、掉线通知（game TCP 专线 + scene NATS 组广播）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
+| `unit/game_module_test.cpp` | game 模块：PlayerTable / GateSelector、协议转换、GameLoginService 登录编排（含实时读取可变的 gate 目录）、PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验 |
+| `unit/service_directory_test.cpp` | etcd 通用服务目录快照：按 group/service/instance 排序与过滤、增删改实时生效、非法值等同下线、未连接 etcd / 空前缀启动失败 |
+| `unit/service_registry_test.cpp` | 10 字段服务实例 JSON 契约（含 `weight`，C++/Go 双向解码）、注册键集合（`group < 0` 不写组键、空组/非法值边界） |
+| `unit/runtime_config_test.cpp` | `config.yml` 校验：不再要求 `groups:` 段（残留也被忽略）、`instances`/`service_types`/`worker` 范围、端口冲突、`virtual_nodes` 边界 |
+| `unit/player_picker_test.cpp` | `PlayerPicker` 带权重组环：空/单组/多组按权重分配、机器权重放大有效容量（`load >= capacity*weight` 满载）、环节点超上限等比压缩、`Clear`/未初始化防护 |
+| `unit/group_ring_test.cpp` | `GroupWeightsFromGames` 从在线 game 聚合组权重（同组 `-w` 相加、缺失/0 按 1、未分组/非法实例/非 game 忽略）；`DynamicGroupRing::Sync` 空→有→叠加→新组→不变不重建→组下线→全下线清空；非法 `virtual_nodes` / 空依赖防护 |
+| `unit/gateway_directory_test.cpp` | db 在线 gateway 目录：`DynamicGroupRing` 从在线 game 的 `-w` 聚合组权重定组 → 同组在线 gateway 中按玩家稳定选点、地址上下线即时生效、组内 game 全下线后自动落到仍有 game 的组、IsOnline 判断 |
 | `unit/nats_subject_test.cpp` | 共享契约 `tests/fixtures/nats_subjects.yml` 全量构造/解析、队列名、非法输入；scene 离线通知 subject 与未分组通配订阅构造 |
 | `unit/scheduler_test.cpp` | **迁自旧 `test/unit_test`**：`ThreadPool` Init/Stop/重复 Init/嵌套 Execute/PendingCount/drain、`ThreadPoolScheduler` Execute/schedule/stat 与无 Worker 回退、`WorkerExecutor` 自定义 dispatch/拷贝移动/静态工厂，30 用例 |
 | `unit/kcp_listener_test.cpp` | **迁自旧 `test/kcp_listener_test/main.cpp`**：KCP 分支 + 多连接分发，4 客户端 × 20 轮回显（100B/4KB/64KB，跨 1376B 分段）、keep_alive(2s) 超时后会话关闭与重建，原独立程序改为 Catch2 用例 |
@@ -196,7 +202,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 以下为 **Debug（未优化）** 构建下的一次实测，仅用于相对比较与回归判断；
 Release 构建请重新运行基准获取数值。
 
-- 单元测试：`[unit]` 299 test cases / 1967 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 多连接测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知与 scene 离线清理用例、主线程 Lua 入口默认通用脚本与外部切换用例）。
+- 单元测试：`[unit]` 312 test cases / 2033 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例与 KCP 多连接测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知与 scene 离线清理用例、主线程 Lua 入口默认通用脚本与外部切换用例、gateway etcd game 发现与链路差异用例、ServiceDirectory 快照与 game/db 动态发现用例、db 在线 gateway 目录按组选点用例、动态组权重环与 `-g`/`-w` 权重选组用例）。
 - Lua 单元测试：7 files / 40 cases；Lua 集成测试：4 files / 32 cases，全部通过。
 - 微基准（示例）：
   - `ValidateMessageHeader` ≈ 11.6 ns/op

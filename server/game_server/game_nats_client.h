@@ -6,14 +6,30 @@
 // 隔开：业务层不知道 subject / Meta / protobuf 序列化，本层不知道登录规则。
 // ============================================================================
 #include "game_login_service.h"
+#include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
 
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace gb::game
 {
+
+/// 把 etcd 服务目录里的同组 gateway 转成登录可用的地址列表（实时快照）。
+class EtcdGatewayDirectory : public IGatewayDirectory
+{
+public:
+    EtcdGatewayDirectory(int group, std::shared_ptr<gb::ServiceDirectory> directory)
+        : group_(group), directory_(std::move(directory)) {}
+
+    std::vector<std::string> GatewayAddrs() const override;
+
+private:
+    int                                   group_{0};
+    std::shared_ptr<gb::ServiceDirectory> directory_;
+};
 
 /// 向 db 的 gb.player.load 请求玩家数据。
 class NatsPlayerLoader : public IPlayerLoader

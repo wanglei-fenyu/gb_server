@@ -2,14 +2,18 @@
 setlocal enabledelayedexpansion
 
 :: start_all.bat - launch the full server set (one window per process)
-:: Usage: start_all.bat [-t Debug|Release] [-i instance_id]
-:: Default: Debug, instance_id=1. For -i >1, config.yml instances must include
-:: that id, or use tools/gen_deploy.py to generate a deployment directory first.
+:: Usage: start_all.bat [-t Debug|Release] [-i instance_id] [-g group_id] [-w weight]
+:: Default: Debug, instance_id=1, group=1, weight=1.
+::   -g group id passed to game / gateway; -w weight passed to game only.
+:: For -i >1, config.yml instances must include that id, or use tools/gen_deploy.py
+:: to generate a deployment directory first.
 
 set "PROJECT_ROOT=%~dp0"
 cd /d "%PROJECT_ROOT%"
 set "BUILD_TYPE=Debug"
 set "INSTANCE_ID=1"
+set "GROUP_ID=1"
+set "WEIGHT=1"
 
 :loop
 if "%~1"=="" goto :check_args
@@ -17,6 +21,10 @@ if /i "%~1"=="-t" (set "BUILD_TYPE=%~2" & shift & shift & goto :loop)
 if /i "%~1"=="--type" (set "BUILD_TYPE=%~2" & shift & shift & goto :loop)
 if /i "%~1"=="-i" (set "INSTANCE_ID=%~2" & shift & shift & goto :loop)
 if /i "%~1"=="--instance" (set "INSTANCE_ID=%~2" & shift & shift & goto :loop)
+if /i "%~1"=="-g" (set "GROUP_ID=%~2" & shift & shift & goto :loop)
+if /i "%~1"=="--group" (set "GROUP_ID=%~2" & shift & shift & goto :loop)
+if /i "%~1"=="-w" (set "WEIGHT=%~2" & shift & shift & goto :loop)
+if /i "%~1"=="--weight" (set "WEIGHT=%~2" & shift & shift & goto :loop)
 if /i "%~1"=="-h" goto :show_help
 if /i "%~1"=="--help" goto :show_help
 echo Unknown option: %~1
@@ -42,6 +50,22 @@ if %INSTANCE_ID% LSS 1 (
 if %INSTANCE_ID% GTR 100 (
     echo ERROR: Instance id must be 1..100
     exit /b 2
+)
+for %%V in (GROUP_ID WEIGHT) do (
+    if not "!%%V!"=="" (
+        for /f "delims=0123456789" %%a in ("!%%V!") do (
+            echo ERROR: !%%V! must be 1..100, got "!%%V!"
+            exit /b 2
+        )
+        if !%%V! LSS 1 (
+            echo ERROR: !%%V! must be 1..100
+            exit /b 2
+        )
+        if !%%V! GTR 100 (
+            echo ERROR: !%%V! must be 1..100
+            exit /b 2
+        )
+    )
 )
 
 set "RES_PATH=%PROJECT_ROOT%res"
@@ -89,7 +113,7 @@ set /a "LOGIN_HTTP=GO_HTTP_BASE+5*PORT_STRIDE+OFFSET"
 set /a "MAIL_HTTP=GO_HTTP_BASE+6*PORT_STRIDE+OFFSET"
 set /a "CHAT_HTTP=GO_HTTP_BASE+7*PORT_STRIDE+OFFSET"
 
-echo Starting gb_server  [Build=%BUILD_TYPE%, Instance=%INSTANCE_ID%]
+echo Starting gb_server  [Build=%BUILD_TYPE%, Instance=%INSTANCE_ID%, Group=%GROUP_ID%, Weight=%WEIGHT%]
 echo   db      admin=127.0.0.1:%DB_ADM%
 echo   game    admin=127.0.0.1:%GAME_ADM%
 echo   scene   admin=127.0.0.1:%SCENE_ADM%
@@ -100,9 +124,9 @@ echo   chat    go_http=127.0.0.1:%CHAT_HTTP%   (if built)
 echo.
 
 start "db%INSTANCE_ID% (admin %DB_ADM%)" cmd /k ""%BIN_DIR%\db_server.exe" -t 1 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "game%INSTANCE_ID% (admin %GAME_ADM%)" cmd /k ""%BIN_DIR%\game_server.exe" -t 2 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "game%INSTANCE_ID% (admin %GAME_ADM%, group %GROUP_ID%, weight %WEIGHT%)" cmd /k ""%BIN_DIR%\game_server.exe" -t 2 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%" -g %GROUP_ID% -w %WEIGHT%"
 start "scene%INSTANCE_ID% (admin %SCENE_ADM%)" cmd /k ""%BIN_DIR%\scene_server.exe" -t 3 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
-start "gateway%INSTANCE_ID% (admin %GW_ADM%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 4 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%""
+start "gateway%INSTANCE_ID% (admin %GW_ADM%, group %GROUP_ID%)" cmd /k ""%BIN_DIR%\gateway_server.exe" -t 4 -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%" -g %GROUP_ID%"
 
 if exist "%GO_BIN_DIR%\login-server.exe" (
     start "login%INSTANCE_ID% (http %LOGIN_HTTP%)" cmd /k ""%GO_BIN_DIR%\login-server.exe" -t 5 -i %INSTANCE_ID% -e "%ENV_FILE%" -r "%RES_PATH%""
@@ -134,6 +158,8 @@ echo.
 echo Options:
 echo   -t, --type TYPE       Build type: Debug or Release (default: Debug)
 echo   -i, --instance ID     Instance id 1..100 (default: 1)
+echo   -g, --group ID        Group id 1..100 (default: 1; passed to game / gateway)
+echo   -w, --weight N        Machine weight 1..100 (default: 1; passed to game)
 echo   -h, --help            Show this help message
 echo.
 echo Examples:

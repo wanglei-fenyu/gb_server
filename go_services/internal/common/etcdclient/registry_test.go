@@ -37,17 +37,17 @@ func TestInstanceKeys(t *testing.T) {
 }
 
 // TestServiceInstanceJSONMatchesCppContract 锁住 C++ glaze 与 Go encoding/json
-// 的字段集合与顺序：两侧都写出全部 9 个字段，不省略空值。
+// 的字段集合与顺序：两侧都写出全部 10 个字段，不省略空值。
 func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 	in := ServiceInstance{
-		Service:  "login",
-		AppType:  5,
-		Instance: 1,
-		Group:    -1,
+		Service:   "login",
+		AppType:   5,
+		Instance:  1,
+		Group:     -1,
 		HTTPAddr:  "192.168.31.124:18500",
 		AdminAddr: "192.168.31.124:18500", // Go 管理端点挂在 go_http 上
 	}
-	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0}`
+	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0,"weight":0}`
 	got, err := EncodeServiceInstance(in)
 	if err != nil {
 		t.Fatalf("EncodeServiceInstance: %v", err)
@@ -63,14 +63,14 @@ func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 		t.Errorf("往返不一致: %+v", out)
 	}
 
-	// C++ ServiceRegistry 写出的真实形态（tcp/admin/load/capacity 有值）。
-	const cpp = `{"service":"game","app_type":2,"instance":1,"group":1,"tcp_addr":"192.168.31.124:11200","http_addr":"","admin_addr":"192.168.31.124:30200","load":4,"capacity":1000}`
+	// C++ ServiceRegistry 写出的真实形态（tcp/admin/load/capacity/weight 有值）。
+	const cpp = `{"service":"game","app_type":2,"instance":1,"group":1,"tcp_addr":"192.168.31.124:11200","http_addr":"","admin_addr":"192.168.31.124:30200","load":4,"capacity":1000,"weight":2}`
 	fromCpp, err := DecodeServiceInstance(cpp)
 	if err != nil {
 		t.Fatalf("解码 C++ 注册值失败: %v", err)
 	}
 	if fromCpp.Service != "game" || fromCpp.TCPAddr != "192.168.31.124:11200" ||
-		fromCpp.Load != 4 || fromCpp.Capacity != 1000 {
+		fromCpp.Load != 4 || fromCpp.Capacity != 1000 || fromCpp.Weight != 2 {
 		t.Errorf("C++ 注册值字段丢失: %+v", fromCpp)
 	}
 }
@@ -128,7 +128,7 @@ func TestIntegrationRegisterInstance(t *testing.T) {
 
 	inst := ServiceInstance{
 		Service: "game", AppType: 2, Instance: 98, Group: 1,
-		TCPAddr: "127.0.0.1:11298", Load: 7, Capacity: 1000,
+		TCPAddr: "127.0.0.1:11298", Load: 7, Capacity: 1000, Weight: 2,
 	}
 	stop, err := c.RegisterInstance(context.Background(), inst, 10)
 	if err != nil {

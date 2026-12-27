@@ -59,14 +59,15 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
 
     // ① 请求校验：player_id / username / epoch 是选址方签发的凭据。
     if (req.player_id == 0 || req.username.empty() || req.epoch == 0 ||
-        !deps_.players || !deps_.selector || !deps_.loader || !deps_.reporter)
+        !deps_.players || !deps_.selector || !deps_.loader || !deps_.reporter || !deps_.gates)
     {
         done(Fail(kLoginBadRequest));
         return;
     }
 
     // ② 选同组 gate —— 必须和加载玩家数据的 game 属于同一组。
-    const std::string gate_addr = deps_.selector->Select(deps_.gate_addrs);
+    // 每次登录实时读目录：gate 扩缩容 / 下线后立即生效，无需重启 game。
+    const std::string gate_addr = deps_.selector->Select(deps_.gates->GatewayAddrs());
     if (gate_addr.empty())
     {
         done(Fail(kLoginNoGateway));

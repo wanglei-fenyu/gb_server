@@ -294,20 +294,6 @@ int DbServer::OnServerInit()
         return -1;
     }
 
-    // 注册时写入 Redis 的默认网关地址（gateway 节点 ip:port）
-    {
-        endpoint = {"", ""};
-        if (!AppTypeMgr::Instance()->TryGetServerIpPort(
-                APP_GATEWAY,
-            gb::config::EndpointKind::Tcp,
-                endpoint, cfg_err))
-        {
-            LOG_ERROR("DbServer: {}", cfg_err);
-            return -1;
-        }
-        default_gateway_ = endpoint.first + ":" + endpoint.second;
-    }
-
     // ---- 创建中间件（与 HTTP 同一 io_context）----
     auth_db_ = std::make_shared<gb::PgConnection>(io_service);
     auth_db_->SetAutoReconnect(true);
@@ -318,20 +304,24 @@ int DbServer::OnServerInit()
     LOG_INFO("DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
 
     // ---- 业务模块：账号/会话/花名册走共享 PG/Redis；RouteTable 按分片独立 ----
-    runtime_cfg_  = std::make_shared<gb::config::RuntimeConfig>(Runtime());
+    runtime_cfg_ = std::make_shared<gb::config::RuntimeConfig>(Runtime());
+    picker_      = std::make_shared<gb::PlayerPicker>();
+    // 跨服务发现（/gb/services/ 全量主键，组键在 /gb/groups/ 由各服务另行复用）：
+    //   - 组权重不再读 config.yml 的 groups：由 DynamicGroupRing 从在线 game 的 -w 汇总
+    //   - route.pick 的 game 候选按 etcd 快照实时变化（实例上下线 / 负载）
+    //   - HTTP /api/login、/api/session/verify 返回的 gateway 地址同样实时读快照
+    // 改实例 / 增减组 / 调整权重都无需重启 db。
+    service_directory_ = std::make_shared<gb::ServiceDirectory>(gb::kServiceKeyPrefix);
+    group_ring_        = std::make_shared<gb::db::DynamicGroupRing>(
+        picker_, service_directory_, runtime_cfg_->virtual_nodes);
+    gateway_directory_ =
+        std::make_shared<gb::db::EtcdGatewayDirectory>(service_directory_, group_ring_);
     auth_service_ = std::make_shared<gb::db::AuthService>(
-        auth_db_, redis_pool_.get(), default_gateway_, session_ttl_sec_);
+        auth_db_, redis_pool_.get(), gateway_directory_, session_ttl_sec_);
     gb::db::RouteOptions ropts;
     ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
     route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_.get(), ropts);
-    picker_ = std::make_shared<gb::PlayerPicker>();
-    std::string picker_err;
-    if (!picker_->Init(runtime_cfg_->groups, runtime_cfg_->virtual_nodes, picker_err))
-    {
-        LOG_ERROR("DbServer: player picker init failed: {}", picker_err);
-        return -1;
-    }
     const size_t shard_count = WorkerShardCount();
     shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
         auto state   = std::make_shared<gb::db::DbShard>();
@@ -340,8 +330,9 @@ int DbServer::OnServerInit()
         deps.auth    = auth_service_;
         deps.routes  = route_store_;
         deps.table   = state->table;
-        deps.picker  = picker_;
+        deps.ring    = group_ring_;
         deps.runtime = runtime_cfg_;
+        deps.games   = service_directory_;
         state->nats_handlers = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
         return state;
     });
@@ -501,6 +492,7 @@ std::shared_ptr<gb::IWorkerLogic> DbServer::CreateWorkerLogic(size_t shard_index
     DbWorkerLogic::Deps deps;
     deps.shards      = &shards_;
     deps.shard_index = shard_index;
+    deps.discovery   = &service_directory_;
     return std::make_shared<DbWorkerLogic>(std::move(deps));
 }
 
@@ -526,6 +518,9 @@ int DbServer::OnCleanup()
     {
         redis_pool_->CloseAll();
     }
+    // 所有 Worker 线程已退出后再取消发现 watch。
+    if (service_directory_)
+        service_directory_->Stop();
     return ServerApp::OnCleanup();
 }
 
@@ -553,9 +548,11 @@ void DbServer::HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
         [res](const gb::db::LoginResult& r) {
             if (r.code != gb::db::AuthCode::Ok)
             {
-                const auto status = (r.code == gb::db::AuthCode::InvalidCredentials)
-                    ? gb::http::StatusCode::client_error_unauthorized
-                    : gb::http::StatusCode::server_error_internal_server_error;
+                gb::http::StatusCode status = gb::http::StatusCode::server_error_internal_server_error;
+                if (r.code == gb::db::AuthCode::InvalidCredentials)
+                    status = gb::http::StatusCode::client_error_unauthorized;
+                else if (r.code == gb::db::AuthCode::GatewayNotFound)
+                    status = gb::http::StatusCode::server_error_service_unavailable;
                 SendJson(res, status, ApiResponse{1, r.message});
                 return;
             }
@@ -624,13 +621,21 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                         return;
                     }
                     conn->AsyncGet("gateway:" + username,
-                        [res, username](RedisError err, std::string gateway) {
+                        [this, res, username](RedisError err, std::string gateway) {
                             if (err)
                             {
                                 LOG_ERROR("DbServer: gateway lookup failed: {}", err.message);
                                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                          ApiResponse{1, "internal error"});
                                 return;
+                            }
+                            // 缓存地址已离线 / 缺失时实时读 etcd 在线快照重选，
+                            // 与 /api/login 的 gateway 选择规则保持一致。
+                            if (gateway_directory_ &&
+                                (gateway.empty() || !gateway_directory_->IsOnline(gateway)))
+                            {
+                                gateway = gateway_directory_->PickForPlayer(
+                                    gb::db::MakePlayerId(username));
                             }
                             SendJson(res, gb::http::StatusCode::success_ok,
                                      DataResponse<SessionData>{0, "ok", SessionData{username, gateway}});

@@ -52,8 +52,8 @@ type Config struct {
 	// AdvertiseIP 来自 config.yml 的 advertise_ip（${GB_ADVERTISE_IP}），用于 etcd 服务注册地址；
 	// 必须是具体可达 IP，未配置时回退 BindIP，通配地址回退为 127.0.0.1。
 	AdvertiseIP string
-	// Group 当前实例所属分组（config.yml 的 groups: 段），用于 etcd 分组键注册；
-	// -1 表示未归属任何组，语义与 C++ RuntimeConfig::GroupOf 一致。
+	// Group 当前实例所属分组，用于 etcd 分组键注册；Go 服务不参与分组，
+	// 固定为 -1（不写组键）。game/gateway 的组号由 C++ 启动参数 -g 指定。
 	Group int
 	// EtcdURL etcd 端点（config.yml 的 etcd.url / GB_ETCD_URL），为空时不启用 Go etcd 模块。
 	// 支持逗号分隔多个端点。

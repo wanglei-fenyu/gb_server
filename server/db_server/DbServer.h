@@ -1,10 +1,13 @@
 #pragma once
 #include "app/server_app.h"
 #include "network/http/server_http.hpp"
+#include "middleware/etcd/service_directory.h"
 #include "middleware/redis/redis_pool.h"
 #include "middleware/postgres/pg_connection.h"
 #include "security/rate_limiter.h"
 #include "auth_service.h"
+#include "gateway_directory.h"
+#include "group_ring.h"
 #include "route_store.h"
 #include "db_nats_handlers.h"
 #include "db_shard.h"
@@ -66,8 +69,6 @@ private:
     std::shared_ptr<gb::PgConnection> auth_db_;
     /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
     std::unique_ptr<RedisConnectionPool> redis_pool_;
-    /// 注册时写入 Redis 的默认网关地址（ip:port）。
-    std::string default_gateway_;
     /// 会话 token 有效期（秒），来自 <session><ttl_sec>，默认 86400。
     int64_t session_ttl_sec_{86400};
     /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
@@ -78,6 +79,13 @@ private:
     std::shared_ptr<gb::db::RouteStore>    route_store_;
     std::shared_ptr<gb::PlayerPicker>      picker_;
     std::shared_ptr<gb::config::RuntimeConfig> runtime_cfg_;
+    /// etcd 服务目录（/gb/services/ 全量主键，shard 0 启动 watch）：
+    /// route.pick 读其中 game 实例；HTTP 登录/会话校验读其中 gateway 实例。
+    std::shared_ptr<gb::ServiceDirectory>      service_directory_;
+    /// 从在线 game 的 -w 权重聚合各组权重并重建选组环（无 config.yml groups 段）。
+    std::shared_ptr<gb::db::DynamicGroupRing>  group_ring_;
+    /// 在线 gateway 目录（实时读 service_directory_ 快照，按玩家组归属选 gate）。
+    std::shared_ptr<gb::db::IGatewayDirectory>  gateway_directory_;
     /// 每个逻辑 Worker 一片的 RouteTable + NATS 处理器
     gb::ShardSet<gb::db::DbShard>          shards_;
 };

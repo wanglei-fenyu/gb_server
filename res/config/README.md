@@ -126,7 +126,7 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 
 ```
 deploy/
-  res/config/config.yml       # instances: 段按实例数重写；原 groups 覆盖不了新实例时合并成 1 组
+  res/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g / -w）
   res/config/.env             # 共用敏感信息
   res/config/message_ids.yml  # C++ 运行时必需，从源配置目录复制
   script/                     # Lua 脚本（对应 config.yml 的 lua.dir: ../script）

@@ -36,16 +36,16 @@ public:
 
 protected:
     int OnServerInit() override;
+    int OnCleanup() override;
     /// 注入 game 自己的逻辑 Worker（框架标准扩展点，按 shard 分别创建）
     std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,
                                                        size_t shard_count) override;
 
 private:
-    /// 按 group 配置 + 端口表算出同组 gate 的地址列表（etcd 发现就绪后可替换）。
-    std::vector<std::string> GroupGatewayAddrs(int group) const;
-
     // 每个逻辑 Worker 一片的玩家状态与适配层
     gb::ShardSet<gb::game::GameShard> shards_;
-    // 周期负载上报（汇总全部分片，只由 shard 0 的 Worker 触发）
+    // 周期负载上报（汇总所有分片，只由 shard 0 的 Worker 触发）
     std::shared_ptr<gb::game::EtcdLoadReporter> load_reporter_;
+    /// 同组 gateway 的 etcd 发现目录（shard 0 Worker 启动 watch，登录时实时读取）
+    std::shared_ptr<gb::ServiceDirectory>      gate_directory_;
 };

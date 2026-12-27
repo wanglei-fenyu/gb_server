@@ -1,7 +1,10 @@
 #!/bin/sh
 # start_process.sh — 启动单个服务进程（Linux / macOS）
-# Usage: ./start_process.sh -s <db|game|scene|gateway|login|mail|chat> [-t Debug|Release] [-i instance_id] [-e env_file]
-#        ./start_process.sh -n <exe_name> -t <Debug|Release> [-a app_type] [-i instance_id] [-e env_file]
+# Usage: ./start_process.sh -s <db|game|scene|gateway|login|mail|chat> [-t Debug|Release] [-i instance_id] [-g group_id] [-w weight] [-e env_file]
+#        ./start_process.sh -n <exe_name> -t <Debug|Release> [-a app_type] [-i instance_id] [-g group_id] [-w weight] [-e env_file]
+#
+# -g <组号>  仅 game / gateway 有效（1..100，默认 1）：决定实例写 etcd 哪个组键、和谁组队
+# -w <权重>  仅 game 有效（1..100，默认 1）：机器性能权重，db 汇总为组权重并按有效容量分流
 #
 # Lua 入口按服务自动推导（config.yml 中 lua.entry 非空时以配置为准）：
 #   db      -> script/server/db/main.lua
@@ -23,6 +26,8 @@ EXE_NAME=""
 SERVER_PRESET=""
 APP_TYPE_VALUE=""
 INSTANCE_ID="1"
+GROUP_ID=""
+WEIGHT=""
 
 show_help() {
     echo "Usage: $0 [OPTIONS]"
@@ -31,13 +36,16 @@ show_help() {
     echo "  -n, --name NAME      Executable name, e.g., game_server"
     echo "  -t, --type TYPE      Build type: Debug or Release (default: prompt if missing)"
     echo "  -i, --instance ID    Instance id 1..100 (default: 1; port = base + app_type*stride + id - 1)"
+    echo "  -g, --group ID       Group id 1..100 (default: 1; only game / gateway use it)"
+    echo "  -w, --weight N       Machine weight 1..100 (default: 1; only game uses it)"
     echo "  -e, --env FILE       .env path (default: res/config/.env)"
     echo "  -a, --app-type N     APP_TYPE value (only meaningful with -n; preset sets it automatically)"
     echo "  -h, --help           Show this help message"
     echo
     echo "Examples:"
     echo "  $0 -s login -t Debug"
-    echo "  $0 -s gateway -t Debug -i 2"
+    echo "  $0 -s game -t Debug -i 2 -g 2 -w 3"
+    echo "  $0 -s gateway -t Debug -i 2 -g 2"
     echo "  $0 -s mail -t Debug"
     echo "  $0 -n game_server -t Debug -a 2"
     exit 0
@@ -64,6 +72,16 @@ while [ $# -gt 0 ]; do
         -i|--instance)
             [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
             INSTANCE_ID="$2"
+            shift 2
+            ;;
+        -g|--group)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            GROUP_ID="$2"
+            shift 2
+            ;;
+        -w|--weight)
+            [ $# -ge 2 ] || { echo "ERROR: $1 requires an argument"; exit 2; }
+            WEIGHT="$2"
             shift 2
             ;;
         -e|--env)
@@ -109,6 +127,19 @@ case "$INSTANCE_ID" in
 esac
 if [ "$INSTANCE_ID" -lt 1 ] || [ "$INSTANCE_ID" -gt 100 ]; then
     echo "ERROR: Instance id must be 1..100, got $INSTANCE_ID"; exit 2
+fi
+# 校验可选的组号 / 权重（1..100；不传则用程序默认 1）
+if [ -n "$GROUP_ID" ]; then
+    case "$GROUP_ID" in ''|*[!0-9]*) echo "ERROR: Group id must be 1..100, got $GROUP_ID"; exit 2 ;; esac
+    if [ "$GROUP_ID" -lt 1 ] || [ "$GROUP_ID" -gt 100 ]; then
+        echo "ERROR: Group id must be 1..100, got $GROUP_ID"; exit 2
+    fi
+fi
+if [ -n "$WEIGHT" ]; then
+    case "$WEIGHT" in ''|*[!0-9]*) echo "ERROR: Weight must be 1..100, got $WEIGHT"; exit 2 ;; esac
+    if [ "$WEIGHT" -lt 1 ] || [ "$WEIGHT" -gt 100 ]; then
+        echo "ERROR: Weight must be 1..100, got $WEIGHT"; exit 2
+    fi
 fi
 
 # 服务预设（server_name -> exe_name, APP_TYPE, Lua 入口）
@@ -198,6 +229,8 @@ echo "Build type: $BUILD_TYPE"
 echo "Executable: $CLIENT_EXE"
 echo "Resource:   $RES_PATH"
 echo "Instance:   $INSTANCE_ID"
+echo "Group:      ${GROUP_ID:-1}   (only game / gateway register group keys)"
+echo "Weight:     ${WEIGHT:-1}   (only game)"
 echo "Lua entry:  script/${LUA_ENTRY:-<由 lua.entry / 服务名推导>}"
 echo
 
@@ -214,4 +247,8 @@ if [ ! -f "$ENV_FILE" ]; then
     exit 1
 fi
 
-"$CLIENT_EXE" -t "$APP_TYPE_VALUE" -i "$INSTANCE_ID" -r "$RES_PATH" -e "$ENV_FILE"
+EXTRA_ARGS=""
+[ -n "$GROUP_ID" ] && EXTRA_ARGS="$EXTRA_ARGS -g $GROUP_ID"
+[ -n "$WEIGHT" ] && EXTRA_ARGS="$EXTRA_ARGS -w $WEIGHT"
+# shellcheck disable=SC2086
+"$CLIENT_EXE" -t "$APP_TYPE_VALUE" -i "$INSTANCE_ID" -r "$RES_PATH" -e "$ENV_FILE" $EXTRA_ARGS

@@ -53,10 +53,10 @@ Lua 的 `redis.Connect` / `pg.AsyncConnect` 同样先校验再连，非法配置
 ## 4. etcd 服务注册契约（C++ 与 Go 共用）
 
 `service_registry.*` 与 Go 的 `internal/common/etcdclient/registry.go` 写同一份 `ServiceInstance` JSON：
-`service / app_type / instance / group / tcp_addr / http_addr / admin_addr / load / capacity`，全部字段都写，空值不省略，双方都能解码对方的值。
+`service / app_type / instance / group / tcp_addr / http_addr / admin_addr / load / capacity / weight`，全部字段都写，空值不省略，双方都能解码对方的值。
 
 - 主键 `/gb/services/<name>/<instance>` 必写；`group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；未分组（`group < 0`）不写组键。
-- `game` 和 `gateway` 才参与分组（`config.yml` 的 `groups:`）；`load` 目前只有 game 上报，`capacity` 只有 game 填 `capacity_per_game`。
+- `game` 和 `gateway` 才参与分组：`group` 来自启动参数 `-g`（默认 1，scene 与 Go 服务固定 -1）；`weight` 来自 `-w`，只有 game 填（其他服务填 0），db 把在线 game 的 `weight` 按组相加实时聚合组权重；`load` 目前只有 game 上报，`capacity` 只有 game 填 `capacity_per_game`。
 - 地址一律 `<advertise_ip>:<port>`，不带 scheme；`service_types.kinds` 没声明的端点写空串。
 - Go 没有独立 admin 端口，`admin_addr` 与 `http_addr` 相同。
 - 如果 etcd 里还看到旧的 `http://...` 字符串值，说明跑的是旧 Go 编译产物，重新 `go build` 即可。

@@ -178,7 +178,7 @@ export GB_TEST_PG_PASSWORD=... GB_TEST_REDIS_PASSWORD=...
 $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 章）
 ```
 
-**基线**：`[unit]` 299 cases / 1967 assertions；`[lua-unit]` 7 文件 40 cases；
+**基线**：`[unit]` 312 cases / 2033 assertions；`[lua-unit]` 7 文件 40 cases；
 `[lua-integration]` 4 文件 32 cases；`[microbench]` 6 cases；`[macrobench]` 3 cases / 3075 assertions。
 不带筛选参数时 `gb_tests` 会**按套件分进程**运行（各套件对 main worker / thread_local 的假设互斥）。
 
@@ -350,6 +350,10 @@ lua:                                     # 沙箱 / 热重载（第 7.9 节）
   entry: ""                              # 入口（相对 dir）；留空按服务推导 server/<service>/main.lua
 ```
 
+> **没有 `groups:` 段**：哪些 game / gateway 属于哪组、组权重多少都不写在配置里。组号由进程启动参数 `-g <组号>` 指定
+> （game / gateway 才生效，默认 1），机器权重 `-w <权重>` 只对 game 生效（默认 1，写入 etcd 注册 JSON 的 `weight`）；
+> db 从 etcd 里的在线 game 实时汇总每组权重（同组 game 的 `-w` 之和）并重建选组环，新开组不用改配置、不用重启已有进程。
+
 ### 5.4 端口公式（必背）
 
 ```
@@ -411,6 +415,8 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 -r / --res <资源根目录>      指向 res/，程序读 <res>/config/config.yml 与 <res>/config/.env
 -i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + app_type * stride + (该值 - 1)
 -e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <res>/config/.env
+-g / --group <1..100>        组号，默认 1；仅 game / gateway 生效（写入 etcd 组键 /gb/groups/<组>/<服务>/<实例>）
+-w / --weight <1..100>       机器权重，默认 1；仅 game 生效（同组在线 game 的 -w 汇总为组权重）
 ```
 
 ### 6.2 用脚本启动（最省事）
@@ -429,11 +435,12 @@ start_process.bat -s chat    -t Debug
 ```bash
 # LINUX
 sh start_process.sh -s login -t Debug
-# 其他服务：-s db / -s game / -s scene / -s gateway / -s mail / -s chat；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）
+# 其他服务：-s db / -s game / -s scene / -s gateway / -s mail / -s chat；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）、-g <组号>（默认 1）、-w <权重>（默认 1）
 ```
 
 脚本会：按自身所在目录定位项目根 → 由 `-s` 预设解析 exe 与 `APP_TYPE` → 拼出 `build/<type>/<type>/bin/<exe>`（Go 服务为 `go_services/bin/`）→
-检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口（若有）→ 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动。
+检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口（若有）→ 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动；
+game / gateway 额外带 `-g <组号>`，game 还带 `-w <权重>`（不传分别默认 1）。
 `-n <exe>` 可直接指定可执行文件（配合 `-a <APP_TYPE>`）。`-s` 预设与 `APP_TYPE`：
 
 | 预设 | 可执行文件 | APP_TYPE | Lua 入口（`lua.entry` 留空时） |
@@ -807,6 +814,10 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 | `--bin-dir DIR` | **C++** 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
 | `--go-bin-dir DIR` | **Go** 已编译 exe 目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | exe 后缀与启动脚本格式 |
+| `--group N` | 生成的 game / gateway 都带 `-g N`（默认 1） |
+| `--weight N` | 生成的 game 都带 `-w N`（默认 1，代表每台 game 的机器权重） |
+| `--group-plan SVC:G1,G2,...` | 按实例号逐台指定组号（优先于 `--group`），如 `--group-plan game:1,1,2 --group-plan gateway:1,1,2` |
+| `--weight-plan SVC:W1,W2,...` | 按实例号逐台指定 game 权重（优先于 `--weight`），如 `--weight-plan game:1,3,1` |
 | `--link` / `--force` | exe 用符号链接 / 允许覆盖非空输出目录 |
 
 ### 8.2 完整示例
@@ -825,7 +836,7 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 
 ```
 deploy_prod/
-├── res/config/config.yml       # instances: 段按实例数重写，groups 不匹配时自动合并成 1 组
+├── res/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g/-w）
 ├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
 ├── res/config/message_ids.yml  # C++ 必需的消息编号清单
 ├── script/                     # Lua 脚本（lua.dir: ../script）
@@ -847,8 +858,10 @@ C++ 实例：
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
-exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
+exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res" -g 1
 ```
+
+game 实例的启动命令会再带 `-w <权重>`；组号和权重来自生成本目录时的 `--group` / `--group-plan` / `--weight-plan`。
 
 Go 实例（与 C++ 统一 `-t/-i/-e/-r`，另设三个环境变量供配置加载）：
 

@@ -16,6 +16,14 @@ TEST_CASE("service_registry 键构造", "[unit]")
     CHECK(gb::GroupKey(3, "gateway", 1) == "/gb/groups/3/gateway/1");
 }
 
+TEST_CASE("service_registry 按组发现前缀", "[unit]")
+{
+    CHECK(gb::GroupServicePrefix(1, "game") == "/gb/groups/1/game/");
+    CHECK(gb::GroupServicePrefix(12, "gateway") == "/gb/groups/12/gateway/");
+    CHECK(gb::ServicePrefix("game") == "/gb/services/game/");
+    CHECK(gb::ServicePrefix("gateway") == "/gb/services/gateway/");
+}
+
 TEST_CASE("service_registry 注册值 JSON 往返", "[unit]")
 {
     ServiceInstance in;
@@ -27,12 +35,14 @@ TEST_CASE("service_registry 注册值 JSON 往返", "[unit]")
     in.admin_addr = "127.0.0.1:30200";
     in.load      = 42;
     in.capacity  = 1000;
+    in.weight    = 2;
 
     std::string json;
     REQUIRE(gb::EncodeServiceInstance(in, json));
     CHECK(json.find("\"service\":\"game\"") != std::string::npos);
     CHECK(json.find("\"app_type\":2") != std::string::npos);
     CHECK(json.find("\"group\":1") != std::string::npos);
+    CHECK(json.find("\"weight\":2") != std::string::npos);
 
     ServiceInstance out;
     REQUIRE(gb::DecodeServiceInstance(json, out));
@@ -44,6 +54,7 @@ TEST_CASE("service_registry 注册值 JSON 往返", "[unit]")
     CHECK(out.admin_addr == in.admin_addr);
     CHECK(out.load == in.load);
     CHECK(out.capacity == in.capacity);
+    CHECK(out.weight == in.weight);
 }
 
 TEST_CASE("service_registry 注册键集合", "[unit]")
@@ -62,7 +73,7 @@ TEST_CASE("service_registry 可解码 Go 侧注册值", "[unit]")
 {
     // Go etcdclient.EncodeServiceInstance 的实际输出（字段顺序/空值均不省略）。
     const std::string go_json =
-        R"({"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0})";
+        R"({"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0,"weight":0})";
     ServiceInstance out;
     REQUIRE(gb::DecodeServiceInstance(go_json, out));
     CHECK(out.service == "login");
@@ -74,12 +85,12 @@ TEST_CASE("service_registry 可解码 Go 侧注册值", "[unit]")
     CHECK(out.tcp_addr.empty());
     CHECK(out.load == 0);
 
-    // 反向：C++ 编码出的值应含同样的 9 个字段，Go 侧单测会校验精确字符串。
+    // 反向：C++ 编码出的值应含同样的 10 个字段，Go 侧单测会校验精确字符串。
     std::string cpp_json;
     REQUIRE(gb::EncodeServiceInstance(out, cpp_json));
     for (const char* field : {"\"service\"", "\"app_type\"", "\"instance\"", "\"group\"",
                              "\"tcp_addr\"", "\"http_addr\"", "\"admin_addr\"",
-                             "\"load\"", "\"capacity\""})
+                             "\"load\"", "\"capacity\"", "\"weight\""})
         CHECK(cpp_json.find(field) != std::string::npos);
 }
 

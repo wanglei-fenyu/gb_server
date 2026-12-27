@@ -226,16 +226,18 @@ curl -s -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 以 lease + KeepAlive 注册本实例，优雅退出时注销。
 
 注册契约与 C++ `src/middleware/etcd/service_registry.*` 共用（`etcdclient/registry.go`）：
-value 是 9 字段 `ServiceInstance` JSON —— `service / app_type / instance / group /
-tcp_addr / http_addr / admin_addr / load / capacity`，两侧都写出全部字段（不省略空值），
+value 是 10 字段 `ServiceInstance` JSON —— `service / app_type / instance / group /
+tcp_addr / http_addr / admin_addr / load / capacity / weight`，两侧都写出全部字段（不省略空值），
 任一侧都能解码另一侧写出的值。键：主键 `/gb/services/<name>/<instance>` 必有；
 `group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；`group < 0`（未分组，
-如 login/mail/chat）不写组键，避免 `/gb/groups/-1/...` 脏键。
+如 Go 服务 login/mail/chat 和 C++ 的 scene）不写组键，避免 `/gb/groups/-1/...` 脏键。
 
 两侧填字段的规则一样：地址都写成 `<advertise_ip>:<port>`，不带 scheme；按
 `service_types.kinds` 填 `tcp_addr / http_addr / admin_addr`，服务类型没声明的端点留空串。
-`group` 从 `config.yml` 的 `groups:` 读，只有 game 和 gateway 参与分组；`capacity`
-只有 game 填 `capacity_per_game`，其他服务是 0；`load` 目前也只有 game 上报。
+`group` 来自启动参数 `-g <组号>`（只有 C++ 的 game / gateway 生效，Go 服务固定 -1）；
+`weight` 来自 `-w <权重>`，只有 game 填（其余服务填 0），db 把在线 game 的 `weight` 按组相加作为组权重；
+`capacity` 只有 game 填 `capacity_per_game`，其他服务是 0；`load` 目前也只有 game 上报。`config.yml`
+里不再有 `groups:` 段。
 Go 服务没有单独的 admin 端口，管理端点挂在 `go_http` 上，所以 `admin_addr` 和 `http_addr` 值相同。
 
 旧版本那种直接写 URL 字符串的注册值已经不用了，login / mail / chat 也都通过

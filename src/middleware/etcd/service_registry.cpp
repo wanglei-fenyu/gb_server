@@ -15,10 +15,21 @@ std::string ServiceKey(const std::string& service, int instance)
     return std::string(kServiceKeyPrefix) + service + "/" + std::to_string(instance);
 }
 
+std::string ServicePrefix(const std::string& service)
+{
+    return std::string(kServiceKeyPrefix) + service + "/";
+}
+
 std::string GroupKey(int group, const std::string& service, int instance)
 {
     return std::string(kGroupKeyPrefix) + std::to_string(group) + "/" +
            service + "/" + std::to_string(instance);
+}
+
+std::string GroupServicePrefix(int group, const std::string& service)
+{
+    return std::string(kGroupKeyPrefix) + std::to_string(group) + "/" +
+           service + "/";
 }
 
 std::vector<std::string> RegistrationKeys(const ServiceInstance& inst)

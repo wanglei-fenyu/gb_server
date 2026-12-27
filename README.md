@@ -99,7 +99,7 @@ cmake --build --preset conan-debug --parallel
 ./stop_all.sh
 ```
 
-**想开多个 game / gateway / scene**：改 `tools/quick_start.py` 顶部的 `LAYOUT`（`instances` 写实例号，`groups` 写哪些实例一组），然后：
+**想开多个 game / gateway / scene**：改 `tools/quick_start.py` 顶部的 `LAYOUT`（`instances` 写实例号，`groups` 写哪些实例一组；`groups` 只用来生成 `-g` / `-w`，不写进 `config.yml`），然后：
 
 ```bash
 ./quick_start.sh plan        # 先看展开后的进程和端口，确认没错

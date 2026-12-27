@@ -9,8 +9,7 @@
       "app_type": 1,
       "kind": "cpp",
       "exe": "db_server",
-      "kinds": ["tcp", "http", "admin"],
-      "watch_groups_of": ["game"]
+      "kinds": ["tcp", "http", "admin"]
     },
     {
       "name": "game",

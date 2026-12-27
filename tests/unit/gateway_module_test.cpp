@@ -2,13 +2,17 @@
 // tests/unit/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
 //
 // 覆盖：SessionTable（会话绑定/心跳超时）、PendingReplyTable（等待表）、
-//       ForwardRouter（黑名单 → 段位查表 → 会话绑定/同组校验）。
+//       ForwardRouter（黑名单 → 段位查表 → 会话绑定/同组校验）、
+//       GameLink 差异计算（game 发现结果 → 链路表增删改）。
 // 时间全部由调用方传入，不启动网络 / NATS / etcd。
 // ============================================================================
 #include "common/test_common.h"
 
+#include "game_link_table.h"
 #include "gateway_route.h"
 #include "gateway_state.h"
+
+#include "middleware/etcd/service_registry.h"
 
 #include "network/router/message_catalog.h"
 #include "misc/runtime_config.h"
@@ -415,4 +419,103 @@ TEST_CASE("gateway SessionTable Take/TakeMissed/TakeExpired carry session info",
     CHECK(expired[0].player_id == 2002);
     CHECK(expired[0].game_instance == 2);
     CHECK(t.Size() == 0);
+}
+
+TEST_CASE("gateway game_link_table 增删改差异", "[unit][gateway]")
+{
+    auto make = [](int instance, const std::string& addr) {
+        return GameLink{instance, addr, (uint64_t{1} << 32) | static_cast<uint32_t>(instance)};
+    };
+
+    // 空表 → 发现两台 game：全部新增
+    const std::vector<GameLink> empty;
+    auto changes = DiffGameLinks(
+        empty, {make(1, "192.168.31.186:11200"), make(2, "192.168.31.186:11201")});
+    REQUIRE(changes.added.size() == 2);
+    CHECK(changes.added[0].instance == 1);
+    CHECK(changes.added[0].addr == "192.168.31.186:11200");
+    CHECK(changes.changed.empty());
+    CHECK(changes.removed.empty());
+
+    // 相同期望表再同步：无变化
+    const std::vector<GameLink> current = {make(1, "192.168.31.186:11200"),
+                                           make(2, "192.168.31.186:11201")};
+    changes = DiffGameLinks(current, current);
+    CHECK(changes.added.empty());
+    CHECK(changes.changed.empty());
+    CHECK(changes.removed.empty());
+
+    // game2 地址变化 + game3 新增 + game1 下线
+    changes = DiffGameLinks(
+        current, {make(2, "192.168.31.186:11301"), make(3, "192.168.31.186:11202")});
+    REQUIRE(changes.added.size() == 1);
+    CHECK(changes.added[0].instance == 3);
+    REQUIRE(changes.changed.size() == 1);
+    CHECK(changes.changed[0].instance == 2);
+    CHECK(changes.changed[0].addr == "192.168.31.186:11301");
+    REQUIRE(changes.removed.size() == 1);
+    CHECK(changes.removed[0].instance == 1);
+
+    // 非法期望项（实例号非法 / 空地址）被忽略；同实例重复项以最后一个为准
+    changes = DiffGameLinks(empty, {GameLink{0, "x:1", 0}, GameLink{4, "", 4},
+                                    make(5, "a:1"), make(5, "a:2")});
+    REQUIRE(changes.added.size() == 1);
+    CHECK(changes.added[0].instance == 5);
+    CHECK(changes.added[0].addr == "a:2");
+}
+
+TEST_CASE("gateway etcd 组键事件驱动 game 链路同步", "[unit][gateway]")
+{
+    gb::RegistryCache cache;
+    auto make_json = [](int instance, int group, const std::string& tcp) {
+        gb::ServiceInstance in;
+        in.service  = "game";
+        in.app_type = 2;
+        in.instance = instance;
+        in.group    = group;
+        in.tcp_addr = tcp;
+        std::string out;
+        REQUIRE(gb::EncodeServiceInstance(in, out));
+        return out;
+    };
+    auto desired = [&]() {
+        std::vector<GameLink> out;
+        for (const auto& g : cache.HealthyGames(1))
+            out.push_back(GameLink{g.instance, g.tcp_addr,
+                                   (uint64_t{1} << 32) | static_cast<uint32_t>(g.instance)});
+        return out;
+    };
+
+    std::vector<GameLink> links;
+    // 组 1 注册 game1，组 2 的 game1 不混入
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    cache.ApplyPut(gb::GroupKey(2, "game", 1), make_json(1, 2, "10.0.0.9:11200"));
+    auto c = DiffGameLinks(links, desired());
+    REQUIRE(c.added.size() == 1);
+    CHECK(c.added[0].addr == "10.0.0.1:11200");
+    links = desired();
+
+    // game2 加入
+    cache.ApplyPut(gb::GroupKey(1, "game", 2), make_json(2, 1, "10.0.0.1:11201"));
+    c = DiffGameLinks(links, desired());
+    REQUIRE(c.added.size() == 1);
+    CHECK(c.added[0].instance == 2);
+    links = desired();
+
+    // 负载更新导致同 key 重写（地址不变）：不产生变化
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    c = DiffGameLinks(links, desired());
+    CHECK(c.added.empty());
+    CHECK(c.changed.empty());
+    CHECK(c.removed.empty());
+
+    // 地址变化 → changed；game2 键删除 → removed
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11210"));
+    cache.ApplyDelete(gb::GroupKey(1, "game", 2));
+    c = DiffGameLinks(links, desired());
+    REQUIRE(c.changed.size() == 1);
+    CHECK(c.changed[0].instance == 1);
+    CHECK(c.changed[0].addr == "10.0.0.1:11210");
+    REQUIRE(c.removed.size() == 1);
+    CHECK(c.removed[0].instance == 2);
 }

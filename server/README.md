@@ -42,15 +42,25 @@ int main(int argc, char* argv[]) {
 ## 四个服务各自做什么
 
 - **db_server**：账号注册/登录/会话校验（[安全模块](../src/security/README.md)），并对外提供共享花名册——
-  `gb.player.route.get` 查玩家落在哪个组/哪个 game、`gb.auth.login` 校验密码、`gb.player.route.pick` 选组与 gateway。
+  `gb.player.route.get` 查玩家落在哪个组/哪个 game、`gb.auth.login` 校验密码、`gb.player.route.pick` 选组与最闲 game。
+  `route.pick` 的 game 候选**不读静态实例列表**：`ServiceDirectory` 订阅 etcd 的 `/gb/services/` 全量主键并拉取存量，
+  实例上下线与负载变化实时生效（由 shard 0 Worker 驱动，目录快照加锁供各分片与 HTTP 线程并发读）。
+  各组权重也不再来自 `config.yml`：`DynamicGroupRing` 把在线 game 的 `weight`（启动参数 `-w`）按 `group` 相加
+  并实时重建选组环，新开组只要带新 `-g` 起 game / gateway 即可。
+  HTTP `/api/login` 与 `/api/session/verify` 返回的 gateway 地址也从同一份 etcd 快照实时选（先用同一条选组环定组，
+  再在该组在线 gate 里选地址，Redis 里缓存的旧地址离线时自动重选），不再在启动时从 config.yml 算死。
   Go 的 `login-server` 就靠这些 NATS 接口完成登录。
 - **gateway_server**：管客户端 TCP 会话。首包按 `player_id` 向 db 查路由（`gb.player.route.get`），
   确认属于本组且有对应 game 后绑定会话；之后客户端消息走 TCP 专线转给同组 game（回包按 `sequence` 原路送回），
   邮件/聊天走 NATS 转出去；心跳（ping/pong）和空闲超时踢线在 `GatewayWorkerLogic`；
   会话断开会通知同组 game（TCP）和玩家当前所在的 scene（NATS 组广播，见 [NATS 路由规范](../docs/NATS_ROUTING.md)）。
   会话按 `player_id` 分片存在对应 Worker，IO 线程断线回调再投递回该 Worker。
+  gate 到同组 game 的专线**不读静态端口表**：`GameDiscovery` 订阅 etcd 的 `/gb/groups/<group>/game/` 前缀并拉取存量，
+  game 上线自动建连、下线/租约过期自动断开、`tcp_addr` 变化自动重连（由 shard 0 Worker 驱动，见 [架构手册](../docs/ARCHITECTURE.md)）。
 - **game_server**：每个玩家一个 `PlayerTable` 槽位；收到 gateway 转来的消息按玩家分片处理，
   收到离线通知时按 `player_id + epoch` 移出玩家（epoch 不一致说明已被顶号，不误删新会话）。
+  登录回包里的同组 gate 地址**不读静态端口表**：`ServiceDirectory` 订阅 etcd 的 `/gb/groups/<group>/gateway/`，
+  每次登录实时读取当前在线 gate 列表（gate 扩缩容/下线无需重启 game；由 shard 0 Worker 驱动）。
 - **scene_server**：场景与实体按 `scene_id` / 实体分片到 Worker；订阅 `gb.scene.*.broadcast.*` 事件，
   收到 `player.offline` 时只在本片处理，玩家不在本片则按实体路由表转给绑定的 Worker。
 

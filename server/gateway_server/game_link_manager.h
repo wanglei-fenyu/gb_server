@@ -2,53 +2,53 @@
 // ============================================================================
 // server/gateway_server/game_link_manager.h — gate → 同组 game 的 TCP 专线管理
 //
-// 一条 gate 只连同组的 game 实例（跨组拒绝），链路表由 group 配置 +
-// 端口表静态构造，运行期可由 etcd 发现结果替换。
+// 链路表不读静态端口表：由 GameDiscovery 从 etcd 发现同组 game 实例并 watch
+// 变化（/gb/groups/<group>/game/<instance> → ServiceInstance JSON 的 tcp_addr），
+// 调 Sync() 动态增删 / 地址变化重连；一条 gate 只连同组的 game 实例（跨组拒绝）。
 // 复用现有 gb::Client + NetworkManager 派发：game 的回包走和客户端消息
 // 同一套 Listen/Dispatch，避免另起一套协议栈。
 // ============================================================================
+#include "game_link_table.h"
+#include "middleware/etcd/service_registry.h"
 #include "network/io/client.h"
 #include "network/io/message_meta.h"
 
-#include <cstdint>
 #include <google/protobuf/message.h>
+#include <cstdint>
 #include <memory>
-#include <string>
+#include <mutex>
 #include <vector>
 
 namespace gb::gateway
 {
 
-struct GameLink
-{
-    int         instance{0};
-    std::string addr;
-    uint64_t    key{0};
-};
-
 class GameLinkManager
 {
 public:
-    /// links 只应包含同组 game 实例。
-    explicit GameLinkManager(int group, std::vector<GameLink> links)
-        : group_(group), links_(std::move(links)) {}
+    explicit GameLinkManager(int group) : group_(group) {}
 
-    /// 建立出向连接并让回包进入 NetworkManager::Dispatch。
-    bool Start(std::string& err);
+    /// 创建 gb::Client 并挂到 NetworkManager（此时还没有 game 链路，等发现结果 Sync）。
+    void Start();
     void Stop();
 
     bool Has(int game_instance) const;
     bool Send(int game_instance, const gb::Meta& meta,
               const google::protobuf::Message& msg);
 
-    const std::vector<GameLink>& Links() const { return links_; }
-    int  Group() const { return group_; }
+    /// 用 etcd 发现结果同步链路表：新增 Connect、地址变化重连、消失断开。
+    /// 只由发现回调所在线程调用（当前是 shard 0 Worker）；内部加锁，
+    /// 其他分片线程的 Send / Has 可并发调用。
+    void Sync(const std::vector<gb::ServiceInstance>& games);
+
+    std::size_t LinkCount() const;
+    int         Group() const { return group_; }
     /// 连接键：把 group / instance 编进 uint64，避免不同组实例号撞车。
     static uint64_t KeyOf(int group, int instance);
 
 private:
-    int                      group_{0};
-    std::vector<GameLink>    links_;
+    int                         group_{0};
+    mutable std::mutex          mutex_;
+    std::vector<GameLink>       links_;
     std::unique_ptr<gb::Client> client_;
 };
 

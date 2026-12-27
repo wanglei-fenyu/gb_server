@@ -31,7 +31,7 @@ struct DefaultWorkerLogic : public gb::IWorkerLogic
 class ServerApp : public App
 {
 public:
-    /// @param argc,argv  来自 main()。期望 -t <type_value> -r <res_path>
+    /// @param argc,argv  来自 main()。期望 -t <type_value> -r <res_path> [-i 实例] [-g 组号] [-w 权重]
     ServerApp(int argc, char* argv[]);
     virtual ~ServerApp() = default;
 
@@ -68,6 +68,16 @@ protected:
     /// 本服务当前创建的逻辑 Worker 数（>=1）。
     size_t WorkerShardCount() const { return worker_shard_count_; }
 
+    /// 启动参数声明的组号（-g，默认 1）。仅 game/gateway 会据此写 etcd 组键。
+    int Group() const { return group_; }
+    /// 启动参数声明的机器权重（-w，默认 1）。仅 game 上报并参与 db 动态选组/选闲。
+    int Weight() const { return weight_; }
+
+    static constexpr int kDefaultGroup  = 1;
+    static constexpr int kDefaultWeight = 1;
+    static constexpr int kMaxGroupId    = 100;
+    static constexpr int kMaxWeight     = 100;
+
     /// 新增配置段、编号清单、etcd 注册器（供子类 WorkerLogic 读取/注入）。
     const gb::config::RuntimeConfig&         Runtime() const { return runtime_; }
     std::shared_ptr<gb::net::MessageCatalog> Catalog() const { return catalog_; }
@@ -89,7 +99,7 @@ protected:
     std::unique_ptr<gb::AdminServer> admin_server_;
     /// Server 启动成功且 OnServerInit 通过后置 true；/readyz 依赖该状态
     std::atomic<bool> server_started_{false};
-    /// 新增配置段（groups / message_routes / blacklist / heartbeat / player_route）
+    /// 结构配置（message_routes / blacklist / heartbeat / player_route / worker）
     gb::config::RuntimeConfig runtime_;
     /// 消息编号清单（message_ids.yml，C++ / Go 共用）
     std::shared_ptr<gb::net::MessageCatalog> catalog_;
@@ -97,4 +107,7 @@ protected:
     gb::ServiceRegistry registry_;
     /// 本服务的逻辑 Worker 数（config.yml worker.<service>，启动时固定）
     size_t worker_shard_count_{1};
+    /// 启动参数 -g / -w（分组与权重不再写 config.yml）
+    int    group_{kDefaultGroup};
+    int    weight_{kDefaultWeight};
 };

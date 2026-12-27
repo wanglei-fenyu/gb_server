@@ -57,7 +57,7 @@ std::string QueueName(const std::string& service);
 /// 玩家离线通知（gate -> 同组 scene 实例）：gb.scene.<group>.broadcast.player.offline
 /// 网关不维护玩家的场景归属，发组内广播；同组各 scene 实例只清理实际托管该玩家的分片。
 std::string ScenePlayerOfflineSubject(int group);
-/// scene 侧订阅 subject：scene 不参与 groups 分组（group <= 0），没有组号时
+/// scene 侧订阅 subject：scene 不参与分组（启动不写组号，group <= 0），没有组号时
 /// 退化为通配订阅 gb.scene.*.broadcast.player.offline，收到后只按本地状态清理。
 std::string ScenePlayerOfflineSubscribeSubject(int group);
 

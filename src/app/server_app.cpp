@@ -81,9 +81,8 @@ bool ServerApp::BootstrapConfig()
         LOG_ERROR("ServerApp: {}", err);
         return false;
     }
-    LOG_INFO("ServerApp: runtime config ok groups={} routes={} messages={} stride={}",
-             runtime_.groups.size(), runtime_.routes.size(), catalog_->Entries().size(),
-             catalog_->Stride());
+    LOG_INFO("ServerApp: runtime config ok routes={} messages={} stride={}",
+             runtime_.routes.size(), catalog_->Entries().size(), catalog_->Stride());
     return true;
 }
 
@@ -126,9 +125,9 @@ void ServerApp::BootstrapServices()
     inst.service  = AppTypeMgr::Instance()->GetAppName(appType_);
     inst.app_type = appType_;
     inst.instance = loader->InstanceId();
-    inst.group    = runtime_.GroupOf(inst.service, inst.instance);
-    if (inst.group < 0)
-        LOG_WARN("ServerApp: 实例 {}[{}] 未归属任何 group", inst.service, inst.instance);
+    // 分组与权重由启动参数声明：只有 game / gateway 参与分组；权重只有 game 生效。
+    const bool grouped = (appType_ == APP_GAME || appType_ == APP_GATEWAY);
+    inst.group = grouped ? group_ : -1;
 
     // 每个服务按 service_types.kinds 填齐自己的地址字段（统一为 host:port，
     // 与 Go 侧一致）；没有该类端点就留空串，不写假地址。
@@ -148,12 +147,15 @@ void ServerApp::BootstrapServices()
     // capacity 只对 game 有意义（玩家容量选址），其它服务保持 0，避免把
     // capacity_per_game 撒到 db / scene / gateway 上造成语义不一致。
     if (appType_ == APP_GAME)
+    {
         inst.capacity = runtime_.player_route.capacity_per_game;
+        inst.weight   = weight_;
+    }
     if (!registry_.Register(inst, err))
         LOG_WARN("ServerApp: {}", err);
     else
-        LOG_INFO("ServerApp: etcd registered {}[{}] group={} tcp={} http={} admin={}",
-                 inst.service, inst.instance, inst.group,
+        LOG_INFO("ServerApp: etcd registered {}[{}] group={} weight={} tcp={} http={} admin={}",
+                 inst.service, inst.instance, inst.group, inst.weight,
                  inst.tcp_addr, inst.http_addr, inst.admin_addr);
 }
 
@@ -168,6 +170,8 @@ ServerApp::ServerApp(int argc, char* argv[])
         ("t,type", "process type (APP_TYPE enum: 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat)", cxxopts::value<std::string>())
         ("r,res",  "resource path", cxxopts::value<std::string>())
         ("i,instance", "instance id (1..100), port = port_bases[kind] + app_type * port_stride + id - 1", cxxopts::value<int>())
+        ("g,group", "group id (1..100, default 1; game/gateway register etcd group key)", cxxopts::value<int>())
+        ("w,weight", "machine weight (1..100, default 1; game only, larger gets more players)", cxxopts::value<int>())
         ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
 
     try
@@ -214,6 +218,24 @@ ServerApp::ServerApp(int argc, char* argv[])
                              std::to_string(gb::config::kMaxInstanceId) + "）";
             else
                 gb::config::ConfigLoader::Instance()->SetInstanceId(id);
+        }
+        if (result.count("group"))
+        {
+            const int g = result["group"].as<int>();
+            if (g < 1 || g > kMaxGroupId)
+                cli_error_ = "无效的 -g/--group 值 " + std::to_string(g) + "（应为 1.." +
+                             std::to_string(kMaxGroupId) + "）";
+            else
+                group_ = g;
+        }
+        if (result.count("weight"))
+        {
+            const int w = result["weight"].as<int>();
+            if (w < 1 || w > kMaxWeight)
+                cli_error_ = "无效的 -w/--weight 值 " + std::to_string(w) + "（应为 1.." +
+                             std::to_string(kMaxWeight) + "）";
+            else
+                weight_ = w;
         }
         if (result.count("env"))
         {

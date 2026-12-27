@@ -16,6 +16,14 @@ int GameWorkerLogic::OnStartup()
         shard_->nats_handlers->Register();
     if (shard_->tcp_handlers)
         shard_->tcp_handlers->Register();
+    // etcd 发现只由 shard 0 的 Worker 驱动：watch / ls 回调都回投到本线程，
+    // 其他分片登录时通过加锁后的 ServiceDirectory 快照读当前可用 gate。
+    if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
+    {
+        std::string err;
+        if (!(*deps_.discovery)->Start(err))
+            LOG_WARN("GameWorkerLogic: gateway discovery not started: {}", err);
+    }
     LOG_INFO("GameWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;

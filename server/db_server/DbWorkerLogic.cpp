@@ -13,6 +13,14 @@ int DbWorkerLogic::OnStartup()
     }
     // OnStartup 在所属 Worker 线程执行：登记的处理器/分片槽位归属该 Worker。
     shard_->nats_handlers->Register();
+    // 服务发现只由 shard 0 的 Worker 驱动：watch / ls 回调都回投到本线程，
+    // 其他分片（以及 HTTP 线程）通过加锁后的 ServiceDirectory 快照读在线实例。
+    if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
+    {
+        std::string err;
+        if (!(*deps_.discovery)->Start(err))
+            LOG_WARN("DbWorkerLogic: service discovery not started: {}", err);
+    }
     LOG_INFO("DbWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;

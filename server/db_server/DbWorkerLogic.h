@@ -6,6 +6,7 @@
 // 与 DbNatsHandlers；共享的 AuthService/RouteStore/PlayerPicker 由 App 注入。
 // ============================================================================
 #include "db_shard.h"
+#include "middleware/etcd/service_directory.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 
@@ -20,6 +21,8 @@ public:
         /// 片状态在 OnStartup() 时才解析。
         const gb::ShardSet<gb::db::DbShard>* shards{nullptr};
         size_t                               shard_index{0};
+        /// App 成员 service_directory_ 的地址；仅 shard 0 在 OnStartup 启动发现。
+        const std::shared_ptr<gb::ServiceDirectory>* discovery{nullptr};
     };
 
     explicit DbWorkerLogic(Deps deps) : deps_(std::move(deps)) {}

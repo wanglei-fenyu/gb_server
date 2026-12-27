@@ -127,7 +127,9 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 	cfg.AdminToken = firstNonEmpty(flat["admin.token"], es.Get("GB_ADMIN_TOKEN", ""))
 	cfg.BindIP = firstNonEmpty(flat["bind_ip"], es.Get("GB_BIND_IP", "127.0.0.1"))
 	cfg.AdvertiseIP = advertiseIP(flat, es, cfg.BindIP)
-	cfg.Group = groupOf(flat, cfg.ServiceName, cfg.ServiceID)
+	// Go 服务（login/mail/chat）不参与分组：分组与权重只由 C++ game/gateway 的
+	// -g/-w 声明，db 从 etcd 实时汇总；config.yml 不再有 groups 段。
+	cfg.Group = -1
 	cfg.EtcdURL = es.Get("GB_ETCD_URL", flat["etcd.url"])
 	cfg.RequestTimeout = durationFrom(es, "SVC_REQUEST_TIMEOUT", 2*time.Second)
 	cfg.ShutdownTimeout = durationFrom(es, "SVC_SHUTDOWN_TIMEOUT", 10*time.Second)
@@ -165,7 +167,7 @@ func loadFromEnvOnly(appType int, defaultName string) (Config, error) {
 		AdminToken:      es.Get("GB_ADMIN_TOKEN", ""),
 		BindIP:          es.Get("GB_BIND_IP", "127.0.0.1"),
 		AdvertiseIP:     advertiseIP(nil, es, es.Get("GB_BIND_IP", "127.0.0.1")),
-		Group:           -1, // 无 config.yml 时没有 groups: 段
+		Group:           -1, // Go 服务不参与分组
 		EtcdURL:         es.Get("GB_ETCD_URL", ""),
 	}
 	if err := cfg.Validate(); err != nil {
@@ -280,38 +282,6 @@ func advertiseIP(flat map[string]string, es envSource, bindIP string) string {
 		return "127.0.0.1"
 	}
 	return ip
-}
-
-// groupOf 从 config.yml 的 groups: 段找当前实例所属分组，语义与
-// C++ RuntimeConfig::GroupOf 一致：仅 game / gateway 参与分组，
-// 命中多组时取最小的 group id，找不到返回 -1。
-// 扁平键形如 groups.<id>.game.<index> = <instance_id>。
-func groupOf(flat map[string]string, service string, instanceID int) int {
-	if service != "game" && service != "gateway" {
-		return -1
-	}
-	found := -1
-	for path, raw := range flat {
-		if !strings.HasPrefix(path, "groups.") {
-			continue
-		}
-		parts := strings.Split(strings.TrimPrefix(path, "groups."), ".")
-		if len(parts) != 3 || parts[1] != service {
-			continue
-		}
-		group, err := strconv.Atoi(parts[0])
-		if err != nil {
-			continue
-		}
-		id, err := strconv.Atoi(strings.TrimSpace(raw))
-		if err != nil || id != instanceID {
-			continue
-		}
-		if found == -1 || group < found {
-			found = group
-		}
-	}
-	return found
 }
 
 // deriveDBHTTPAddr 从 config.yml 的端口表推导 C++ db_server 的 HTTP 地址：

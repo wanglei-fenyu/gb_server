@@ -1,7 +1,8 @@
 #!/bin/sh
 # start_all.sh — 一键启动整套服务器（Linux / macOS）
-# Usage: ./start_all.sh [-t Debug|Release] [-i instance_id]
-# 默认 Debug、instance_id=1；多实例(-i >1)需先确保 config.yml 的 instances 段包含该实例号，
+# Usage: ./start_all.sh [-t Debug|Release] [-i instance_id] [-g group_id] [-w weight]
+# 默认 Debug、instance_id=1；-g 组号（默认 1，传给 game/gateway）、-w 权重（默认 1，传给 game）。
+# 多实例(-i >1)需先确保 config.yml 的 instances 段包含该实例号，
 # 或使用 tools/gen_deploy.py 生成部署目录后运行其中的 start_all.sh / stop_all.sh。
 # 停止用 ./stop_all.sh（按 .pids 精确 TERM），也可对本脚本发 SIGTERM 转发给全部实例。
 set -e
@@ -10,13 +11,17 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 BUILD_TYPE="Debug"
 INSTANCE_ID="1"
+GROUP_ID="1"
+WEIGHT="1"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         -t|--type)     BUILD_TYPE="$2"; shift 2 ;;
         -i|--instance) INSTANCE_ID="$2"; shift 2 ;;
+        -g|--group)    GROUP_ID="$2"; shift 2 ;;
+        -w|--weight)   WEIGHT="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [-t Debug|Release] [-i instance_id]"
+            echo "Usage: $0 [-t Debug|Release] [-i instance_id] [-g group_id] [-w weight]"
             echo "For multi-instance deployment, prefer tools/gen_deploy.py + deploy/start_all.sh|stop_all.sh"
             exit 0 ;;
         *) echo "Unknown option: $1"; exit 2 ;;
@@ -32,6 +37,14 @@ case "$INSTANCE_ID" in
 esac
 if [ "$INSTANCE_ID" -lt 1 ] || [ "$INSTANCE_ID" -gt 100 ]; then
     echo "ERROR: Instance id must be 1..100"; exit 2
+fi
+case "$GROUP_ID" in ''|*[!0-9]*) echo "ERROR: Group id must be 1..100, got $GROUP_ID"; exit 2 ;; esac
+if [ "$GROUP_ID" -lt 1 ] || [ "$GROUP_ID" -gt 100 ]; then
+    echo "ERROR: Group id must be 1..100, got $GROUP_ID"; exit 2
+fi
+case "$WEIGHT" in ''|*[!0-9]*) echo "ERROR: Weight must be 1..100, got $WEIGHT"; exit 2 ;; esac
+if [ "$WEIGHT" -lt 1 ] || [ "$WEIGHT" -gt 100 ]; then
+    echo "ERROR: Weight must be 1..100, got $WEIGHT"; exit 2
 fi
 
 RES="$ROOT/res"
@@ -82,7 +95,7 @@ LOGIN_HTTP=$((GO_HTTP_BASE + 5 * PORT_STRIDE + OFFSET))
 MAIL_HTTP=$((GO_HTTP_BASE + 6 * PORT_STRIDE + OFFSET))
 CHAT_HTTP=$((GO_HTTP_BASE + 7 * PORT_STRIDE + OFFSET))
 
-echo "Starting gb_server  [Build=$BUILD_TYPE, Instance=$INSTANCE_ID]"
+echo "Starting gb_server  [Build=$BUILD_TYPE, Instance=$INSTANCE_ID, Group=$GROUP_ID, Weight=$WEIGHT]"
 echo "  db      admin=127.0.0.1:$DB_ADM"
 echo "  game    admin=127.0.0.1:$GAME_ADM"
 echo "  scene   admin=127.0.0.1:$SCENE_ADM"
@@ -94,11 +107,11 @@ echo "  chat    go_http=:$CHAT_HTTP (if built)"
 PIDS=""
 "$BIN_DIR/db_server"      -t 1 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
-"$BIN_DIR/game_server"    -t 2 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/game_server"    -t 2 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" -g "$GROUP_ID" -w "$WEIGHT" &
 PIDS="$PIDS $!"
 "$BIN_DIR/scene_server"   -t 3 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
 PIDS="$PIDS $!"
-"$BIN_DIR/gateway_server" -t 4 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" &
+"$BIN_DIR/gateway_server" -t 4 -i "$INSTANCE_ID" -r "$RES" -e "$ENV_FILE" -g "$GROUP_ID" &
 PIDS="$PIDS $!"
 
 for svc in "login:5:$LOGIN_HTTP" "mail:6:$MAIL_HTTP" "chat:7:$CHAT_HTTP"; do

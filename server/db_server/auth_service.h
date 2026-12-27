@@ -6,6 +6,7 @@
 // 不出现 HttpServer::Response，便于独立替换入口与编写单测。
 // ============================================================================
 #include "auth_logic.h"
+#include "gateway_directory.h"
 #include "middleware/postgres/pg_connection.h"
 #include "middleware/redis/redis_pool.h"
 
@@ -34,10 +35,10 @@ public:
 
     AuthService(std::shared_ptr<gb::PgConnection> db,
                 RedisConnectionPool* redis,
-                std::string default_gateway,
+                std::shared_ptr<IGatewayDirectory> gateways,
                 int64_t session_ttl_sec);
 
-    /// 注册：校验 → 查重 → Argon2id → 写 users + players 初始记录 → 默认网关。
+    /// 注册：校验 → 查重 → Argon2id → 写 users + players 初始记录 → 记录当前在线网关提示。
     void Register(const std::string& username, const std::string& password, RegisterCb cb);
     /// 登录：校验密码（含旧哈希渐进升级）→ 签发会话 token → 返回网关地址。
     void Login(const std::string& username, const std::string& password, LoginCb cb);
@@ -52,7 +53,8 @@ private:
 
     std::shared_ptr<gb::PgConnection> db_;
     RedisConnectionPool*              redis_{nullptr};
-    std::string                       default_gateway_;
+    /// 在线 gateway 目录（etcd 服务发现快照）：探测 Redis 里的地址是否仍在线并实时重选。
+    std::shared_ptr<IGatewayDirectory> gateways_;
     int64_t                           session_ttl_sec_{86400};
 };
 

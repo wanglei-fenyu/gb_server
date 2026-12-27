@@ -4,13 +4,14 @@
 //
 // etcd 键约定（与 Go 侧 internal/common/etcdclient/registry.go 共用同一契约）：
 //   /gb/services/<name>/<instance>            → ServiceInstance JSON（必有）
-//   /gb/groups/<group>/<name>/<instance>      → 同上（group >= 0 时附加，便于按组发现）
+//   /gb/groups/<group>/<name>/<instance>      → 同上（仅 game/gateway：group >= 0 时附加，便于按组发现）
+//   group 由进程启动参数 -g 指定（默认 1），不再从 config.yml groups 段读。
 // 注册值由 C++ / Go 共用：字段名/顺序与本结构一致，C++ glaze 与 Go encoding/json
-// 都写出全部 9 个字段（不省略空值），保证任一侧都能解码另一侧写出的值。
+// 都写出全部 10 个字段（不省略空值），保证任一侧都能解码另一侧写出的值。
 // 字段填充规则（两侧一致）：地址一律 <advertise_ip>:<port>，按 service_types.kinds
 // 填对应的 tcp_addr / http_addr / admin_addr，没有该类端点就留空串；Go 无独立
 // admin 端口时 admin_addr 与 http_addr 同值；capacity 仅 game 填 capacity_per_game，
-// 其它服务为 0，load 仅 game 上报。
+// weight 仅 game 填启动参数 -w（默认 1），其它服务为 0；load 仅 game 上报。
 //
 // 分层：键/JSON/缓存是纯逻辑（可单测）；ServiceRegistry 只负责用 EtcdManager
 // 发起 lease + keepalive + put，不承载业务。
@@ -32,6 +33,7 @@ struct GbServiceInstance
     std::string admin_addr;
     int         load{0};
     int         capacity{0};
+    int         weight{0};
 };
 
 namespace gb
@@ -43,7 +45,11 @@ constexpr const char* kServiceKeyPrefix = "/gb/services/";
 constexpr const char* kGroupKeyPrefix   = "/gb/groups/";
 
 std::string ServiceKey(const std::string& service, int instance);
+/// 按服务发现全部实例（不限组）的 watch 前缀：/gb/services/<service>/
+std::string ServicePrefix(const std::string& service);
 std::string GroupKey(int group, const std::string& service, int instance);
+/// 按组发现某服务的 watch 前缀：/gb/groups/<group>/<service>/
+std::string GroupServicePrefix(int group, const std::string& service);
 
 /// 本实例需要写入的键：主键必有，group >= 0 时附加组键；group < 0 表示未分组，
 /// 不写组键以免产生 /gb/groups/-1/... 脏键。与 Go InstanceKeys 语义一致。

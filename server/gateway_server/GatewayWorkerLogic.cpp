@@ -29,6 +29,14 @@ int GatewayWorkerLogic::OnStartup()
     }
     // 注册监听：在各自 Worker 线程内登记到本 Worker 槽位（NetworkManager::Freeze 之前）。
     shard_->handlers->Register();
+    // etcd 发现只由 shard 0 的 Worker 驱动：watch / ls 回调都回投到本线程，
+    // 其他分片只通过加锁后的 GameLinkManager::Send/Has 访问链路表。
+    if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
+    {
+        std::string err;
+        if (!(*deps_.discovery)->Start(err))
+            LOG_WARN("GatewayWorkerLogic: game discovery not started: {}", err);
+    }
     LOG_INFO("GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;

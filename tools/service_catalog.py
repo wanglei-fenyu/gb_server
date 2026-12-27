@@ -6,8 +6,9 @@ services.json 是工具链对「服务类型」的唯一事实源：
   name / title / category   服务名、面板显示名、面板左列分类
   app_type / kind / exe     连续 APP_TYPE、cpp|go、可执行文件名（不带 .exe）
   kinds                     该服务监听的端点类别（tcp / http / admin / go_http）
-  grouped                   true 表示要归属某个 group（组内成员键就是服务名，如 game / gateway）
-  watch_groups_of           这些服务的分组变化时，本服务启动时读入的内存要跟着刷新，需重启
+  grouped                   true 表示启动时要声明组号 -g（game / gateway）；组号与权重由布局生成
+  watch_groups_of           可选的兼容字段：这些服务分组变化时本服务需重启；当前实时 etcd
+                            发现下没有服务需要，留空即可（见 tools/README.md）
 
 数组顺序就是启动顺序（也是面板左列、添加弹窗里的顺序）。
 新增服务类型时在这里加一条，再同步 res/config/config.yml 的 service_types，三个工具自动认识。

@@ -36,8 +36,9 @@ std::shared_ptr<gb::IWorkerLogic> SceneApp::CreateWorkerLogic(size_t shard_index
     deps.shards      = &shards_;
     deps.shard_index = shard_index;
     deps.shard_count = shard_count;
-    deps.group       = Runtime().GroupOf(AppTypeMgr::Instance()->GetAppName(APP_SCENE),
-                                         gb::config::ConfigLoader::Instance()->InstanceId());
+    // scene 不参与分组（-g/-w 只对 game / gateway 有意义）：-1 表示未分组，
+    // 离线通知退化为通配订阅（见 nats_subject.h）。
+    deps.group       = -1;
     return std::make_shared<SceneWorkerLogic>(std::move(deps));
 }
 

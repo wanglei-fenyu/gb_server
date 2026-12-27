@@ -72,12 +72,22 @@ public:
     }
 };
 
+/// 可变的 gate 目录：模拟 etcd 发现结果在运行期增删 gate。
+class FakeGatewayDirectory : public IGatewayDirectory
+{
+public:
+    std::vector<std::string> addrs;
+
+    std::vector<std::string> GatewayAddrs() const override { return addrs; }
+};
+
 struct Fixture
 {
-    std::shared_ptr<PlayerTable>   players  = std::make_shared<PlayerTable>();
-    std::shared_ptr<GateSelector>  selector = std::make_shared<GateSelector>();
-    std::shared_ptr<FakeLoader>    loader   = std::make_shared<FakeLoader>();
-    std::shared_ptr<FakeReporter> reporter = std::make_shared<FakeReporter>();
+    std::shared_ptr<PlayerTable>          players  = std::make_shared<PlayerTable>();
+    std::shared_ptr<GateSelector>         selector = std::make_shared<GateSelector>();
+    std::shared_ptr<FakeLoader>           loader   = std::make_shared<FakeLoader>();
+    std::shared_ptr<FakeReporter>         reporter = std::make_shared<FakeReporter>();
+    std::shared_ptr<FakeGatewayDirectory> gate_dir = std::make_shared<FakeGatewayDirectory>();
 
     LoginServiceDeps Deps(int group = 1, int inst = 1,
                           std::vector<std::string> gates = {"127.0.0.1:11401", "127.0.0.1:11402"})
@@ -86,10 +96,11 @@ struct Fixture
         d.players       = players;
         d.selector      = selector;
         d.loader        = loader;
-        d.reporter       = reporter;
-        d.group          = group;
-        d.game_instance  = inst;
-        d.gate_addrs     = std::move(gates);
+        d.reporter      = reporter;
+        gate_dir->addrs = std::move(gates);
+        d.gates         = gate_dir;
+        d.group         = group;
+        d.game_instance = inst;
         return d;
     }
 
@@ -404,6 +415,32 @@ TEST_CASE("game login service no gateway in group", "[unit][game]")
     CHECK(out.code == kLoginNoGateway);
     CHECK(f.loader->calls == 0);
     CHECK(f.players->Size() == 0);
+}
+
+TEST_CASE("game login service reads live gateway directory", "[unit][game]")
+{
+    Fixture f;
+    f.loader->data.player_id = 1001;
+    f.loader->data.username  = "alice";
+    GameLoginService svc(f.Deps(1, 1, {"gate-old"}));
+
+    LoginReply out;
+    svc.Login(f.Req(), [&](const LoginReply& r) { out = r; });
+    REQUIRE(out.code == kLoginOk);
+    CHECK(out.gate_addr == "gate-old");
+
+    // gate 扩缩容后同一服务实例下一次登录立即读到新列表，无需重启 game
+    f.gate_dir->addrs = {"gate-new-1", "gate-new-2"};
+    svc.Login(f.Req(1002), [&](const LoginReply& r) { out = r; });
+    REQUIRE(out.code == kLoginOk);
+    CHECK(out.gate_addr == "gate-new-1");
+
+    // 同组 gate 全部下线：返回 no gateway，不加载玩家数据
+    f.gate_dir->addrs.clear();
+    const int load_calls = f.loader->calls;
+    svc.Login(f.Req(1003), [&](const LoginReply& r) { out = r; });
+    CHECK(out.code == kLoginNoGateway);
+    CHECK(f.loader->calls == load_calls);
 }
 
 TEST_CASE("game login service player load failed", "[unit][game]")

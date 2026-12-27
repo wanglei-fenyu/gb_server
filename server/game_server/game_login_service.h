@@ -81,16 +81,24 @@ public:
     virtual void Report(const GamePlayer& player, Done done) = 0;
 };
 
+/// 抽象：当前同组可用 gate 地址列表。登录时实时读取，gate 上下线动态生效。
+class IGatewayDirectory
+{
+public:
+    virtual ~IGatewayDirectory() = default;
+    virtual std::vector<std::string> GatewayAddrs() const = 0;
+};
+
 struct LoginServiceDeps
 {
-    std::shared_ptr<PlayerTable>   players;
-    std::shared_ptr<GateSelector>  selector;
-    std::shared_ptr<IPlayerLoader> loader;
-    std::shared_ptr<IRouteReporter> reporter;
-    int                           group{0};
-    int                           game_instance{0};
-    /// 同组 gate 的地址列表（由 etcd 发现结果转换而来）。
-    std::vector<std::string>       gate_addrs;
+    std::shared_ptr<PlayerTable>      players;
+    std::shared_ptr<GateSelector>     selector;
+    std::shared_ptr<IPlayerLoader>    loader;
+    std::shared_ptr<IRouteReporter>   reporter;
+    /// 同组 gate 地址目录（由 etcd 发现结果驱动，登录时动态读取）。
+    std::shared_ptr<IGatewayDirectory> gates;
+    int                               group{0};
+    int                               game_instance{0};
 };
 
 class GameLoginService

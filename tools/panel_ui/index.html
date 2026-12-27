@@ -228,7 +228,7 @@ pre.plain{
   </div>
   <div class="spacer"></div>
   <div class="top-acts">
-    <select id="profileSel" title="布局配置（instances / groups）"></select>
+    <select id="profileSel" title="布局配置（instances / 分组便签）"></select>
     <button class="act primary" id="btnStartAll">全部启动</button>
     <button class="act" id="btnRestartAll">全部重启</button>
     <button class="act danger" id="btnStopAll">全部停止</button>
@@ -307,8 +307,9 @@ pre.plain{
       <div class="pane hidden" id="tab-groups">
         <div class="groups-toolbar">
           <div class="field-note">
-            一个组是一套能独立工作的组合：组里的 gateway 只把玩家转到同组 game，db 按组选 game。
-            勾选实例到别的组时会自动从原来的组里去掉；改完点「保存分组」才写回当前布局并重启受影响的运行中进程。
+            一个组是一套能独立工作的组合：组里的 gateway 只连接同组 game；这些实例启动时带 -g &lt;组号&gt;（game 另带 -w &lt;权重&gt;）。
+            组权重不写进配置：db 从 etcd 在线 game 的 -w 实时汇总并选组。勾选实例到别的组会自动从原来的组里去掉；
+            改完点「保存分组」写回布局（只改布局便签，生成启动参数），之后只需重启自身分组/权重变化的运行中实例。
           </div>
           <div class="layout-actions">
             <button id="btnGroupAdd" type="button">＋ 新建组</button>
@@ -335,7 +336,8 @@ pre.plain{
           </div>
           <div class="layout-side">
             <div class="field-note">
-              instances 决定每类服务开哪些实例号，groups 决定哪些 game / gateway 属同一组，两处必须一致。
+              instances 决定每类服务开哪些实例号；groups 是本脚本布局便签：决定哪些 game / gateway 属同一组、
+              每台 game 的权重，启动时转成 -g / -w 参数（不写进 config.yml）。两处必须一致。
               服务类型清单来自 tools/services.json（新增服务类型改那里）。分组平时直接到「分组」页签点选修改，
               这里适合整段粘贴或另存配置：校验通过后可另存为配置，再在顶部配置下拉里切换（切换前要先停止全部实例）。
               保存只写 tools/profiles/&lt;名字&gt;.yml，不改 tools/quick_start.py 里的 LAYOUT。
@@ -602,6 +604,7 @@ function renderDetail() {
   if (row.started_at) parts.push("已运行 " + fmtUptime((state.now || 0) - row.started_at));
   if (row.workers > 0) parts.push("worker " + row.workers);
   if (row.group >= 0) parts.push("group " + row.group);
+  if (row.weight > 0 && row.name === "game") parts.push("weight " + row.weight);
   qs("selMeta").textContent = parts.join(" · ");
 }
 
@@ -897,25 +900,16 @@ async function saveProfile() {
 
 // ---- 单个实例的添加 / 删除 ----
 
-// 某个分组服务的成员在某个组里增减时，会连带重启哪些运行中实例：
-// 同组其它分组成员 + services.json 里 watch_groups_of 含该服务的（db 盯 game）
+// 分组/权重都是实例自己的启动参数（-g / -w），etcd 发现是实时的：
+// 动到某个实例只会影响该实例自身，同组其它实例和 db 都不用重启。
 function groupChangeAffected(service, gid) {
   if (!state || gid < 0) return [];
-  return state.rows.filter((r) => {
-    if (!r.alive) return false;
-    const meta = serviceMeta(r.name);
-    if ((meta.watch_groups_of || []).includes(service)) return true;
-    return meta.grouped && r.name !== service && r.group === gid;
-  }).map((r) => r.label);
+  return [];
 }
 
 function moveAffected(row, targetGid) {
-  const set = new Set([
-    row.label,
-    ...groupChangeAffected(row.name, row.group),
-    ...groupChangeAffected(row.name, targetGid),
-  ]);
-  return [...set];
+  // 换组只需重启自己（重写 etcd 组键）；同组其它实例与 db 实时读 etcd，不用重启。
+  return [row.label];
 }
 
 function nextInstanceId(service) {
@@ -1123,20 +1117,17 @@ function groupDraftImpact() {
     if (a && Number(a.weight) !== Number(g.weight)) weightChanged = true;
   }
   const affected = [];
-  const groupOf = (model, key, iid) => {
-    const g = model.find((x) => (x.members[key] || []).includes(iid));
-    return g ? g.id : -1;
-  };
+  const ownerOf = (model, key, iid) => model.find((x) => (x.members[key] || []).includes(iid)) || null;
   for (const r of state.rows) {
     if (!r.alive) continue;
     const meta = serviceMeta(r.name);
-    let hit = false;
-    if (meta.grouped && groupOf(saved, r.name, r.instance) !== groupOf(groupDraft, r.name, r.instance)) hit = true;
-    for (const key of keys) {
-      if (!changedGids[key].size) continue;
-      if ((meta.watch_groups_of || []).includes(key)) hit = true;
-      if (meta.grouped && r.name !== key && changedGids[key].has(r.group)) hit = true;
-    }
+    if (!meta.grouped) continue;
+    const a = ownerOf(saved, r.name, r.instance);
+    const b = ownerOf(groupDraft, r.name, r.instance);
+    const ag = a ? a.id : -1;
+    const bg = b ? b.id : -1;
+    let hit = ag !== bg;
+    if (r.name === "game" && a && b && Number(a.weight) !== Number(b.weight)) hit = true;
     if (hit) affected.push(r.label);
   }
   const changed = Object.values(changedGids).some((s) => s.size > 0) ||
@@ -1159,7 +1150,7 @@ function renderGroupMsg() {
   if (!issues.length && !unassigned.length) {
     if (!imp.changed) lines.push("分组没有改动");
     else {
-      lines.push("有未保存的改动，保存后会写回当前布局并重新生成配置。");
+      lines.push("有未保存的改动，保存后会写回当前布局（生成 game/gateway 的 -g/-w 启动参数）。");
       if (imp.affected.length) lines.push("受影响的运行中实例会重启：" + imp.affected.join("、") + "（在线连接会短暂断开）");
       else lines.push("当前没有需要重启的运行中实例。");
       kind = "warn";
@@ -1218,7 +1209,7 @@ function renderGroups() {
     wi.min = "1";
     wi.step = "1";
     wi.value = String(g.weight);
-    wi.title = "一致性 hash 的容量权重，正整数；越大分到的流量越多";
+    wi.title = "该组内每台 game 的机器权重（启动参数 -w，1..100）；db 把它们汇总为组权重，越大分到的流量越多";
     wi.addEventListener("input", () => { g.weight = wi.value; renderGroupMsg(); });
     wl.appendChild(wi);
     head.appendChild(wl);

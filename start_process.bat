@@ -11,9 +11,13 @@ set APP_TYPE_VALUE=
 set INSTANCE_ID=1
 set ENV_FILE=
 set LUA_ENTRY=
+set GROUP_ID=
+set WEIGHT=
 
 :: Server presets: server_name -> exe_name, app_type_value, lua entry
-:: Usage: start_process.bat -s <db|game|login|gateway|mail|chat> -t <Debug|Release> [-i 1..100] [-e .env]
+:: Usage: start_process.bat -s <db|game|login|gateway|mail|chat> -t <Debug|Release> [-i 1..100] [-g 1..100] [-w 1..100] [-e .env]
+::   -g group id (default 1): only game / gateway register etcd group keys
+::   -w weight   (default 1): machine weight, only game
 
 :loop
 if "%~1"=="" goto :check_args
@@ -25,6 +29,10 @@ if /i "%~1"=="-s" set "SERVER_PRESET=%~2" & shift & shift & goto :loop
 if /i "%~1"=="--server" set "SERVER_PRESET=%~2" & shift & shift & goto :loop
 if /i "%~1"=="-i" set "INSTANCE_ID=%~2" & shift & shift & goto :loop
 if /i "%~1"=="--instance" set "INSTANCE_ID=%~2" & shift & shift & goto :loop
+if /i "%~1"=="-g" set "GROUP_ID=%~2" & shift & shift & goto :loop
+if /i "%~1"=="--group" set "GROUP_ID=%~2" & shift & shift & goto :loop
+if /i "%~1"=="-w" set "WEIGHT=%~2" & shift & shift & goto :loop
+if /i "%~1"=="--weight" set "WEIGHT=%~2" & shift & shift & goto :loop
 if /i "%~1"=="-e" set "ENV_FILE=%~2" & shift & shift & goto :loop
 if /i "%~1"=="--env" set "ENV_FILE=%~2" & shift & shift & goto :loop
 if /i "%~1"=="-a" set "APP_TYPE_VALUE=%~2" & shift & shift & goto :loop
@@ -64,6 +72,46 @@ if %INSTANCE_ID% GTR 100 (
     echo ERROR: Instance id must be 1..100, got %INSTANCE_ID%
     pause
     exit /b 2
+)
+
+:: Validate optional group id / weight: 1..100
+if defined GROUP_ID (
+    set "BAD_G="
+    for /f "delims=0123456789" %%A in ("%GROUP_ID%") do set "BAD_G=1"
+    if defined BAD_G (
+        echo ERROR: Group id must be 1..100, got %GROUP_ID%
+        pause
+        exit /b 2
+    )
+    if %GROUP_ID% LSS 1 (
+        echo ERROR: Group id must be 1..100, got %GROUP_ID%
+        pause
+        exit /b 2
+    )
+    if %GROUP_ID% GTR 100 (
+        echo ERROR: Group id must be 1..100, got %GROUP_ID%
+        pause
+        exit /b 2
+    )
+)
+if defined WEIGHT (
+    set "BAD_W="
+    for /f "delims=0123456789" %%A in ("%WEIGHT%") do set "BAD_W=1"
+    if defined BAD_W (
+        echo ERROR: Weight must be 1..100, got %WEIGHT%
+        pause
+        exit /b 2
+    )
+    if %WEIGHT% LSS 1 (
+        echo ERROR: Weight must be 1..100, got %WEIGHT%
+        pause
+        exit /b 2
+    )
+    if %WEIGHT% GTR 100 (
+        echo ERROR: Weight must be 1..100, got %WEIGHT%
+        pause
+        exit /b 2
+    )
 )
 
 :: Resolve server preset if -s was given
@@ -131,6 +179,8 @@ echo Build type: %BUILD_TYPE%
 echo Executable: %CLIENT_EXE%
 echo Resource:   %RES_PATH%
 echo Instance:   %INSTANCE_ID%
+if defined GROUP_ID (echo Group:      %GROUP_ID%) else (echo Group:      1 ^(default; game / gateway only^))
+if defined WEIGHT (echo Weight:     %WEIGHT%) else (echo Weight:     1 ^(default; game only^))
 if defined LUA_ENTRY (
     echo Lua entry:  script/%LUA_ENTRY%
 ) else (
@@ -152,7 +202,10 @@ if not exist "%ENV_FILE%" (
     exit /b 1
 )
 
-"%CLIENT_EXE%" -t %APP_TYPE_VALUE% -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%"
+set "EXTRA_ARGS="
+if defined GROUP_ID set "EXTRA_ARGS=!EXTRA_ARGS! -g %GROUP_ID%"
+if defined WEIGHT set "EXTRA_ARGS=!EXTRA_ARGS! -w %WEIGHT%"
+"%CLIENT_EXE%" -t %APP_TYPE_VALUE% -i %INSTANCE_ID% -r "%RES_PATH%" -e "%ENV_FILE%"!EXTRA_ARGS!
 pause
 exit /b 0
 
@@ -163,6 +216,8 @@ echo Options:
 echo   -s, --server NAME   Server preset: db, game, scene, gateway, login, mail, chat
 echo   -t, --type TYPE     Build type: Debug or Release
 echo   -i, --instance ID   Instance id 1..100 (default: 1; port = base + app_type*stride + id - 1)
+echo   -g, --group ID      Group id 1..100 (default: 1; only game / gateway register group keys)
+echo   -w, --weight N      Machine weight 1..100 (default: 1; only game: higher gets more players)
 echo   -e, --env FILE      .env path (default: res\config\.env)
 echo   -n, --name NAME     Executable name (e.g., game_server.exe)
 echo   -a, --app-type N    APP_TYPE value (only meaningful with -n; preset sets it automatically)
@@ -176,6 +231,7 @@ echo.
 echo Examples:
 echo   %~nx0 -s login -t Debug
 echo   %~nx0 -s gateway -t Debug -i 2
+echo   %~nx0 -s game -t Debug -i 2 -g 2 -w 3
 echo   %~nx0 -s mail -t Debug
 echo   %~nx0 -n game_server.exe -t Debug -a 2
 pause

@@ -8,7 +8,8 @@
 //   client --TCP--> GatewayHandlers（按玩家 hash 落到所属分片 Worker）
 //      -> SessionTable（本片玩家的本地热缓存；首包经 gb.player.route.get 校验同组）
 //      -> ForwardRouter（黑名单 → 段位查表 → 会话绑定）
-//      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享）
+//      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享；链路表由 GameDiscovery
+//         从 etcd /gb/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）
 //   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable -> 原客户端会话
 //   mail/chat 段位 -> NatsManager 旁路
 // ============================================================================
@@ -16,6 +17,7 @@
 #include "app/server_app.h"
 #include "worker/sharding.h"
 
+#include "game_discovery.h"
 #include "game_link_manager.h"
 #include "gateway_handlers.h"
 #include "gateway_route.h"
@@ -42,13 +44,13 @@ protected:
                                                        size_t shard_count) override;
 
 private:
-    /// 按 group 配置 + 端口表算出同组 game 的 TCP 地址列表。
-    std::vector<gb::gateway::GameLink> GroupGameLinks(int group) const;
-    gb::gateway::HeartbeatPolicy      Heartbeat() const;
+    gb::gateway::HeartbeatPolicy Heartbeat() const;
 
     // 跨分片共享（只读 / 线程安全）
     std::shared_ptr<gb::gateway::ForwardRouter>   router_;
     std::shared_ptr<gb::gateway::GameLinkManager> links_;
+    /// 同组 game 的 etcd 发现器（shard 0 Worker 启动，OnCleanup 取消 watch）
+    std::shared_ptr<gb::gateway::GameDiscovery>   discovery_;
     /// 会话 -> 逻辑 Worker 索引（跨 IO 线程与分片 Worker 线程，内部加锁）
     std::shared_ptr<gb::gateway::SessionDirectory> directory_;
     // 每个逻辑 Worker 一片的会话/等待表/处理器

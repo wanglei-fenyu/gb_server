@@ -1,10 +1,29 @@
 #include "game_link_manager.h"
 
+#include "define/define.h"
 #include "log/log.h"
+#include "network/io/session.h"
 #include "network/manager/network_manager.h"
+
+#include <map>
+#include <set>
+#include <utility>
 
 namespace gb::gateway
 {
+
+namespace
+{
+
+/// 会话是 IO 对象，断开统一投递到它自己的 io_context 执行，避免跨线程操作 socket。
+void CloseSessionAsync(const gb::SessionPtr& session)
+{
+    if (!session || session->is_closed())
+        return;
+    Asio::post(session->ioservice(), [session]() { session->ShutDown(); });
+}
+
+} // namespace
 
 uint64_t GameLinkManager::KeyOf(int group, int instance)
 {
@@ -12,15 +31,11 @@ uint64_t GameLinkManager::KeyOf(int group, int instance)
            static_cast<uint32_t>(instance);
 }
 
-bool GameLinkManager::Start(std::string& err)
+void GameLinkManager::Start()
 {
-    if (links_.empty())
-    {
-        err = "no game link in this group";
-        return false;
-    }
+    std::lock_guard<std::mutex> lock(mutex_);
     if (client_)
-        return true;
+        return;
 
     gb::ClientOptions opts;
     opts.work_thread_num     = 1;
@@ -37,23 +52,18 @@ bool GameLinkManager::Start(std::string& err)
     client_->SetCloseCallBack([](const gb::SessionPtr& s) {
         LOG_WARN("GameLinkManager: link closed {}", s->remote_endpoint().address().to_string());
     });
-
-    for (auto& link : links_)
-    {
-        link.key = KeyOf(group_, link.instance);
-        client_->Connect(link.key, link.addr);
-        LOG_INFO("GameLinkManager: group={} game[{}] -> {}", group_, link.instance, link.addr);
-    }
-    return true;
 }
 
 void GameLinkManager::Stop()
 {
+    std::lock_guard<std::mutex> lock(mutex_);
+    links_.clear();
     client_.reset();
 }
 
 bool GameLinkManager::Has(int game_instance) const
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     for (const auto& l : links_)
     {
         if (l.instance == game_instance)
@@ -65,6 +75,7 @@ bool GameLinkManager::Has(int game_instance) const
 bool GameLinkManager::Send(int game_instance, const gb::Meta& meta,
                            const google::protobuf::Message& msg)
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!client_)
         return false;
     for (const auto& l : links_)
@@ -76,6 +87,102 @@ bool GameLinkManager::Send(int game_instance, const gb::Meta& meta,
     }
     LOG_WARN("GameLinkManager: game[{}] 不在本组链路表中，拒绝跨组转发", game_instance);
     return false;
+}
+
+void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
+{
+    std::vector<GameLink> desired;
+    desired.reserve(games.size());
+    for (const auto& g : games)
+    {
+        if (g.service != "game" || g.group != group_ || g.instance <= 0 || g.tcp_addr.empty())
+            continue;
+        desired.push_back(GameLink{g.instance, g.tcp_addr, KeyOf(group_, g.instance)});
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!client_)
+        return;
+
+    const GameLinkChanges changes = DiffGameLinks(links_, desired);
+    if (changes.added.empty() && changes.changed.empty() && changes.removed.empty())
+    {
+        // 发现结果没变（例如 game 的负载更新触发了同值 PUT）：只补连意外断开的连接。
+        for (const auto& link : links_)
+        {
+            const auto session = client_->GetSession(link.key);
+            if (!session || session->is_closed())
+            {
+                client_->Connect(link.key, link.addr);
+                LOG_INFO("GameLinkManager: group={} game[{}] 重连 -> {}",
+                         group_, link.instance, link.addr);
+            }
+        }
+        return;
+    }
+
+    std::set<int> added;
+    std::set<int> changed;
+    std::set<int> removed;
+    std::map<int, std::string> changed_addr;
+    for (const auto& l : changes.added)
+        added.insert(l.instance);
+    for (const auto& l : changes.changed)
+    {
+        changed.insert(l.instance);
+        changed_addr[l.instance] = l.addr;
+    }
+    for (const auto& l : changes.removed)
+        removed.insert(l.instance);
+
+    // 先断开下线与地址变化的旧连接。
+    for (const auto& old : links_)
+    {
+        if (removed.count(old.instance))
+        {
+            CloseSessionAsync(client_->GetSession(old.key));
+            LOG_INFO("GameLinkManager: group={} game[{}] 下线（etcd 键删除 / 租约过期）addr={}",
+                     group_, old.instance, old.addr);
+        }
+        else if (changed.count(old.instance))
+        {
+            CloseSessionAsync(client_->GetSession(old.key));
+            LOG_INFO("GameLinkManager: group={} game[{}] 地址变化 {} -> {}",
+                     group_, old.instance, old.addr, changed_addr[old.instance]);
+        }
+    }
+
+    links_ = std::move(desired);
+
+    // 再按新表建连：新增 / 地址变化需要 Connect；未变化但连接已断的也补连。
+    for (const auto& link : links_)
+    {
+        if (added.count(link.instance))
+        {
+            client_->Connect(link.key, link.addr);
+            LOG_INFO("GameLinkManager: group={} game[{}] 发现并连接 -> {}",
+                     group_, link.instance, link.addr);
+            continue;
+        }
+        if (changed.count(link.instance))
+        {
+            client_->Connect(link.key, link.addr);
+            continue;
+        }
+        const auto session = client_->GetSession(link.key);
+        if (!session || session->is_closed())
+        {
+            client_->Connect(link.key, link.addr);
+            LOG_INFO("GameLinkManager: group={} game[{}] 重连 -> {}",
+                     group_, link.instance, link.addr);
+        }
+    }
+}
+
+std::size_t GameLinkManager::LinkCount() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return links_.size();
 }
 
 } // namespace gb::gateway

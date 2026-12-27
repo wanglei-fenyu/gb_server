@@ -6,8 +6,10 @@
 // 业务逻辑全在 AuthService / RouteStore / PlayerPicker 里，本层不含分支规则。
 // ============================================================================
 #include "auth_service.h"
+#include "group_ring.h"
 #include "route_store.h"
 
+#include "middleware/etcd/service_directory.h"
 #include "middleware/nats/nats_manager.h"
 #include "misc/player_picker.h"
 #include "misc/runtime_config.h"
@@ -31,8 +33,11 @@ public:
         std::shared_ptr<AuthService>  auth;
         std::shared_ptr<RouteStore>   routes;
         std::shared_ptr<RouteTable>   table;
-        std::shared_ptr<PlayerPicker> picker;
+        /// 选组环：每次 route.pick 先 Sync 在线 game 权重再挑组
+        std::shared_ptr<DynamicGroupRing> ring;
         std::shared_ptr<config::RuntimeConfig> runtime;
+        /// etcd 服务目录（/gb/services/，shard 0 驱动、跨线程读；game 过滤后作路由候选）
+        std::shared_ptr<gb::ServiceDirectory> games;
     };
 
     explicit DbNatsHandlers(Deps deps) : deps_(std::move(deps)) {}
@@ -56,7 +61,7 @@ private:
     void OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t>& data,
                      const std::string& reply_to);
 
-    /// 按 group 配置构造 game 候选节点（后续接入 etcd 负载缓存可替换）。
+    /// 从 etcd game 目录快照构造候选节点（实例上下线、负载变化实时生效）。
     /// exclude_instance > 0 时排除该实例（路由失效重选，避免再次选中刚失败的节点）。
     std::vector<gb::GameNode> CandidateNodes(int exclude_instance = 0) const;
 

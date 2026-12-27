@@ -12,8 +12,8 @@
   POST /api/layout/validate|save|apply        校验 / 另存 profile / 切换布局
   POST /api/layout/add {service,instance,group}  单独添加一个实例（启动它，按需重启相关进程）
   POST /api/layout/remove {label}             删除一个实例（停进程 + 从当前布局移除）
-  POST /api/layout/group/move {label,group}   把某个 game / gateway 换到另一个组
-  POST /api/layout/groups/save {groups}       整表保存分组（改组、改权重、新建/删除组）
+  POST /api/layout/group/move {label,group}   把某个 game / gateway 换到另一个组（写回布局，生成 -g 参数）
+  POST /api/layout/groups/save {groups}       整表保存分组（改组、改权重、新建/删除组；仅布局便签）
   POST /api/open_log_dir {label}              打开该服务的日志目录
   POST /api/panel/quit       只退出面板，服务进程继续运行
 
@@ -540,6 +540,7 @@ class Panel:
                 "name": r["name"],
                 "instance": r["instance"],
                 "group": r["group"],
+                "weight": r["weight"],
                 "ports": r["ports"],
                 "exe": r["exe"],
                 "exe_exists": Path(r["exe"]).exists(),
@@ -792,10 +793,10 @@ class Panel:
     @staticmethod
     def _group_affected(old_groups: dict[int, dict], new_groups: dict[int, dict],
                         rows_after: list[dict]) -> list[str]:
-        """分组成员变化后要重启哪些实例（规则见 quick_start.affected_by_group_change）。
+        """分组成员/权重变化后要重启哪些实例（规则见 quick_start.affected_by_group_change）。
 
-        分组表是进程启动时从 config.yml 读进内存的：db 的选址候选、gateway 的专线表、
-        game 的同组网关表都不会自动感知新配置，必须重启对应进程才能生效。
+        分组和权重只落在进程启动参数 -g / -w 上，etcd 发现是实时的：
+        只有自身组号或 game 权重变了的实例才需要重启，db 和同组其它实例都不用动。
         """
         return qs.affected_by_group_change(old_groups, new_groups, rows_after)
 

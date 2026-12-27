@@ -78,17 +78,16 @@ server_panel.bat
 **删除**：选中实例，点右侧「删除实例」。面板会先校验删完后的布局仍合法，再停进程、
 从 `instances` 和 `groups` 里一起移除、写回配置，最后重启受影响的进程。日志文件不删。
 
-**为什么加个实例还要重启别的进程**：db 的选址、gateway 的 game 表、game 的同组 gateway 表，
-都是启动时从配置读进内存的，不会热更新。所以和分组有关的改动要重启这些进程：
+**为什么基本不用重启别的进程**：`config.yml` 里已经没有分组配置，组号和权重只是每个 game / gateway
+启动时的 `-g` / `-w` 参数；db 从 etcd 实时汇总在线 game 的组权重并重建选组环，gateway 和 game 也实时
+watch etcd 里的同组实例（见下一节「改分组」的说明）。所以加删实例只启停该实例本身，不会动已运行的进程：
 
 | 你改了什么 | 自动重启（只动正在运行的） |
 |---|---|
-| 加 / 删 game | db + 该组的 gateway |
-| 加 / 删 gateway | 该组的 game |
-| 加 / 删 db / scene / login / mail / chat | 无 |
-| 只改分组 weight | 无 |
+| 加 / 删 game / gateway / db / scene / login / mail / chat | 无（etcd 发现实时生效，只启停该实例本身） |
+| 改分组 weight | 该组内权重变化的那几台 game（gateway 不需要 `-w`；db 也不用重启） |
 
-弹窗会先列出要被重启的实例；上面的客户端连接会断一下，gateway / game 一般一两秒内自动重连。
+弹窗会先列出要被重启的实例；真要重启时，上面的客户端连接会断一下，gateway / game 一般一两秒内自动重连。
 
 **改哪个文件**：当前布局是 `default` 时，改的是 `tools/quick_start.py` 顶部的 `LAYOUT`
 （只替换那一段字符串，写前先做语法检查）；是另存的配置时，只改 `tools/profiles/<名字>.yml`。
@@ -102,7 +101,11 @@ server_panel.bat
 选中单个 game / gateway 后，详情标题旁也有「所属组」下拉可以直接换组。
 
 - 一个实例只能属于一个组：勾到新组会自动从旧组去掉。
-- `weight` 是一致性 hash 的权重，正整数，越大分到的流量越多；只改 weight 不重启。
+- 这里的分组只是**布局便签**，保存时不会写进 `config.yml`，而是转成每个实例的启动参数：
+  game / gateway 带 `-g <组号>`，game 再带 `-w <权重>`。
+- `weight` 表示**该组内每台 game 的机器性能权重**（`-w`，1..100），不是组的固定配置：
+  同组在线 game 的 `-w` 相加就是组权重，由 db 从 etcd 实时汇总并重建选组环；权重越大，这个组的
+  game 容量越大，分到的玩家越多。
 - 新建组后要每类至少勾一个（每组至少一个 game 和一个 gateway）才能保存；删整组同理，
   先把成员移到别的组或一起删掉。
 - 页签上方会实时提示「保存后哪些运行中的实例会重启」，全部合法才允许保存。
@@ -110,19 +113,21 @@ server_panel.bat
 保存时会做：校验 → 写回布局（`default` 写回 `quick_start.py` 的 `LAYOUT`，命名配置写回
 `tools/profiles/<名字>.yml`）→ 重新生成配置 → 重启受影响的运行中实例。
 
-换组会重启谁（只动正在运行的）：
+改分组/权重会重启谁（只动正在运行的）：
 
 | 改动 | 重启 |
 |---|---|
-| game 换组 / 组里增删 game | 这个 game、涉及组的 gateway、db |
-| gateway 换组 / 组里增删 gateway | 这个 gateway、涉及组的 game |
-| 只改 weight | 不重启 |
+| game 换组 | 这个 game 自己（重新写 etcd 组键；db 和同组其它实例实时跟随） |
+| gateway 换组 | 这个 gateway 自己 |
+| 加 / 删 game / gateway | 只启停这个实例本身 |
+| 改 weight | 该组里运行的 game（重新带新 `-w` 注册；gateway 和 db 不用重启） |
 
-「涉及组」包括旧组和新组。比如 game3 从组 1 移到组 2，两组的 gateway 都会重启。
+所以「新开一组」只要添加实例并保存，不用改 `config.yml`，也不用重启 db / 其它组。
 
 ## 布局页签
 
-文本框内容就是 `quick_start.py` 顶部 `LAYOUT` 的两段：`instances` 开哪些实例，`groups` 怎么分组。
+文本框内容就是 `quick_start.py` 顶部 `LAYOUT` 的两段：`instances` 开哪些实例，`groups` 怎么分组
+（`groups` 只是启动参数便签，不会写进 `config.yml`；`weight` 生成 game 的 `-w`，组权重由 db 运行时汇总）。
 平时用「分组」页签点选就行，这里适合整段粘贴、对照、另存配置。
 
 - **校验**：只检查不保存，规则和 `quick_start.py` 一致（服务名、实例号、组与实例一致、端口冲突、
@@ -169,7 +174,7 @@ POST 都要带 `X-Panel-Token`（令牌在页面源码里）。
 | `POST /api/layout/add` | `{"service":"game","instance":3,"group":1}` |
 | `POST /api/layout/remove` | `{"label":"game3"}`，停进程并从布局移除，返回自动重启了哪些实例 |
 | `POST /api/layout/group/move` | `{"label":"game3","group":2}` |
-| `POST /api/layout/groups/save` | `{"groups":[{"id":1,"weight":1,"game":[1,2],"gateway":[1,2]}]}` |
+| `POST /api/layout/groups/save` | `{"groups":[{"id":1,"weight":1,"game":[1,2],"gateway":[1,2]}]}`；仅改布局便签，保存后只重启 `-g`/`-w` 变化的运行中实例 |
 | `POST /api/open_log_dir` | `{"label":"game2"}`，打开该服务的日志目录 |
 | `POST /api/panel/quit` | 只退出面板 |
 

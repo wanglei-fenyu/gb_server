@@ -5,6 +5,7 @@
 // 多逻辑 Worker：每个 shard 对应一个 Worker，持有自己那片的 GatewayShard
 // （会话表 / 等待表 / 处理器），同玩家的消息固定落到同一片。
 // ============================================================================
+#include "game_discovery.h"
 #include "gateway_shard.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
@@ -21,6 +22,9 @@ public:
         const gb::ShardSet<gb::gateway::GatewayShard>* shards{nullptr};
         size_t                                          shard_index{0};
         gb::gateway::HeartbeatPolicy                    heartbeat;
+        /// App 成员 discovery_ 的地址：CreateWorkerLogic() 早于 OnServerInit()，
+        /// 发现器在 OnStartup() 时（仅 shard 0）启动。
+        const std::shared_ptr<gb::gateway::GameDiscovery>* discovery{nullptr};
     };
 
     explicit GatewayWorkerLogic(Deps deps) : deps_(std::move(deps)) {}

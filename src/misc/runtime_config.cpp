@@ -27,26 +27,6 @@ T Scalar(const YAML::Node& parent, const char* key, T fallback)
     }
 }
 
-bool IntSeq(const YAML::Node& parent, const char* key, std::vector<int>& out)
-{
-    out.clear();
-    YAML::Node v = parent[key];
-    if (!v || !v.IsSequence())
-        return false;
-    for (const auto& item : v)
-    {
-        try
-        {
-            out.push_back(item.as<int>());
-        }
-        catch (const YAML::Exception&)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 std::string At(const std::string& path)
 {
     return "config.yml: " + path;
@@ -60,22 +40,6 @@ std::set<int> RuntimeConfig::RegisteredSegments() const
     for (const auto& [seg, rule] : routes)
         out.insert(seg);
     return out;
-}
-
-int RuntimeConfig::GroupOf(const std::string& service, int instance) const
-{
-    // 只有 game / gateway 参与分组；与 Go config.groupOf 语义一致。
-    // 旧实现对其他服务误用 gateway 列表，会把 db 等进程写进组键。
-    if (service != "game" && service != "gateway")
-        return -1;
-    for (const auto& [id, g] : groups)
-    {
-        const auto& list = (service == "game") ? g.game : g.gateway;
-        for (int i : list)
-            if (i == instance)
-                return id;
-    }
-    return -1;
 }
 
 std::string RuntimeConfig::GameSubject(int group, int instance)
@@ -147,42 +111,6 @@ bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::str
             }
             out.routes[seg] = std::move(r);
         }
-    }
-
-    // ---- groups ----
-    if (YAML::Node groups = root["groups"]; groups && groups.IsMap())
-    {
-        for (auto it = groups.begin(); it != groups.end(); ++it)
-        {
-            int id = -1;
-            try { id = it->first.as<int>(); }
-            catch (const YAML::Exception&) { err = At("groups") + " 的组号必须是整数"; return false; }
-            const YAML::Node& n = it->second;
-            GroupDef g;
-            g.id     = id;
-            g.weight = Scalar<int>(n, "weight", 1);
-            if (g.weight < 1)
-            {
-                err = At("groups." + std::to_string(id) + ".weight") + " 必须 >= 1";
-                return false;
-            }
-            if (!IntSeq(n, "game", g.game) || !IntSeq(n, "gateway", g.gateway))
-            {
-                err = At("groups." + std::to_string(id)) + " 需要 game / gateway 实例号序列";
-                return false;
-            }
-            if (g.game.empty() || g.gateway.empty())
-            {
-                err = At("groups." + std::to_string(id)) + " 组内 game 与 gateway 都不能为空";
-                return false;
-            }
-            out.groups[id] = std::move(g);
-        }
-    }
-    if (out.groups.empty())
-    {
-        err = At("groups") + " 至少配置一个组";
-        return false;
     }
 
     // ---- blacklist ----

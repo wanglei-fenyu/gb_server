@@ -35,6 +35,15 @@ std::vector<uint8_t> Serialize(const google::protobuf::Message& msg)
 
 } // namespace
 
+std::vector<std::string> EtcdGatewayDirectory::GatewayAddrs() const
+{
+    if (!directory_)
+        return {};
+    const auto gateways = directory_->Instances("gateway", group_);
+    const auto addrs    = gb::game::GatewayAddrs(gateways);
+    return addrs;
+}
+
 void NatsPlayerLoader::Load(uint64_t player_id, const std::string& username, Done done)
 {
     if (!done)

@@ -15,10 +15,10 @@ namespace gb::db
 
 AuthService::AuthService(std::shared_ptr<gb::PgConnection> db,
                          RedisConnectionPool* redis,
-                         std::string default_gateway,
+                         std::shared_ptr<IGatewayDirectory> gateways,
                          int64_t session_ttl_sec)
     : db_(std::move(db)), redis_(redis),
-      default_gateway_(std::move(default_gateway)),
+      gateways_(std::move(gateways)),
       session_ttl_sec_(session_ttl_sec)
 {
 }
@@ -87,14 +87,22 @@ void AuthService::Register(const std::string& username, const std::string& passw
                                 if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                                 return;
                             }
+                            // 默认网关仅作缓存提示：从 etcd 在线快照按玩家所属组实时选；
+                            // 此刻没有在线 gateway 也不拦注册，登录时会再次动态解析。
+                            const std::string gateway =
+                                gateways_ ? gateways_->PickForPlayer(player_id) : std::string();
+                            if (gateway.empty())
+                            {
+                                if (cb) cb(RegisterResult{AuthCode::Ok, "registered", player_id});
+                                return;
+                            }
                             auto* conn = redis_ ? redis_->GetConnection() : nullptr;
                             if (!conn)
                             {
                                 if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                                 return;
                             }
-                            // 默认网关仅作兜底；game 登录成功后会覆盖为真实选出的 gate
-                            conn->AsyncSet("gateway:" + username, default_gateway_,
+                            conn->AsyncSet("gateway:" + username, gateway,
                                 [cb, player_id](RedisError e) {
                                     if (e)
                                     {
@@ -170,7 +178,16 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
     }
     conn->AsyncGet("gateway:" + username,
         [this, username, player_id, cb](RedisError err, std::string gateway) {
-            if (err || gateway.empty())
+            if (err)
+            {
+                if (cb) cb(LoginResult{AuthCode::GatewayNotFound, CodeName(AuthCode::GatewayNotFound)});
+                return;
+            }
+            // Redis 里缓存的是上次选出的 gate：仍在线就沿用（保持与玩家所在组一致），
+            // 已下线或缺失则按当前 etcd 在线快照重新选（gate 扩容 / 换地址立即生效）。
+            if (gateways_ && (gateway.empty() || !gateways_->IsOnline(gateway)))
+                gateway = gateways_->PickForPlayer(player_id);
+            if (gateway.empty())
             {
                 if (cb) cb(LoginResult{AuthCode::GatewayNotFound, CodeName(AuthCode::GatewayNotFound)});
                 return;

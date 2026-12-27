@@ -6,12 +6,17 @@
 tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
 
     instances:                     每类服务要开哪些实例号
-    groups:                        哪些 game / gateway 实例属于同一组
+    groups:                        本脚本的布局便签：哪些 game / gateway 实例属同一组、每台 game 权重
+
+注意：`groups:` 只存在于本脚本的 LAYOUT（和面板的布局 profile）里，用来生成启动参数，
+不会写进 config.yml（config.yml 里已经没有任何分组配置）：
+  - 组内每个 game / gateway 实例启动时加 `-g <组号>`（写到 etcd 组键，和同组实例组队）；
+  - 组内每个 game 实例启动时加 `-w <该组权重>`（机器性能权重，db 汇总为组权重并按有效容量分流）。
 
 脚本会做完整的事：
   1. 按 LAYOUT 校验（服务名、实例号、组内成员归属、端口冲突、exe 是否存在）；
-  2. 把 LAYOUT 同步写入独立的生成目录 res/config/config.yml（只替换 instances/groups
-     两个段，其余沿用仓库根 config.yml），不改动已入库的 res/config/config.yml；
+  2. 把 LAYOUT 的 instances 同步写入独立的生成目录 res/config/config.yml（其余沿用仓库根
+     config.yml），不改动已入库的 res/config/config.yml；
   3. 按端口公式展开每个实例的端点，按 db→game→scene→gateway→login→mail→chat 启动；
   4. 记录 pid 到 .pids.json，支持 status / check / stop。
 
@@ -59,6 +64,8 @@ instances:
   mail:    [1]
   chat:    [1]
 
+# 布局便签（不会写进 config.yml）：启动时转成 game/gateway 的 -g 和 game 的 -w。
+# weight 表示该组内每台 game 的机器权重（-w，默认 1）；组权重由 db 按在线 game 的 -w 汇总。
 groups:
   1: { weight: 1, game: [1, 2], gateway: [1, 2] }
   2: { weight: 1, game: [3], gateway: [3] }
@@ -80,7 +87,8 @@ except CatalogError as e:
     CATALOG_ERROR = str(e)
 SERVICES: dict[str, dict] = CATALOG["services"]
 START_ORDER: list[str] = CATALOG["order"]
-# 参与分组的服务名：既是 groups 里的成员键，也是 instances 的键（目前是 game / gateway）
+# 参与分组的服务名（tools/services.json 的 grouped=true，目前是 game / gateway）：
+# LAYOUT groups 的成员键，启动时 game/gateway 带 -g（game 另带 -w）。
 GROUP_KEYS: list[str] = CATALOG["group_keys"]
 MAX_INSTANCE_ID: int = CATALOG["max_instance_id"]
 IS_WIN = os.name == "nt"
@@ -213,7 +221,7 @@ def read_port_config(path: Path) -> dict:
     if not bases:
         raise LayoutError(f"{path} 缺少 port_bases")
 
-    # 只解析 service_types 段内的数字键，避免把 groups / message_routes 误当成服务类型。
+    # 只解析 service_types 段内的数字键，避免把 message_routes 等数字键段当成服务类型。
     types: dict[int, dict] = {}
     in_types = False
     for line in text.replace("\r\n", "\n").split("\n"):
@@ -465,7 +473,10 @@ def write_if_changed(path: Path, data: bytes) -> bool:
 
 def materialize(out: Path, config_src: Path, env_src: Path,
                 instances: dict[str, list[int]], groups: dict[int, dict]) -> Path:
-    """生成独立 res 目录：替换后的 config.yml + 共用 .env + 消息编号。"""
+    """生成独立 res 目录：替换后的 config.yml + 共用 .env + 消息编号。
+
+    config.yml 不再有 groups 段（分组只体现在启动参数 -g / -w），这里只重写 instances。
+    """
     res_dir = out / "res"
     cfg_dir = res_dir / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
@@ -483,10 +494,9 @@ def materialize(out: Path, config_src: Path, env_src: Path,
             f"输出目录 {out} 与仓库不在同一个盘符，无法用相对路径引用 Lua 脚本；"
             "请用 -o 指到仓库所在磁盘内的目录") from None
 
-    inst_block, grp_block = render_layout(instances, groups)
+    inst_block, _grp_block = render_layout(instances, groups)
     text = config_src.read_text(encoding="utf-8")
     text = replace_section(text, "instances", inst_block)
-    text = replace_section(text, "groups", grp_block)
     text = set_lua_dir(text, lua_dir)
     write_if_changed(cfg_dir / "config.yml", text.encode("utf-8"))
 
@@ -527,67 +537,64 @@ def exe_path(name: str, build_type: str) -> Path:
 
 def expand(instances: dict[str, list[int]], groups: dict[int, dict], cfg: dict,
            res_dir: Path, build_type: str) -> list[dict]:
+    """展开启动清单：每个分组实例按所在组生成 -g <组号>（game 另加 -w <组权重>）。"""
     owner: dict[str, dict[int, int]] = {key: {} for key in GROUP_KEYS}
+    group_weight: dict[int, int] = {}
     for gid, g in groups.items():
+        group_weight[gid] = int(g.get("weight", 1))
         for key in GROUP_KEYS:
             for i in g.get(key, []):
                 owner[key][i] = gid
     rows = []
     for name in START_ORDER:
         spec = SERVICES[name]
+        grouped = bool(spec.get("grouped"))
         for i in instances.get(name, []):
             ports = {k: cfg["bases"][k] + spec["app_type"] * cfg["stride"] + (i - 1)
                      for k in spec["kinds"]}
             exe = exe_path(name, build_type)
+            gid = owner.get(name, {}).get(i, -1) if grouped else -1
+            weight = group_weight.get(gid, 1) if grouped else 0
+            args = ["-t", str(spec["app_type"]), "-i", str(i),
+                    "-r", str(res_dir), "-e", str(res_dir / "config" / ".env")]
+            if grouped and gid >= 0:
+                args += ["-g", str(gid)]
+                if name == "game":
+                    args += ["-w", str(weight)]
             rows.append({
                 "label": f"{name}{i}", "name": name, "instance": i,
-                "group": owner.get(name, {}).get(i, -1),
-                "ports": ports, "exe": str(exe),
-                "args": ["-t", str(spec["app_type"]), "-i", str(i),
-                         "-r", str(res_dir), "-e", str(res_dir / "config" / ".env")],
+                "group": gid, "weight": weight,
+                "ports": ports, "exe": str(exe), "args": args,
             })
     return rows
 
 
+def _group_and_weight(groups: dict[int, dict], key: str, iid: int) -> tuple[int, int]:
+    for gid, g in (groups or {}).items():
+        if iid in (g.get(key) or []):
+            return gid, int(g.get("weight", 1))
+    return -1, 1
+
+
 def affected_by_group_change(old_groups: dict[int, dict], new_groups: dict[int, dict],
                              rows: list[dict]) -> list[str]:
-    """分组成员变了以后，哪些进程的内存快照过期、需要重启。
+    """分组成员/权重变了以后，哪些运行中的进程需要重启。
 
-    规则来自 service_catalog / services.json：
-      - 自身换组的实例要重启（game 启动时读同组 gateway 表，gateway 启动时读同组 game 表）；
-      - 同组其它分组成员要重启（成员表变了）；
-      - 目录里 watch_groups_of 含该服务的（db 填了 game）→ 该服务任何分组变化都要重启
-        （db 的选址候选也是启动时读入的）。
-    rows 传变更后的展开结果（用新分组归属判断谁在哪一组）；新增流程要自己把新实例排除掉。
+    分组与权重都是进程启动参数（-g / -w），而且 etcd 发现是实时的：
+      - 只有「自己所在组变了」或「game 的权重变了」的实例需要重启，重写自己的 etcd 注册；
+      - 同组其它 game/gateway、db 都不用重启：gateway→game、game→gateway、db 选址都实时读 etcd。
+    rows 传变更后的展开结果，用它遍历所有实例标签。
     """
-    changed: dict[str, set[int]] = {}
-    moved: dict[str, set[int]] = {key: set() for key in GROUP_KEYS}
-    for key in GROUP_KEYS:
-        hit: set[int] = set()
-        for gid in set(old_groups) | set(new_groups):
-            old_ids = set(old_groups.get(gid, {}).get(key, []))
-            new_ids = set(new_groups.get(gid, {}).get(key, []))
-            if old_ids != new_ids:
-                hit.add(gid)
-                moved[key] |= old_ids ^ new_ids
-        if hit:
-            changed[key] = hit
-
     out: list[str] = []
     for r in rows:
-        spec = SERVICES.get(r["name"], {})
-        hit_row = False
-        for key, gids in changed.items():
-            if key in spec.get("watch_groups_of", []):
-                hit_row = True
-            elif r["name"] == key:
-                hit_row = r["instance"] in moved[key]
-            elif r["name"] in GROUP_KEYS and r["group"] in gids:
-                hit_row = True
-            if hit_row:
-                break
-        if hit_row and r["label"] not in out:
-            out.append(r["label"])
+        name = r["name"]
+        if not SERVICES.get(name, {}).get("grouped") or r["group"] < 0:
+            continue
+        old_gid, old_weight = _group_and_weight(old_groups, name, r["instance"])
+        new_gid, new_weight = _group_and_weight(new_groups, name, r["instance"])
+        if old_gid != new_gid or (name == "game" and old_weight != new_weight):
+            if r["label"] not in out:
+                out.append(r["label"])
     return out
 
 
@@ -646,7 +653,8 @@ def print_plan(rows: list[dict], out: Path, build_type: str) -> None:
         print(f"{r['label']:<12}{grp:<6}{cell('tcp'):<9}{cell('admin'):<9}"
               f"{cell('http'):<9}{cell('go_http'):<9}{Path(r['exe']).name}")
     print("-" * 100)
-    print(f"共 {len(rows)} 个进程；组键 /gb/groups/<g>/<service>/<instance> 由 config.yml 自动生成\n")
+    print(f"共 {len(rows)} 个进程；分组通过启动参数 -g（game/gateway）/ -w（game）声明，"
+          "db 从 etcd 在线 game 实时汇总组权重\n")
 
 
 def window_title(r: dict) -> str:

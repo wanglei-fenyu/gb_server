@@ -18,7 +18,7 @@
 
 输出（默认 out = deploy/）：
   deploy/
-    res/config/config.yml        # instances: 段按实例数生成，groups: 不匹配时自动修正
+    res/config/config.yml        # instances: 段按实例数生成；不再包含 groups（分组走 -g / -w 启动参数）
     res/config/.env              # 共用敏感信息（从源 .env 拷贝）
     res/config/message_ids.yml   # C++ 运行时必需，从源配置目录拷贝
     script/                      # Lua 脚本（config.yml 的 lua.dir: ../script）
@@ -29,6 +29,13 @@
     start_all.sh / start_all.bat  # 一键全启（带 TERM 转发）
     stop_all.sh / stop_all.bat    # 一键优雅关闭
     README.md                    # 端口清单与启停说明
+
+分组与权重（生成启动脚本时写入参数，不再写进 config.yml）：
+  - `--group N`（默认 1）：生成的 game / gateway 实例都带 `-g N`；
+  - `--weight N`（默认 1）：生成的 game 实例都带 `-w N`（机器性能权重，gateway 不需要）；
+  - 需要每台不同时用 `--group-plan game:1,1,2`、`--weight-plan game:1,3,1` 覆盖
+    （冒号后按实例号升序逐台给值，个数要与该服务实例数一致）。
+  db 会从 etcd 在线 game 的 -w 实时汇总组权重、动态维护选组环。
 """
 from __future__ import annotations
 
@@ -96,9 +103,8 @@ def read_port_config(config_path: Path) -> dict:
         raise SystemExit(f"{config_path} 缺少 port_bases 端口基准表")
 
     # service_types.<app_type>: { name: xxx, kind: cpp|go, kinds: [...] }
-    # 注意：config.yml 里还有其他「数字键 + 花括号」的段（groups / message_routes
-    # / instances 等），必须限定在 service_types: 段内解析，否则 groups 的
-    # "1: { weight: 1, game: [1] ... }" 会覆盖 service_types[1]。
+    # 注意：config.yml 里还有其他「数字键 + 花括号」的段（message_routes / instances 等），
+    # 必须限定在 service_types: 段内解析，避免把别的段误当成服务类型。
     types: dict[int, dict] = {}
     in_types = False
     for line in text.replace("\r\n", "\n").split("\n"):
@@ -216,49 +222,32 @@ def replace_instances(yml_text: str, instances: dict[str, list[int]]) -> str:
     return _replace_top_section(yml_text, "instances", block)
 
 
-def parse_groups(yml_text: str) -> dict[int, dict[str, list[int]]]:
-    """只读解析 groups: 段，返回 {组号: {成员服务名: 实例列表}}。"""
-    groups: dict[int, dict[str, list[int]]] = {}
-    in_groups = False
-    for line in yml_text.replace("\r\n", "\n").split("\n"):
-        if re.match(r"^groups:\s*$", line):
-            in_groups = True
+def parse_plan(spec: str, what: str) -> tuple[str, list[int]]:
+    """解析 `--group-plan game:1,1,2` / `--weight-plan game:1,3,1`。"""
+    if ":" not in spec:
+        raise SystemExit(f"{what} 格式应为 服务名:值1,值2,...（实际 {spec!r}）")
+    name, raw = spec.split(":", 1)
+    name = name.strip()
+    if name not in SERVICES:
+        raise SystemExit(f"{what} 未知服务 {name!r}，可选: {', '.join(ORDER)}")
+    if not SERVICES[name]["grouped"]:
+        raise SystemExit(f"{what} 只对参与分组的服务（{', '.join(GROUP_KEYS)}）有意义，收到 {name!r}")
+    values: list[int] = []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token:
             continue
-        if not in_groups:
-            continue
-        if line and not line[0].isspace():
-            break
-        m = re.match(r"\s+(\d+):\s*\{([^}]*)\}", line)
-        if not m:
-            continue
-        body = m.group(2)
-        members: dict[str, list[int]] = {}
-        for key in GROUP_KEYS:
-            km = re.search(rf"{re.escape(key)}:\s*\[([^\]]*)\]", body)
-            members[key] = [int(x) for x in km.group(1).split(",") if x.strip()] if km else []
-        groups[int(m.group(1))] = members
-    return groups
-
-
-def ensure_groups(yml_text: str, instances: dict[str, list[int]]) -> tuple[str, bool]:
-    """保证生成实例的分组成员都在 groups 里，否则重写成单组并返回 True。
-
-    源 config.yml 的 groups 往往只覆盖旧实例（例如只有 [1]），多开后新实例不在
-    任何组里，gate 不会连它、db 选址也看不到它。这里仅在每类分组服务都被恰好覆盖时
-    保留原分组；否则统一并成 1 组，能跑起来比保留矛盾配置更重要。
-    """
-    want = {key: sorted(instances.get(key, [])) for key in GROUP_KEYS}
-    if not GROUP_KEYS or any(not ids for ids in want.values()):
-        return yml_text, False
-    seen = {key: [] for key in GROUP_KEYS}
-    for members in parse_groups(yml_text).values():
-        for key in GROUP_KEYS:
-            seen[key] += members.get(key, [])
-    if all(sorted(seen[key]) == want[key] for key in GROUP_KEYS):
-        return yml_text, False
-    body = ", ".join(f"{key}: [{', '.join(map(str, want[key]))}]" for key in GROUP_KEYS)
-    block = ["groups:", f"  1: {{ weight: 1, {body} }}"]
-    return _replace_top_section(yml_text, "groups", block), True
+        try:
+            nums = [int(token)]
+        except ValueError:
+            raise SystemExit(f"{what} 含非法值 {token!r}（应为 1..100 的整数）") from None
+        for v in nums:
+            if not 1 <= v <= 100:
+                raise SystemExit(f"{what} 的值 {v} 超出 1..100")
+            values.append(v)
+    if not values:
+        raise SystemExit(f"{what} 没有给值")
+    return name, values
 
 
 def allocate(counts: dict[str, int], cfg: dict) -> tuple[dict[str, list[int]], dict[str, dict[int, dict[str, int]]], dict[int, str]]:
@@ -433,22 +422,24 @@ def write_control_scripts(out: Path, all_starts: list[tuple[str, str]], platform
 
 
 def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
-                        instance_id: int, platform: str, res_dir: Path, exe_name: str):
-    """C++ / Go 统一启动参数：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>。"""
+                        instance_id: int, platform: str, res_dir: Path, exe_name: str,
+                        extra_args: list[str] | None = None):
+    """C++ / Go 统一启动参数：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>，
+    分组实例另加 -g <组号>（game 再加 -w <权重>）。"""
     res_arg = str(res_dir.resolve()).replace("\\", "/")
-    env_arg = str((dest / ".env").resolve()).replace("\\", "/")
+    extra = "".join(" " + a for a in (extra_args or []))
     if platform == "windows":
         write_text_exact(dest / "start.bat",
                          '@echo off\r\n'
                          'cd /d "%~dp0"\r\n'
                          f'"%~dp0{exe_name}" -t {spec["app_type"]} -i {instance_id} '
-                         f'-e "%~dp0.env" -r "{res_arg}"\r\n')
+                         f'-e "%~dp0.env" -r "{res_arg}"{extra}\r\n')
     else:
         (dest / "start.sh").write_text(
             f'#!/bin/sh\nDIR="$(cd "$(dirname "$0")" && pwd)"\n'
             f'cd "$DIR"\n'
             f'exec "$DIR/{exe_name}" -t {spec["app_type"]} -i {instance_id} '
-            f'-e "$DIR/.env" -r "{res_arg}"\n', encoding="utf-8")
+            f'-e "$DIR/.env" -r "{res_arg}"{extra}\n', encoding="utf-8")
         (dest / "start.sh").chmod(0o755)
 
 
@@ -467,9 +458,19 @@ def main() -> int:
     parser.add_argument("--go-bin-dir", default="",
                         help="Go 可执行文件目录（默认依次查 --bin-dir 与 go_services/bin）")
     parser.add_argument("--platform", choices=["auto", "windows", "linux"], default="auto")
+    parser.add_argument("--group", type=int, default=1, metavar="1..100",
+                        help="生成的 game / gateway 实例的组号 -g（默认 1）")
+    parser.add_argument("--weight", type=int, default=1, metavar="1..100",
+                        help="生成的 game 实例的权重 -w（默认 1；gateway 不需要）")
+    parser.add_argument("--group-plan", action="append", default=[], metavar="SVC:G1,G2,...",
+                        help="按实例号升序逐台指定组号（优先于 --group），如 game:1,1,2")
+    parser.add_argument("--weight-plan", action="append", default=[], metavar="SVC:W1,W2,...",
+                        help="按实例号升序逐台指定 game 权重（优先于 --weight），如 game:1,3,1")
     parser.add_argument("--link", action="store_true", help="用符号链接代替拷贝 exe")
     parser.add_argument("--force", action="store_true", help="允许覆盖非空输出目录")
     args = parser.parse_args()
+    if not 1 <= args.group <= 100 or not 1 <= args.weight <= 100:
+        raise SystemExit("--group / --weight 必须在 1..100")
 
     platform = "windows" if (args.platform == "auto" and os.name == "nt") else (
         "linux" if args.platform == "auto" else args.platform)
@@ -523,8 +524,15 @@ def main() -> int:
     instances, ports, used = allocate(counts, cfg)
     yml_text = config_src.read_text(encoding="utf-8")
     yml_text = replace_instances(yml_text, instances)
-    yml_text, groups_fixed = ensure_groups(yml_text, instances)
     (cfg_dir / "config.yml").write_text(yml_text, encoding="utf-8")
+
+    group_plans = dict(parse_plan(spec, "--group-plan") for spec in args.group_plan)
+    weight_plans = dict(parse_plan(spec, "--weight-plan") for spec in args.weight_plan)
+    for plan_name, plans in (("--group-plan", group_plans), ("--weight-plan", weight_plans)):
+        for svc, values in plans.items():
+            want_n = counts.get(svc, 0)
+            if len(values) != want_n:
+                raise SystemExit(f"{plan_name} {svc} 给了 {len(values)} 个值，但 {svc} 实例数是 {want_n}")
 
     # C++ 启动时还会读 <res>/config/message_ids.yml 与 <res>/../script（lua.dir），
     # 少了会在 BootstrapConfig / Lua 加载阶段直接 fail-fast。
@@ -571,7 +579,14 @@ def main() -> int:
             (dest / ".env").write_text(
                 render_env(instance_env, f"# 由 tools/gen_deploy.py 生成：{label} 实例专属配置"),
                 encoding="utf-8")
-            write_start_scripts(dest, name, spec, label, slot, platform, res_dir, exe_name)
+            extra_args: list[str] = []
+            if spec.get("grouped"):
+                gid = group_plans[spec["name"]][index] if spec["name"] in group_plans else args.group
+                extra_args += ["-g", str(gid)]
+                if spec["name"] == "game":
+                    w = weight_plans[spec["name"]][index] if spec["name"] in weight_plans else args.weight
+                    extra_args += ["-w", str(w)]
+            write_start_scripts(dest, name, spec, label, slot, platform, res_dir, exe_name, extra_args)
 
             start_name = "start.bat" if platform == "windows" else "start.sh"
             all_starts.append((label, start_name))
@@ -579,6 +594,8 @@ def main() -> int:
             if "admin" in ports[name][slot]:
                 admin_ports.append(ports[name][slot]["admin"])
             port_desc = " ".join(f"{k}={p}" for k, p in sorted(ports[name][slot].items()))
+            if extra_args:
+                port_desc += " " + " ".join(extra_args)
             rows.append(f"| {label} | {spec['app_type']} | {slot} | {port_desc} |")
 
     admin_ports = sorted(set(admin_ports))
@@ -587,10 +604,10 @@ def main() -> int:
     readme = [
         "# 部署目录（由 tools/gen_deploy.py 生成）", "",
         f"- 平台：`{platform}`",
-        f"- config.yml：`res/config/config.yml`（instances 段由脚本生成）",
+        f"- config.yml：`res/config/config.yml`（instances 段由脚本生成；不含分组配置）",
         "- 同目录已带上 C++ 需要的 `message_ids.yml`，以及 `<部署目录>/script/`（Lua 脚本）",
-        *(["- 源 config.yml 的 groups 未覆盖生成的分组实例，已自动合并为 1 组（成员全量）"]
-          if groups_fixed else []),
+        "- 分组：game / gateway 启动参数带 `-g <组号>`，game 另带 `-w <权重>`；"
+        "db 从 etcd 在线 game 的 `-w` 实时汇总组权重，改分组/权重只需重启对应实例",
         f"- 共用敏感信息：`res/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
         f"- 端口公式：`port = port_bases[kind] + app_type * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
         f"- 端口参数来自源 `{config_src}`（`port_stride` / `port_bases`），已校验与 `service_types` 一致",
@@ -602,7 +619,8 @@ def main() -> int:
         f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 {' → '.join(START_ORDER)} 顺序）",
         f"- 全部停止：`{'stop_all.bat' if platform == 'windows' else './stop_all.sh'}`",
         f"- 单个：进入 `login1/` 等目录，运行 `{'start.bat' if platform == 'windows' else './start.sh'}`",
-        "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`；",
+        "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`，"
+        "game / gateway 另带 `-g`（game 另带 `-w`）；",
         "  Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量覆盖。",
         *(["- Linux：`start_all.sh` 前台 `wait`，收到 Ctrl+C / `kill -TERM` 会向全部实例转发 SIGTERM，",
            "  最多等待 15 秒后兜底 KILL；`.pids` / `.start_all.pid` 记录 pid，`stop_all.sh` 据此优雅关闭。"] if platform != "windows" else

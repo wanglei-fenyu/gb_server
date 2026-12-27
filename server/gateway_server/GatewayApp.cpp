@@ -14,35 +14,6 @@ GatewayApp::GatewayApp(int argc, char* argv[])
 {
 }
 
-std::vector<gb::gateway::GameLink> GatewayApp::GroupGameLinks(int group) const
-{
-    std::vector<gb::gateway::GameLink> links;
-    if (group < 0)
-        return links;
-    const auto it = Runtime().groups.find(group);
-    if (it == Runtime().groups.end())
-        return links;
-
-    auto* loader = gb::config::ConfigLoader::Instance();
-    for (int instance : it->second.game)
-    {
-        std::string ip;
-        uint16_t    port{0};
-        std::string err;
-        if (!loader->GetEndpoint(static_cast<int>(APP_GAME),
-                                 gb::config::EndpointKind::Tcp, instance, ip, port, err))
-        {
-            LOG_WARN("GatewayApp: game[{}] endpoint unavailable: {}", instance, err);
-            continue;
-        }
-        gb::gateway::GameLink l;
-        l.instance = instance;
-        l.addr     = ip + ":" + std::to_string(port);
-        links.push_back(std::move(l));
-    }
-    return links;
-}
-
 gb::gateway::HeartbeatPolicy GatewayApp::Heartbeat() const
 {
     gb::gateway::HeartbeatPolicy p;
@@ -60,23 +31,21 @@ std::shared_ptr<gb::IWorkerLogic> GatewayApp::CreateWorkerLogic(size_t shard_ind
     deps.shards      = &shards_;
     deps.shard_index = shard_index;
     deps.heartbeat   = Heartbeat();
+    deps.discovery   = &discovery_;
     return std::make_shared<GatewayWorkerLogic>(std::move(deps));
 }
 
 int GatewayApp::OnServerInit()
 {
     const int instance = gb::config::ConfigLoader::Instance()->InstanceId();
-    const int group    = Runtime().GroupOf(AppTypeMgr::Instance()->GetAppName(APP_GATEWAY),
-                                            instance);
-    if (group < 0)
-        LOG_WARN("GatewayApp: gateway[{}] 未归属任何 group，专线表为空", instance);
+    const int group    = Group();
 
     // 跨分片共享：路由规则只读；game 专线一个进程只建一份连接，回包按 uid 回到对应分片。
-    router_ = std::make_shared<gb::gateway::ForwardRouter>(Catalog(), Runtime().routes);
-    links_  = std::make_shared<gb::gateway::GameLinkManager>(group, GroupGameLinks(group));
-    std::string link_err;
-    if (!links_->Start(link_err))
-        LOG_WARN("GatewayApp: game links not started: {}", link_err);
+    // 链路表由 etcd 服务发现维护（GameDiscovery 在 shard 0 OnStartup 启动并 watch）。
+    router_    = std::make_shared<gb::gateway::ForwardRouter>(Catalog(), Runtime().routes);
+    links_     = std::make_shared<gb::gateway::GameLinkManager>(group);
+    links_->Start();
+    discovery_ = std::make_shared<gb::gateway::GameDiscovery>(group, links_);
 
     directory_ = std::make_shared<gb::gateway::SessionDirectory>();
 
@@ -102,15 +71,17 @@ int GatewayApp::OnServerInit()
     });
 
     const auto heartbeat = Heartbeat();
-    LOG_INFO("GatewayApp: group={} instance={} shards={} game_links={} heartbeat={}s/{}miss/{}s",
-             group, instance, shard_count, links_->Links().size(), heartbeat.interval_sec,
+    LOG_INFO("GatewayApp: group={} instance={} shards={} game_discovery={} heartbeat={}s/{}miss/{}s",
+             group, instance, shard_count, discovery_->Prefix(), heartbeat.interval_sec,
              heartbeat.miss, heartbeat.idle_timeout_sec);
     return 0;
 }
 
 int GatewayApp::OnCleanup()
 {
-    // 所有 Worker 线程已退出后再停专线，避免与分片线程发送回包并发。
+    // 所有 Worker 线程已退出后再取消发现 watch、停专线，避免与分片线程并发。
+    if (discovery_)
+        discovery_->Stop();
     if (links_)
         links_->Stop();
     return ServerApp::OnCleanup();
