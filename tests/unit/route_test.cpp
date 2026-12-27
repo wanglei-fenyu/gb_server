@@ -156,7 +156,7 @@ TEST_CASE("route: 默认 resolver 返回 SWT_Normal", "[unit][route][routetable]
     RouteTable table;
     // 未设置 resolver → 默认返回 SWT_Normal
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(MT_AI_Run) == SWT_Normal);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10000)) == SWT_Normal);
     REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(99999)) == SWT_Normal);
 }
 
@@ -170,8 +170,8 @@ TEST_CASE("route: 自定义 resolver 映射消息类型", "[unit][route][routeta
     });
 
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(MT_AI_Skill) == SWT_AI);
-    REQUIRE(table.ResolveServiceWorkerType(MT_LineFindPath) == SWT_Navigation);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10001)) == SWT_AI);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(20001)) == SWT_Navigation);
 }
 
 TEST_CASE("route: RegisterWorker + GetWorker 一对一", "[unit][route][routetable]")
@@ -233,7 +233,7 @@ TEST_CASE("route: ResolveServiceWorkerType frozen path", "[unit][route][routetab
     table.Freeze();
 
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(MT_AI_Skill) == SWT_AI);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10001)) == SWT_AI);
 }
 
 // ============================================================

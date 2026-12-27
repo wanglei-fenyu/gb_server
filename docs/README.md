@@ -20,6 +20,7 @@
 | 起 Prometheus + Grafana、配告警 | [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
 | 改配置、端口、`.env` | [配置说明](../res/config/README.md)、[运维手册](operations/README.md) |
 | 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../src/script/README.md) |
+| 加一条消息、加一个新服务类型（C++ / Go，大白话步骤） | [怎么加消息、怎么加服务](HOWTO_ADD_MESSAGE_AND_SERVICE.md) |
 | 查 NATS subject、消息发给谁、队列组 | [NATS 路由规范](NATS_ROUTING.md) |
 | 查线程模型、消息格式、RPC、路由 | [架构与模块手册（深入篇）](ARCHITECTURE.md) |
 | 写/查 Go 服务（login/mail/chat） | [Go 服务约定](../go_services/README.md)、[Go 使用手册](../go_services/USAGE.md) |

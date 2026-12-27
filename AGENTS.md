@@ -261,7 +261,7 @@ src/
       msgpack.hpp           — Complete msgpack packer/unpacker (custom, ~1730 lines)
       msgpack.cpp           — sol::variadic_args pack/unpack specializations
     router/           — Message routing
-      message_type.h        — MessageType enum (MT_Login, MT_AI_Run, etc.)
+      message_type.h        — MessageType enum (MT_Login, MT_Auth_Login, etc.)
       route_table.h         — RouteTable, ServiceWorkerType (Normal=0, AI=1, Nav=2)
       router.h/.cpp         — Router: RegisterWorker, GetServiceExecutor, PickWorker
     rpc/              — RPC system
