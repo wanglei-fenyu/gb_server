@@ -1,87 +1,68 @@
-# ============================================================================
-# res/config/robot.yml — 测试/压测机器人执行计划
-#
-# run.cases 是按顺序执行的用例编号数组（编号只增不复用，用 -list 查看全部）。
-# 每个虚拟用户独立按数组顺序跑完一轮；用例共享同一 Session（账号、player_id、
-# token、gateway、TCP 连接），缺少前置步骤时按 requires 自动补齐。
-# 命令行 -cases / -u / -p / -n / -concurrency / -duration / -keep-alive 可覆盖本文件。
-#
-# 想让机器人「一直连着 gate」：
-#   start_robot.bat -keep-alive                    # 常驻在线，Ctrl+C 停
-#   start_robot.bat -keep-alive -duration 10m      # 保持在线 10 分钟后自动退出
-#   start_robot.bat -keep-alive -ping-interval 5s -echo-interval 2s
-# 或把下面的 keep_alive.enabled 改成 true。
-# ============================================================================
+# 压测机器人配置
+# 启动: start_robot.bat (Linux: ./start_robot.sh)
+# 查看执行计划: start_robot.bat -dry-run
 
 target:
-  login_url: "http://192.168.31.186:18500"
+  login_url: "http://192.168.31.186:18500"  # login 服务 HTTP 地址
 
 run:
-  name: online_pp
-  cases: [1, 2, 3, 4, 5]   # 注册 → 登录 → 连 gate → ping/pong → echo → 断连
+  name: gate_100_online_echo                 # 运行名称，写入报告
+  cases: ["@online_echo"]                    # 用例编号或 @场景名
 
-# 常用场景组合，可在 cases 中用 "@场景名" 引用
 scenarios:
-  ddos: [1, 2, 3, 4, 5]  
+  # 场景名: [用例编号列表]
+  online_echo: [1, 2, 3, 4, 5]
+  online: [1, 2, 3]
   smoke: [1, 2, 3, 4, 5, 6]
+  gate_echo: [3, 4, 5]
   register_only: [1]
   login_only: [2]
-  gate_echo: [3, 4, 5]
-  online: [1, 2, 3]                    # 常驻保活推荐：上线连 gate，心跳由 keep_alive 定时发
 
-# 常驻在线模式：上线一次后保持 TCP 连接，定时发心跳/可选业务 echo，
-# 断线自动重连，直到 load.duration 到期或 Ctrl+C（duration=0 表示无限常驻）。
-# 注意：服务端 heartbeat.client 为 interval_sec=10 / miss=3（约 30s 踢人），
-# ping_interval 应明显小于 30s，默认 5s。
 keep_alive:
-  enabled: true                        # 改为 true 即用保活模式（也可命令行 -keep-alive）
-  ping_interval: 3s                    # 保活心跳间隔（必须 <= 20s）
-  echo_interval: 1s                    # 保活期间业务 echo 间隔，0=不发
-  echo_messages: 0                     # 每次 echo 条数，0=沿用 cases_params[5].messages
-  reconnect: true                      # 断线自动重新登录并连 gate
-  reconnect_delay: 3s                  # 重连间隔
+  enabled: true                              # true=常驻在线；false=按 load 跑轮次
+  ping_interval: 5s                          # 心跳间隔
+  echo_interval: 1s                          # 业务消息间隔，0=不发
+  echo_messages: 2                           # 每次发送条数，0=沿用 cases_params[5].messages
+  reconnect: true                            # true=断线自动重连
+  reconnect_delay: 3s                        # 重连等待时间
 
 accounts:
-  mode: range                  # fixed | range | file | random
-  prefix: "robot_"
-  start: 1
-  end: 200
-  pad: 4                       # robot_0001 ... robot_0100
-  password: "robot_pass"
-  # password_template: "${username}_pass"
-  # list: ["u1:pass1", "u2:pass2"]   # mode=fixed
-  # file: res/config/robot_accounts.csv  # mode=file，每行 username,password
-  # count: 1000                       # mode=random 生成账号数
+  mode: range                                # fixed=list | range=prefix+start..end | file=csv | random=count
+  prefix: "robot_"                           # 账号前缀（range）
+  start: 3000                                # 起始编号（range）
+  end: 3500                                  # 结束编号（range）
+  pad: 4                                     # 编号补零位数（range）
+  password: "robot_pass"                     # 账号密码
 
 load:
-  concurrency: 100               # 同时在线虚拟用户数
-  ramp_up: 10s                  # 爬坡时长（如 10s 表示 10 秒内逐步起满 concurrency）
-  iterations: 1                # 每 VU 轮数；0 表示只按 duration
-  duration: 0s                 # 压测时长；与 iterations 同时设置时先到先停
-  think_time: 0s               # 轮间思考时间，支持区间 ["100ms", "500ms"]
-  qps_limit: 0                 # 0=不限；否则限制每秒用例执行次数
-  shard_index: 0               # 多机分片：本进程取账号池中 index % shard_total == shard_index
-  shard_total: 1
+  concurrency: 100                           # 并发虚拟用户数
+  ramp_up: 10s                               # 多久起满并发
+  iterations: 0                              # 每用户执行轮数，0=不限
+  duration: 0s                               # 运行时长，0=不限
+  think_time: 0s                             # 每轮之间的间隔
+  qps_limit: 0                               # 全局 QPS 上限，0=不限
+  shard_index: 0                             # 多机分片索引，从 0 开始
+  shard_total: 1                             # 多机分片总数
 
 timeouts:
-  step: 5s                     # 单步超时
-  total: 0s                    # 整体超时，0=不限
+  step: 5s                                   # 单步超时
+  total: 0s                                  # 整体超时，0=不限
 
 on_error:
-  policy: abort_vu             # abort_vu | continue | fail_fast
-  error_rate_stop: 0           # 0=不熔断；如 0.1 表示失败率 >=10% 自动停止
-  retries: 0
-  retry_interval: 200ms
+  policy: abort_vu                           # abort_vu=停当前VU | continue=继续 | fail_fast=全部停止
+  error_rate_stop: 0.2                       # 全局失败率熔断阈值，0=不熔断，范围 0..1
+  retries: 1                                 # 单步失败重试次数，0=不重试
+  retry_interval: 200ms                      # 重试间隔
 
 report:
-  interval: 5s                 # 进度输出间隔，0=不输出进度
-  format: [console]            # console | json（可同时配置，如 [console, json]）
-  output: "logs/robot/report.json"
-  slow_threshold: 500ms
+  interval: 5s                               # 进度打印间隔，0=不定时打印
+  format: [console, json]                    # console | json
+  output: "logs/robot/report.json"           # json 报告路径
+  slow_threshold: 200ms                      # 慢请求提示阈值，0=不提示
 
 cases_params:
-  5:
-    messages: 3
-    payload: "hello from robot"
-    # payload_size: 128        # 指定消息字节数（压测大包）
-    # trace: true              # payload 带 run_id / vu / seq 便于追踪
+  5:                                         # 用例 5 client_echo 参数
+    messages: 2                              # 每次发送条数
+    payload: "hello from robot"              # 消息前缀
+    payload_size: 128                        # 固定包体大小，0=不补齐
+    trace: true                              # true=消息里带 run_id / vu / seq

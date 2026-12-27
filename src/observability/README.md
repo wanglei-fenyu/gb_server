@@ -102,7 +102,7 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 | 消息 | `gb_messages_received_total`、`gb_messages_bytes_received_total`、`gb_messages_sent_total`、`gb_messages_bytes_sent_total`、`gb_messages_send_failed_total` |
 | 丢弃 | `gb_messages_dropped_total{reason}`（`invalid_meta / no_handler / no_rpc_handler / unknown_worker`） |
 | RPC | `gb_rpc_calls_total`、`gb_rpc_completed_total`、`gb_rpc_timeout_total`、`gb_rpc_cancelled_total`、`gb_rpc_failed_total`、`gb_rpc_duration_seconds` |
-| Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`（**1=过载，0=正常**）、`gb_worker_pending_rpcs{worker}`、`gb_backpressure_paused_sessions` |
+| Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`（**1=过载，0=正常**）、`gb_worker_pending_rpcs{worker}`、`gb_worker_cpu_percent{worker}`、`gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`（后四项每 1s 窗口汇总）、`gb_backpressure_paused_sessions` |
 | Redis / PG | `gb_redis_connected`、`gb_redis_reconnect_attempts_total`、`gb_redis_reconnect_success_total`；`gb_pg_connected`、`gb_pg_reconnect_attempts_total`、`gb_pg_reconnect_success_total` |
 | NATS | `gb_nats_connected`、`gb_nats_disconnects_total`、`gb_nats_reconnects_total`、`gb_nats_messages_published_total`、`gb_nats_messages_dropped_total` |
 | ETCD | `gb_etcd_connected`、`gb_etcd_connect_failures_total` |

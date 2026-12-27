@@ -1,6 +1,8 @@
 #pragma once
 #include "buffer/compressed_def.h"
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <google/protobuf/io/zero_copy_stream_impl.h>
 #include "log/log.h"
 
@@ -45,24 +47,29 @@ inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& met
         return false;
     }
 
-    const void* data = nullptr;
-    int size = 0;
-
-    // 获取数据块
-    if (!input->Next(&data, &size) || data == nullptr || size < 0 || static_cast<size_t>(size) < meta_size)
+    // ReadBuffer 是按 TCP 读边界分块的，30 字节 Meta 可能跨多块；
+    // 逐块拼接，最后退回当前块中属于消息体的多余字节。
+    char   buf[sizeof(Meta)];
+    size_t got = 0;
+    while (got < meta_size)
     {
-        LOG_ERROR("ReadMeta: insufficient data, size={}, need={}", size, meta_size);
-        return false;
+        const void* data = nullptr;
+        int         size = 0;
+        if (!input->Next(&data, &size) || data == nullptr || size <= 0)
+        {
+            LOG_ERROR("ReadMeta: insufficient data, got={}, need={}", got, meta_size);
+            return false;
+        }
+        const size_t take = std::min(static_cast<size_t>(size), meta_size - got);
+        std::memcpy(buf + got, data, take);
+        got += take;
+        if (take < static_cast<size_t>(size))
+        {
+            input->BackUp(size - static_cast<int>(take));
+            break;
+        }
     }
-
-    std::memcpy(&meta, data, sizeof(Meta));
-
-    // 退回未使用的数据
-    if (size > static_cast<int>(meta_size))
-    {
-        input->BackUp(size - static_cast<int>(meta_size));
-    }
-
+    std::memcpy(&meta, buf, sizeof(Meta));
     return true;
 }
 

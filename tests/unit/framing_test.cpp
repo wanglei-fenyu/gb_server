@@ -6,6 +6,8 @@
 // ============================================================================
 #include "common/test_common.h"
 #include "common/loopback_server.h"
+#include "buffer/buffer.h"
+#include "network/io/message_meta.h"
 
 #include <atomic>
 #include <string>
@@ -77,6 +79,39 @@ TEST_CASE("framing: 分片发送可正确重组", "[unit][framing]")
     REQUIRE(server.LastPayload() == payload);
     REQUIRE(server.malformed_count.load() == 0);
     client.Close();
+}
+
+TEST_CASE("framing: Meta 跨读块拆分仍可正确解析", "[unit][framing]")
+{
+    gb::Meta meta = MakeSimpleMeta(3001);
+    meta.sequence = 123456789;
+    const std::string meta_bytes(reinterpret_cast<const char*>(&meta), sizeof(meta));
+    const std::string body = "body-after-meta";
+    const std::string all = meta_bytes + body;
+
+    // 模拟 TCP 读边界把 30 字节 Meta 切成 1 / 6 / 5 / 17 字节的多个块
+    const size_t cuts[] = {0, 1, 7, 12, 29, meta_bytes.size(), all.size()};
+    std::vector<std::string> parts;
+    parts.reserve(16); // BufferHandle 不拥有数据，避免 vector 扩容导致短串 SSO 指针失效
+    gb::ReadBuffer buf;
+    for (size_t i = 0; i + 1 < sizeof(cuts) / sizeof(cuts[0]); ++i)
+    {
+        parts.push_back(all.substr(cuts[i], cuts[i + 1] - cuts[i]));
+        buf.Append(gb::BufferHandle(parts.back().data(), static_cast<int>(parts.back().size()), 0));
+    }
+
+    gb::Meta out{};
+    REQUIRE(gb::ReadMeta(&buf, out, sizeof(gb::Meta)));
+    REQUIRE(out.mode == meta.mode);
+    REQUIRE(out.user_unique_id == meta.user_unique_id);
+    REQUIRE(out.type == meta.type);
+    REQUIRE(out.sequence == meta.sequence);
+    std::string rest;
+    const void* data = nullptr;
+    int         size = 0;
+    while (buf.Next(&data, &size))
+        rest.append(static_cast<const char*>(data), static_cast<size_t>(size));
+    REQUIRE(rest == body);
 }
 
 TEST_CASE("framing: 粘包多帧按顺序投递", "[unit][framing]")

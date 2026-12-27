@@ -203,6 +203,15 @@ private:
     static constexpr size_t kHardQueueLimit = 16384;
     /// 过载恢复回调（在 Worker 帧循环排干后调用）
     std::function<void()> recovered_callback_;
+
+    /// ── 线程运行指标（每 1s 窗口汇总一次写入 Registry，避免每帧加锁）──
+    std::chrono::steady_clock::time_point metrics_window_start_{
+        std::chrono::steady_clock::time_point::min()};
+    uint64_t metrics_last_cpu_ns_     = 0;
+    uint64_t metrics_tasks_in_window_ = 0;
+    uint64_t metrics_frames_in_window_ = 0;
+    double   metrics_frame_ms_sum_    = 0.0;
+    double   metrics_frame_ms_max_    = 0.0;
 };
 
 using WorkerPtr = std::shared_ptr<Worker>;

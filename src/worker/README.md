@@ -56,7 +56,9 @@ IO 线程收到消息
 - 队列 ≥ 高水位 → `overloaded_ = true`；排干到 < 低水位 → 恢复。
 - 投递失败时**不丢消息**：`NetworkManager` 会暂停该连接读、按序暂存消息，Worker 排干后重投。
 - 指标：`gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、`gb_worker_pending_rpcs{worker}`、
-  `gb_backpressure_paused_sessions`。详见 [网络模块](../network/README.md) 与 [可观测模块](../observability/README.md)。
+  `gb_backpressure_paused_sessions`；另有每 1s 窗口汇总的线程运行指标 `gb_worker_cpu_percent{worker}`（0~100）、
+  `gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`。
+  详见 [网络模块](../network/README.md) 与 [可观测模块](../observability/README.md)。
 
 ## 关闭时的规矩
 

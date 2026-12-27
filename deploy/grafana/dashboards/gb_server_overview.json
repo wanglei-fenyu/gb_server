@@ -853,29 +853,13 @@
         "type": "prometheus",
         "uid": "gb-prometheus"
       },
-      "description": "gb_worker_overloaded{worker}：1=进入背压过载，0=正常。",
+      "description": "每个 Worker 线程当前的任务队列长度（gb_worker_queue_depth）。0=空闲；≥2048 黄色预警，≥4096 红色=进入背压过载（gb_worker_overloaded=1）。",
       "fieldConfig": {
         "defaults": {
           "color": {
             "mode": "thresholds"
           },
-          "mappings": [
-            {
-              "options": {
-                "0": {
-                  "color": "green",
-                  "index": 0,
-                  "text": "正常"
-                },
-                "1": {
-                  "color": "red",
-                  "index": 1,
-                  "text": "过载"
-                }
-              },
-              "type": "value"
-            }
-          ],
+          "mappings": [],
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -884,12 +868,16 @@
                 "value": null
               },
               {
+                "color": "yellow",
+                "value": 2048
+              },
+              {
                 "color": "red",
-                "value": 1
+                "value": 4096
               }
             ]
           },
-          "unit": "none"
+          "unit": "short"
         },
         "overrides": []
       },
@@ -923,14 +911,14 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (instance_name, worker) (gb_worker_overloaded{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}) and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
+          "expr": "max by (instance_name, worker) (gb_worker_queue_depth{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}) and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} / w{{worker}}",
           "refId": "A"
         }
       ],
-      "title": "Worker 过载",
+      "title": "Worker 线程队列",
       "type": "stat"
     },
     {
@@ -1122,12 +1110,305 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_worker_cpu_percent{worker}：每 1s 窗口的线程 CPU 占用率（0~100%）。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 41
+      },
+      "id": 32,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance_name, worker) (gb_worker_cpu_percent{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Worker 线程 CPU 占用",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_worker_tasks_per_second{worker}：每 1s 窗口内处理的任务数。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 41
+      },
+      "id": 33,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance_name, worker) (gb_worker_tasks_per_second{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Worker 每秒处理任务数",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_worker_frame_avg_ms / gb_worker_frame_max_ms{worker}：每 1s 窗口内 ProcessFrame 耗时，持续升高说明线程处理不过来。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 49
+      },
+      "id": 34,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance_name, worker) (gb_worker_frame_avg_ms{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}} 平均",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance_name, worker) (gb_worker_frame_max_ms{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}} 最大",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Worker 单帧耗时（平均 / 最大）",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 41
+        "y": 57
       },
       "id": 16,
       "panels": [],
@@ -1195,7 +1476,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 42
+        "y": 58
       },
       "id": 17,
       "options": {
@@ -1322,7 +1603,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 42
+        "y": 58
       },
       "id": 18,
       "options": {
@@ -1383,7 +1664,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 50
+        "y": 66
       },
       "id": 19,
       "panels": [],
@@ -1451,7 +1732,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 51
+        "y": 67
       },
       "id": 20,
       "options": {
@@ -1567,7 +1848,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 51
+        "y": 67
       },
       "id": 21,
       "options": {
@@ -1617,7 +1898,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 75
       },
       "id": 22,
       "panels": [],
@@ -1673,7 +1954,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 60
+        "y": 76
       },
       "id": 23,
       "options": {
@@ -1806,7 +2087,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 60
+        "y": 76
       },
       "id": 24,
       "options": {
@@ -1955,7 +2236,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 68
+        "y": 84
       },
       "id": 25,
       "options": {
@@ -2005,7 +2286,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 76
+        "y": 92
       },
       "id": 26,
       "panels": [],
@@ -2073,7 +2354,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 77
+        "y": 93
       },
       "id": 27,
       "options": {
@@ -2135,7 +2416,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 77
+        "y": 93
       },
       "id": 28,
       "options": {
@@ -2177,7 +2458,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 84
+        "y": 100
       },
       "id": 29,
       "panels": [],
@@ -2245,7 +2526,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 85
+        "y": 101
       },
       "id": 30,
       "options": {
@@ -2372,7 +2653,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 85
+        "y": 101
       },
       "id": 31,
       "options": {
@@ -2417,7 +2698,7 @@
       "type": "timeseries"
     }
   ],
-  "refresh": "30s",
+  "refresh": "10s",
   "schemaVersion": 39,
   "tags": [
     "gb_server",
@@ -2489,7 +2770,6 @@
       }
     ]
   },
-  "refresh": "10s",
   "time": {
     "from": "now-1h",
     "to": "now"

@@ -11,9 +11,12 @@
 #include "middleware/nats/nats_manager.h"
 #include "network/rpc/rpc_call.h"
 #include "observability/metrics.h"
+#include "worker/worker.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace testutil;
@@ -105,4 +108,41 @@ TEST_CASE("metrics: NATS 未连接时发布计入 dropped", "[unit][metrics_inst
     {
         SUCCEED("NATS already connected in this process, skip disconnected publish check");
     }
+}
+
+TEST_CASE("metrics: Worker 线程 CPU/帧耗时/任务速率每 1s 窗口输出", "[unit][metrics_inst]")
+{
+    auto& reg = gb::metrics::Registry::Instance();
+    gb::Worker worker;
+    worker.Init(0, 99);
+    worker.OnStart();
+    const std::string w = "99";
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+    int posted = 0;
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (posted < 20 && worker.Post([]() {}))
+            ++posted;
+        worker.ProcessFrame(0.005f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    const std::string rendered = reg.Render();
+    REQUIRE(rendered.find("gb_worker_cpu_percent{worker=\"99\"}") != std::string::npos);
+    REQUIRE(rendered.find("gb_worker_tasks_per_second{worker=\"99\"}") != std::string::npos);
+    REQUIRE(rendered.find("gb_worker_frame_avg_ms{worker=\"99\"}") != std::string::npos);
+    REQUIRE(rendered.find("gb_worker_frame_max_ms{worker=\"99\"}") != std::string::npos);
+
+    const double cpu = reg.GaugeValue("gb_worker_cpu_percent", {{"worker", w}});
+    const double tps = reg.GaugeValue("gb_worker_tasks_per_second", {{"worker", w}});
+    const double avg = reg.GaugeValue("gb_worker_frame_avg_ms", {{"worker", w}});
+    const double max = reg.GaugeValue("gb_worker_frame_max_ms", {{"worker", w}});
+    REQUIRE(posted == 20);
+    REQUIRE(cpu >= 0.0);
+    REQUIRE(cpu <= 100.0);
+    REQUIRE(tps > 0.0);
+    REQUIRE(avg >= 0.0);
+    REQUIRE(max >= avg);
+    worker.Stop();
 }

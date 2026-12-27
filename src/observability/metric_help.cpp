@@ -40,6 +40,14 @@ void RegisterBuiltinHelp()
         r.SetHelp("gb_worker_overloaded", "Whether a worker is in backpressure overload (1=yes).");
         r.SetHelp("gb_worker_pending_rpcs",
                   "Current pending RPC calls awaiting response on a worker.");
+        r.SetHelp("gb_worker_cpu_percent",
+                  "Thread CPU usage percent of a worker over the last 1s window (0-100).");
+        r.SetHelp("gb_worker_tasks_per_second",
+                  "Tasks processed per second by a worker over the last 1s window.");
+        r.SetHelp("gb_worker_frame_avg_ms",
+                  "Average ProcessFrame duration in milliseconds over the last 1s window.");
+        r.SetHelp("gb_worker_frame_max_ms",
+                  "Max ProcessFrame duration in milliseconds over the last 1s window.");
         r.SetHelp("gb_backpressure_paused_sessions",
                   "Sessions paused because target worker is overloaded.");
 
