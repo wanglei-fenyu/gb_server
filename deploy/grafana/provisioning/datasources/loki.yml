@@ -1,0 +1,18 @@
+# Grafana 日志数据源预置（只读，启动时自动加载）
+#
+# 与 ./promtail-config.yml 配套：host 网络下 Loki 监听 127.0.0.1:3100
+# 在 Grafana 左侧 Explore 选 gb-loki，用 LogQL 检索日志，例如：
+#   {app="game"} |= "error"
+#   {app="login"} |= "tid=aabb1234"
+apiVersion: 1
+
+datasources:
+  - name: gb-loki
+    uid: gb-loki
+    type: loki
+    access: proxy
+    url: http://127.0.0.1:3100
+    isDefault: false
+    editable: false
+    jsonData:
+      maxLines: 1000

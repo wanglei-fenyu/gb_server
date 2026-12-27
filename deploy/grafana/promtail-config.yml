@@ -1,0 +1,65 @@
+# Promtail 采集 gb_server 本地日志（配合 deploy/grafana/docker-compose.yml）
+#
+# 挂载：../../logs:/logs:ro，即项目根 logs/ 目录
+# 文件名规则：<dir>/<service><instance>_<YYYYMMDD_HHMMSS>.log
+#   - 只采服务主日志；*.console.log（后台启动的 stdout 收集）、logs/_panel/ 自动忽略
+#   - C++（spdlog）：[level]|YYYY-MM-DD HH:MM:SS.mmm|t:tid|file:line|message
+#   - Go（zap）：单行 JSON，含 level / ts / msg / service / instance
+#   - 标签 app、instance_name 与 Prometheus 的 job=gb_server/gb_go 标签对齐，
+#     便于在 Grafana 里用同一组标签对照指标与日志；trace_id 保留在行内，用 |= "tid=..." 检索
+#   - level 标签归一：C++ 的 warning 映射为 warn，与 Go 一致（原始日志行内容不变）
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /positions/positions.yaml
+
+clients:
+  - url: http://127.0.0.1:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: gb_server
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          __path__: /logs/*/*.log
+    pipeline_stages:
+      # 从路径提取服务名与实例名；不匹配的文件（console.log / panel.log）在末尾被丢弃
+      - regex:
+          source: __path__
+          expression: '^/logs/(?P<service>[^/]+)/(?P<instance_name>[a-z]+[0-9]+)_[0-9]{8}_[0-9]{6}\.log$'
+      - template:
+          source: app
+          template: '{{ .service }}'
+      # Go JSON 日志
+      - json:
+          expressions:
+            level: level
+            ts: ts
+      # C++ 管道格式日志
+      - regex:
+          expression: '^\[(?P<cpp_level>[a-z]+)\]\|(?P<cpp_ts>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})\|'
+      - template:
+          source: log_level
+          template: '{{ if .level }}{{ .level }}{{ else if .cpp_level }}{{ .cpp_level }}{{ end }}'
+      # 级别归一：C++ spdlog 的 warning -> warn，与 Go zap 对齐
+      - template:
+          source: log_level_norm
+          template: '{{ if eq .log_level "warning" }}warn{{ else }}{{ .log_level }}{{ end }}'
+      - timestamp:
+          source: ts
+          format: '2006-01-02T15:04:05.000-0700'
+      - timestamp:
+          source: cpp_ts
+          format: '2006-01-02 15:04:05.000'
+          location: Asia/Shanghai
+      # 既非 Go JSON 也非 C++ 管道格式的行直接丢弃（含 *.console.log）
+      - drop:
+          source: log_level
+          expression: '^$'
+      - labels:
+          app:
+          instance_name:
+          level: log_level_norm

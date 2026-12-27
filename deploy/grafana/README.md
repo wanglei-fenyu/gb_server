@@ -1,14 +1,16 @@
 # Grafana 看板资源（gb_server）
 
-预置 Grafana 数据源与《gb_server 运行总览》看板，配合 [Prometheus 抓取配置](../prometheus/README.md) 使用。
+预置 Grafana 数据源（Prometheus 指标 + Loki 日志）与《gb_server 运行总览》看板，配合 [Prometheus 抓取配置](../prometheus/README.md) 使用。
 **完整接入步骤、面板清单 / PromQL、告警联动与排障见 [Prometheus 说明第 7 节](../prometheus/README.md#7-grafana-看板接入)。**
 
 ## 目录
 
 | 路径 | 作用 |
 |---|---|
-| `docker-compose.yml` | Linux 一键起 Prometheus + Grafana（host 网络） |
+| `docker-compose.yml` | Linux 一键起 Prometheus + Grafana + Loki + Promtail（host 网络） |
 | `provisioning/datasources/prometheus.yml` | 预置数据源 `gb-prometheus`（uid 固定，指向 `http://127.0.0.1:9091`） |
+| `provisioning/datasources/loki.yml` | 预置日志数据源 `gb-loki`（uid 固定，指向 `http://127.0.0.1:3100`） |
+| `promtail-config.yml` | Promtail 采集 `../../logs/*/*.log`，解析 C++ / Go 两种格式并打 `app`、`instance_name`、`level` 标签 |
 | `provisioning/dashboards/gb_server.yml` | 看板 provider（文件夹 `gb_server`，30s 重扫） |
 | `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` |
 
@@ -28,10 +30,26 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 **Dashboards → gb_server → gb_server 运行总览**。
 
 > - 先确认 `http://127.0.0.1:9091/targets` 全部 target 均为 UP（当前配置 10 个：db1、game1/2、scene1/2、gateway1/2、login/mail/chat）；指标按首次使用出现，刚启动很多面板会暂时 No data。
+> - 日志采集：启动后 `docker logs --tail 20 gb-promtail` 无报错，访问 `http://127.0.0.1:3100/ready` 返回 `ready`，再在 Grafana **Explore** 选 `gb-loki` 查询。
 > - 默认端口 3300；被占用或想换端口：`GB_GRAFANA_PORT=3001 docker compose -f deploy/grafana/docker-compose.yml up -d`（需重建容器才生效），访问 3001。
 > - 完整上线/验收清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
 > - Docker Desktop（Windows/macOS）不支持 host 网络，按 [第 7.2 节](../prometheus/README.md#72-方式-b手工容器--已有-grafana) 的方式 B 手工接入。
 > - 已有 Grafana、不想用 compose：直接挂载本目录 `provisioning/` 与 `dashboards/`（见第 7.2 节 B1）。
+
+## 在 Grafana 看日志
+
+左侧 **Explore** → 数据源选 `gb-loki` → 输入 LogQL：
+
+| 用途 | LogQL |
+|---|---|
+| 某服务的全部日志 | `{app="game"}` |
+| 某实例的错误日志 | `{app="game", instance_name="game2", level=~"error\|critical"}` |
+| 按 trace_id 跨服务查链路 | `{job="gb_server"} \|= "tid=aabb1234"` |
+| 按关键字过滤 | `{app="login"} \|= "502"` |
+| 警告及以上（跨 C++/Go） | `{level=~"warn\|error\|critical"}` |
+| 统计近 5 分钟告警量 | `sum by (app) (count_over_time({level=~"warn\|error\|critical"}[5m]))` |
+
+标签说明：`app` / `instance_name` 与 Prometheus 的 `gb_server`、`gb_go` 标签一致，可对照指标；`level` 已由 Promtail 归一（C++ spdlog 的 `warning` 映射为 `warn`，与 Go zap 一致），所以直接 `level="warn"` 或 `level=~"warn|error|critical"` 即可覆盖全部服务，原始日志行内容不变。`*.console.log` 与 `logs/_panel/` 不采集，避免重复；trace_id 留在日志行内不做标签（避免高基数），用 `|=` 检索即可。
 
 ## 维护
 

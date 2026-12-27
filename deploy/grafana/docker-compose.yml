@@ -1,4 +1,4 @@
-# Linux 一键起 Prometheus + Grafana（host 网络，直接抓 127.0.0.1 上的 admin 端口）
+# Linux 一键起 Prometheus + Grafana + Loki + Promtail（host 网络，直接抓 127.0.0.1 上的 admin 端口）
 #
 # 前置：
 #   1) 4 个 gb_server 进程已启动，res/config/.env 已配置 GB_ADMIN_TOKEN（≥ 16 字符）
@@ -14,6 +14,8 @@
 # 入口：Grafana http://127.0.0.1:3300（admin / GB_GRAFANA_PASSWORD；换端口用 GB_GRAFANA_PORT）
 # Prometheus：http://127.0.0.1:9091（默认端口，避开 Clash/mihomo 占用的 9090）
 #       → Dashboards → gb_server → gb_server 运行总览
+# Loki：http://127.0.0.1:3100（日志存储），Promtail 采集 ../../logs/*/*.log
+#       → Grafana Explore → 数据源 gb-loki → LogQL 检索日志
 #
 # 注意：
 #   - network_mode: host 仅 Linux 原生 Docker 可用；Docker Desktop（Windows/macOS）不支持，
@@ -21,7 +23,8 @@
 #     host.docker.internal），并相应修改 provisioning/datasources/prometheus.yml 的 url。
 #   - 若已按 deploy/prometheus/README.md 第 3 节手工启动过同名容器 gb-prometheus，
 #     先 docker rm -f gb-prometheus，避免容器名冲突。
-#   - 本 compose 只起监控栈（Prometheus + Grafana），不含 gb_server 进程与 Redis/PG/NATS/etcd。
+#   - 本 compose 只起监控栈（Prometheus + Grafana + Loki + Promtail），
+#     不含 gb_server 进程与 Redis/PG/NATS/etcd；Promtail 只读挂载 ../../logs。
 
 name: gb-monitoring
 
@@ -62,6 +65,34 @@ services:
       - ./dashboards:/var/lib/grafana/dashboards:ro
       - gb-grafana-data:/var/lib/grafana
 
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: gb-loki
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - gb-loki-data:/loki
+
+  promtail:
+    image: grafana/promtail:3.2.1
+    container_name: gb-promtail
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - loki
+    # 日志目录属主可能是宿主机普通用户，用 root 启动以保证只读挂载可读
+    user: "0"
+    command:
+      - -config.file=/etc/promtail/config.yml
+    volumes:
+      - ./promtail-config.yml:/etc/promtail/config.yml:ro
+      - ../../logs:/logs:ro
+      - gb-promtail-data:/positions
+
 volumes:
   gb-prometheus-data:
   gb-grafana-data:
+  gb-loki-data:
+  gb-promtail-data:
