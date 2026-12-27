@@ -100,7 +100,8 @@
           "values": false
         },
         "textMode": "value_and_name",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -164,7 +165,8 @@
           "values": false
         },
         "textMode": "value_and_name",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -228,7 +230,8 @@
           "values": false
         },
         "textMode": "value_and_name",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -910,7 +913,8 @@
           "values": false
         },
         "textMode": "value_and_name",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -1685,7 +1689,8 @@
           "values": false
         },
         "textMode": "auto",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -2146,7 +2151,8 @@
           "values": false
         },
         "textMode": "name",
-        "wideLayout": true
+        "wideLayout": true,
+        "limit": 100
       },
       "targets": [
         {
@@ -2491,6 +2497,6 @@
   "timezone": "browser",
   "title": "gb_server 运行总览",
   "uid": "gb-server-overview",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }

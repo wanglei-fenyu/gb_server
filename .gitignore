@@ -17,6 +17,7 @@ tools/luasocket/build/
 .omo/
 .vs/
 .vscode/
+.idea/
 *.user
 *.suo
 
@@ -33,6 +34,7 @@ log4/
 
 # Local secrets — .env 不入库（只提交 .env.example 模板），C++ 与 Go 共用
 .env
+.env.*
 !**/.env.example
 
 # Secrets / certificates — 禁止提交私钥与证书，开发证书用 tools/gen_dev_certs.* 生成
@@ -44,15 +46,48 @@ res/ssl/*.pem
 *.p12
 *.pfx
 
-# Prometheus monitoring secrets（Bearer token 文件禁止入库）
+# Prometheus monitoring secrets（Bearer token 文件禁止入库，任何位置）
 deploy/prometheus/secrets/
+**/admin_token
+
+# Go 服务编译产物与测试缓存
+go_services/bin/
+*.test
+*.out
+coverage.txt
+coverage.out
 
 # WorkBuddy 会话数据与临时产物（本地辅助脚本、日志、同步包，禁止入库）
 .workbuddy/
 
 # quick_start / 启服面板的默认运行输出目录（生成的配置、脚本、日志、pid，可随时删）
 tools/quickstart/
+tools/profiles/
 
-# Python 工具脚本的字节码缓存
+# 运行时 pid、临时文件、崩溃转储（start_all.sh / gen_deploy.py / 证书脚本生成）
+.pids
+.start_all.pid
+*.pid
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+*.dmp
+core
+core.*
+*.stackdump
+
+# Python 缓存与虚拟环境
 __pycache__/
 *.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# 操作系统元数据
+.DS_Store
+Thumbs.db
+desktop.ini
