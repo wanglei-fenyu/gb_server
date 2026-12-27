@@ -87,7 +87,7 @@ promtool check config deploy/prometheus/prometheus.yml
 promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
-启动后访问 `http://127.0.0.1:9091/targets`，应看到 `gb_server` 任务下 4 个与 `gb_go` 任务下 3 个 target 均为 `UP`；在 `http://127.0.0.1:9091/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
+启动后访问 `http://127.0.0.1:9091/targets`，应看到 `gb_server` 任务下 6 个与 `gb_go` 任务下 3 个 target 均为 `UP`（与 `tools/quick_start.py` 的 LAYOUT 一致：db1、game1/2、scene1、gateway1/2 + login1/mail1/chat1）；在 `http://127.0.0.1:9091/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
 
 ## 5. 告警规则
 
@@ -276,7 +276,7 @@ docker run -d --name gb-grafana --network host \
 | 看不到「gb_server 运行总览」 | provisioning 未挂载：检查 compose 的 `./provisioning`、`./dashboards` 挂载；`docker logs gb-grafana` 看 provisioning 报错；文件夹名为 `gb_server` |
 | 数据源测试报 `dial tcp 127.0.0.1:9091: connect: connection refused` | Grafana 与 Prometheus 不在同一网络：host 网络用 `127.0.0.1:9091`；Docker Desktop 用 `http://host.docker.internal:9091`；Linux bridge 容器加 `--add-host=host.docker.internal:host-gateway` 或改 host 网络 |
 | 面板提示 `Datasource gb-prometheus was not found` | 手工建的数据源 UID 随机，不是 `gb-prometheus`：挂载 provisioning（7.1/B1），或把看板 JSON 里的 uid 替换成你的数据源 UID 后重新导入 |
-| 面板全是 No data | 先在 `http://127.0.0.1:9091/targets` 确认 target 全部 UP（第 4 节，多实例配置下应为 10 个）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
+| 面板全是 No data | 先在 `http://127.0.0.1:9091/targets` 确认 target 全部 UP（第 4 节，多实例配置下应为 9 个：6 个 C++ + 3 个 Go）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
 | 选 All 时个别面板为空 | 指标只在部分服务存在（`gb_auth_*` 只在有认证接口的进程、`gb_lua_*` 只在 C++ 服务），属正常 |
 | 曲线锯齿 / 跳变 | 用 `[$__rate_interval]`（不要写死 `[15s]`）；进程重启 counter 归零时 `rate` 会自动处理 |
 | Grafana 端口被占 | `ss -lntp \| grep :3300` 查占用者；用 `GB_GRAFANA_PORT=3001 docker compose ... up -d` 换端口（host 网络下直接换监听端口） |

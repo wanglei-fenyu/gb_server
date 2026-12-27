@@ -657,7 +657,7 @@ docker run -d --name gb-prometheus --network host \
 **Step 5 — 验收**：
 
 ```bash
-curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均 "health":"up"（当前配置 10 个）
+curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均 "health":"up"（当前配置 9 个：6 C++ + 3 Go）
 # 或浏览器打开 http://127.0.0.1:9091/targets，查询 up{job="gb_server"}
 ```
 
@@ -719,7 +719,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 | 中间件连接 | redis/pg/nats/etcd 连接状态、重连与失败速率、NATS 发布/丢弃 |
 | Lua 热重载 | 1 小时重载次数（ok/fail）、各 Worker 生效版本 |
 
-- 验证：`curl -s http://127.0.0.1:3300/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 targets 全部 UP（单实例 7 个，2 号实例齐全时 10 个）。
+- 验证：`curl -s http://127.0.0.1:3300/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 targets 全部 UP（单实例 7 个，按 LAYOUT 起全 game2/gateway2 时 9 个；scene 只有 1 个实例）。
 - **No data 属正常**：指标按首次使用出现（要有连接/消息/RPC/认证等事件），把时间范围拉到 1h 或先制造流量。
 - 面板查询用 `$__rate_interval`（Grafana 按 15s 抓取间隔自动取 ≥4 个采样点），告警规则仍用固定 `[5m]`。
 - **Docker Desktop（Windows/macOS）不支持 host 网络**：按 `deploy/prometheus/README.md` 7.2 节方式 B

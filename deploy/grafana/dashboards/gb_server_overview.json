@@ -110,7 +110,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "up{job=~\"gb_server|gb_go\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "up{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}}",
@@ -175,7 +175,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "(gb_uptime_seconds{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} or gb_go_uptime_seconds{job=\"gb_go\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "expr": "gb_uptime_seconds{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}}",
@@ -1346,7 +1346,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.50, sum by (le, instance_name) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
           "legendFormat": "{{instance_name}} P50",
           "range": true,
           "refId": "A"
@@ -1357,7 +1357,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le, instance_name) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
           "legendFormat": "{{instance_name}} P95",
           "range": true,
           "refId": "B"
@@ -1368,7 +1368,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le, instance_name) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
           "legendFormat": "{{instance_name}} P99",
           "range": true,
           "refId": "C"
@@ -2439,7 +2439,7 @@
           "type": "prometheus",
           "uid": "gb-prometheus"
         },
-        "definition": "label_values(up{job=~\"gb_server|gb_go\"}, app)",
+        "definition": "label_values(up{job=\"gb_server\"}, app)",
         "includeAll": true,
         "allValue": ".*",
         "label": "服务",
@@ -2470,7 +2470,7 @@
           "type": "prometheus",
           "uid": "gb-prometheus"
         },
-        "definition": "label_values(up{job=~\"gb_server|gb_go\",app=~\"$app\"}, instance_name)",
+        "definition": "label_values(up{job=\"gb_server\",app=~\"$app\"}, instance_name)",
         "includeAll": true,
         "allValue": ".+",
         "label": "实例",

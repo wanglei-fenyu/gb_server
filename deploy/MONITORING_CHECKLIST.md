@@ -72,7 +72,7 @@ docker logs --tail 20 gb-grafana
 ## 3. 验收
 
 ```bash
-# 1) 抓取目标是否全 up（多实例 2game/2scene/2gate 共 10 个：7 C++ + 3 Go）
+# 1) 抓取目标是否全 up（按 LAYOUT 共 9 个：6 C++ + 3 Go；scene 只有 1 个实例）
 curl -s http://127.0.0.1:9091/api/v1/targets \
   | python3 -c "import sys,json;[print(t['labels']['job'],t['labels']['instance'],t['labels'].get('instance_name',''),t['health'],t.get('lastError','')) for t in json.load(sys.stdin)['data']['activeTargets']]"
 
@@ -84,7 +84,7 @@ curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
 ```
 
 预期：
-- 第 1 条共 10 行，全部 `up`，`lastError` 为空（`gb_server` job 7 行 + `gb_go` job 3 行）。
+- 第 1 条共 9 行，全部 `up`，`lastError` 为空（`gb_server` job 6 行 + `gb_go` job 3 行）。
 - 第 3 条能看到 `TargetDown`、`LoginFailedBurst`、`RateLimitBurst`。
 
 打开 Grafana：
@@ -102,11 +102,11 @@ curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
 | target `401` / `403` | `admin_token` 与 `.env` 的 `GB_ADMIN_TOKEN` 不一致（注意末尾换行），或服务未重启未加载新 token |
 | target `unable to read authorization credentials ... permission denied` | `admin_token` 权限 600 且属主不是容器用户：容器内 Prometheus 以 `nobody`(65534) 运行；`chmod 644 deploy/prometheus/secrets/admin_token`（或 `sudo chown 65534:65534`），然后 `restart prometheus` |
 | target `connection refused` | 对应服务未启动 / admin 端口未监听；用 `ss -ltnp` 核对；确认容器使用 host 网络 |
-| 只有 7 个 target | `prometheus.yml` 未补 2 号实例（30201/30301/30401）；补齐后 `docker compose -f deploy/grafana/docker-compose.yml restart prometheus` |
-| 2 号实例 target down | 实际只启动了单实例；删掉对应 target，或保留作占位 |
+| target 数量与 LAYOUT 不符 | `prometheus.yml` 的 `static_configs` 必须与 `tools/quick_start.py` 的 LAYOUT 同步：当前是 db1(30100)、game1/2(30200/30201)、scene1(30300)、gateway1/2(30400/30401) + Go 3 个；改 LAYOUT 加/删实例后同步改这里并 reload |
+| 某个 2 号实例 target down | 实际只启动了单实例；删掉对应 target，或保留作占位告警（`GbServerTargetDown` 会持续 critical） |
 | Grafana 端口 3300 被占用 | `ss -ltnp \| grep ':3300\b'` 看占用者；改 `GB_GRAFANA_PORT=3001` 后重新 `up -d` |
 | Grafana 改密码/端口不生效 | env 改动需重建容器：`docker compose ... up -d`；重置数据卷：`down` 后 `docker volume rm gb-monitoring_gb-grafana-data` |
-| 看板聚合了 game1+game2 | 看板按 `app` 分组；要单看实例用 `instance_name="game2"` 或 `instance="127.0.0.1:30201"` 过滤 |
+| 看板聚合了 game1+game2 | 现版《gb_server 运行总览》按 `instance_name` 展示，可用顶部 `实例` 变量单选 game2；Go 服务看《Go 服务运行总览》 |
 
 ## 5. 停止
 
