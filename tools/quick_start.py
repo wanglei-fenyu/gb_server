@@ -57,9 +57,9 @@ from pathlib import Path
 LAYOUT = """
 instances:
   db:      [1]
-  game:    [1, 2, 3]
+  game:    [1, 2]
   scene:   [1]
-  gateway: [1, 2, 3]
+  gateway: [1, 2]
   login:   [1]
   mail:    [1]
   chat:    [1]

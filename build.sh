@@ -86,7 +86,7 @@ echo "步骤 1/3 完成!"
 echo ""
 
 echo "步骤 2/3: 生成构建文件 (cmake configure)..."
-cmake --preset conan-debug
+cmake --preset conan-debug --fresh
 echo "步骤 2/3 完成!"
 echo ""
 

@@ -51,10 +51,6 @@ scrape_configs:
         labels:
           app: scene
           instance_name: scene1
-      - targets: ['127.0.0.1:30301']
-        labels:
-          app: scene
-          instance_name: scene2
       - targets: ['127.0.0.1:30400']
         labels:
           app: gateway
