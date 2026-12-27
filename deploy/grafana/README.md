@@ -33,6 +33,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 
 > - 先确认 `http://127.0.0.1:9091/targets` 中 C++ 的 6 个 target 均为 UP（db1、game1/2、scene1、gateway1/2；Prometheus 另配了 login1/mail1/chat1 三个 Go target，不进入本总览）；指标按首次使用出现，刚启动很多面板会暂时 No data。
 > - 若「服务存活 (up)」里同一服务出现 0 和 1 两条，先看老序列的标签是否**缺 `instance_name`**：那是换新版抓取配置前残留的历史样本（Prometheus 默认保留 15 天），哪怕当前所有进程都停了也会在时间窗口内显示绿色 1。新版看板已给所有查询加 `instance_name!=""` 并把 `$instance` 的 All 值设为 `.+`，可立即屏蔽老序列；若仍存在重复带名字的序列，才是线上有重复/失效 target，用 `curl -s http://127.0.0.1:9091/api/v1/targets | jq '.data.activeTargets[] | {job,scrapeUrl,health,instance_name:.labels.instance_name}'` 定位并删除旧条目后重载 Prometheus。
+> - 进程退出后，**瞬时值 Stat 面板**（运行时长、当前连接数、Worker 过载、中间件连接状态、生效的 Lua 版本、Go 的进程运行时长）都加了 `and on(instance_name) (up{...} == 1)` 与存活联动：进程不在时显示 No data，不再用 `lastNotNull` 回溯显示停机前最后一个值（例如 8.25 s / 16.1 s / 18.3 s 这类幽灵数值）。「构建版本」表是版本台账，仍保留历史行。
 > - 日志采集：启动后 `docker logs --tail 20 gb-promtail` 无报错，访问 `http://127.0.0.1:3100/ready` 返回 `ready`，再在 Grafana **Explore** 选 `gb-loki` 查询。
 > - 默认端口 3300；被占用或想换端口：`GB_GRAFANA_PORT=3001 docker compose -f deploy/grafana/docker-compose.yml up -d`（需重建容器才生效），访问 3001。
 > - 完整上线/验收清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。

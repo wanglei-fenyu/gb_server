@@ -175,7 +175,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_uptime_seconds{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "gb_uptime_seconds{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}}",
@@ -240,7 +240,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}) and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}}",
@@ -732,7 +732,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}) and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "legendFormat": "{{instance_name}}",
           "range": true,
           "refId": "A"
@@ -923,7 +923,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (instance_name, worker) (gb_worker_overloaded{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "expr": "max by (instance_name, worker) (gb_worker_overloaded{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}) and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} / w{{worker}}",
@@ -1699,7 +1699,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_redis_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "gb_redis_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} redis",
@@ -1711,7 +1711,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_pg_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "gb_pg_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} pg",
@@ -1723,7 +1723,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_nats_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "gb_nats_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} nats",
@@ -1735,7 +1735,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_etcd_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}",
+          "expr": "gb_etcd_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} etcd",
@@ -2161,7 +2161,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_lua_version_info{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} == 1",
+          "expr": "gb_lua_version_info{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} == 1 and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
           "instant": true,
           "range": false,
           "legendFormat": "{{instance_name}} / w{{worker}} v{{version}}",

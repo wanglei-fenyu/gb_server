@@ -45,8 +45,8 @@
       "fieldConfig": { "defaults": { "mappings": [], "unit": "s" }, "overrides": [] },
       "gridPos": { "h": 4, "w": 12, "x": 12, "y": 1 },
       "id": 3,
-      "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto", "limit": 100 },
-      "targets": [{ "expr": "gb_go_uptime_seconds{app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}}", "refId": "A" }],
+      "options": { "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto", "limit": 100 },
+      "targets": [{ "expr": "gb_go_uptime_seconds{app=~\"$app\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_go\",instance_name!=\"\"} == 1)", "legendFormat": "{{app}}", "refId": "A" }],
       "title": "进程运行时长",
       "type": "stat"
     },
