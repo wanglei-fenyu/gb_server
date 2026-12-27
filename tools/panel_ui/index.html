@@ -373,6 +373,17 @@ pre.plain{
   </div>
 </div>
 
+<div class="modal hidden" id="confirmModal">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-title" id="confirmTitle">确认操作</div>
+    <div class="form-hint" id="confirmBody"></div>
+    <div class="modal-acts">
+      <button type="button" id="confirmCancel">取消</button>
+      <button type="button" class="primary" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast"></div>
 
 <script>
@@ -383,6 +394,7 @@ let selected = null;
 let tab = "log";
 let busy = false;
 let addBusy = false;
+let bannerError = "";
 let stateSeq = 0;
 let logSig = "";
 let logSeq = 0;
@@ -425,6 +437,53 @@ function showBanner(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
 }
+
+// 用页面内弹窗代替原生 confirm：内嵌浏览器 / 禁用弹窗的窗口里原生 confirm 会直接返回 false，
+// 导致「删除实例」「全部停止」等按钮点了毫无反应。
+// 传 action 时，点确定会在弹窗内显示「正在执行…」，失败则留在弹窗里显示原因，可重试。
+let confirmResolve = null;
+function askConfirm(message, title, okText, action) {
+  return new Promise((resolve) => {
+    if (confirmResolve) confirmResolve(false);
+    confirmResolve = resolve;
+    qs("confirmTitle").textContent = title || "确认操作";
+    qs("confirmBody").textContent = message;
+    qs("confirmOk").textContent = okText || "确定";
+    qs("confirmCancel").textContent = "取消";
+    qs("confirmOk").disabled = false;
+    qs("confirmCancel").disabled = false;
+    qs("confirmModal").classList.remove("hidden");
+    qs("confirmCancel").focus();
+    qs("confirmOk").onclick = async () => {
+      if (!action) { closeConfirm(true); return; }
+      qs("confirmOk").disabled = true;
+      qs("confirmCancel").disabled = true;
+      qs("confirmBody").textContent = "正在执行，请稍候…";
+      try {
+        await action();
+        closeConfirm(true);
+      } catch (e) {
+        bannerError = "操作失败：" + (e && e.message ? e.message : String(e));
+        showBanner(bannerError);
+        qs("confirmBody").textContent = bannerError;
+        qs("confirmOk").textContent = "重试";
+        qs("confirmCancel").textContent = "关闭";
+        qs("confirmOk").disabled = false;
+        qs("confirmCancel").disabled = false;
+      }
+    };
+  });
+}
+function closeConfirm(ok) {
+  qs("confirmModal").classList.add("hidden");
+  const r = confirmResolve;
+  confirmResolve = null;
+  if (r) r(ok);
+}
+qs("confirmCancel").addEventListener("click", () => closeConfirm(false));
+qs("confirmModal").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") { ev.preventDefault(); closeConfirm(false); }
+});
 
 function fmtUptime(sec) {
   sec = Math.max(0, sec | 0);
@@ -652,7 +711,7 @@ function renderProfiles() {
 function renderAll() {
   if (!state) return;
   qs("meta").textContent = `${state.build_type} · ${state.rows.length} 个实例 · 配置 ${state.profile} · out=${state.out}`;
-  showBanner(state.config_error || "");
+  showBanner(state.config_error || bannerError || "");
   if (!selected || !rowByLabel(selected)) {
     const firstRunning = state.rows.find((r) => r.alive);
     selected = state.rows.length ? (firstRunning || state.rows[0]).label : null;
@@ -1319,7 +1378,7 @@ async function moveSelectedGroup() {
   const lines = [`把 ${row.label} 从组 ${row.group} 移到组 ${targetGid}？`, "• 会写回当前布局并重新生成配置"];
   if (affected.length) lines.push(`• 需要重启 ${affected.join("、")} 才能加载新分组，在线连接会短暂断开`);
   else lines.push("• 当前没有需要重启的运行中实例");
-  if (!confirm(lines.join("\n"))) { renderDetail(); return; }
+  if (!await askConfirm(lines.join("\n"), "移动实例")) { renderDetail(); return; }
   setBusy(true);
   updateActionButtons();
   try {
@@ -1339,36 +1398,55 @@ async function moveSelectedGroup() {
 async function removeSelected() {
   const row = rowByLabel(selected);
   if (!row || busy) return;
-  const lines = [`从当前布局移除 ${row.label}？`];
-  if (row.alive) lines.push(`• 会先停止正在运行的 ${row.label}（日志文件保留）`);
-  if (serviceMeta(row.name).grouped) {
-    lines.push(`• 同时从 group ${row.group} 的 ${row.name} 列表移除`);
-    const affected = groupChangeAffected(row.name, row.group);
-    if (affected.length) lines.push(`• 需要重启 ${affected.join("、")} 才能丢掉旧分组，在线连接会断开`);
-  } else if (state.rows.filter((r) => r.name === row.name).length === 1) {
-    lines.push(`• 这是 ${row.name} 唯一的实例，移除后布局里不再有 ${row.name}`);
+  bannerError = "";
+  showBanner("");
+  const grp = (state.layout && state.layout.groups || []).find((g) => g.id === row.group);
+  const soleInGroup = serviceMeta(row.name).grouped && grp && (grp[row.name] || []).length === 1;
+  const members = soleInGroup
+    ? groupKeys().flatMap((k) => (grp[k] || []).map((i) => k + i))
+    : [];
+  const lines = [];
+  if (soleInGroup) {
+    lines.push(`${row.label} 是 group ${row.group} 里唯一的 ${row.name}，不能单独删除。`);
+    lines.push(`是否连同 group ${row.group} 一起移除？`);
+    lines.push(`• 将移除实例：${members.join("、")}`);
+    lines.push("• 会停止正在运行的这些实例（日志文件保留）");
+  } else {
+    lines.push(`从当前布局移除 ${row.label}？`);
+    if (row.alive) lines.push(`• 会先停止正在运行的 ${row.label}（日志文件保留）`);
+    if (serviceMeta(row.name).grouped) {
+      lines.push(`• 同时从 group ${row.group} 的 ${row.name} 列表移除`);
+      const affected = groupChangeAffected(row.name, row.group);
+      if (affected.length) lines.push(`• 需要重启 ${affected.join("、")} 才能丢掉旧分组，在线连接会断开`);
+    } else if (state.rows.filter((r) => r.name === row.name).length === 1) {
+      lines.push(`• 这是 ${row.name} 唯一的实例，移除后布局里不再有 ${row.name}`);
+    }
   }
   lines.push(state.profile === "default"
     ? "• 会回写 tools/quick_start.py 顶部的 LAYOUT（和手工改脚本一样）"
     : `• 会写回 tools/profiles/${state.profile}.yml`);
-  if (!confirm(lines.join("\n"))) return;
-  setBusy(true);
-  updateActionButtons();
-  try {
-    const res = await api("/api/layout/remove", { method: "POST", body: { label: row.label } });
-    toast(res.message, "ok");
-    selected = null;
-    logSig = "";
-    layoutProfileLoaded = null;
-    groupsLoaded = false;
-  } catch (e) {
-    toast(e.message, "err");
-  } finally {
-    setBusy(false);
-    await refreshState();
+  await askConfirm(lines.join("\n"), soleInGroup ? "连同组一起删除" : "删除实例",
+                   soleInGroup ? "连同组一起删除" : "删除", async () => {
+    setBusy(true);
     updateActionButtons();
-    await refreshLogs(true);
-  }
+    try {
+      const body = { label: row.label };
+      if (soleInGroup) body.remove_group = true;
+      const res = await api("/api/layout/remove", { method: "POST", body });
+      bannerError = "";
+      showBanner("");
+      toast(res.message, "ok");
+      selected = null;
+      logSig = "";
+      layoutProfileLoaded = null;
+      groupsLoaded = false;
+    } finally {
+      setBusy(false);
+    }
+  });
+  await refreshState();
+  updateActionButtons();
+  await refreshLogs(true);
 }
 
 qs("profileSel").addEventListener("change", async () => {
@@ -1389,12 +1467,12 @@ qs("profileSel").addEventListener("change", async () => {
 });
 
 qs("btnStartAll").addEventListener("click", () => runAction(() => api("/api/all/start", { method: "POST", body: {} })));
-qs("btnStopAll").addEventListener("click", () => {
-  if (!confirm("停止全部实例？（进程会被直接结束）")) return;
+qs("btnStopAll").addEventListener("click", async () => {
+  if (!await askConfirm("停止全部实例？（进程会被直接结束）", "全部停止", "全部停止")) return;
   runAction(() => api("/api/all/stop", { method: "POST", body: {} }));
 });
-qs("btnRestartAll").addEventListener("click", () => {
-  if (!confirm("重启全部实例？")) return;
+qs("btnRestartAll").addEventListener("click", async () => {
+  if (!await askConfirm("重启全部实例？", "全部重启", "全部重启")) return;
   runAction(() => api("/api/all/restart", { method: "POST", body: {} }));
 });
 qs("btnCheck").addEventListener("click", () => doCheck(false));
@@ -1406,7 +1484,7 @@ qs("btnRestart").addEventListener("click", () => { if (selected) runAction(() =>
 qs("btnOpenDir").addEventListener("click", () => { if (selected) runAction(() => api("/api/open_log_dir", { method: "POST", body: { label: selected } })); });
 
 qs("btnQuit").addEventListener("click", async () => {
-  if (!confirm("退出面板？已启动的服务进程会继续运行。")) return;
+  if (!await askConfirm("退出面板？已启动的服务进程会继续运行。", "退出面板", "退出")) return;
   try { await api("/api/panel/quit", { method: "POST", body: {} }); } catch (e) { /* 关闭时连接可能直接断开 */ }
   clearInterval(pollTimer);
   clearInterval(logTimer);
@@ -1438,12 +1516,12 @@ qs("addCancel").addEventListener("click", () => { if (!addBusy) closeAddModal();
 qs("addConfirm").addEventListener("click", submitAdd);
 qs("selGroup").addEventListener("change", moveSelectedGroup);
 qs("btnGroupAdd").addEventListener("click", addGroupDraft);
-qs("btnGroupReload").addEventListener("click", () => {
+qs("btnGroupReload").addEventListener("click", async () => {
   if (groupDraft && state && state.layout) {
     const imp = groupDraftImpact();
     const { issues, unassigned } = groupDraftIssues();
     if (imp.changed || issues.length || unassigned.length) {
-      if (!confirm("放弃还没保存的分组改动，重新载入当前分组？")) return;
+      if (!await askConfirm("放弃还没保存的分组改动，重新载入当前分组？", "重新载入分组", "放弃并重载")) return;
     }
   }
   groupsLoaded = false;

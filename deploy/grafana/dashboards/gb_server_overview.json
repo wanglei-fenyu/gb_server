@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "gb_server 运行总览：服务存活、连接与消息、Worker 背压、RPC、登录风控、中间件重连、Lua 热重载。数据源固定为 Prometheus（uid=gb-prometheus），配合 deploy/grafana 的 provisioning 开箱即用。",
+  "description": "gb_server 运行总览：按实例（instance_name）展示服务存活、连接与消息、Worker 背压、RPC、登录风控、中间件重连、Lua 热重载。数据源固定为 Prometheus（uid=gb-prometheus），配合 deploy/grafana 的 provisioning 开箱即用。",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -109,10 +109,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "up{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "up{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}}",
+          "legendFormat": "{{instance_name}}",
           "refId": "A"
         }
       ],
@@ -173,10 +173,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "time() - gb_uptime_seconds{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_uptime_seconds{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}}",
+          "legendFormat": "{{instance_name}}",
           "refId": "A"
         }
       ],
@@ -237,10 +237,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (gb_connections_current{job=\"gb_server\",app=~\"$app\"})",
+          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}}",
+          "legendFormat": "{{instance_name}}",
           "refId": "A"
         }
       ],
@@ -252,7 +252,7 @@
         "type": "prometheus",
         "uid": "gb-prometheus"
       },
-      "description": "gb_build_info{app,version}。抓取时 target 自带 app 标签（db/game/scene/gateway），进程自报的 app 被 Prometheus 改名为 exported_app，不影响版本展示。",
+      "description": "gb_build_info{app,instance_name,version}。抓取时 target 自带 app 标签（db/game/scene/gateway），进程自报的 app 被 Prometheus 改名为 exported_app，不影响版本展示。",
       "fieldConfig": {
         "defaults": {
           "custom": {
@@ -303,7 +303,7 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_build_info{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_build_info{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
           "legendFormat": "",
@@ -325,10 +325,13 @@
               "exported_app": true
             },
             "includeByName": {},
-            "indexByName": {},
+            "indexByName": {
+              "instance_name": 0
+            },
             "renameByName": {
               "app": "服务",
-              "version": "版本"
+              "version": "版本",
+              "instance_name": "实例"
             }
           }
         }
@@ -433,8 +436,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_messages_received_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 收到",
+          "expr": "sum by (instance_name) (rate(gb_messages_received_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 收到",
           "range": true,
           "refId": "A"
         },
@@ -444,8 +447,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_messages_sent_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 发出",
+          "expr": "sum by (instance_name) (rate(gb_messages_sent_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 发出",
           "range": true,
           "refId": "B"
         }
@@ -538,8 +541,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app, reason) (rate(gb_messages_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / {{reason}}",
+          "expr": "sum by (instance_name, reason) (rate(gb_messages_dropped_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / {{reason}}",
           "range": true,
           "refId": "A"
         }
@@ -632,8 +635,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_connections_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}}",
+          "expr": "sum by (instance_name) (rate(gb_connections_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}}",
           "range": true,
           "refId": "A"
         }
@@ -726,8 +729,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (gb_connections_current{job=\"gb_server\",app=~\"$app\"})",
-          "legendFormat": "{{app}}",
+          "expr": "sum by (instance_name) (gb_connections_current{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
+          "legendFormat": "{{instance_name}}",
           "range": true,
           "refId": "A"
         }
@@ -833,8 +836,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (app, worker) (gb_worker_queue_depth{job=\"gb_server\",app=~\"$app\"})",
-          "legendFormat": "{{app}} / w{{worker}}",
+          "expr": "max by (instance_name, worker) (gb_worker_queue_depth{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}}",
           "range": true,
           "refId": "A"
         }
@@ -916,10 +919,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (app, worker) (gb_worker_overloaded{job=\"gb_server\",app=~\"$app\"})",
+          "expr": "max by (instance_name, worker) (gb_worker_overloaded{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} / w{{worker}}",
+          "legendFormat": "{{instance_name}} / w{{worker}}",
           "refId": "A"
         }
       ],
@@ -1011,8 +1014,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "max by (app, worker) (gb_worker_pending_rpcs{job=\"gb_server\",app=~\"$app\"})",
-          "legendFormat": "{{app}} / w{{worker}}",
+          "expr": "max by (instance_name, worker) (gb_worker_pending_rpcs{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
+          "legendFormat": "{{instance_name}} / w{{worker}}",
           "range": true,
           "refId": "A"
         }
@@ -1105,8 +1108,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (gb_backpressure_paused_sessions{job=\"gb_server\",app=~\"$app\"})",
-          "legendFormat": "{{app}}",
+          "expr": "sum by (instance_name) (gb_backpressure_paused_sessions{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"})",
+          "legendFormat": "{{instance_name}}",
           "range": true,
           "refId": "A"
         }
@@ -1212,8 +1215,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_rpc_completed_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 完成",
+          "expr": "sum by (instance_name) (rate(gb_rpc_completed_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 完成",
           "range": true,
           "refId": "A"
         },
@@ -1223,8 +1226,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_rpc_failed_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 失败",
+          "expr": "sum by (instance_name) (rate(gb_rpc_failed_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 失败",
           "range": true,
           "refId": "B"
         },
@@ -1234,8 +1237,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_rpc_timeout_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 超时",
+          "expr": "sum by (instance_name) (rate(gb_rpc_timeout_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 超时",
           "range": true,
           "refId": "C"
         },
@@ -1245,8 +1248,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_rpc_cancelled_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 取消",
+          "expr": "sum by (instance_name) (rate(gb_rpc_cancelled_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 取消",
           "range": true,
           "refId": "D"
         }
@@ -1339,8 +1342,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\"}[$__rate_interval])))",
-          "legendFormat": "{{app}} P50",
+          "expr": "histogram_quantile(0.50, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P50",
           "range": true,
           "refId": "A"
         },
@@ -1350,8 +1353,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\"}[$__rate_interval])))",
-          "legendFormat": "{{app}} P95",
+          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P95",
           "range": true,
           "refId": "B"
         },
@@ -1361,8 +1364,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\"}[$__rate_interval])))",
-          "legendFormat": "{{app}} P99",
+          "expr": "histogram_quantile(0.99, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P99",
           "range": true,
           "refId": "C"
         }
@@ -1468,8 +1471,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_auth_login_success_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 登录成功",
+          "expr": "sum by (instance_name) (rate(gb_auth_login_success_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 登录成功",
           "range": true,
           "refId": "A"
         },
@@ -1479,8 +1482,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_auth_login_failed_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 登录失败",
+          "expr": "sum by (instance_name) (rate(gb_auth_login_failed_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 登录失败",
           "range": true,
           "refId": "B"
         },
@@ -1490,8 +1493,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_auth_rate_limited_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 触发限流",
+          "expr": "sum by (instance_name) (rate(gb_auth_rate_limited_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 触发限流",
           "range": true,
           "refId": "C"
         }
@@ -1584,8 +1587,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (increase(gb_auth_login_failed_total{job=\"gb_server\",app=~\"$app\"}[5m]))",
-          "legendFormat": "{{app}} 登录失败（阈值 100）",
+          "expr": "sum by (instance_name) (increase(gb_auth_login_failed_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[5m]))",
+          "legendFormat": "{{instance_name}} 登录失败（阈值 100）",
           "range": true,
           "refId": "A"
         },
@@ -1595,8 +1598,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (increase(gb_auth_rate_limited_total{job=\"gb_server\",app=~\"$app\"}[5m]))",
-          "legendFormat": "{{app}} 限流（阈值 20）",
+          "expr": "sum by (instance_name) (increase(gb_auth_rate_limited_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[5m]))",
+          "legendFormat": "{{instance_name}} 限流（阈值 20）",
           "range": true,
           "refId": "B"
         }
@@ -1691,10 +1694,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_redis_connected{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_redis_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} redis",
+          "legendFormat": "{{instance_name}} redis",
           "refId": "A"
         },
         {
@@ -1703,10 +1706,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_pg_connected{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_pg_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} pg",
+          "legendFormat": "{{instance_name}} pg",
           "refId": "B"
         },
         {
@@ -1715,10 +1718,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_nats_connected{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_nats_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} nats",
+          "legendFormat": "{{instance_name}} nats",
           "refId": "C"
         },
         {
@@ -1727,10 +1730,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_etcd_connected{job=\"gb_server\",app=~\"$app\"}",
+          "expr": "gb_etcd_connected{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} etcd",
+          "legendFormat": "{{instance_name}} etcd",
           "refId": "D"
         }
       ],
@@ -1822,8 +1825,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_redis_reconnect_attempts_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} redis 重连尝试",
+          "expr": "sum by (instance_name) (rate(gb_redis_reconnect_attempts_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} redis 重连尝试",
           "range": true,
           "refId": "A"
         },
@@ -1833,8 +1836,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_redis_reconnect_success_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} redis 重连成功",
+          "expr": "sum by (instance_name) (rate(gb_redis_reconnect_success_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} redis 重连成功",
           "range": true,
           "refId": "B"
         },
@@ -1844,8 +1847,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_pg_reconnect_attempts_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} pg 重连尝试",
+          "expr": "sum by (instance_name) (rate(gb_pg_reconnect_attempts_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} pg 重连尝试",
           "range": true,
           "refId": "C"
         },
@@ -1855,8 +1858,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_pg_reconnect_success_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} pg 重连成功",
+          "expr": "sum by (instance_name) (rate(gb_pg_reconnect_success_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} pg 重连成功",
           "range": true,
           "refId": "D"
         },
@@ -1866,8 +1869,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_nats_disconnects_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} nats 断线",
+          "expr": "sum by (instance_name) (rate(gb_nats_disconnects_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} nats 断线",
           "range": true,
           "refId": "E"
         },
@@ -1877,8 +1880,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_etcd_connect_failures_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} etcd 连接失败",
+          "expr": "sum by (instance_name) (rate(gb_etcd_connect_failures_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} etcd 连接失败",
           "range": true,
           "refId": "F"
         }
@@ -1971,8 +1974,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_nats_messages_published_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 发布",
+          "expr": "sum by (instance_name) (rate(gb_nats_messages_published_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 发布",
           "range": true,
           "refId": "A"
         },
@@ -1982,8 +1985,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_nats_messages_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} 丢弃",
+          "expr": "sum by (instance_name) (rate(gb_nats_messages_dropped_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 丢弃",
           "range": true,
           "refId": "B"
         }
@@ -2089,8 +2092,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app, result) (increase(gb_lua_reload_total{job=\"gb_server\",app=~\"$app\"}[1h]))",
-          "legendFormat": "{{app}} {{result}}",
+          "expr": "sum by (instance_name, result) (increase(gb_lua_reload_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[1h]))",
+          "legendFormat": "{{instance_name}} {{result}}",
           "range": true,
           "refId": "A"
         }
@@ -2152,10 +2155,10 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "gb_lua_version_info{job=\"gb_server\",app=~\"$app\"} == 1",
+          "expr": "gb_lua_version_info{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"} == 1",
           "instant": true,
           "range": false,
-          "legendFormat": "{{app}} / w{{worker}} v{{version}}",
+          "legendFormat": "{{instance_name}} / w{{worker}} v{{version}}",
           "refId": "A"
         }
       ],
@@ -2260,8 +2263,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app, target) (rate(gb_gateway_forward_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / forward {{target}}",
+          "expr": "sum by (instance_name, target) (rate(gb_gateway_forward_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / forward {{target}}",
           "range": true,
           "refId": "A"
         },
@@ -2271,8 +2274,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_gateway_echo_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / echo",
+          "expr": "sum by (instance_name) (rate(gb_gateway_echo_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / echo",
           "range": true,
           "refId": "B"
         },
@@ -2282,8 +2285,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_game_client_msg_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / game msg",
+          "expr": "sum by (instance_name) (rate(gb_game_client_msg_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / game msg",
           "range": true,
           "refId": "C"
         },
@@ -2293,8 +2296,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app) (rate(gb_gateway_ping_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / ping",
+          "expr": "sum by (instance_name) (rate(gb_gateway_ping_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / ping",
           "range": true,
           "refId": "D"
         }
@@ -2387,8 +2390,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app, reason) (rate(gb_gateway_msg_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / gateway {{reason}}",
+          "expr": "sum by (instance_name, reason) (rate(gb_gateway_msg_dropped_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / gateway {{reason}}",
           "range": true,
           "refId": "A"
         },
@@ -2398,8 +2401,8 @@
             "uid": "gb-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (app, reason) (rate(gb_game_client_msg_dropped_total{job=\"gb_server\",app=~\"$app\"}[$__rate_interval]))",
-          "legendFormat": "{{app}} / game {{reason}}",
+          "expr": "sum by (instance_name, reason) (rate(gb_game_client_msg_dropped_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} / game {{reason}}",
           "range": true,
           "refId": "B"
         }
@@ -2446,6 +2449,37 @@
         "skipUrlSync": false,
         "sort": 1,
         "type": "query"
+      },
+      {
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gb-prometheus"
+        },
+        "definition": "label_values(up{job=\"gb_server\",app=~\"$app\"}, instance_name)",
+        "includeAll": true,
+        "allValue": ".*",
+        "label": "实例",
+        "multi": true,
+        "name": "instance",
+        "options": [],
+        "query": {
+          "query": "label_values(up{job=\"gb_server\",app=~\"$app\"}, instance_name)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
       }
     ]
   },
@@ -2457,6 +2491,6 @@
   "timezone": "browser",
   "title": "gb_server 运行总览",
   "uid": "gb-server-overview",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }

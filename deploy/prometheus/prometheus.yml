@@ -36,9 +36,12 @@ scrape_configs:
     # 宿主机直接部署时替换为实际绝对路径，例如 /etc/gb_server/admin_token。
     bearer_token_file: /etc/prometheus/secrets/admin_token
     static_configs:
+      # 每个 target 必须带唯一的 instance_name（<服务名><实例号>），
+      # Grafana 看板按它分实例展示 Worker 状态与日志标签对齐。
       - targets: ['127.0.0.1:30100']
         labels:
           app: db
+          instance_name: db1
       - targets: ['127.0.0.1:30200']
         labels:
           app: game
@@ -69,12 +72,15 @@ scrape_configs:
       - targets: ['127.0.0.1:18500']
         labels:
           app: login
+          instance_name: login1
       - targets: ['127.0.0.1:18600']
         labels:
           app: mail
+          instance_name: mail1
       - targets: ['127.0.0.1:18700']
         labels:
           app: chat
+          instance_name: chat1
 
   # ── 可选：blackbox_exporter 探测 /readyz（依赖 gb_server 的就绪依赖检查）──
   # 需要先部署 blackbox_exporter 并开启 http_2xx 模块；admin 路径免鉴权。

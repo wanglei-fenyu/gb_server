@@ -12,7 +12,7 @@
 | `provisioning/datasources/loki.yml` | 预置日志数据源 `gb-loki`（uid 固定，指向 `http://127.0.0.1:3100`） |
 | `promtail-config.yml` | Promtail 按 7 个服务目录采集 `../../logs/<服务>/*.log`（排除 `*.console.log`），解析 C++ / Go 两种格式并打 `app`、`instance_name`、`level` 标签 |
 | `provisioning/dashboards/gb_server.yml` | 看板 provider（文件夹 `gb_server`，30s 重扫） |
-| `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` |
+| `dashboards/gb_server_overview.json` | 看板《gb_server 运行总览》：7 行 21 面板，模板变量 `app` / `instance`，按实例展示（含每个 game/gateway 各自的 Worker 状态） |
 
 ## 快速开始（Linux）
 

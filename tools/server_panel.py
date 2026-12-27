@@ -910,7 +910,7 @@ class Panel:
             return {"ok": True, "message": msg, "label": label, "pid": entry["pid"],
                     "restarted": restarted}
 
-    def action_remove_instance(self, label: str) -> dict:
+    def action_remove_instance(self, label: str, remove_group: bool = False) -> dict:
         with self.lock:
             label = (label or "").strip()
             instances, groups, cfg = self._layout_model()
@@ -919,35 +919,51 @@ class Panel:
             service, inst, gid = row["name"], row["instance"], row["group"]
 
             new_instances = {k: list(v) for k, v in instances.items()}
-            new_instances[service] = [x for x in new_instances[service] if x != inst]
-            if not new_instances[service]:
-                new_instances.pop(service)
             new_groups = self._copy_groups(groups)
+            removed_labels = [label]
             if qs.SERVICES[service]["grouped"]:
                 if gid < 0:
                     raise qs.LayoutError(f"{label} 未归属任何组，布局本身有问题")
                 remain = [x for x in new_groups[gid][service] if x != inst]
                 if not remain:
-                    raise qs.LayoutError(
-                        f"group {gid} 里只剩 {label} 这一个 {service}，删掉后该组就无法工作；"
-                        "先到「分组」页签把它换成别的实例，或连同该组其它成员一起去掉")
-                new_groups[gid][service] = remain
+                    if not remove_group:
+                        raise qs.LayoutError(
+                            f"group {gid} 里只剩 {label} 这一个 {service}，删掉后该组就无法工作；"
+                            "可以点「连同组一起删除」移除整组，或到「分组」页签把它换成别的实例")
+                    if len(groups) <= 1:
+                        raise qs.LayoutError("不能删除最后一个分组，至少保留一个 group")
+                    # 整组移除：该组所有成员实例一起从 instances / groups 中删掉
+                    for key in qs.GROUP_KEYS:
+                        for x in new_groups[gid].get(key, []):
+                            new_instances[key] = [v for v in new_instances.get(key, []) if v != x]
+                            removed_labels.append(f"{key}{x}")
+                    new_groups.pop(gid)
+                else:
+                    new_groups[gid][service] = remain
+            new_instances[service] = [x for x in new_instances[service] if x != inst]
+            for k in list(new_instances):
+                if not new_instances[k]:
+                    new_instances.pop(k)
             qs.validate(new_instances, new_groups, cfg)
 
-            was_running = self._is_running(label)
-            old_pid = (qs.load_pids(self.out).get(label) or {}).get("pid")
+            removed = list(dict.fromkeys(removed_labels))
+            stopped = []
+            for lb in removed:
+                res = self.action_stop_one(lb)
+                if "pid=" in res.get("message", ""):
+                    stopped.append(lb)
             self._persist_layout(new_instances, new_groups)
             self.ensure_materialized()
-            self.action_stop_one(label)
             rows_after = qs.expand(new_instances, new_groups, cfg, self.out / "res", self.build_type)
             restarted = self._restart_running(
                 rows_after, self._group_affected(groups, new_groups, rows_after))
-            msg = f"已从布局移除 {label}"
-            if was_running:
-                msg += f"（已停止 pid={old_pid}）"
+            msg = f"已从布局移除 {', '.join(removed)}"
+            if stopped:
+                msg += f"（已停止 {', '.join(stopped)}）"
             if restarted:
                 msg += f"；已重启 {', '.join(restarted)} 以更新分组"
-            return {"ok": True, "message": msg, "removed": label, "restarted": restarted}
+            log_line("remove " + ",".join(removed))
+            return {"ok": True, "message": msg, "removed": removed, "restarted": restarted}
 
     # -- 分组编辑 -----------------------------------------------------------
 
@@ -1115,7 +1131,8 @@ class Panel:
             return self.action_add_instance(str(body.get("service", "")), body.get("instance"),
                                             body.get("group"))
         if path == "/api/layout/remove":
-            return self.action_remove_instance(str(body.get("label", "")))
+            return self.action_remove_instance(str(body.get("label", "")),
+                                               bool(body.get("remove_group")))
         if path == "/api/layout/group/move":
             return self.action_group_move(str(body.get("label", "")), body.get("group"))
         if path == "/api/layout/groups/save":

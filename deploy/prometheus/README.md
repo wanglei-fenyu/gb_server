@@ -122,7 +122,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
 - Grafana 只需要能访问 Prometheus 的 HTTP API，**不需要** `GB_ADMIN_TOKEN`；`/metrics` 的 Bearer token 只由 Prometheus 的 `bearer_token_file` 提供。
-- 所有抓取序列都带 target 标签 `app`（C++：`db` / `game` / `scene` / `gateway`；Go：`login` / `mail` / `chat`），两份看板顶部都用模板变量 `app` 多选过滤，同一条 PromQL 适用于同类全部服务。
+- 所有抓取序列都带 target 标签 `app` 与唯一实例标签 `instance_name`（`<服务名><实例号>`，如 `game1`）（C++：`db` / `game` / `scene` / `gateway`；Go：`login` / `mail` / `chat`），两份看板顶部都用模板变量 `app` 多选过滤，同一条 PromQL 适用于同类全部服务。
 - 仓库已备好开箱即用的资源（`deploy/grafana/`）：
 
 | 路径 | 作用 |
@@ -217,32 +217,32 @@ docker run -d --name gb-grafana --network host \
 | 行 | 面板（类型） | PromQL / 数据来源 |
 |---|---|---|
 | 概览 | 服务存活 (stat) | `up{job="gb_server",app=~"$app"}`（1=UP 绿 / 0=DOWN 红） |
-| | 运行时长 (stat) | `time() - gb_uptime_seconds{job="gb_server",app=~"$app"}` |
-| | 当前 TCP 连接数 (stat) | `sum by (app) (gb_connections_current{job="gb_server",app=~"$app"})` |
+| | 运行时长 (stat) | `gb_uptime_seconds{job="gb_server",app=~"$app",instance_name=~"$instance"}`（指标本身已是秒数） |
+| | 当前 TCP 连接数 (stat) | `sum by (instance_name) (gb_connections_current{job="gb_server",app=~"$app"})` |
 | | 构建版本 (table) | `gb_build_info{job="gb_server",app=~"$app"}` |
-| 连接与消息 | 消息吞吐 (timeseries) | `sum by (app) (rate(gb_messages_received_total{...}[$__rate_interval]))`，sent 同理 |
-| | 消息丢弃速率 | `sum by (app, reason) (rate(gb_messages_dropped_total{...}[$__rate_interval]))` |
-| | TCP 新建连接速率 | `sum by (app) (rate(gb_connections_total{...}[$__rate_interval]))` |
-| | 当前连接数 | `sum by (app) (gb_connections_current{...})` |
-| Worker 与背压 | Worker 队列深度 | `max by (app, worker) (gb_worker_queue_depth{...})` |
-| | Worker 过载 (stat) | `max by (app, worker) (gb_worker_overloaded{...})`（0 正常 / 1 过载） |
-| | Worker 待处理 RPC | `max by (app, worker) (gb_worker_pending_rpcs{...})` |
-| | 背压暂停会话 | `sum by (app) (gb_backpressure_paused_sessions{...})` |
+| 连接与消息 | 消息吞吐 (timeseries) | `sum by (instance_name) (rate(gb_messages_received_total{...}[$__rate_interval]))`，sent 同理 |
+| | 消息丢弃速率 | `sum by (instance_name, reason) (rate(gb_messages_dropped_total{...}[$__rate_interval]))` |
+| | TCP 新建连接速率 | `sum by (instance_name) (rate(gb_connections_total{...}[$__rate_interval]))` |
+| | 当前连接数 | `sum by (instance_name) (gb_connections_current{...})` |
+| Worker 与背压 | Worker 队列深度 | `max by (instance_name, worker) (gb_worker_queue_depth{...})` |
+| | Worker 过载 (stat) | `max by (instance_name, worker) (gb_worker_overloaded{...})`（0 正常 / 1 过载） |
+| | Worker 待处理 RPC | `max by (instance_name, worker) (gb_worker_pending_rpcs{...})` |
+| | 背压暂停会话 | `sum by (instance_name) (gb_backpressure_paused_sessions{...})` |
 | RPC | 调用结果速率 | completed / failed / timeout / cancelled 四个 counter 的 `rate(...[$__rate_interval])` |
-| | 往返耗时 P50/P95/P99 | `histogram_quantile(0.95, sum by (le, app) (rate(gb_rpc_duration_seconds_bucket{...}[$__rate_interval])))` |
+| | 往返耗时 P50/P95/P99 | `histogram_quantile(0.95, sum by (le, instance_name) (rate(gb_rpc_duration_seconds_bucket{...}[$__rate_interval])))` |
 | 认证与登录风控 | 登录/限流速率 | success / failed / rate_limited 的 `rate(...[$__rate_interval])` |
-| | 5 分钟增量 | `sum by (app) (increase(gb_auth_login_failed_total{...}[5m]))`、`sum by (app) (increase(gb_auth_rate_limited_total{...}[5m]))`（与告警同口径：100 / 20） |
+| | 5 分钟增量 | `sum by (instance_name) (increase(gb_auth_login_failed_total{...}[5m]))`、`sum by (instance_name) (increase(gb_auth_rate_limited_total{...}[5m]))`（与告警同口径：100 / 20） |
 | 中间件连接 | 连接状态 (stat) | redis / pg / nats / etcd 四个 `*_connected` gauge（0 DOWN 红 / 1 UP 绿） |
 | | 重连与失败速率 | redis/pg 重连尝试与成功、nats 断线、etcd 连接失败 |
 | | NATS 发布与丢弃速率 | `gb_nats_messages_published_total`、`gb_nats_messages_dropped_total` |
-| Lua 热重载 | 热重载次数（1h 增量） | `sum by (app, result) (increase(gb_lua_reload_total{...}[1h]))` |
-| | 生效的 Lua 版本 (stat) | `gb_lua_version_info{...} == 1`，图例 `{{app}} / w{{worker}} v{{version}}` |
+| Lua 热重载 | 热重载次数（1h 增量） | `sum by (instance_name, result) (increase(gb_lua_reload_total{...}[1h]))` |
+| | 生效的 Lua 版本 (stat) | `gb_lua_version_info{...} == 1`，图例 `{{instance_name}} / w{{worker}} v{{version}}` |
 
-> 表中 `{...}` 省略了公共标签 `job="gb_server",app=~"$app"`。完整表达式以 JSON 为准。
+> 表中 `{...}` 省略了公共标签 `job="gb_server",app=~"$app",instance_name=~"$instance"`。所有面板按实例（而非仅按服务）分组，完整表达式以 JSON 为准。
 
 看板使用要点：
 
-- **模板变量 `app`**：`label_values(up{job="gb_server"}, app)`，多选 + All；选单个服务即只看该服务。
+- **模板变量 `app` / `instance`**：分别按服务、按实例（`game1`、`game2`…）多选 + All；可组合筛选，例如只看 `game` 服务的 `game2`。
 - **`$__rate_interval`**：Grafana 按数据源 `timeInterval: 15s` 取至少 4 个采样点，避免稀疏数据时 `rate` 空窗；告警规则里仍用固定 `[5m]`。
 - **No data 属正常**：指标按首次使用出现（`gb_messages_*` 要收发、`gb_auth_*` 只在有认证接口的进程、`gb_rpc_duration_seconds_*` 只统计成功 RPC）；把时间范围拉长到 1h 或先制造流量。
 - **`gb_build_info` 的 app 标签**：target 自带 `app`（db/game/scene/gateway），Prometheus 默认 `honor_labels: false`，会把进程自报的 app 改名为 `exported_app`；按 `app=~"$app"` 过滤、看 `version` 即可（预置表格已隐藏多余标签）。

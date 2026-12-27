@@ -57,18 +57,15 @@ from pathlib import Path
 LAYOUT = """
 instances:
   db:      [1]
-  game:    [1, 2, 3]
+  game:    [1, 2]
   scene:   [1]
-  gateway: [1, 2, 3]
+  gateway: [1, 2]
   login:   [1]
   mail:    [1]
   chat:    [1]
 
-# 布局便签（不会写进 config.yml）：启动时转成 game/gateway 的 -g 和 game 的 -w。
-# weight 表示该组内每台 game 的机器权重（-w，默认 1）；组权重由 db 按在线 game 的 -w 汇总。
 groups:
   1: { weight: 1, game: [1, 2], gateway: [1, 2] }
-  2: { weight: 1, game: [3], gateway: [3] }
 """
 # ============================================================================
 # ↑↑↑ 每次只需要改这里 ↑↑↑
