@@ -2,11 +2,11 @@
 #
 # 挂载：../../logs:/logs:ro，即项目根 logs/ 目录
 # 文件名规则：<dir>/<service><instance>_<YYYYMMDD_HHMMSS>.log
-#   - 只采服务主日志；*.console.log（后台启动的 stdout 收集）、logs/_panel/ 自动忽略
+#   - 每个服务单独声明 __path__ 并写死 app 标签（与 Prometheus 的 app 标签一致），
+#     避免从 __path__ 通配符提取标签的坑；__path_exclude__ 排除 *.console.log
 #   - C++（spdlog）：[level]|YYYY-MM-DD HH:MM:SS.mmm|t:tid|file:line|message
 #   - Go（zap）：单行 JSON，含 level / ts / msg / service / instance
-#   - 标签 app、instance_name 与 Prometheus 的 job=gb_server/gb_go 标签对齐，
-#     便于在 Grafana 里用同一组标签对照指标与日志；trace_id 保留在行内，用 |= "tid=..." 检索
+#   - trace_id 保留在行内，用 |= "tid=..." 检索
 #   - level 标签归一：C++ 的 warning 映射为 warn，与 Go 一致（原始日志行内容不变）
 server:
   http_listen_port: 9080
@@ -24,15 +24,52 @@ scrape_configs:
       - targets: [localhost]
         labels:
           job: gb_server
-          __path__: /logs/*/*.log
+          app: db
+          __path__: /logs/db/*.log
+          __path_exclude__: /logs/db/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: game
+          __path__: /logs/game/*.log
+          __path_exclude__: /logs/game/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: scene
+          __path__: /logs/scene/*.log
+          __path_exclude__: /logs/scene/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: gateway
+          __path__: /logs/gateway/*.log
+          __path_exclude__: /logs/gateway/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: login
+          __path__: /logs/login/*.log
+          __path_exclude__: /logs/login/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: mail
+          __path__: /logs/mail/*.log
+          __path_exclude__: /logs/mail/*.console.log
+      - targets: [localhost]
+        labels:
+          job: gb_server
+          app: chat
+          __path__: /logs/chat/*.log
+          __path_exclude__: /logs/chat/*.console.log
     pipeline_stages:
-      # 从路径提取服务名与实例名；不匹配的文件（console.log / panel.log）在末尾被丢弃
+      # 从 filename（Promtail 自动附加的绝对路径标签）提取实例名 game1 / game2 等
       - regex:
-          source: __path__
-          expression: '^/logs/(?P<service>[^/]+)/(?P<instance_name>[a-z]+[0-9]+)_[0-9]{8}_[0-9]{6}\.log$'
-      - template:
-          source: app
-          template: '{{ .service }}'
+          source: filename
+          expression: '^/logs/[^/]+/(?P<instance_name>[a-z]+[0-9]+)_[0-9]{8}_[0-9]{6}\.log$'
+      - labels:
+          instance_name:
       # Go JSON 日志
       - json:
           expressions:
@@ -47,19 +84,12 @@ scrape_configs:
       # 级别归一：C++ spdlog 的 warning -> warn，与 Go zap 对齐
       - template:
           source: log_level_norm
-          template: '{{ if eq .log_level "warning" }}warn{{ else }}{{ .log_level }}{{ end }}'
+          template: '{{ if .log_level }}{{ if eq .log_level "warning" }}warn{{ else }}{{ .log_level }}{{ end }}{{ end }}'
       - timestamp:
           source: ts
           format: '2006-01-02T15:04:05.000-0700'
       - timestamp:
           source: cpp_ts
           format: '2006-01-02 15:04:05.000'
-          location: Asia/Shanghai
-      # 既非 Go JSON 也非 C++ 管道格式的行直接丢弃（含 *.console.log）
-      - drop:
-          source: log_level
-          expression: '^$'
       - labels:
-          app:
-          instance_name:
           level: log_level_norm
