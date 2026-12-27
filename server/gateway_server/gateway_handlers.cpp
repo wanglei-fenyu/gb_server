@@ -63,8 +63,8 @@ void GatewayHandlers::Register()
         },
         "ClientMessage");
     net->Listen(gb::MT_Game_ClientEcho,
-        [this](const gb::Meta& meta, gb::SessionPtr, EchoMessage m) {
-            OnGameEcho(meta, std::move(m));
+        [this](const gb::Meta& meta, gb::SessionPtr from_game, EchoMessage m) {
+            OnGameEcho(meta, from_game, std::move(m));
         },
         "EchoMessage");
     net->Listen(gb::MT_Mail_Send,
@@ -267,7 +267,8 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
         Drop("cross group session", msg.player_id());
         return;
     }
-    if (!deps_.pending->Add(msg.sequence(), session, msg.sequence(), NowMs()))
+    if (!deps_.pending->Add(msg.player_id(), msg.sequence(), session, msg.sequence(),
+                            bound.game_instance, NowMs()))
     {
         Drop("pending add failed", msg.player_id());
         return;
@@ -276,7 +277,7 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
     if (!deps_.links->Send(bound.game_instance, meta, msg))
     {
         PendingReply discarded;
-        deps_.pending->Take(msg.sequence(), discarded);   // 回滚等待项
+        deps_.pending->Take(msg.player_id(), msg.sequence(), discarded); // 回滚等待项
         Drop("game link unavailable", msg.player_id());
         return;
     }
@@ -285,19 +286,30 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
                                           {{"target", ForwardKindName(d.kind)}});
 }
 
-void GatewayHandlers::OnGameEcho(const gb::Meta& meta, EchoMessage echo)
+void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game,
+                                 EchoMessage echo)
 {
     if (meta.user_unique_id != echo.player_id())
     {
         IncDropped("player id mismatch");
         return;
     }
-    if (!deps_.pending)
+    if (!deps_.pending || !deps_.links)
         return;
     PendingReply pr;
-    if (!deps_.pending->Take(echo.sequence(), pr))
+    if (!deps_.pending->Take(echo.player_id(), echo.sequence(), pr))
     {
         IncDropped("no pending client");
+        return;
+    }
+    // 回包必须来自该玩家绑定的那条 game 专线：地址横跳/旧连接迟到回包一律丢弃，
+    // 不把别的 game 的响应错投给客户端。
+    const int from_instance = deps_.links->InstanceOfSession(from_game);
+    if (from_instance != pr.game_instance)
+    {
+        LOG_WARN("GatewayHandlers: echo game mismatch player={} expect_game={} from_game={}",
+                 echo.player_id(), pr.game_instance, from_instance);
+        IncDropped("game instance mismatch");
         return;
     }
     const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_ClientEcho, echo.player_id(),

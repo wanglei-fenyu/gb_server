@@ -169,25 +169,37 @@ TEST_CASE("gateway PendingReplyTable add/take/expire", "[unit][gateway]")
 {
     PendingReplyTable t;
     auto s = FakeSession();
+    auto s2 = FakeSession();
     PendingReply out;
 
-    CHECK_FALSE(t.Add(1, nullptr, 1, 0));
-    CHECK(t.Add(1, s, 11, 1000));
+    CHECK_FALSE(t.Add(1001, 1, nullptr, 1, 1, 0));
+    CHECK_FALSE(t.Add(0, 1, s, 1, 1, 0));
+    CHECK_FALSE(t.Add(1001, 1, s, 1, 0, 0));  // 无有效 game_instance 拒绝
+    CHECK(t.Add(1001, 1, s, 11, 2, 1000));
     CHECK(t.Size() == 1);
-    CHECK(t.Add(1, FakeSession(), 12, 1000));  // 覆盖同 sequence
+    // 不同玩家同 sequence 互不覆盖（客户端 sequence 空间各自独立）
+    CHECK(t.Add(1002, 1, s2, 12, 1, 1000));
+    CHECK(t.Size() == 2);
+    CHECK_FALSE(t.Take(1002, 11, out));
+    CHECK(t.Add(1001, 1, s2, 12, 1, 1000));   // 同玩家同 sequence 覆盖，game 也更新
 
-    REQUIRE(t.Take(1, out));
-    CHECK(out.client == s);
+    REQUIRE(t.Take(1001, 1, out));
+    CHECK(out.player_id == 1001);
+    CHECK(out.client == s2);
     CHECK(out.client_sequence == 12);
+    CHECK(out.game_instance == 1);
     CHECK(out.created_ms == 1000);
-    CHECK_FALSE(t.Take(1, out));
+    CHECK_FALSE(t.Take(1001, 1, out));
+    REQUIRE(t.Take(1002, 1, out));
+    CHECK(out.player_id == 1002);
+    CHECK(out.game_instance == 1);
     CHECK(t.Size() == 0);
 
-    CHECK(t.Add(2, s, 2, 0));
-    CHECK(t.Add(3, s, 3, 29999));
+    CHECK(t.Add(1001, 2, s, 2, 1, 0));
+    CHECK(t.Add(1001, 3, s, 3, 1, 29999));
     CHECK(t.Expire(30000, 30000) == 1);       // seq=2 过期，seq=3 还在
     CHECK(t.Size() == 1);
-    CHECK(t.Take(3, out));
+    CHECK(t.Take(1001, 3, out));
 }
 
 // ---------------------------------------------------------------------------

@@ -10,7 +10,8 @@
 //      -> ForwardRouter（黑名单 → 按编号查清单 → 会话绑定）
 //      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享；链路表由 GameDiscovery
 //         从 etcd /gb/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）
-//   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable -> 原客户端会话
+//   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable
+//      -> 校验回包来源 game 专线与绑定实例一致 -> 原客户端会话
 //   mail/chat 段位 -> NatsManager 旁路
 // ============================================================================
 #include "GatewayWorkerLogic.h"

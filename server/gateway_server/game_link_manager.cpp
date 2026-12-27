@@ -89,6 +89,21 @@ bool GameLinkManager::Send(int game_instance, const gb::Meta& meta,
     return false;
 }
 
+int GameLinkManager::InstanceOfSession(const gb::SessionPtr& session) const
+{
+    if (!session)
+        return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!client_)
+        return 0;
+    for (const auto& l : links_)
+    {
+        if (client_->GetSession(l.key) == session)
+            return l.instance;
+    }
+    return 0;
+}
+
 void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
 {
     std::vector<GameLink> desired;

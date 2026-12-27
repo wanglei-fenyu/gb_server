@@ -49,12 +49,13 @@ int GatewayWorkerLogic::OnTick(float elapsed)
     since_maintain_ += elapsed;
     if (since_maintain_ < 1.0f)
         return 0;
-    since_maintain_ = 0.0f;
-    Maintain();
+    const float step = since_maintain_;
+    since_maintain_  = 0.0f;
+    Maintain(step);
     return 0;
 }
 
-void GatewayWorkerLogic::Maintain()
+void GatewayWorkerLogic::Maintain(float elapsed)
 {
     if (!shard_)
         return;
@@ -84,6 +85,20 @@ void GatewayWorkerLogic::Maintain()
     }
     if (shard_->pending)
         shard_->pending->Expire(now, 30000);
+
+    // etcd 只在注册/负载变化时 PUT，单纯 lease keepalive 不产生 watch 事件；
+    // 若 gateway -> game 专线因 IO 错误断开，仅靠 watch 无法及时补连。
+    // 由 shard 0 每 2s 巡检一次链路表，发现断链立即重连，保证每个 game
+    // 稳定保持来自各 gateway 的专线。
+    if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
+    {
+        since_links_check_ += elapsed;
+        if (since_links_check_ >= 2.0f)
+        {
+            since_links_check_ = 0.0f;
+            (*deps_.discovery)->Sync();
+        }
+    }
 }
 
 int GatewayWorkerLogic::OnCleanup()

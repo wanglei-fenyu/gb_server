@@ -201,22 +201,25 @@ size_t SessionDirectory::Size() const
     return by_session_.size();
 }
 
-bool PendingReplyTable::Add(uint64_t sequence, const gb::SessionPtr& client,
-                            uint64_t client_sequence, int64_t now_ms)
+bool PendingReplyTable::Add(uint64_t player_id, uint64_t sequence,
+                            const gb::SessionPtr& client,
+                            uint64_t client_sequence, int game_instance, int64_t now_ms)
 {
-    if (!client)
+    if (!client || player_id == 0 || game_instance <= 0)
         return false;
     PendingReply p;
+    p.player_id       = player_id;
     p.client          = client;
     p.client_sequence = client_sequence;
+    p.game_instance   = game_instance;
     p.created_ms      = now_ms;
-    pending_[sequence] = std::move(p);
+    pending_[Key{player_id, sequence}] = std::move(p);
     return true;
 }
 
-bool PendingReplyTable::Take(uint64_t sequence, PendingReply& out)
+bool PendingReplyTable::Take(uint64_t player_id, uint64_t sequence, PendingReply& out)
 {
-    const auto it = pending_.find(sequence);
+    const auto it = pending_.find(Key{player_id, sequence});
     if (it == pending_.end())
         return false;
     out = it->second;

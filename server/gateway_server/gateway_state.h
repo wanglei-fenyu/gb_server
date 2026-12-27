@@ -16,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace gb::gateway
@@ -111,24 +112,31 @@ private:
 
 struct PendingReply
 {
+    uint64_t       player_id{0};
     gb::SessionPtr client;
     uint64_t       client_sequence{0};
+    /// 转发目标 game 实例：回包必须来自同一条 game 专线，防止地址横跳/串线时错投。
+    int            game_instance{0};
     int64_t        created_ms{0};
 };
 
+/// 等待表按 (player_id, sequence) 复合键索引：不同客户端的 sequence 空间相互独立，
+/// 仅用 sequence 做键会导致多个玩家同序号时互相覆盖、echo 串包。
+/// 每项同时记录目标 game_instance，回包到达时校验来源链路与绑定关系一致。
 class PendingReplyTable
 {
 public:
-    bool Add(uint64_t sequence, const gb::SessionPtr& client,
-             uint64_t client_sequence, int64_t now_ms);
+    bool Add(uint64_t player_id, uint64_t sequence, const gb::SessionPtr& client,
+             uint64_t client_sequence, int game_instance, int64_t now_ms);
     /// 取出并移除；不存在返回 false。
-    bool Take(uint64_t sequence, PendingReply& out);
+    bool Take(uint64_t player_id, uint64_t sequence, PendingReply& out);
     std::size_t Size() const { return pending_.size(); }
     /// 删除超时等待项，返回清理条数。
     std::size_t Expire(int64_t now_ms, int64_t ttl_ms);
 
 private:
-    std::map<uint64_t, PendingReply> pending_;
+    using Key = std::pair<uint64_t, uint64_t>; // (player_id, sequence)
+    std::map<Key, PendingReply> pending_;
 };
 
 } // namespace gb::gateway

@@ -117,6 +117,7 @@ void ClientImpl::Connect(CONNECT_TYPE type, uint32_t id, std::string_view addres
 
 const gb::SessionPtr ClientImpl::GetSession(uint64_t key)
 {
+    std::lock_guard<std::mutex> _lock(_session_key_map_mutex);
     auto it = _session_key_map.find(key);
     if (it != _session_key_map.end())
         return it->second;

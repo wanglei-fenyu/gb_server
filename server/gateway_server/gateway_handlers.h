@@ -65,7 +65,7 @@ public:
 private:
     void OnPing(const gb::SessionPtr& session, const gb::Meta& meta, const Ping& ping);
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session, ClientMessage msg);
-    void OnGameEcho(const gb::Meta& meta, EchoMessage echo);
+    void OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game, EchoMessage echo);
     void OnMailSend(const gb::SessionPtr& session, MailSend msg);
     void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
 

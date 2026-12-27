@@ -35,10 +35,12 @@ public:
     int OnCleanup() override;
 
 private:
-    /// 每秒一次的会话维护：漏报 / idle 超时 / 等待表过期（仅本分片）。
-    void Maintain();
+    /// 每秒一次的会话维护：漏报 / idle 超时 / 等待表过期（仅本分片），
+    /// 并在 shard 0 定期巡检 game 专线，补连意外断开的连接。
+    void Maintain(float elapsed);
 
     Deps                                      deps_;
     std::shared_ptr<gb::gateway::GatewayShard> shard_;
     float                                     since_maintain_{0.0f};
+    float                                     since_links_check_{0.0f};
 };

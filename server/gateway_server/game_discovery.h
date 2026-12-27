@@ -38,13 +38,15 @@ public:
 
     int         Group() const { return group_; }
     std::string Prefix() const;
+    /// 将当前缓存的 game 列表同步到链路表；定时巡检也调用它补连意外断开的专线。
+    /// 必须在 shard 0 Worker 线程调用。
+    void Sync();
 
 private:
     void OnListed(int ec, std::vector<std::string> keys);
     void OnValue(const std::string& key, int ec, std::string value);
     void OnWatch(int64_t watch_id, int ec,
                  const std::vector<gb::EtcdWatchEvent>& events);
-    void Sync();
 
     int                              group_{0};
     std::shared_ptr<GameLinkManager> links_;

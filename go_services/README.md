@@ -10,7 +10,7 @@
 | `login-server` | 5 | 登录/注册 HTTP 入口：`POST /api/register`、`POST /api/login`；走 NATS 找 db 校验、让 game 记录玩家、选同组 gateway | 18500 |
 | `mail-server` | 6 | 邮件：HTTP 入口 + NATS 订阅处理 | 18600 |
 | `chat-server` | 7 | 聊天：HTTP 入口 + NATS 订阅处理 | 18700 |
-| `robot` | — | 全链路自测机器人（客户端，监听任何端口、不注册 etcd），跑完退出 | — |
+| `robot` | — | 可配置用例链的自测/压测机器人（客户端，不监听端口、不注册 etcd），按 `res/config/robot.yml` 执行 | — |
 
 > 登录链路：`login` 收到登录请求 → NATS `gb.auth.login` 调 db 校验密码 → `gb.player.route.pick` 选组/选 game/gateway →
 > `gb.game.<组>.<实例>.player.login` 让 game 记录玩家 → 把 `gateway` 地址、`token` 等返回给客户端。

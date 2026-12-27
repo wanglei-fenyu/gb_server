@@ -319,35 +319,78 @@ python3 ../tools/gen_deploy.py --login 1 --mail 1 --chat 1 --go-bin-dir go_servi
 
 ---
 
-## 10. 全链路自测机器人
+## 10. 全链路自测 / 压测机器人
 
 `cmd/robot` 与 `internal/modules/robot` 与其他 Go 服务同构（复用 `common/msgids`、
 `common/protocol`、`common/tcpframe`），区别只是**主动发起请求的客户端**：不监听 HTTP、不注册 etcd，
-跑一遍就退出，成功打印 `PASS` 并返回 0，适合 CI / 本地一键自测。
+按 `res/config/robot.yml` 的用例编号数组执行，成功打印 `PASS` 并返回 0，适合 CI / 本地一键自测与压测。
 
 ```bash
 # 先启动整套服务（项目根）
-start_all.bat            # Windows；Linux 用 ./start_all.sh
+start_all.bat                       # Windows；Linux 用 ./start_all.sh
 
-# 一键自测（会按端口公式推导 login 的 go_http 地址）
-start_robot.bat -n 3      # Windows；Linux 用 ./start_robot.sh -n 3
+# 查看已注册用例 / 校验执行计划（不发网络请求）
+start_robot.bat -list
+start_robot.bat -dry-run -cases 1,2,3,4,5,6
+
+# 默认 smoke 计划（按 robot.yml 的 target.login_url；传 -i ID 或 -login URL 才覆盖）
+start_robot.bat                     # Linux 用 ./start_robot.sh
+
+# 覆盖用例、账号、并发与时长
+start_robot.bat -cases 5 -concurrency 50 -duration 60s -u robot -p robot_pass
 # 或直接
-go_services/bin/robot -login http://127.0.0.1:18500 -u robot -p robot_pass -n 3
+go_services/bin/robot -login http://127.0.0.1:18500 -config res/config/robot.yml -cases @gate_echo
 ```
 
-链路（每一步失败都会打印 `FAIL` 并返回 1）：
+### 用例编号与扩展
 
-```
-POST /api/register  → login → db gb.auth.register（查重并创建账号）
-POST /api/login      → login → db gb.auth.login → db gb.player.route.pick
-                     → game gb.game.<g>.<i>.player.login
-                       （game 记录玩家 → 加载数据 → 选同组 gate → 写花名册）
-                     ← 返回 gate 地址
-TCP 连 gate         → 协议层 ping / pong（gate 轻量路径秒回）
-                     → ClientMessage(type 40001) → gate 查花名册绑定会话
-                     → 同组 game 的 TCP 专线 → EchoMessage(type 40002) 原路回包
+用例是**可组合的步骤**，同一个虚拟用户按 `run.cases` 数组顺序在同一 Session 上执行；
+编号只增不复用，用例声明 `requires` 后，配置只写后续步骤也会自动补齐前置步骤。
+
+| 编号 | 名称 | requires | 说明 |
+|---|---|---|---|
+| 1 | `register` | — | `POST /api/register`，409 视为幂等成功（`strict: true` 可改为失败） |
+| 2 | `login` | 1 | `POST /api/login` → db 登录/选址 → game 玩家登录，拿到 gate 地址 |
+| 3 | `connect_gate` | 2 | TCP 连 gate（帧格式与 C++ `gb::MessageStream` 一致） |
+| 4 | `heartbeat` | 3 | 协议层 ping / pong 校验时间戳 |
+| 5 | `client_echo` | 3 | `ClientMessage(40001)` → `EchoMessage(40002)`，条数/包体可配 |
+| 6 | `disconnect` | 3 | 主动断连，触发 game/scene 离线通知 |
+
+新增用例只需在 `internal/modules/robot/cases/` 新建文件，实现 `robot.Case`（`ID/Name/Requires/Run`）
+并在 `init()` 调用 `robot.Register`；编号登记在 `cases/ids.go`，配置层、调度器与报告无需改动。
+`run.cases` 可混用编号与 `@场景名`（场景定义在 `robot.yml` 的 `scenarios`）。
+
+### 配置要点（`res/config/robot.yml`）
+
+- `accounts.mode`：`fixed`（列表，支持 `user:pass`）/ `range`（前缀+起止+补零）/ `file`（CSV）/ `random`；
+  多机压测用 `shard_index` / `shard_total` 切分账号池，避免撞号。
+- `load`：`concurrency` 并发 VU、`ramp_up` 爬坡、`iterations`/`duration` 停止条件、
+  `think_time` 轮间思考时间（支持 `[min,max]`）、`qps_limit` 全局令牌桶限速。
+- `on_error`：`abort_vu` / `continue` / `fail_fast`、`error_rate_stop` 错误率熔断、`retries` 重试。
+- `report`：`console` 进度与分用例 P50/P95/P99/Max/错误分布，`json` 落盘报告（可用 `-run-id` 关联）。
+- 命令行 `-cases` / `-u` / `-p` / `-n` / `-payload` / `-concurrency` / `-duration` / `-iterations` / `-config`
+  可覆盖配置文件；找不到 `robot.yml` 时自动回退为原来的单账号全链路自测（兼容旧巡检脚本）。
+
+### 常驻在线（一直连着 gate）
+
+普通模式每轮结束都会 `Close()` 连接；要**长期保持在线**（观察在线人数、连接稳定性、长连接内存等），
+开启 `keep_alive` 模式：每个 VU 只上线一次（注册/登录/连 gate），之后连接不关闭，
+按 `ping_interval` 定时发 ping/pong，可选按 `echo_interval` 发业务消息；
+断线时自动重新登录并重连，直到 `load.duration` 到期或 Ctrl+C 优雅退出并输出报告。
+
+```bash
+start_robot.bat -keep-alive                                        # 无限常驻，Ctrl+C 停
+start_robot.bat -keep-alive -duration 10m                          # 保持在线 10 分钟
+start_robot.bat -keep-alive -cases @online -concurrency 50 \
+                -ping-interval 5s -echo-interval 2s                # 50 个常驻玩家 + 定期 echo
 ```
 
-帧格式由 `internal/common/tcpframe` 实现：`Magic(322122) + meta_size(30) + data_size +
-message_size` 共 24B 头，接 30B `Meta` 与 protobuf body，与 C++ `gb::MessageStream` 一致。
-`internal/modules/robot` 的 HTTP / TCP 均可注入，单测用 `net.Pipe` 覆盖全链路，不需要真实服务。
+对应 `robot.yml` 的 `keep_alive` 节：`enabled`、`ping_interval`（默认 5s，上限 20s）、
+`echo_interval`（0=不发）、`echo_messages`（0=沿用 `cases_params[5].messages`）、
+`reconnect`（默认 true）、`reconnect_delay`（默认 3s）。
+
+> 服务端 `heartbeat.client` 为 `interval_sec: 10` / `miss: 3`（约 30s 未心跳会踢掉会话），
+> 所以 `ping_interval` 必须明显小于 30s。常驻模式不允许包含用例 6 `disconnect`，
+> 且会自动补齐用例 4 `heartbeat`（配了 `echo_interval` 时补齐用例 5），心跳与 echo 均计入分用例统计。
+
+`internal/modules/robot` 的 HTTP / TCP 均可注入，单测用 `net.Pipe` 覆盖全链路、多 VU 调度与保活重连，不需要真实服务。

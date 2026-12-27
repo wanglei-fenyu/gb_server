@@ -34,6 +34,9 @@ public:
     bool Has(int game_instance) const;
     bool Send(int game_instance, const gb::Meta& meta,
               const google::protobuf::Message& msg);
+    /// 按收到回包的专线会话反查所属 game 实例；不在链路表中返回 0。
+    /// 用于校验回包确实来自该玩家绑定的 game，防止串线错投。
+    int  InstanceOfSession(const gb::SessionPtr& session) const;
 
     /// 用 etcd 发现结果同步链路表：新增 Connect、地址变化重连、消失断开。
     /// 只由发现回调所在线程调用（当前是 shard 0 Worker）；内部加锁，
