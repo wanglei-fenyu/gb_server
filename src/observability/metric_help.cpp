@@ -57,7 +57,9 @@ void RegisterBuiltinHelp()
         r.SetHelp("gb_nats_reconnects_total", "Total NATS reconnections.");
         r.SetHelp("gb_nats_messages_published_total", "Total NATS messages published.");
         r.SetHelp("gb_nats_messages_dropped_total",
-                  "Total NATS publish/request attempts dropped while disconnected.");
+                  "Total NATS messages dropped (disconnected publish/request, invalid meta, no worker or no handler).");
+        r.SetHelp("gb_nats_shard_dispatch_skipped_total",
+                  "Total sharded NATS messages skipped by the type dispatcher (e.g. responses).");
 
         r.SetHelp("gb_etcd_connected", "etcd connection state (1=connected).");
         r.SetHelp("gb_etcd_connect_failures_total", "Total etcd connect failures.");

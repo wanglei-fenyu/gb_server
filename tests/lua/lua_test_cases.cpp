@@ -77,10 +77,14 @@ int RunAndReport(const char* label, const char* subdir, int default_timeout_ms)
 
 TEST_CASE("Lua unit tests", "[lua][lua-unit]")
 {
-    REQUIRE(RunAndReport("unit", "unit", 8000) == 0);
+    const int rc = RunAndReport("unit", "unit", 8000);
+    luatest::ResetTestGlobals();
+    REQUIRE(rc == 0);
 }
 
 TEST_CASE("Lua integration tests", "[lua][lua-integration]")
 {
-    REQUIRE(RunAndReport("integration", "integration", 25000) == 0);
+    const int rc = RunAndReport("integration", "integration", 25000);
+    luatest::ResetTestGlobals();
+    REQUIRE(rc == 0);
 }

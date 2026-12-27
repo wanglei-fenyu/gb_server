@@ -4,14 +4,14 @@
 //
 // 三层判定，顺序固定（对应整体方案）：
 //   ① 黑名单：命中直接丢（优先级最高，protected 由 MessageCatalog 保证拉黑不了）
-//   ② 段位查表：segment = type / message_stride；查 config.yml 的 message_routes
+//   ② 按编号查清单：MessageCatalog::Find(type) 得到 transport/app/subject/group_scoped
+//      （message_ids.yml 是唯一事实源，不再有 config.yml 的 message_routes 第二份表）
 //   ③ 会话绑定 / 同组校验：TCP 专线段必须先绑定玩家，且只能走同组 game
 //
 // 决策结果只是一个结构体，怎么发（TCP 专线 / NATS / 本地回包）由适配层决定，
 // 因此这里可以完整单测所有分支，不需要网络。
 // ============================================================================
 #include "network/router/message_catalog.h"
-#include "misc/runtime_config.h"
 
 #include <cstdint>
 #include <map>
@@ -47,9 +47,10 @@ struct ForwardDecision
 class ForwardRouter
 {
 public:
-    /// catalog 为 message_ids.yml 视图（已 ApplyBlacklist）；routes 来自 config.yml。
+    /// catalog 为 message_ids.yml 视图（已 ApplyBlacklist），同时是段位路由的唯一事实源；
+    /// app_type_by_name 来自 config.yml 的 service_types，把清单里的 app 名换成 APP_TYPE 数字。
     ForwardRouter(std::shared_ptr<gb::net::MessageCatalog> catalog,
-                  std::map<int, gb::config::RouteRule> routes);
+                  std::map<std::string, int> app_type_by_name);
 
     /// @param bound 客户端会话是否已绑定玩家（花名册校验通过）
     ForwardDecision Decide(uint32_t type, bool bound) const;
@@ -57,8 +58,10 @@ public:
     static bool IsInternalSegment(int segment) { return segment >= 0 && segment < 4; }
 
 private:
+    int AppTypeOf(const std::string& name) const;
+
     std::shared_ptr<gb::net::MessageCatalog> catalog_;
-    std::map<int, gb::config::RouteRule>     routes_;
+    std::map<std::string, int>               app_type_by_name_;
 };
 
 } // namespace gb::gateway

@@ -34,11 +34,17 @@ std::string At(const std::string& path)
 
 } // namespace
 
-std::set<int> RuntimeConfig::RegisteredSegments() const
+int RuntimeConfig::AppTypeOf(const std::string& service) const
 {
-    std::set<int> out;
-    for (const auto& [seg, rule] : routes)
-        out.insert(seg);
+    const auto it = app_type_by_name.find(service);
+    return it == app_type_by_name.end() ? 0 : it->second;
+}
+
+std::set<std::string> RuntimeConfig::ServiceNames() const
+{
+    std::set<std::string> out;
+    for (const auto& [name, type] : app_type_by_name)
+        out.insert(name);
     return out;
 }
 
@@ -75,41 +81,20 @@ bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::str
         return false;
     }
 
-    out.message_stride = Scalar<int>(root, "message_stride", 10000);
-    out.virtual_nodes  = Scalar<int>(root, "virtual_nodes", 64);
-    if (out.message_stride < 2 || out.message_stride > 1000000)
-    {
-        err = At("message_stride") + " 非法: " + std::to_string(out.message_stride);
-        return false;
-    }
+    out.virtual_nodes = Scalar<int>(root, "virtual_nodes", 64);
 
-    // ---- message_routes ----
-    if (YAML::Node routes = root["message_routes"]; routes && routes.IsMap())
+    // ---- service_types：name → app_type 反查表 ----
+    // 清单里的 app 是服务名，网关转发时需要换成 APP_TYPE 数字；映射只在这里维护一份。
+    if (YAML::Node types = root["service_types"]; types && types.IsMap())
     {
-        for (auto it = routes.begin(); it != routes.end(); ++it)
+        for (auto it = types.begin(); it != types.end(); ++it)
         {
-            int seg = -1;
-            try { seg = it->first.as<int>(); }
-            catch (const YAML::Exception&) { err = At("message_routes") + " 的段位键必须是整数"; return false; }
-            const YAML::Node& n = it->second;
-            RouteRule r;
-            r.segment      = seg;
-            r.app_type     = Scalar<int>(n, "app_type", 0);
-            r.name         = Scalar<std::string>(n, "name", "");
-            r.transport    = Scalar<std::string>(n, "transport", "tcp");
-            r.subject      = Scalar<std::string>(n, "subject", "");
-            r.group_scoped = Scalar<bool>(n, "group_scoped", false);
-            if (r.name.empty() || r.app_type <= 0 || (r.transport != "tcp" && r.transport != "nats"))
-            {
-                err = At("message_routes." + std::to_string(seg)) + " 字段非法（需要 name/app_type/transport）";
-                return false;
-            }
-            if (r.transport == "nats" && r.subject.empty())
-            {
-                err = At("message_routes." + std::to_string(seg)) + " 走 nats 必须配 subject";
-                return false;
-            }
-            out.routes[seg] = std::move(r);
+            int app_type = 0;
+            try { app_type = it->first.as<int>(); }
+            catch (const YAML::Exception&) { continue; }
+            const std::string name = Scalar<std::string>(it->second, "name", "");
+            if (app_type > 0 && !name.empty())
+                out.app_type_by_name[name] = app_type;
         }
     }
 

@@ -42,9 +42,14 @@ subject 上：队列组正常分活，旁路的监听（监控/审计）也能�
 |---|---|---|---|
 | 广播订阅 | `Subscribe(subject, handler)` | `nats.Subscribe(subject, fn[, mode])` | `Handle(subject, "", h)` |
 | 队列订阅 | `QueueSubscribe(subject, queue, handler)` | `nats.QueueSubscribe(subject, queue, fn[, mode])` | `Handle(subject, queue, h)` |
-| 分片订阅（多 Worker） | `RegisterShardSlot(subject, queue, worker_index, key_of, handler)` | `nats.SubscribeSharded(subject, queue, fn[, mode])` | 无（Go 单进程，靠多实例 + 队列组） |
+| 分片订阅（多 Worker，一个主题一个回调） | `RegisterShardSlot(subject, queue, worker_index, key_of, handler)` | `nats.SubscribeSharded(subject, queue, fn[, mode])` | 无（Go 单进程，靠多实例 + 队列组） |
+| 分片订阅（多 Worker，一个主题多个编号） | `RegisterShardTypeHandler(subject, queue, worker_index, type, handler)` | `nats.SubscribeShardedType(subject, queue, msg_type, fn[, mode])` | `HandleDispatcher(subject, queue, d)`（`d.Register(type, h)`） |
 | 发布 | `Publish(subject, meta, ...)` | `nats.Publish(subject, meta_bytes, ...)` | `Publish / PublishEvent` |
 | 请求 | `Request<Proto>(...)` / `AsyncRequest` | `nats.AsyncRequest(...)` / `nats.Await` | `Call(...)` |
+
+不管哪种订阅形态，**选线程只由 `Router::ResolveWorkerIndex(type, player_id)` 决定**：
+Stateless 走 `key % N`、Stateful 查实体路由表、`player_id == 0` 落主线程、Stateful 未绑定直接丢。
+进到目标 Worker 线程后再按 `meta.type` 查该槽位的回调表，和 TCP 的 `FindListenFunction` 同一套查法。
 
 带类型的 `Subscribe<Proto>` / `QueueSubscribe<Proto>` 只是多了一步自动解码，规则一样。
 subject 构造器在：
@@ -67,21 +72,32 @@ subject 构造器在：
 - **编号**：普通 Worker 是 1..N；主线程 Worker 是 0，只管 `user_unique_id == 0` 的系统消息和框架任务。
 - **状态按片拆**：`gb::ShardSet<T>` 每片一个独立对象，只有所属 Worker 线程访问，正常路径不用加锁；
   确实要跨线程只读的汇总（如 game 汇总各片玩家数）用原子变量。
-- **TCP 和 NATS 用同一套取模**：`ShardIndexOf(key, N) = key % N`，对应 Worker 下标 `shard + 1`。
-  所以同一个玩家无论从 TCP 来还是 NATS 来，都落在同一个 Worker 上。
-- **处理器表按槽位分**：`NetworkManager` 每个槽位一份 Listen/RPC 表；注册时按当前线程所属 Worker 归位，
-  查找时先查目标槽位，没有就回退槽位 0（兼容全局处理器和单测）。
+- **TCP 和 NATS 用同一个决策者**：都是 `Router::ResolveWorkerIndex(type, player_id)`，
+  Stateless 下等价于 `ShardIndexOf(key, N) = key % N`（Worker 下标 `shard + 1`），
+  Stateful 下查实体路由表。同一个玩家无论从 TCP 来还是 NATS 来，都落在同一个 Worker 上。
+- **处理器表按槽位分**：`NetworkManager` 每个槽位一份 Listen/RPC 表；NATS 分片订阅
+  （`NatsShardHandlerTable`）同样是每个槽位一份「编号 → 回调」表，加一个默认回调位。
+  注册时按当前线程所属 Worker 归位，查找时先查目标槽位，没有就回退槽位 0
+  （兼容全局处理器和单测），但**投递线程不变**。
 
-NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `RegisterShardSlot` 只**登记**自己槽位的 handler，
-`ServerApp::OnStartup()` 等登记完后调一次 `ActivateSharded()`，对每个 `(queue, subject)` 只建**一条**订阅。
-消息到了以后按 `key_of(meta, body)` 算出目标 Worker，再 `PostToWorker` 交过去。细节兜底：
+NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `RegisterShardSlot`（或按编号调
+`RegisterShardTypeHandler`）只**登记**自己槽位的 handler，`ServerApp::OnStartup()` 等登记完后
+调一次 `ActivateSharded()`，对每个 `(queue, subject)` 只建**一条**订阅。
+消息到了以后：拆 30 字节 Meta → Router 选目标 Worker → `PostToWorker` → 在目标线程里
+按 `meta.type` 二次分发到真正的回调。细节兜底：
 
-- 取不到 key（或为 0）→ 在普通 Worker 里轮询；
-- `key_of` 抛异常 → 回退用 `meta.user_unique_id`；
-- 目标槽位没登记 → 回退槽位 0；
-- 没有普通 Worker（Lua 单测）→ 登记即生效，在槽位 0 执行；
-- 同一 Worker 重复登记同一个 `(queue, subject)` → 替换 handler，不多建订阅；
+- `meta.user_unique_id` 缺失（老消息）→ 用主题登记的 `key_of` 从 body 补齐身份，**只补身份不参与选线程**；
+- `key_of` 抛异常 / 补不到 → 按系统消息落主线程；
+- Router 判定丢弃（Stateful 未绑定实体）→ 直接丢并计数，**不回退主线程**，
+  不再有「先投错线程再查实体表转发」的补丁逻辑；
+- 目标槽位没登记回调 → 按槽位 0 的全局表兜底，但仍在目标 Worker 线程执行；
+- 没有普通 Worker（Lua 单测）→ 固定槽位 0，登记即生效；
+- 同一 Worker 重复登记同一个 `(queue, subject)` → 替换默认回调；同编号重复登记 → 后者覆盖前者，不多建订阅；
 - `queue` 传空串 → 不进队列组，但同进程仍只有一条订阅。
+
+**请求 / 回复边界**：入站 `Msg` 和 `Request` 都走 Router + 按 type 查回调；`Response` 是请求-回复链路的
+回包，发到一次性 inbox 由 `OnNatsInboxMsg` 直接唤醒发起方（Go 侧由 `RequestMsgWithContext` 收），
+不进 type 表。C++ 的 `ReplyMeta` / Go 的 `protocol.ReplyMeta` 都沿用请求的 `type` 和 `sequence`。
 
 各服务当前的分片范围：
 
@@ -114,17 +130,25 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
   - scene 不参与分组（`-g` 只对 game/gateway 生效，scene 的组号为 -1），所以订阅用
     `ScenePlayerOfflineSubscribeSubject(group)`：有组号就精确订阅，没有（<=0）就通配订阅
     `gb.scene.*.broadcast.player.offline`。
-  - 收到后按 `player_id` 找挂载该玩家的场景 Owner Worker，执行 `EvictPlayer` + `SubmitUnbind`；
-    不在任何场景的直接忽略。相关指标：`gb_gateway_offline_notify_total{target,result}`、
-    `gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`、`gb_game_player_offline_total{result}`。
-  - 注意：NATS 分片订阅按 key 取模，不查实体路由表；以后 scene 若要从 NATS 收玩家消息，
-    需要另加“按实体表找目标 Worker”的回调，或者让玩家消息继续只走 TCP。
+  - 收到后 Router 按实体路由表把消息直接投到挂载该玩家的场景 Owner Worker，
+    执行 `EvictPlayer` + `SubmitUnbind`；不在任何场景的直接忽略并计数。相关指标：
+    `gb_gateway_offline_notify_total{target,result}`、`gb_scene_offline_removed_total`、
+    `gb_scene_offline_ignored_total`、`gb_game_player_offline_total{result}`。
+  - 玩家未绑定实体时 Router 在入口就丢消息（`MT_Scene_PlayerOffline`=30 不在
+    `AllowUnboundTypes` 里），不会再进 handler；语义与原来的「忽略」等价，但
+    `gb_scene_offline_ignored_total` 与 id/group 校验不再执行。
+  - scene 现在可以放心从 NATS 收玩家消息：选线程统一走 Router 的实体表，
+    不再受「按 key 取模」限制，也不需要另加转发回调。
 
 **给新 C++ 服务接多 Worker 的顺序**：`OnServerInit()` 里按 `WorkerShardCount()` 建 `ShardSet<T>`
-→ 覆写 `CreateWorkerLogic(shard_index, shard_count)` → `OnStartup()` 里注册 TCP 处理器（自动落到当前槽位）
-或调 `RegisterShardSlot(..., CurrentWorkerIndex(), key_of, handler)`；有状态服务再在 `OnInit()` 里把 Router
-设为 `Stateful`、登记兜底入口类型，并用 `SubmitBindSingle/SubmitUnbind` 维护归属。
-改 `worker.<服务>` 不会热生效，要重启对应实例。
+→ 覆写 `CreateWorkerLogic(shard_index, shard_count)` → `OnStartup()` 里注册 TCP 处理器（自动落到当前槽位），
+或调 `RegisterShardSlot(..., CurrentWorkerIndex(), key_of, handler)`（一个主题一个回调）／
+`RegisterShardTypeHandler(..., CurrentWorkerIndex(), type, handler)`（一个主题多个编号）；
+有状态服务再在 `OnInit()` 里把 Router 设为 `Stateful`、登记兜底入口类型，并用
+`SubmitBindSingle/SubmitUnbind` 维护归属。改 `worker.<服务>` 不会热生效，要重启对应实例。
+
+实现见 `src/middleware/nats/nats_shard_dispatch.h/.cpp`（分发骨架，可单测）与
+`src/middleware/nats/nats_manager.cpp`（nats.c 接线）。单测：`tests/unit/nats_shard_dispatch_test.cpp`。
 
 ## 6. 广播的边界和坑
 
@@ -148,19 +172,42 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ## 8. 新增服务 / 新增事件怎么加
 
-1. 在 `res/config/config.yml` 的 `service_types` 和 `instances` 里加服务；需要通道的补 `message_routes`。
+1. 在 `res/config/config.yml` 的 `service_types` 和 `instances` 里加服务；消息编号与段位路由统一在
+   `message_ids.yml` 登记（不再有 `message_routes` 第二份表）。
 2. 无状态服务用 `QueueSubscribe(subject, QueueName("<svc>"), ...)`；
    有状态服务用 `InstancePrefix("<svc>", group, instance)` 拼自己的专属 subject。
 3. 广播事件统一用 `BroadcastSubject` / `GroupBroadcastSubject` / `GroupAllBroadcastSubject`，别手写字符串。
 4. 新的命名形态先改 `tests/fixtures/nats_subjects.yml`，让 C++ 和 Go 单测同时通过。
+
+### 新增一条消息要改哪几个文件（已有段位内）
+
+1. `res/config/message_ids.yml` 加一行：`segment + index + name + proto + transport + app [+ subject/group_scoped]`。
+   这一行同时也是路由规则：`app` 名必须在 `config.yml` 的 `service_types` 里（由它反查 APP_TYPE 数字），
+   且与**同段位其它条目**的 `transport / app / subject / group_scoped` 完全一致；启动自校验会检查。
+2. `res/proto/msg.proto` 加消息体（如需新结构），重新生成 protobuf。
+3. 业务侧注册回调：
+   - C++ TCP：`NetworkManager::Listen(type, ...)`；
+   - C++ NATS 分片：`RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler)`，
+     或老接口 `RegisterShardSlot`（一个主题一个回调）；
+   - Go NATS：`Dispatcher.Register(type, handler)`（一个主题多个编号）；
+   - Go HTTP：按路径注册 handler，调用 `Call` 时带上 `msgids.TypeXxx`，不要传 0。
+4. 对应的 C++ / Go 常量表若由清单生成则不用手改；当前仍需同步
+   `src/network/router/message_type.h` 与 `go_services/internal/common/msgids/msgids.go`。
+
+`message_ids.yml` 是编号与段位路由的唯一事实源：`message_stride` 只在它一份，
+`virtual_nodes` 只在 `config.yml` 一份（一致性 hash 的静态精度系数，不随 etcd 在线实例变化）。
+网关按 `type` 查清单转发，**加消息不加主题、不加订阅**——主题数恒等于段位数。
 
 ## 9. 相关文件与测试
 
 - `src/misc/nats_subject.h/.cpp`、`tests/unit/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
 - 共享契约：`tests/fixtures/nats_subjects.yml`
-- 多 Worker：`src/worker/sharding.h`、`src/network/manager/network_manager.cpp`、
-  `src/middleware/nats/nats_manager.cpp`、`server/*/*_shard.h`、`tests/unit/sharding_test.cpp`
+- 多 Worker：`src/worker/sharding.h`、`src/network/router/router.*`、`src/network/manager/network_manager.cpp`、
+  `src/middleware/nats/nats_manager.cpp`、`src/middleware/nats/nats_shard_dispatch.*`、
+  `go_services/internal/common/natsclient/dispatcher.go`、`server/*/*_shard.h`、
+  `tests/unit/sharding_test.cpp`、`tests/unit/nats_shard_dispatch_test.cpp`、
+  `go_services/internal/common/natsclient/dispatcher_test.go`
 - scene 实体路由：`server/scene_server/scene_shard.*`、`scene_handlers.*`、`SceneWorkerLogic.*`、
   `tests/unit/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`

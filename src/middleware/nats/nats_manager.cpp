@@ -1,5 +1,7 @@
 #include "middleware/nats/nats_manager.h"
+#include "middleware/nats/nats_shard_dispatch.h"
 #include "log/log.h"
+#include "network/manager/network_manager.h"
 #include "observability/metrics.h"
 #include "observability/trace.h"
 #include "worker/worker_manager.h"
@@ -146,13 +148,15 @@ std::string NatsManager::GenInbox()
 
 struct NatsShardSub
 {
-    std::string  subject;
-    std::string  queue;
+    std::string    subject;
+    std::string    queue;
+    /// 老消息没在 Meta 里填 player_id 时的身份补全器（不参与选线程）。
     NatsShardKeyFn key_of;
-    std::mutex   mutex;
+    std::mutex     mutex;
     /// 槽位下标 = Worker 下标：0 = 主线程，1..N = Normal Worker。
-    std::array<std::shared_ptr<NatsHandler>, kMaxWorkerSlots> slots{};
-    std::atomic<uint64_t> round_robin{0};
+    /// 每个槽位存一个框架统一生成的「分发入口」，入口内部按 meta.type
+    /// 读显式的编号表二次分发（见 nats_shard_dispatch.h）。
+    NatsShardHandlerTable handlers;
     std::atomic<bool>     active{false};
 };
 
@@ -193,10 +197,41 @@ void NatsManager::RegisterShardSlot(const std::string& subject,
         std::lock_guard<std::mutex> slot_lock(entry->mutex);
         if (key_of && !entry->key_of)
             entry->key_of = std::move(key_of);
-        entry->slots[worker_index] = std::make_shared<NatsHandler>(std::move(handler));
+        entry->handlers.RegisterDefault(worker_index, std::move(handler));
     }
 
     // 单测/无 Normal Worker 环境：无需等待 App::OnStartup 批量激活，登记即建立订阅。
+    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+        ActivateSharded();
+}
+
+void NatsManager::RegisterShardTypeHandler(const std::string& subject,
+                                           const std::string& queue,
+                                           size_t             worker_index,
+                                           uint32_t           message_type,
+                                           NatsHandler        handler)
+{
+    if (worker_index >= kMaxWorkerSlots)
+    {
+        LOG_ERROR("[NatsManager] RegisterShardTypeHandler '{}' worker_index {} out of range (max {})",
+                  subject, worker_index, kMaxWorkerSlots - 1);
+        return;
+    }
+    if (!handler)
+        return;
+
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        auto& entry = sharded_subs_[ShardSubMapKey(queue, subject)];
+        if (!entry)
+        {
+            entry          = std::make_shared<NatsShardSub>();
+            entry->subject = subject;
+            entry->queue   = queue;
+        }
+        entry->handlers.RegisterType(worker_index, message_type, std::move(handler));
+    }
+
     if (WorkerManager::Instance()->NormalWorkerCount() == 0)
         ActivateSharded();
 }
@@ -258,12 +293,7 @@ void NatsManager::ActivateSharded()
             continue;
         }
 
-        size_t slots = 0;
-        {
-            std::lock_guard<std::mutex> slot_lock(sub->mutex);
-            for (const auto& h : sub->slots)
-                if (h) ++slots;
-        }
+        const size_t slots = sub->handlers.EntryCount();
         sub->active.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
@@ -836,54 +866,46 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
 
     natsMsg_Destroy(msg);
 
-    // ── 进程级分片订阅：按 key 选分片 Worker 执行 ──────────────────
+    // ── 进程级分片订阅：Router 选线程 → 目标线程按 meta.type 二次分发 ──
     if (ctx->shard_sub)
     {
-        auto         sub  = ctx->shard_sub;
-        Meta         meta{};
+        auto                 sub = ctx->shard_sub;
+        Meta                 meta{};
         std::vector<uint8_t> body;
-        if (payload.size() >= sizeof(Meta))
+        if (payload.size() < sizeof(Meta))
         {
-            std::memcpy(&meta, payload.data(), sizeof(Meta));
-            body.assign(payload.begin() + sizeof(Meta), payload.end());
+            gb::metrics::Registry::Instance().Inc(
+                "gb_nats_messages_dropped_total", {{"reason", "invalid_meta"}});
+            LOG_WARN("[NatsManager] sharded message '{}' has invalid meta ({} bytes)",
+                     subject, payload.size());
+            return;
+        }
+        std::memcpy(&meta, payload.data(), sizeof(Meta));
+        body.assign(payload.begin() + sizeof(Meta), payload.end());
+
+        // 老消息没在 Meta 里带 player_id 时按主题登记的身份补全器补齐；
+        // 补齐后仍由 Router 统一决策，NatsManager 不再自己算分片。
+        const uint64_t player_id = CompleteShardPlayerId(meta, body, sub->key_of);
+
+        const size_t target = ResolveShardWorkerIndex(
+            NetworkManager::Instance()->GetRouter(), meta.type, player_id,
+            WorkerManager::Instance()->NormalWorkerCount());
+        if (target == Router::kInvalidWorkerIndex)
+        {
+            // Stateful 未绑定实体等：Router 判定丢弃，绝不回退主线程，
+            // 否则又会出现「先投错线程、再查实体表转发」的补丁逻辑。
+            gb::metrics::Registry::Instance().Inc(
+                "gb_nats_messages_dropped_total", {{"reason", "no_worker"}});
+            LOG_DEBUG("[NatsManager] sharded message '{}' type {} player {} has no worker",
+                      subject, meta.type, player_id);
+            return;
         }
 
-        const size_t count = WorkerManager::Instance()->NormalWorkerCount();
-        uint64_t     key   = meta.user_unique_id;
-        if (sub->key_of)
-        {
-            try
-            {
-                key = sub->key_of(meta, body);
-            }
-            catch (const std::exception& e)
-            {
-                LOG_WARN("[NatsManager] sharded key extractor failed on '{}': {}", subject, e.what());
-                key = meta.user_unique_id;
-            }
-        }
-
-        size_t target = 0;
-        if (count > 0)
-        {
-            const size_t shard = key != 0
-                ? ShardIndexOf(key, count)
-                : static_cast<size_t>(sub->round_robin.fetch_add(1, std::memory_order_relaxed) % count);
-            target = shard + 1;
-        }
-
-        std::shared_ptr<NatsHandler> handler;
-        {
-            std::lock_guard<std::mutex> lock(sub->mutex);
-            if (target < sub->slots.size() && sub->slots[target])
-                handler = sub->slots[target];
-            else if (sub->slots[0])
-            {
-                // 未登记该分片的处理器时回退主线程槽位（保持处理器在所属线程执行）
-                handler = sub->slots[0];
-                target  = 0;
-            }
-        }
+        // 槽位仍是「一个函数」：框架统一生成的分发入口，内部按 meta.type 查编号表。
+        // 目标槽位未登记时按槽位 0 的全局表兜底，但投递线程不变（与 TCP 同构）。
+        auto handler = sub->handlers.Entry(target);
+        if (!handler)
+            handler = sub->handlers.Entry(0);
         if (!handler)
         {
             LOG_DEBUG("[NatsManager] no sharded handler for '{}' target worker {}", subject, target);

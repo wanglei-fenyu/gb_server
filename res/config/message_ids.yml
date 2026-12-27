@@ -6,16 +6,19 @@
 #   index    段内序号，从 1 起，必须 < message_stride
 # 规矩：只增不复用，废弃的消息保留条目并标 deprecated: true（墓碑），
 #       绝不把老号赋给新含义，否则老客户端发的编号会被新协议错解。
-# 启动时校验：编号不重复、index < stride、segment 已在 config.yml 的
-#       message_routes 登记（或为进程内段）、protected 中的编号必须存在。
+# 本清单是编号与段位路由的唯一事实源：每条消息的
+#       transport / app / subject / group_scoped 就是网关的转发规则。
+#       app 是服务名，由 config.yml 的 service_types 反查成 APP_TYPE 数字。
+# 启动时校验：编号不重复、index < stride、protected 中的编号必须存在、
+#       跨进程段位（segment >= 4）字段完整且同段位内路由规则一致、
+#       app 已在 service_types 登记；配歪直接启动失败。
+# 加一条消息只需在这里加一行（同段位内字段与该段位其它条目保持一致）；
+#       同段位要换传输/主题，得整段一起改，别只改一条。
 # 黑名单（config.yml 的 blacklist / etcd 热更新）优先级高于路由表，
 #       但 protected 里的编号禁止拉黑，配置加载时 fail-fast。
 # ============================================================================
 
 message_stride: 10000
-
-# 一致性 hash 定组时每个组的虚拟节点数（玩家首次登录选址用）
-virtual_nodes: 64
 
 # 保命编号：心跳、注册、登录、选址。拉黑它们会导致全服掉线，禁止。
 protected: [10, 11, 20, 21, 23]

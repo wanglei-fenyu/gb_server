@@ -112,8 +112,9 @@ Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，�
 1. 把可执行文件编出来（C++ 放 `build/<类型>/<类型>/bin`，Go 放 `go_services/bin`），记下
    `app_type` 和要监听的端点类别。
 2. 在 `res/config/config.yml` 的 `service_types` 加一行（键就是新的 `app_type`，`kinds` 要和下面一致）；
-   用到新的端点类别时在 `port_bases` 里补基准端口。需要走消息路由的，同时补 `message_routes` 和
-   `message_ids.yml`（C++ 侧还要实现对应的服务逻辑，见 [配置说明](../res/config/README.md)）。
+   用到新的端点类别时在 `port_bases` 里补基准端口。需要走消息路由的，在 `message_ids.yml`
+   登记新段位/消息（清单即唯一路由表，不再有 `message_routes`）；
+   C++ 侧还要实现对应的服务逻辑，见 [配置说明](../res/config/README.md)。
 3. 在 `tools/services.json` 的 `services` 数组里加一条对象。
 4. `python tools/quick_start.py plan` 会校验两边是否对齐；重启面板后新服务自动出现在左列、
    添加实例弹窗和分组页签（进程已经在跑的话要重启面板进程才能读到新目录）。

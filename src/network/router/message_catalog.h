@@ -4,9 +4,10 @@
 //
 // 与 res/config/message_ids.yml、Go 侧 internal/common/msgids 语义一致：
 //   type = segment * message_stride + index
-// 职责单一：加载 + 校验 + 查询编号、段位、黑名单、protected；不碰网络、不碰业务。
-// 段位是否已登记由调用方（读 config.yml 的 message_routes）通过 ValidateSegments
-// 传入，本模块不依赖 ConfigLoader，便于独立单测。
+// 职责单一：加载 + 校验 + 查询编号、段位、黑名单、protected、段位路由；不碰网络、不碰业务。
+// 清单本身就是唯一事实源：每条消息的 transport / app / subject / group_scoped 即路由规则，
+// 不再由 config.yml 的 message_routes 重复登记。ValidateRoutes 只做清单自校验，
+// 需要核对服务名时由调用方传入 service_types 的名称集合，本模块不依赖 ConfigLoader。
 // ============================================================================
 #include <cstdint>
 #include <map>
@@ -40,7 +41,6 @@ public:
     void Clear();
 
     int  Stride() const { return stride_; }
-    int  VirtualNodes() const { return virtual_nodes_; }
 
     const std::vector<MessageEntry>& Entries() const { return entries_; }
     const MessageEntry* Find(uint32_t type) const;
@@ -49,10 +49,15 @@ public:
     /// type 所属段位；stride 未加载时返回 -1。
     int SegmentOf(uint32_t type) const;
 
-    /// 校验所有 segment >= 4 的条目都已在 config.yml 的 message_routes 登记。
+    /// 清单自校验（替代原来「清单 vs message_routes 两边比对」）：
+    ///   ① segment >= internal_segment_max 的跨进程条目（跳过 deprecated 墓碑）
+    ///      transport 必须为 tcp/nats、app 非空、nats 必须有 subject；
+    ///   ② 同一段位内所有条目的 transport/app/subject/group_scoped 必须一致
+    ///      （段位级路由规则才能唯一，网关按 type 查表才不会自相矛盾）；
+    ///   ③ known_apps 非空时，app 必须在 config.yml 的 service_types 登记。
     /// internal_segment_max 为「进程内段位上界」（不含），默认 4（0..3）。
-    bool ValidateSegments(const std::set<int>& registered_segments,
-                          std::string& err, int internal_segment_max = 4) const;
+    bool ValidateRoutes(const std::set<std::string>& known_apps,
+                        std::string& err, int internal_segment_max = 4) const;
 
     /// 应用黑名单（单编号 / 整段）。命中 protected 编号或其所在段直接失败。
     bool ApplyBlacklist(const std::set<uint32_t>& types,
@@ -64,7 +69,6 @@ public:
 
 private:
     int                    stride_{0};
-    int                    virtual_nodes_{64};
     std::vector<MessageEntry> entries_;
     std::map<uint32_t, std::size_t> by_type_;
     std::map<std::string, std::size_t> by_name_;

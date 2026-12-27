@@ -11,6 +11,7 @@ import (
 
 	"gbserver/go_services/internal/common/httpapi"
 	"gbserver/go_services/internal/common/module"
+	"gbserver/go_services/internal/common/msgids"
 	"gbserver/go_services/internal/common/natsclient"
 	"gbserver/go_services/internal/common/protocol"
 )
@@ -38,8 +39,13 @@ func (m *Module) Init(deps module.Deps) error {
 	m.log = deps.Log.With("component", "mail")
 	m.nats = deps.Nats
 
-	// 同一服务的多实例共享队列组，由 NATS 做负载均衡。
-	if _, err := deps.Nats.Handle(SubjectCmdSend, deps.Config.NatsQueueGroup, m.handleSend); err != nil {
+	// 同一服务的多实例共享队列组，由 NATS 做负载均衡；
+	// 主题内再按 meta.Type 分发，以后加邮件消息不用新开主题。
+	d := deps.Nats.NewDispatcher()
+	if err := d.Register(msgids.TypeMailSend, m.handleSend); err != nil {
+		return err
+	}
+	if _, err := deps.Nats.HandleDispatcher(SubjectCmdSend, deps.Config.NatsQueueGroup, d); err != nil {
 		return err
 	}
 
@@ -69,7 +75,7 @@ func (m *Module) handleHTTPSend(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusBadRequest, "body 不能为空")
 		return
 	}
-	_, resp, err := m.nats.Call(r.Context(), SubjectCmdSend, 0, body)
+	_, resp, err := m.nats.Call(r.Context(), SubjectCmdSend, msgids.TypeMailSend, body)
 	if err != nil {
 		httpapi.WriteCallError(m.log, w, r, "mail.send", err)
 		return

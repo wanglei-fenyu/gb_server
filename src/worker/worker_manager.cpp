@@ -102,6 +102,11 @@ gb::WorkerPtr WorkerManager::GetCurWorker() const
     return tl_current_worker;
 }
 
+void WorkerManager::ClearCurrentWorker() const
+{
+    tl_current_worker.reset();
+}
+
 std::vector<std::thread>& WorkerManager::GetThreads()
 {
     return worker_threads;

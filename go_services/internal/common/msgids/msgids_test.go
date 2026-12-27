@@ -1,7 +1,6 @@
 package msgids
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -29,9 +28,6 @@ func TestLoadRealCatalog(t *testing.T) {
 	if c.Stride != 10000 {
 		t.Fatalf("stride = %d, want 10000", c.Stride)
 	}
-	if c.VirtualNodes != 64 {
-		t.Fatalf("virtual_nodes = %d, want 64", c.VirtualNodes)
-	}
 	if len(c.Entries) < 10 {
 		t.Fatalf("条目过少: %d", len(c.Entries))
 	}
@@ -40,8 +36,14 @@ func TestLoadRealCatalog(t *testing.T) {
 			t.Errorf("编号 %d 应在 protected 集合", want)
 		}
 	}
+	// 清单自校验：跨进程段位字段完整、同段位路由规则一致
+	if err := c.ValidateRoutes(4); err != nil {
+		t.Fatalf("清单自校验失败: %v", err)
+	}
+}
 
-	// config.yml 的 message_routes 登记的段位必须覆盖清单里的跨进程段位
+// 段位路由不能回流到 config.yml：message_ids.yml 是唯一事实源。
+func TestNoDuplicateRoutesInConfig(t *testing.T) {
 	data, err := os.ReadFile(realConfigPath)
 	if err != nil {
 		t.Fatalf("读取 config.yml 失败: %v", err)
@@ -50,32 +52,65 @@ func TestLoadRealCatalog(t *testing.T) {
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		t.Fatalf("解析 config.yml 失败: %v", err)
 	}
-	registered := make(map[int]bool)
-	// yaml.v3 对整数键解析成 map[interface{}]interface{}，字符串键则是 map[string]interface{}
-	mark := func(k string) {
-		switch k {
-		case "4":
-			registered[4] = true
-		case "5":
-			registered[5] = true
-		case "6":
-			registered[6] = true
-		case "7":
-			registered[7] = true
-		}
+	if _, ok := root["message_routes"]; ok {
+		t.Fatal("config.yml 不应再包含 message_routes，段位路由以 message_ids.yml 为准")
 	}
-	switch m := root["message_routes"].(type) {
-	case map[string]interface{}:
-		for k := range m {
-			mark(k)
-		}
-	case map[interface{}]interface{}:
-		for k := range m {
-			mark(fmt.Sprint(k))
-		}
+	if _, ok := root["message_stride"]; ok {
+		t.Fatal("config.yml 不应再包含 message_stride")
 	}
-	if err := c.ValidateSegments(registered, 4); err != nil {
-		t.Fatalf("段位登记校验失败: %v", err)
+	if v, ok := root["virtual_nodes"]; !ok || v != 64 {
+		t.Fatalf("virtual_nodes 应只在 config.yml 配一份，且为 64，实际 %v", v)
+	}
+}
+
+func TestValidateRoutes(t *testing.T) {
+	const header = "message_stride: 10000\nmessages:\n"
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"规则完整且同段位一致", header +
+			"  - {segment: 4, index: 1, name: a, transport: tcp, app: game, group_scoped: true}\n" +
+			"  - {segment: 4, index: 2, name: b, transport: tcp, app: game, group_scoped: true}\n" +
+			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: mail.cmd.send}\n", ""},
+		{"跨进程段位 transport 非法", header +
+			"  - {segment: 4, index: 1, name: a, transport: grpc, app: game}\n", "transport"},
+		{"跨进程段位缺 app", header +
+			"  - {segment: 4, index: 1, name: a, transport: tcp}\n", "app"},
+		{"nats 缺 subject", header +
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail}\n", "subject"},
+		{"同段位规则不一致", header +
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
+			"  - {segment: 6, index: 2, name: b, transport: nats, app: mail, subject: mail.cmd.other}\n", "不一致"},
+		{"deprecated 墓碑跳过", header +
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
+			"  - {segment: 6, index: 2, name: old, transport: tcp, app: ghost, deprecated: true}\n", ""},
+		{"进程内段不参与校验", header +
+			"  - {segment: 0, index: 1, name: ping, transport: internal}\n" +
+			"  - {segment: 0, index: 2, name: auth, transport: nats, app: db, subject: gb.auth.login}\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := t.TempDir() + "/ids.yml"
+			if err := os.WriteFile(f, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Load(f)
+			if err != nil {
+				t.Fatalf("加载失败: %v", err)
+			}
+			err = c.ValidateRoutes(4)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("应通过校验，实际: %v", err)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("应报含 %q 的错误，实际: %v", tc.want, err)
+				}
+			}
+		})
 	}
 }
 
@@ -229,6 +264,7 @@ func TestLoadRejectsBadCatalog(t *testing.T) {
 		{"stride too small", "message_stride: 1\nmessages:\n  - {segment: 0, index: 1, name: a}\n"},
 		{"empty messages", "message_stride: 10000\nmessages: []\n"},
 		{"duplicate type", "message_stride: 10000\nmessages:\n  - {segment: 4, index: 1, name: a}\n  - {segment: 4, index: 1, name: b}\n"},
+		{"duplicate name", "message_stride: 10000\nmessages:\n  - {segment: 4, index: 1, name: a}\n  - {segment: 4, index: 2, name: a}\n"},
 		{"index out of range", "message_stride: 100\nmessages:\n  - {segment: 4, index: 100, name: a}\n"},
 		{"protected missing", "message_stride: 10000\nprotected: [10]\nmessages:\n  - {segment: 0, index: 1, name: a}\n"},
 	}

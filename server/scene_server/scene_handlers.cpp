@@ -286,34 +286,14 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     if (!shard_)
         return;
 
-    const size_t current_worker = gb::WorkerManager::Instance()->CurrentWorkerIndex();
+    // NATS 入站已由 Router 按实体路由表一次性投准场景 Owner Worker，
+    // 未绑定实体的玩家消息在入口就被丢弃，这里不再做二次转发。
     if (shard_->HasPlayer(player_id))
     {
         EvictOfflineLocal(shard_, player_id, notify.reason());
         return;
     }
-
-    // 玩家由实体路由表绑定到场景 Owner Worker：不是本片就按绑定转发过去
-    const uint32_t bound = gb::NetworkManager::Instance()
-                               ->GetRouter()
-                               .GetEntityRouteTable()
-                               .Lookup(player_id);
-    if (bound != gb::LockFreeRouteTable::kInvalidWorker && bound != 0 &&
-        bound != current_worker)
-    {
-        auto target_shard  = shards_ ? shards_->AtWorkerIndex(bound) : nullptr;
-        auto target_worker = gb::WorkerManager::Instance()->GetWorker(bound);
-        if (target_shard && target_worker)
-        {
-            const bool posted =
-                target_worker->Post([target_shard, player_id, reason = notify.reason()]() {
-                    EvictOfflineLocal(target_shard, player_id, reason);
-                });
-            if (posted)
-                return;
-        }
-    }
-    // 未绑定或不在任何场景：玩家没进场景，忽略。
+    // 玩家不在这张场景：忽略。
     gb::metrics::Registry::Instance().Inc("gb_scene_offline_ignored_total");
     LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
               player_id, shard_index_);

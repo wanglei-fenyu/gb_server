@@ -57,9 +57,9 @@ from pathlib import Path
 LAYOUT = """
 instances:
   db:      [1]
-  game:    [1, 2]
+  game:    [1, 2, 3]
   scene:   [1]
-  gateway: [1, 2]
+  gateway: [1, 2, 3]
   login:   [1]
   mail:    [1]
   chat:    [1]
@@ -221,7 +221,7 @@ def read_port_config(path: Path) -> dict:
     if not bases:
         raise LayoutError(f"{path} 缺少 port_bases")
 
-    # 只解析 service_types 段内的数字键，避免把 message_routes 等数字键段当成服务类型。
+    # 只解析 service_types 段内的数字键，避免把其它数字键段当成服务类型。
     types: dict[int, dict] = {}
     in_types = False
     for line in text.replace("\r\n", "\n").split("\n"):

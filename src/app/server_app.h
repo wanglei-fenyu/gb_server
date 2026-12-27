@@ -99,7 +99,7 @@ protected:
     std::unique_ptr<gb::AdminServer> admin_server_;
     /// Server 启动成功且 OnServerInit 通过后置 true；/readyz 依赖该状态
     std::atomic<bool> server_started_{false};
-    /// 结构配置（message_routes / blacklist / heartbeat / player_route / worker）
+    /// 结构配置（service_types 反查 / virtual_nodes / blacklist / heartbeat / player_route / worker）
     gb::config::RuntimeConfig runtime_;
     /// 消息编号清单（message_ids.yml，C++ / Go 共用）
     std::shared_ptr<gb::net::MessageCatalog> catalog_;

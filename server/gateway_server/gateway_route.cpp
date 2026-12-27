@@ -21,9 +21,15 @@ const char* ForwardKindName(ForwardKind kind)
 }
 
 ForwardRouter::ForwardRouter(std::shared_ptr<gb::net::MessageCatalog> catalog,
-                             std::map<int, gb::config::RouteRule> routes)
-    : catalog_(std::move(catalog)), routes_(std::move(routes))
+                             std::map<std::string, int> app_type_by_name)
+    : catalog_(std::move(catalog)), app_type_by_name_(std::move(app_type_by_name))
 {
+}
+
+int ForwardRouter::AppTypeOf(const std::string& name) const
+{
+    const auto it = app_type_by_name_.find(name);
+    return it == app_type_by_name_.end() ? 0 : it->second;
 }
 
 ForwardDecision ForwardRouter::Decide(uint32_t type, bool bound) const
@@ -42,13 +48,14 @@ ForwardDecision ForwardRouter::Decide(uint32_t type, bool bound) const
         return d;
     }
 
-    // ② 段位查表
-    d.segment = catalog_->SegmentOf(type);
-    if (d.segment < 0)
+    // ② 按编号查清单：清单条目本身就是段位路由规则（唯一事实源）
+    const gb::net::MessageEntry* entry = catalog_->Find(type);
+    if (!entry)
     {
-        d.reason = "unknown segment";
+        d.reason = "message not registered";
         return d;
     }
+    d.segment = entry->segment;
     if (IsInternalSegment(d.segment))
     {
         d.kind   = ForwardKind::Local;
@@ -56,52 +63,45 @@ ForwardDecision ForwardRouter::Decide(uint32_t type, bool bound) const
         return d;
     }
 
-    const auto it = routes_.find(d.segment);
-    if (it == routes_.end())
-    {
-        d.reason = "segment not registered";
-        return d;
-    }
-    const auto& rule = it->second;
-    d.app_type      = rule.app_type;
-    d.group_scoped  = rule.group_scoped;
+    d.app_type     = AppTypeOf(entry->app);
+    d.group_scoped = entry->group_scoped;
 
     // ③ TCP 专线段：必须已绑定，且同组校验由 GameLinkManager 的链路表保证
-    if (rule.transport == "tcp")
+    if (entry->transport == "tcp")
     {
-        if (rule.group_scoped && !bound)
+        if (d.group_scoped && !bound)
         {
             d.reason = "session not bound";
             return d;
         }
-        if (rule.app_type == static_cast<int>(APP_GAME))
+        if (d.app_type == static_cast<int>(APP_GAME))
             d.kind = ForwardKind::TcpGame;
-        else if (rule.app_type == static_cast<int>(APP_SCENE))
+        else if (d.app_type == static_cast<int>(APP_SCENE))
             d.kind = ForwardKind::TcpScene;
         else
         {
             d.reason = "tcp target not supported";
             return d;
         }
-        d.reason = "tcp " + rule.name;
+        d.reason = "tcp " + entry->app;
         return d;
     }
 
     // NATS 旁路：Go 服务（mail / chat），不限组
-    if (rule.transport == "nats")
+    if (entry->transport == "nats")
     {
-        if (rule.subject.empty())
+        if (entry->subject.empty())
         {
             d.reason = "nats subject missing";
             return d;
         }
         d.kind    = ForwardKind::Nats;
-        d.subject = rule.subject;
-        d.reason  = "nats " + rule.name;
+        d.subject = entry->subject;
+        d.reason  = "nats " + entry->app;
         return d;
     }
 
-    d.reason = "unsupported transport: " + rule.transport;
+    d.reason = "unsupported transport: " + entry->transport;
     return d;
 }
 

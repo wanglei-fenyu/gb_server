@@ -23,6 +23,9 @@ namespace gb
         size_t Size() const;
         WorkerPtr GetWorker(size_t index) const;
         WorkerPtr GetCurWorker() const;
+        /// 清掉当前线程的 Worker 上下文（测试套件隔离用：Lua 单测初始化 main worker
+        /// 会把测试线程标记成 main worker，导致后续「无 Worker 回退 inline」用例误判）。
+        void ClearCurrentWorker() const;
         /// 当前线程所属 Worker 的下标（主线程/未归属为 0），注册处理器/订阅时定位槽位。
         size_t    CurrentWorkerIndex() const;
         std::vector<std::thread>& GetThreads();

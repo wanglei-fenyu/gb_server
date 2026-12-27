@@ -65,13 +65,9 @@ bool ServerApp::BootstrapConfig()
         LOG_ERROR("ServerApp: {}", err);
         return false;
     }
-    if (runtime_.message_stride != catalog_->Stride())
-    {
-        LOG_ERROR("ServerApp: message_stride 不一致 config.yml={} message_ids.yml={}",
-                  runtime_.message_stride, catalog_->Stride());
-        return false;
-    }
-    if (!catalog_->ValidateSegments(runtime_.RegisteredSegments(), err))
+    // 清单自校验：跨进程段位字段完整、同段位路由规则一致、app 在 service_types 登记。
+    // 段位路由不再有第二份表，配歪了直接启动失败。
+    if (!catalog_->ValidateRoutes(runtime_.ServiceNames(), err))
     {
         LOG_ERROR("ServerApp: {}", err);
         return false;
@@ -81,8 +77,8 @@ bool ServerApp::BootstrapConfig()
         LOG_ERROR("ServerApp: {}", err);
         return false;
     }
-    LOG_INFO("ServerApp: runtime config ok routes={} messages={} stride={}",
-             runtime_.routes.size(), catalog_->Entries().size(), catalog_->Stride());
+    LOG_INFO("ServerApp: runtime config ok messages={} stride={} services={}",
+             catalog_->Entries().size(), catalog_->Stride(), runtime_.ServiceNames().size());
     return true;
 }
 
@@ -333,7 +329,7 @@ int ServerApp::OnInit()
     const std::string& ip   = gb::config::ConfigLoader::Instance()->BindIp();
     const std::string& port = endpoint.second;
 
-    // --- 配置引导：groups / message_routes / 编号清单 / 黑名单（纯文件，失败即启动失败）---
+    // --- 配置引导：结构段 / 编号清单（含段位路由自校验）/ 黑名单（纯文件，失败即启动失败）---
     if (!BootstrapConfig())
         return -1;
 

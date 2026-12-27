@@ -33,7 +33,7 @@ IO 线程收到消息
 
 - 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
-- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；网络消息由 `Router::ResolveWorkerIndex(type, uid)` 选目标 Worker，与 NATS 分片订阅的取模规则一致。
+- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `src/middleware/nats/nats_shard_dispatch.h`。
 - 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
 
 ## Lua 状态与热重载

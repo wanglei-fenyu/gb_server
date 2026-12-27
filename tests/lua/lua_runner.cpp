@@ -211,6 +211,16 @@ bool EnvInitialized()
     return g_env_initialized;
 }
 
+void ResetTestGlobals()
+{
+    if (!g_env_initialized)
+        return;
+    gb::WorkerManager::Instance()->ClearCurrentWorker();
+    // 已创建的 main worker Lua state 在 EnsureEnv 时就打开了完整库，
+    // 复位标志只影响后续新建的 Lua state，不影响 Lua 集成套件继续运行。
+    gb::lua_sandbox::SetTestCompat(false);
+}
+
 FileResult RunFile(const std::string& path, int default_timeout_ms)
 {
     FileResult res;

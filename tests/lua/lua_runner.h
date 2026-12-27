@@ -39,6 +39,12 @@ bool EnsureEnv();
 /// 环境是否已经初始化。
 bool EnvInitialized();
 
+/// 清掉 Lua 测试环境对进程全局状态的污染，供每个套件结束后调用：
+///   - 主线程绑定的 Worker 上下文（否则 [unit] 里「无 Worker 回退 inline」用例误判）；
+///   - lua_sandbox 的 TestCompat 标志（否则 [unit] 里生产沙箱用例会看到 debug 库）。
+/// Catch2 合并跑 [lua-unit] 与 [unit] 时共享同一进程/线程，不复位会互相干扰。
+void ResetTestGlobals();
+
 /// 运行一个 Lua 测试脚本文件（framework.lua 会被重新加载，重置用例表）。
 FileResult RunFile(const std::string& path, int default_timeout_ms = 10000);
 

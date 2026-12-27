@@ -1,18 +1,26 @@
 // ============================================================================
 // tests/unit/runtime_config_test.cpp — 配置段结构化读取单测
 // （分组不再写在 config.yml：由 game/gateway 的 -g/-w 启动参数声明，db 从 etcd 聚合）
+//
+// 覆盖：
+//   - 各结构段解析、worker 范围校验、service_types 的 name → app_type 反查
+//   - 清单即唯一事实源：MessageCatalog::ValidateRoutes 清单自校验（各写歪分支）
+//   - 真实 res/config/config.yml + message_ids.yml 必须通过启动校验
 // ============================================================================
 #include "common/test_common.h"
 
 #include "misc/runtime_config.h"
+#include "network/router/message_catalog.h"
 
 #include <filesystem>
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 
 using gb::config::LoadRuntimeConfig;
 using gb::config::RuntimeConfig;
+using gb::net::MessageCatalog;
 
 namespace
 {
@@ -30,11 +38,19 @@ struct TmpYml
     ~TmpYml() { std::error_code ec; std::filesystem::remove(path, ec); }
 };
 
-const char* kYml = R"(message_stride: 10000
+const char* kServiceTypes = R"(service_types:
+  2: { name: game }
+  3: { name: scene }
+  6: { name: mail }
+  7: { name: chat }
+)";
+
+const char* kYml = R"(service_types:
+  2: { name: game }
+  3: { name: scene }
+  6: { name: mail }
+  7: { name: chat }
 virtual_nodes: 64
-message_routes:
-  4: { app_type: 2, name: game, transport: tcp, group_scoped: true }
-  6: { app_type: 6, name: mail, transport: nats, group_scoped: false, subject: mail.cmd.send }
 blacklist:
   types: [40012]
   segments: [5]
@@ -49,6 +65,27 @@ player_route:
   capacity_per_game: 1000
 )";
 
+const char* kIds = R"(message_stride: 10000
+protected: [10]
+messages:
+  - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
+  - { segment: 4, index: 1, name: game_msg, proto: ClientMessage, transport: tcp, app: game, group_scoped: true }
+  - { segment: 7, index: 1, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
+)";
+
+std::filesystem::path RepoRoot()
+{
+    return std::filesystem::path(__FILE__).parent_path().parent_path().parent_path();
+}
+
+/// 用一对临时 yml 构造 (RuntimeConfig, MessageCatalog)，err 返回失败原因。
+bool MakePair(TmpYml& cfg_file, TmpYml& ids_file,
+              RuntimeConfig& cfg, MessageCatalog& cat, std::string& err)
+{
+    return LoadRuntimeConfig(cfg_file.path.string(), cfg, err) &&
+           cat.Load(ids_file.path.string(), err);
+}
+
 } // namespace
 
 TEST_CASE("runtime_config 解析全部配置段", "[unit]")
@@ -58,69 +95,90 @@ TEST_CASE("runtime_config 解析全部配置段", "[unit]")
     std::string err;
     REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
 
-    CHECK(cfg.message_stride == 10000);
-    CHECK(cfg.virtual_nodes == 64);
+    REQUIRE(cfg.virtual_nodes == 64);
 
-    const std::set<int> expected_segments{4, 6};
-    CHECK(cfg.RegisteredSegments() == expected_segments);
-    REQUIRE(cfg.routes.count(4) == 1);
-    CHECK(cfg.routes[4].name == "game");
-    CHECK(cfg.routes[4].transport == "tcp");
-    CHECK(cfg.routes[4].group_scoped);
-    CHECK(cfg.routes[6].subject == "mail.cmd.send");
+    // 段位路由不再有第二份表，只剩 service_types 的 name → app_type 反查
+    REQUIRE(cfg.app_type_by_name.size() == 4);
+    REQUIRE(cfg.AppTypeOf("game") == 2);
+    REQUIRE(cfg.AppTypeOf("chat") == 7);
+    REQUIRE(cfg.AppTypeOf("ghost") == 0);
+    REQUIRE(cfg.ServiceNames() == std::set<std::string>{"game", "scene", "mail", "chat"});
 
-    CHECK(cfg.blacklist.types.count(40012) == 1);
-    CHECK(cfg.blacklist.segments.count(5) == 1);
-    CHECK(cfg.heartbeat.client_interval_sec == 10);
-    CHECK(cfg.heartbeat.miss == 3);
-    CHECK(cfg.heartbeat.ka_idle_sec == 30);
-    CHECK(cfg.heartbeat.ka_count == 3);
-    CHECK(cfg.player_route.key_prefix == "player_route:");
-    CHECK(cfg.player_route.capacity_per_game == 1000);
-    CHECK(RuntimeConfig::GameSubject(2, 1) == "gb.game.2.1");
+    REQUIRE(cfg.blacklist.types.count(40012) == 1);
+    REQUIRE(cfg.blacklist.segments.count(5) == 1);
+    REQUIRE(cfg.heartbeat.client_interval_sec == 10);
+    REQUIRE(cfg.heartbeat.miss == 3);
+    REQUIRE(cfg.heartbeat.ka_idle_sec == 30);
+    REQUIRE(cfg.heartbeat.ka_count == 3);
+    REQUIRE(cfg.player_route.key_prefix == "player_route:");
+    REQUIRE(cfg.player_route.capacity_per_game == 1000);
+    REQUIRE(RuntimeConfig::GameSubject(2, 1) == "gb.game.2.1");
 }
 
 TEST_CASE("runtime_config 不再要求 groups 段（分组由 -g/-w 声明）", "[unit]")
 {
-    // 旧配置里残留 groups: 段也不影响加载（分组以 etcd 在线实例为准）。
-    TmpYml plain("message_stride: 10000\n");
+    TmpYml plain{std::string(kServiceTypes)};
     RuntimeConfig cfg;
     std::string err;
-    CHECK(LoadRuntimeConfig(plain.path.string(), cfg, err));
+    REQUIRE(LoadRuntimeConfig(plain.path.string(), cfg, err));
 
-    TmpYml legacy("message_stride: 10000\ngroups:\n  1: { weight: 1, game: [1], gateway: [1] }\n");
-    CHECK(LoadRuntimeConfig(legacy.path.string(), cfg, err));
+    TmpYml legacy(std::string(kServiceTypes) +
+                  "groups:\n  1: { weight: 1, game: [1], gateway: [1] }\n");
+    REQUIRE(LoadRuntimeConfig(legacy.path.string(), cfg, err));
 }
 
-TEST_CASE("runtime_config 校验失败分支", "[unit]")
+TEST_CASE("runtime_config: app_type 由 service_types 反查", "[unit]")
 {
-    SECTION("nats 路由缺 subject")
+    SECTION("服务名换了键，app_type 自动跟着变")
     {
-        TmpYml tmp("message_stride: 10000\nmessage_routes: {6: {app_type: 6, name: mail, transport: nats}}\n");
+        TmpYml tmp("service_types:\n  9: { name: game }\n");
         RuntimeConfig cfg;
         std::string err;
-        CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-        CHECK(err.find("subject") != std::string::npos);
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.AppTypeOf("game") == 9);
     }
-    SECTION("stride 非法")
+    SECTION("缺 service_types 也能加载，反查表为空")
     {
-        TmpYml tmp("message_stride: 1\n");
+        TmpYml tmp("virtual_nodes: 32\n");
         RuntimeConfig cfg;
         std::string err;
-        CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.app_type_by_name.empty());
+        REQUIRE(cfg.virtual_nodes == 32);
+    }
+}
+
+TEST_CASE("runtime_config 校验失败分支与遗留键忽略", "[unit]")
+{
+    SECTION("旧 message_routes 段残留被忽略，路由以清单为准")
+    {
+        TmpYml tmp(std::string(kServiceTypes) +
+                   "message_routes: {4: {name: game, transport: tcp}}\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.AppTypeOf("game") == 2);
+    }
+    SECTION("message_stride 不再是 config.yml 的配置项（由 message_ids.yml 唯一提供）")
+    {
+        TmpYml tmp(std::string(kServiceTypes) + "message_stride: 1\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
     }
     SECTION("heartbeat 参数非法")
     {
-        TmpYml tmp("message_stride: 10000\nheartbeat: {client: {interval_sec: 10, miss: 0, idle_timeout_sec: 5}}\n");
+        TmpYml tmp(std::string(kServiceTypes) +
+                   "heartbeat: {client: {interval_sec: 10, miss: 0, idle_timeout_sec: 5}}\n");
         RuntimeConfig cfg;
         std::string err;
-        CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
     }
 }
 
 TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
 {
-    const std::string base = "message_stride: 10000\n";
+    const std::string base(kServiceTypes);
 
     SECTION("缺省每服务 1 个")
     {
@@ -128,11 +186,11 @@ TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
         RuntimeConfig cfg;
         std::string err;
         REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-        CHECK(cfg.workers.empty());
-        CHECK(cfg.WorkerCountOf("db") == 1);
-        CHECK(cfg.WorkerCountOf("game") == 1);
-        CHECK(cfg.WorkerCountOf("scene") == 1);
-        CHECK(cfg.WorkerCountOf("gateway") == 1);
+        REQUIRE(cfg.workers.empty());
+        REQUIRE(cfg.WorkerCountOf("db") == 1);
+        REQUIRE(cfg.WorkerCountOf("game") == 1);
+        REQUIRE(cfg.WorkerCountOf("scene") == 1);
+        REQUIRE(cfg.WorkerCountOf("gateway") == 1);
     }
     SECTION("按服务名解析 1..64")
     {
@@ -140,12 +198,12 @@ TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
         RuntimeConfig cfg;
         std::string err;
         REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-        CHECK(cfg.workers.size() == 4);
-        CHECK(cfg.WorkerCountOf("db") == 2);
-        CHECK(cfg.WorkerCountOf("game") == 4);
-        CHECK(cfg.WorkerCountOf("scene") == 1);
-        CHECK(cfg.WorkerCountOf("gateway") == 64);
-        CHECK(cfg.WorkerCountOf("login") == 1); // 未配置的服务缺省 1
+        REQUIRE(cfg.workers.size() == 4);
+        REQUIRE(cfg.WorkerCountOf("db") == 2);
+        REQUIRE(cfg.WorkerCountOf("game") == 4);
+        REQUIRE(cfg.WorkerCountOf("scene") == 1);
+        REQUIRE(cfg.WorkerCountOf("gateway") == 64);
+        REQUIRE(cfg.WorkerCountOf("login") == 1);
     }
     SECTION("非法数量(<=0 / >64 / 非整数)拒绝加载")
     {
@@ -155,8 +213,99 @@ TEST_CASE("runtime_config worker 段按服务配置逻辑 Worker 数", "[unit]")
             TmpYml tmp(yml);
             RuntimeConfig cfg;
             std::string err;
-            CHECK_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
-            CHECK(err.find("worker.game") != std::string::npos);
+            REQUIRE_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+            REQUIRE(err.find("worker.game") != std::string::npos);
         }
     }
+}
+
+TEST_CASE("清单自校验: 字段完整且同段位一致时通过", "[unit]")
+{
+    TmpYml cfg_file(kYml);
+    TmpYml ids_file(kIds);
+    RuntimeConfig cfg;
+    MessageCatalog cat;
+    std::string err;
+    REQUIRE(MakePair(cfg_file, ids_file, cfg, cat, err));
+    REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
+}
+
+TEST_CASE("清单自校验: 任一字段写歪都启动失败", "[unit]")
+{
+    struct Case
+    {
+        const char* name;
+        std::string ids_yml;
+        std::string want_err;
+    };
+    const std::vector<Case> cases = {
+        {"transport 非法", R"(message_stride: 10000
+messages:
+  - { segment: 7, index: 1, name: chat_msg, transport: grpc, app: chat, subject: chat.cmd.message }
+)", "transport"},
+        {"缺 app", R"(message_stride: 10000
+messages:
+  - { segment: 4, index: 1, name: game_msg, transport: tcp, group_scoped: true }
+)", "app"},
+        {"nats 缺 subject", R"(message_stride: 10000
+messages:
+  - { segment: 7, index: 1, name: chat_msg, transport: nats, app: chat }
+)", "subject"},
+        {"app 未在 service_types 登记", R"(message_stride: 10000
+messages:
+  - { segment: 7, index: 1, name: chat_msg, transport: nats, app: ghost, subject: ghost.cmd }
+)", "service_types"},
+        {"同段位规则不一致", R"(message_stride: 10000
+messages:
+  - { segment: 7, index: 1, name: chat_a, transport: nats, app: chat, subject: chat.cmd.message }
+  - { segment: 7, index: 2, name: chat_b, transport: nats, app: chat, subject: chat.cmd.other }
+)", "不一致"},
+    };
+
+    for (const auto& c : cases)
+    {
+        INFO("case: " << c.name);
+        TmpYml cfg_file(kYml);
+        TmpYml ids_file(c.ids_yml);
+        RuntimeConfig cfg;
+        MessageCatalog cat;
+        std::string err;
+        REQUIRE(MakePair(cfg_file, ids_file, cfg, cat, err));
+        CHECK_FALSE(cat.ValidateRoutes(cfg.ServiceNames(), err));
+        CHECK(err.find(c.want_err) != std::string::npos);
+    }
+}
+
+TEST_CASE("清单自校验: 进程内段与 deprecated 墓碑不参与校验", "[unit]")
+{
+    const std::string ids = std::string(R"(message_stride: 10000
+messages:
+  - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
+  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: gb.auth.login }
+  - { segment: 7, index: 1, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
+  - { segment: 7, index: 2, name: legacy_chat, proto: ChatMessage, transport: nats, app: ghost, subject: ghost.subject, deprecated: true }
+)");
+    TmpYml cfg_file(kYml);
+    TmpYml ids_file(ids);
+    RuntimeConfig cfg;
+    MessageCatalog cat;
+    std::string err;
+    REQUIRE(MakePair(cfg_file, ids_file, cfg, cat, err));
+    REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
+}
+
+TEST_CASE("清单自校验: 真实 res/config 配置必须通过启动校验", "[unit]")
+{
+    const auto root = RepoRoot();
+    const auto cfg_path = root / "res" / "config" / "config.yml";
+    const auto ids_path = root / "res" / "config" / "message_ids.yml";
+    REQUIRE(std::filesystem::exists(cfg_path));
+    REQUIRE(std::filesystem::exists(ids_path));
+
+    RuntimeConfig cfg;
+    MessageCatalog cat;
+    std::string err;
+    REQUIRE(LoadRuntimeConfig(cfg_path.string(), cfg, err));
+    REQUIRE(cat.Load(ids_path.string(), err));
+    REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
 }

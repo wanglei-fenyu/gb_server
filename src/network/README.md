@@ -26,7 +26,7 @@ TCP/KCP 收到字节
 ```
 
 - **Worker 槽位**：`Meta` 里的目标工作线程由 `Router::ResolveWorkerIndex(type, uid)` 决定；`uid == 0` 是系统消息，落主线程（槽位 0）；未注册处理器时也回退槽位 0。
-- **玩家消息分片**：同一玩家（或同一场景实体）始终落到同一个 Worker，规则和 Lua、NATS 分片是同一套 `key % N`，见 [NATS 路由规范・多 Worker 怎么分片](../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
+- **玩家消息分片**：同一玩家（或同一场景实体）始终落到同一个 Worker，TCP 与 NATS 入站统一由 `Router::ResolveWorkerIndex(type, uid)` 决策（Stateless 等价 `key % N`，Stateful 查实体路由表），见 [NATS 路由规范・多 Worker 怎么分片](../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
 - **丢弃有原因**：`gb_messages_dropped_total{reason}`，取值 `invalid_meta / no_handler / no_rpc_handler / unknown_worker`。
 
 ## 帧校验规则（`message_header.h` / `message_meta.h`）

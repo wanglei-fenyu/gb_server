@@ -2,7 +2,7 @@
 // tests/unit/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
 //
 // 覆盖：SessionTable（会话绑定/心跳超时）、PendingReplyTable（等待表）、
-//       ForwardRouter（黑名单 → 段位查表 → 会话绑定/同组校验）、
+//       ForwardRouter（黑名单 → 按编号查清单 → 会话绑定/同组校验）、
 //       GameLink 差异计算（game 发现结果 → 链路表增删改）。
 // 时间全部由调用方传入，不启动网络 / NATS / etcd。
 // ============================================================================
@@ -62,29 +62,11 @@ std::shared_ptr<gb::net::MessageCatalog> MakeCatalog(const TmpYml& tmp)
     return cat;
 }
 
-std::map<int, gb::config::RouteRule> MakeRoutes()
+/// service_types 的 name → APP_TYPE 反查表（清单里的 app 名换成数字用）。
+std::map<std::string, int> MakeAppTypes()
 {
-    std::map<int, gb::config::RouteRule> routes;
-    gb::config::RouteRule game;
-    game.segment = 4; game.app_type = APP_GAME; game.name = "game";
-    game.transport = "tcp"; game.group_scoped = true;
-    routes[4] = game;
-
-    gb::config::RouteRule scene;
-    scene.segment = 5; scene.app_type = APP_SCENE; scene.name = "scene";
-    scene.transport = "tcp"; scene.group_scoped = true;
-    routes[5] = scene;
-
-    gb::config::RouteRule mail;
-    mail.segment = 6; mail.app_type = APP_MAIL; mail.name = "mail";
-    mail.transport = "nats"; mail.subject = "mail.cmd.send";
-    routes[6] = mail;
-
-    gb::config::RouteRule chat;
-    chat.segment = 7; chat.app_type = APP_CHAT; chat.name = "chat";
-    chat.transport = "nats"; chat.subject = "chat.cmd.message";
-    routes[7] = chat;
-    return routes;
+    return {{"game", APP_GAME}, {"scene", APP_SCENE},
+            {"mail", APP_MAIL}, {"chat", APP_CHAT}};
 }
 
 /// 单测用轻量会话句柄：只构造 asio 对象，不启动 IO、不连接。
@@ -216,7 +198,7 @@ TEST_CASE("gateway ForwardRouter internal / tcp / nats", "[unit][gateway]")
     TmpYml tmp(kCatalogYml);
     auto cat = MakeCatalog(tmp);
     REQUIRE(cat);
-    ForwardRouter router(cat, MakeRoutes());
+    ForwardRouter router(cat, MakeAppTypes());
 
     // 段 0：进程内
     auto d = router.Decide(10, false);
@@ -248,10 +230,10 @@ TEST_CASE("gateway ForwardRouter internal / tcp / nats", "[unit][gateway]")
     CHECK(d.kind == ForwardKind::Nats);
     CHECK(d.subject == "chat.cmd.message");
 
-    // 未登记段位
+    // 未登记编号（清单是唯一事实源，没登记就不转发）
     d = router.Decide(80001, true);
     CHECK(d.kind == ForwardKind::Drop);
-    CHECK(d.reason == "segment not registered");
+    CHECK(d.reason == "message not registered");
 }
 
 TEST_CASE("gateway ForwardRouter blacklist has highest priority", "[unit][gateway]")
@@ -259,7 +241,7 @@ TEST_CASE("gateway ForwardRouter blacklist has highest priority", "[unit][gatewa
     TmpYml tmp(kCatalogYml);
     auto cat = MakeCatalog(tmp);
     REQUIRE(cat);
-    ForwardRouter router(cat, MakeRoutes());
+    ForwardRouter router(cat, MakeAppTypes());
 
     std::string err;
     REQUIRE(cat->ApplyBlacklist({40001}, {6}, err));
@@ -277,17 +259,20 @@ TEST_CASE("gateway ForwardRouter blacklist has highest priority", "[unit][gatewa
     CHECK(err.find("protected") != std::string::npos);
 }
 
-TEST_CASE("gateway ForwardRouter config error branches", "[unit][gateway]")
+TEST_CASE("gateway ForwardRouter 清单写歪时的运行期防御", "[unit][gateway]")
 {
-    TmpYml tmp(kCatalogYml);
+    // 启动期 MessageCatalog::ValidateRoutes 会拦下这些配置，这里验证 Decide 仍有兜底。
+    TmpYml tmp(R"(message_stride: 10000
+protected: [10]
+messages:
+  - { segment: 0, index: 10, name: ping,      proto: Ping,          transport: internal }
+  - { segment: 4, index: 1,  name: game_msg,  proto: ClientMessage, transport: tcp,  app: ghost, group_scoped: true }
+  - { segment: 6, index: 1,  name: mail_send, proto: MailSend,      transport: nats, app: mail }
+  - { segment: 7, index: 1,  name: chat_msg,  proto: ChatMessage,   transport: grpc, app: chat, subject: chat.cmd.message }
+)");
     auto cat = MakeCatalog(tmp);
     REQUIRE(cat);
-
-    auto routes = MakeRoutes();
-    routes[6].subject.clear();                 // nats 缺 subject
-    routes[7].transport = "grpc";             // 不支持的 transport
-    routes[4].app_type = 99;                   // tcp 目标不支持
-    ForwardRouter router(cat, routes);
+    ForwardRouter router(cat, MakeAppTypes());
 
     CHECK(router.Decide(60001, false).reason == "nats subject missing");
     CHECK(router.Decide(70001, false).reason == "unsupported transport: grpc");
@@ -295,7 +280,7 @@ TEST_CASE("gateway ForwardRouter config error branches", "[unit][gateway]")
     CHECK(d.kind == ForwardKind::Drop);
     CHECK(d.reason == "tcp target not supported");
 
-    ForwardRouter no_catalog(nullptr, MakeRoutes());
+    ForwardRouter no_catalog(nullptr, MakeAppTypes());
     CHECK(no_catalog.Decide(40001, true).reason == "catalog not loaded");
 }
 

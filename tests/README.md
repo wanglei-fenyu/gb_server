@@ -127,11 +127,13 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
 | `unit/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
 | `unit/scene_shard_test.cpp` | scene 分片纯逻辑：场景 Owner `scene_id % N` 与 Worker 下标、一进程多 Worker 各管场景、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
-| `unit/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、掉线通知（game TCP 专线 + scene NATS 组广播）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
+| `unit/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、`ForwardRouter` 按编号查清单转发（黑名单 / 内部段 / TCP 专线 / NATS / 未登记 / 清单写歪兜底）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
 | `unit/game_module_test.cpp` | game 模块：PlayerTable / GateSelector、协议转换、GameLoginService 登录编排（含实时读取可变的 gate 目录）、PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验 |
 | `unit/service_directory_test.cpp` | etcd 通用服务目录快照：按 group/service/instance 排序与过滤、增删改实时生效、非法值等同下线、未连接 etcd / 空前缀启动失败 |
 | `unit/service_registry_test.cpp` | 10 字段服务实例 JSON 契约（含 `weight`，C++/Go 双向解码）、注册键集合（`group < 0` 不写组键、空组/非法值边界） |
-| `unit/runtime_config_test.cpp` | `config.yml` 校验：不再要求 `groups:` 段（残留也被忽略）、`instances`/`service_types`/`worker` 范围、端口冲突、`virtual_nodes` 边界 |
+| `unit/message_catalog_test.cpp` | 清单加载/编号公式、重复编号与 index 越界、protected 未登记、`ValidateRoutes` 段位路由自校验（transport/app/subject/同段位一致/墓碑与进程内段跳过）、黑名单与 protected 保护 |
+| `unit/runtime_config_test.cpp` | `config.yml` 校验：不再要求 `groups:` 段（残留也被忽略）、`service_types` 的 name→app_type 反查、`worker` 范围、旧 `message_routes` 残留忽略；`MessageCatalog::ValidateRoutes` 清单自校验各写歪分支、真实配置守护测试 |
+| `unit/nats_shard_dispatch_test.cpp` | NATS 分片分发骨架：一个主题多个编号各进各的回调、精确编号优先/默认回调/槽位 0 兜底、`Request` 分发且 `reply_to` 透传 / `Response` 不进表、越界与重复登记、`ResolveShardWorkerIndex`（Stateless/Stateful/未绑定/无 Worker）、身份补全异常安全、组合链路同玩家同线程与 Stateful 一次投准、请求/回包边界 |
 | `unit/player_picker_test.cpp` | `PlayerPicker` 带权重组环：空/单组/多组按权重分配、机器权重放大有效容量（`load >= capacity*weight` 满载）、环节点超上限等比压缩、`Clear`/未初始化防护 |
 | `unit/group_ring_test.cpp` | `GroupWeightsFromGames` 从在线 game 聚合组权重（同组 `-w` 相加、缺失/0 按 1、未分组/非法实例/非 game 忽略）；`DynamicGroupRing::Sync` 空→有→叠加→新组→不变不重建→组下线→全下线清空；非法 `virtual_nodes` / 空依赖防护 |
 | `unit/gateway_directory_test.cpp` | db 在线 gateway 目录：`DynamicGroupRing` 从在线 game 的 `-w` 聚合组权重定组 → 同组在线 gateway 中按玩家稳定选点、地址上下线即时生效、组内 game 全下线后自动落到仍有 game 的组、IsOnline 判断 |
@@ -164,7 +166,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `lua/unit/proto_test.lua` | `TestMsg.new()` 默认值、setter/getter、索引边界、重复字段 `add_person`/`person_size`、`clear_*`、`create_msg` 与未知类型 |
 | `lua/unit/timer_test.lua` | 一次性/循环定时器、取消与幂等、到期顺序、`RegisterSystem`、回调异常隔离 |
 | `lua/unit/log_test.lua` | Info/Warning/Error 调用、空串/中文/长串/多行、连续输出 |
-| `lua/unit/registration_test.lua` | `net.Listen`/`UnListen`（2 参/3 参）、重复覆盖、注销未注册、`http`/`https` 路由注册 |
+| `lua/unit/registration_test.lua` | `net.Listen`/`UnListen`（2 参/3 参）、重复覆盖、注销未注册、`http`/`https` 路由注册、`nats.SubscribeShardedType` raw/msgpack 两种登记 |
 | `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)` |
 
 ### Lua 集成测试 `[lua-integration]`

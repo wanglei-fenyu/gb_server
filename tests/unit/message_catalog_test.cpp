@@ -12,6 +12,7 @@
 #include <fstream>
 #include <set>
 #include <string>
+#include <vector>
 
 using gb::net::MessageCatalog;
 
@@ -32,7 +33,6 @@ struct TmpYml
 };
 
 const char* kBaseYml = R"(message_stride: 10000
-virtual_nodes: 32
 protected: [10, 20]
 messages:
   - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
@@ -51,7 +51,6 @@ TEST_CASE("message_catalog 加载与编号公式", "[unit]")
     REQUIRE(cat.Load(tmp.path.string(), err));
 
     CHECK(cat.Stride() == 10000);
-    CHECK(cat.VirtualNodes() == 32);
     CHECK(cat.Entries().size() == 4);
 
     const auto* ping = cat.Find(10);
@@ -76,18 +75,81 @@ TEST_CASE("message_catalog 加载与编号公式", "[unit]")
     CHECK_FALSE(cat.IsProtected(40001));
 }
 
-TEST_CASE("message_catalog 段位登记校验", "[unit]")
+TEST_CASE("message_catalog 段位路由自校验", "[unit]")
 {
     TmpYml tmp(kBaseYml);
     MessageCatalog cat;
     std::string err;
     REQUIRE(cat.Load(tmp.path.string(), err));
 
-    CHECK_FALSE(cat.ValidateSegments({4}, err));
-    CHECK(err.find("message_routes") != std::string::npos);
-    REQUIRE(cat.ValidateSegments({4, 7}, err));
-    // 段 0 属于进程内（< internal_segment_max=1），仍因 4/7 未登记而失败
-    CHECK_FALSE(cat.ValidateSegments({}, err, 1));
+    // 清单自身就是路由表：字段完整、同段位一致即通过
+    REQUIRE(cat.ValidateRoutes({"game", "chat"}, err));
+    // app 未在 service_types 登记 → 启动失败
+    CHECK_FALSE(cat.ValidateRoutes({"game"}, err));
+    CHECK(err.find("service_types") != std::string::npos);
+    // known_apps 为空时只做字段/一致性自校验（纯 catalog 单测用）
+    REQUIRE(cat.ValidateRoutes({}, err));
+    // 进程内段上界调成 0 时，段 0 的 internal 条目也参与校验（transport 非法）
+    CHECK_FALSE(cat.ValidateRoutes({"game", "chat", "db"}, err, 0));
+    CHECK(err.find("transport") != std::string::npos);
+}
+
+TEST_CASE("message_catalog 段位路由写歪时启动失败", "[unit]")
+{
+    struct Case
+    {
+        const char* name;
+        const char* yml;
+        const char* want;
+    };
+    const std::vector<Case> cases = {
+        {"transport 非法", R"(message_stride: 10000
+messages:
+  - { segment: 4, index: 1, name: a, transport: grpc, app: game }
+)", "transport"},
+        {"缺 app", R"(message_stride: 10000
+messages:
+  - { segment: 4, index: 1, name: a, transport: tcp }
+)", "app"},
+        {"nats 缺 subject", R"(message_stride: 10000
+messages:
+  - { segment: 6, index: 1, name: a, transport: nats, app: mail }
+)", "subject"},
+        {"同段位规则不一致", R"(message_stride: 10000
+messages:
+  - { segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send }
+  - { segment: 6, index: 2, name: b, transport: nats, app: mail, subject: mail.cmd.other }
+)", "不一致"},
+        {"app 未登记", R"(message_stride: 10000
+messages:
+  - { segment: 6, index: 1, name: a, transport: nats, app: ghost, subject: ghost.cmd }
+)", "service_types"},
+    };
+    for (const auto& c : cases)
+    {
+        INFO("case: " << c.name);
+        TmpYml tmp(c.yml);
+        MessageCatalog cat;
+        std::string err;
+        REQUIRE(cat.Load(tmp.path.string(), err));
+        CHECK_FALSE(cat.ValidateRoutes({"game", "mail", "chat"}, err));
+        CHECK(err.find(c.want) != std::string::npos);
+    }
+}
+
+TEST_CASE("message_catalog 进程内段与 deprecated 墓碑不参与路由校验", "[unit]")
+{
+    TmpYml tmp(R"(message_stride: 10000
+messages:
+  - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
+  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: gb.auth.login }
+  - { segment: 7, index: 1, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
+  - { segment: 7, index: 2, name: legacy_chat, proto: ChatMessage, transport: nats, app: ghost, subject: ghost.subject, deprecated: true }
+)");
+    MessageCatalog cat;
+    std::string err;
+    REQUIRE(cat.Load(tmp.path.string(), err));
+    REQUIRE(cat.ValidateRoutes({"chat"}, err));
 }
 
 TEST_CASE("message_catalog 自校验失败分支", "[unit]")

@@ -103,7 +103,7 @@ def read_port_config(config_path: Path) -> dict:
         raise SystemExit(f"{config_path} 缺少 port_bases 端口基准表")
 
     # service_types.<app_type>: { name: xxx, kind: cpp|go, kinds: [...] }
-    # 注意：config.yml 里还有其他「数字键 + 花括号」的段（message_routes / instances 等），
+    # 注意：config.yml 里还有其他「数字键 + 花括号」的段（service_types / instances 等），
     # 必须限定在 service_types: 段内解析，避免把别的段误当成服务类型。
     types: dict[int, dict] = {}
     in_types = False

@@ -261,7 +261,10 @@ Go 服务没有单独的 admin 端口，管理端点挂在 `go_http` 上，所�
 | 22 | 8 | `sequence` | `uint64` |
 
 `internal/common/protocol` 的 `Wrap/Unwrap/ReplyMeta` 已对齐；`natsclient.Handle`、
-`Call`、`PublishEvent` 自动处理。body 编码由接口契约决定：对接 C++ protobuf 接口时是
+`HandleDispatcher`、`Call`、`PublishEvent` 自动处理。一个 subject 承载多种消息时用
+`NewDispatcher()` + `Register(msgids.TypeXxx, handler)` 按 `meta.Type` 二次分发，
+HTTP 入口仍按路径注册、调 `Call` 时带上对应消息编号（不要传 0）。
+body 编码由接口契约决定：对接 C++ protobuf 接口时是
 序列化后的 proto 字节（契约放 `res/proto/<domain>.proto`，生成物在 `go_services/protobuf/`），
 纯内部接口可用 JSON。生成方式见 [protobuf/README.md](protobuf/README.md)。
 

@@ -89,9 +89,10 @@ struct IsSingleRawOrProtoArg<T> : std::bool_constant<
     std::is_same_v<std::decay_t<T>, std::vector<uint8_t>>> {};
 
 
-// ── 分片订阅 key 提取器 ──────────────────────────────────────────────
-// (meta, body) → 分片 key（通常为 player_id）；返回 0 表示无 key（按轮询分摊）。
-// 默认（未提供）取 meta.user_unique_id。
+// ── 分片订阅身份补全器 ──────────────────────────────────────────────
+// (meta, body) → player_id。仅在 meta.user_unique_id == 0（老消息没填身份）
+// 时调用，用于把身份补齐后再交给 Router 选线程；它不参与选线程决策。
+// 新消息应由发送方直接把 player_id 填进 Meta，无需提供本函数。
 
 using NatsShardKeyFn = std::function<uint64_t(const Meta&, const std::vector<uint8_t>&)>;
 
@@ -159,11 +160,21 @@ public:
                         NatsHandler handler);
 
     // ── 进程级分片订阅（多逻辑 Worker 服务的标准用法）──────────────────
+    // 主题负责订阅形态，Router 负责选线程，meta.type 负责查回调：
+    //   1. 同一 (subject, queue) 只建立一条 NATS 订阅；
+    //   2. 消息到达后由 Router::ResolveWorkerIndex(type, player_id) 选目标
+    //      Worker（Stateless 取模 / Stateful 实体表 / uid==0 主线程），
+    //      判定丢弃时直接丢，不回退主线程；
+    //   3. 投递到目标 Worker 线程后，按 meta.type 在该线程槽位的处理器表里
+    //      二次分发，与 TCP 的 NetworkManager::FindListenFunction 同构。
+    //
     // 每个逻辑 Worker 在 OnStartup() 中登记自己这一片的处理器：
     //   worker_index：当前 Worker 下标（1..N；主线程/单测环境为 0）。
-    //   同一 (subject, queue) 只建立一条 NATS 订阅；消息到达后按
-    //   key_of(meta, body) % NormalWorkerCount() 选分片，投递到对应 Worker
-    //   线程执行（key 为 0 时轮询分片）。无 Normal Worker 时直接投主线程。
+    //   key_of：老消息未填 meta.user_unique_id 时的身份补全器（可为空）。
+    //
+    // RegisterShardSlot 是「一个主题一个回调」的兼容接口，登记为该槽位的
+    // 默认处理器；RegisterShardTypeHandler 是「一个主题多个消息编号」的新接口。
+    // 两者可混用，精确编号优先于默认处理器。
     // ServerApp::OnStartup() 末尾调用 ActivateSharded() 统一激活；
     // 无 Normal Worker 的单测环境会在登记时自动激活。
     void RegisterShardSlot(const std::string& subject,
@@ -171,6 +182,16 @@ public:
                            size_t             worker_index,
                            NatsShardKeyFn     key_of,
                            NatsHandler        handler);
+
+    /// 为分片订阅登记「消息编号 → 回调」（同一主题可登记多个编号）。
+    /// 消息仍由 Router 按 player_id 选线程，本接口只决定目标线程里执行哪个函数。
+    /// 入站 Msg / Request 均走此表；Response 由 inbox 链路处理，不进此表。
+    /// 发送方必须把 player_id 填进 meta.user_unique_id（否则按系统消息落主线程）。
+    void RegisterShardTypeHandler(const std::string& subject,
+                                  const std::string& queue,
+                                  size_t             worker_index,
+                                  uint32_t           message_type,
+                                  NatsHandler        handler);
 
     /// 为所有已登记的分片订阅建立 NATS 订阅（幂等；已激活的跳过）。
     void ActivateSharded();

@@ -9,7 +9,8 @@
 |---|---|---|
 | `.env.example` | 敏感信息模板，列出全部 `GB_*` / `SVC_*` 键，值为空或占位 | ✅ |
 | `.env` | 实际值（口令、IP、token、URL），**不入库**，由 `.gitignore` 忽略 | ❌ |
-| `config.yml` | 结构配置：端口表、实例表、中间件段、日志、会话、Lua | ✅ |
+| `config.yml` | 结构配置：端口表、实例表、服务类型表、中间件段、日志、会话、Lua、`virtual_nodes` | ✅ |
+| `message_ids.yml` | 消息编号清单（C++ / Go 共用唯一事实来源）：`message_stride`、每条消息的编号与路由字段 | ✅ |
 
 启动时通过 `-r <res_path>` 指定资源根目录，程序读 `<res>/config/config.yml` 与 `<res>/config/.env`。
 部署生成器 `tools/gen_deploy.py` 会按实例数量重写 `instances:` 段，并为每个实例生成专属 `.env`。
@@ -83,6 +84,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry �
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../src/observability/README.md) |
 | `pgsql:` / `redis:` / `nats:` / `etcd:` | [中间件模块](../../src/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../src/security/README.md) |
+| `message_ids.yml`（编号 + 段位路由） | [NATS 消息路由](../../docs/NATS_ROUTING.md#8-新增服务--新增事件怎么加) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |
 | 分层与依赖守卫 | [工具手册](../../tools/README.md) |
 
@@ -155,5 +157,13 @@ Linux 的 `start_all.sh` 会把子进程 pid 写入 `.pids`，收到 `Ctrl+C` / 
 ## 需要注意
 
 - 修改 `config.yml` / `.env` 需要重启进程；只有 Lua 脚本逻辑支持热重载。
+- `message_ids.yml` 是消息编号与段位路由的唯一事实源：每条消息自带的
+  `transport / app / subject / group_scoped` 就是网关转发规则，`app` 名由 `config.yml` 的
+  `service_types` 反查成 APP_TYPE 数字，不手填；`message_stride` 只在清单一份。
+- `virtual_nodes` 只在 `config.yml` 一份，是一致性 hash 选组的**静态精度系数**
+  （每份组权重的虚拟节点数）；组权重本身由 etcd 在线 game 实时聚合，这个系数不能跟着变，
+  否则环重插会让已定组玩家漂移。
+- 启动时清单自校验：跨进程段位（segment ≥4）字段完整、同段位内路由规则一致、
+  `app` 已在 `service_types` 登记；配歪了直接启动失败。加一条消息只需在清单加一行。
 - 配置非法（缺 key、坏 YAML、非法级别/布尔/大小、路径穿越、端口越界或冲突）在启动阶段 fail-fast。
 - 旧 `server_config.xml` / `nats_config.xml` 已删除，`UIR_TYPE` 的 win/linux 区分也已取消。

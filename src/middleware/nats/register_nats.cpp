@@ -297,6 +297,32 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 subject, queue, wi, {}, MakeModeLuaHandler(std::move(handler_fn), mode));
         });
 
+    // ── 按消息编号登记分片订阅（一个主题多个消息编号）──
+    // SubscribeShardedType(subject, queue, msg_type, handler[, mode])
+    // 与 SubscribeSharded 共用同一条 NATS 订阅；消息由 Router 选线程后，
+    // 在目标 Worker 里按 meta.type 找到这里登记的回调。
+    nats["SubscribeShardedType"] = sol::overload(
+        [](const std::string& subject, const std::string& queue,
+           uint32_t msg_type, sol::main_function handler_fn) {
+            if (!handler_fn.valid())
+                return;
+            size_t wi = 0;
+            if (auto cur = WorkerManager::Instance()->GetCurWorker())
+                wi = cur->GetIndex();
+            NatsManager::Instance()->RegisterShardTypeHandler(
+                subject, queue, wi, msg_type, MakeRawLuaHandler(std::move(handler_fn)));
+        },
+        [](const std::string& subject, const std::string& queue,
+           uint32_t msg_type, sol::main_function handler_fn, const std::string& mode) {
+            if (!handler_fn.valid())
+                return;
+            size_t wi = 0;
+            if (auto cur = WorkerManager::Instance()->GetCurWorker())
+                wi = cur->GetIndex();
+            NatsManager::Instance()->RegisterShardTypeHandler(
+                subject, queue, wi, msg_type, MakeModeLuaHandler(std::move(handler_fn), mode));
+        });
+
     // ── AsyncRequest（异步请求）───────────────────────────────────────────────
     // 公开绑定：AsyncRequest(subject, meta_bytes, data_str, callback(err, body_str)[, timeout_ms])
     //        或 AsyncRequest(subject, meta_bytes, data_str, timeout_ms[, callback(err, body_str)])

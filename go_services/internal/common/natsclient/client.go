@@ -172,7 +172,8 @@ func (c *Client) dispatch(m *nats.Msg, h Handler) {
 	if herr != nil {
 		c.log.Error("NATS 请求处理失败", "subject", m.Subject, "err", herr)
 		// 兜底错误体；正式契约建议在响应 proto 中用 code/msg 字段表达业务错误。
-		resp = errorEnvelope(500, herr)
+		// 未登记的消息编号属于调用方错误，回 400 而不是 500。
+		resp = errorEnvelope(errorCodeFor(herr), herr)
 	}
 
 	reply := protocol.Wrap(protocol.ReplyMeta(meta), resp)
@@ -279,6 +280,14 @@ func (c *Client) Drain(ctx context.Context) error {
 		c.nc.Close()
 		return ctx.Err()
 	}
+}
+
+// errorCodeFor 把 handler 错误映射成兜底响应里的业务码。
+func errorCodeFor(err error) int {
+	if errors.Is(err, ErrUnknownMessageType) {
+		return 400
+	}
+	return 500
 }
 
 func errorEnvelope(code int, err error) []byte {

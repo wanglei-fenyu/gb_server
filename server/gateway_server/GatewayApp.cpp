@@ -42,7 +42,7 @@ int GatewayApp::OnServerInit()
 
     // 跨分片共享：路由规则只读；game 专线一个进程只建一份连接，回包按 uid 回到对应分片。
     // 链路表由 etcd 服务发现维护（GameDiscovery 在 shard 0 OnStartup 启动并 watch）。
-    router_    = std::make_shared<gb::gateway::ForwardRouter>(Catalog(), Runtime().routes);
+    router_    = std::make_shared<gb::gateway::ForwardRouter>(Catalog(), Runtime().app_type_by_name);
     links_     = std::make_shared<gb::gateway::GameLinkManager>(group);
     links_->Start();
     discovery_ = std::make_shared<gb::gateway::GameDiscovery>(group, links_);

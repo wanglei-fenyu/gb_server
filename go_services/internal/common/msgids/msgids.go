@@ -4,9 +4,9 @@
 //
 //	type = segment * message_stride + index
 //
-// 职责单一：加载 + 校验 + 查询编号、段位、黑名单、protected。
-// 段位是否登记由调用方（读 config.yml 的 message_routes）通过 ValidateSegments
-// 传入；本包不依赖 config 包，便于独立单测。
+// 职责单一：加载 + 校验 + 查询编号、段位、黑名单、protected、段位路由。
+// 清单本身就是唯一事实源：每条消息的 transport / app / subject / group_scoped
+// 即路由规则，ValidateRoutes 做清单自校验，不依赖 config 包，便于独立单测。
 package msgids
 
 import (
@@ -26,7 +26,7 @@ const (
 	SegmentChat  = 7
 )
 
-// 服务间 NATS subject（与 config.yml 的 message_routes、C++ 侧常量表一致）
+// 服务间 NATS subject（与 message_ids.yml 的 subject 字段、C++ 侧常量表一致）
 const (
 	SubjectAuthRegister = "gb.auth.register"
 	SubjectAuthLogin    = "gb.auth.login"
@@ -42,24 +42,24 @@ const (
 // 消息编号常量（与 res/config/message_ids.yml、C++ message_type.h 一致；
 // msgids_test.go 会校验真实清单与这些常量逐项相符）。
 const (
-	TypeHeartbeatPing  = 10
-	TypeHeartbeatPong  = 11
-	TypeAuthRegister   = 20
-	TypeAuthLogin      = 21
-	TypePlayerLoad     = 22
-	TypeRoutePick      = 23
-	TypeRouteGet       = 24
-	TypeRouteSet       = 25
-	TypeRouteDel       = 26
-	TypePlayerLogin    = 27
+	TypeHeartbeatPing      = 10
+	TypeHeartbeatPong      = 11
+	TypeAuthRegister       = 20
+	TypeAuthLogin          = 21
+	TypePlayerLoad         = 22
+	TypeRoutePick          = 23
+	TypeRouteGet           = 24
+	TypeRouteSet           = 25
+	TypeRouteDel           = 26
+	TypePlayerLogin        = 27
 	TypeGamePlayerOffline  = 29
 	TypeScenePlayerOffline = 30
-	TypeGameClientMsg  = 40001
-	TypeGameClientEcho = 40002
-	TypeSceneClientMsg = 50001
-	TypeSceneReply     = 50002
-	TypeMailSend       = 60001
-	TypeChatMessage    = 70001
+	TypeGameClientMsg      = 40001
+	TypeGameClientEcho     = 40002
+	TypeSceneClientMsg     = 50001
+	TypeSceneReply         = 50002
+	TypeMailSend           = 60001
+	TypeChatMessage        = 70001
 )
 
 // Entry 是清单中的一条消息编号。
@@ -78,9 +78,8 @@ type Entry struct {
 
 // Catalog 是加载后的只读清单（黑名单可运行时应用）。
 type Catalog struct {
-	Stride       int
-	VirtualNodes int
-	Entries      []Entry
+	Stride  int
+	Entries []Entry
 
 	protected        map[uint32]bool
 	byType           map[uint32]*Entry
@@ -102,10 +101,9 @@ type rawEntry struct {
 }
 
 type rawCatalog struct {
-	Stride       int        `yaml:"message_stride"`
-	VirtualNodes int        `yaml:"virtual_nodes"`
-	Protected    []uint32   `yaml:"protected"`
-	Messages     []rawEntry `yaml:"messages"`
+	Stride    int        `yaml:"message_stride"`
+	Protected []uint32   `yaml:"protected"`
+	Messages  []rawEntry `yaml:"messages"`
 }
 
 // Load 从 message_ids.yml 加载并做自校验。
@@ -121,16 +119,12 @@ func Load(path string) (*Catalog, error) {
 	if raw.Stride < 2 || raw.Stride > 1_000_000 {
 		return nil, fmt.Errorf("message_stride 非法 %d（应为 2..1000000）", raw.Stride)
 	}
-	if raw.VirtualNodes < 1 || raw.VirtualNodes > 4096 {
-		return nil, fmt.Errorf("virtual_nodes 非法 %d", raw.VirtualNodes)
-	}
 	if len(raw.Messages) == 0 {
 		return nil, fmt.Errorf("编号清单 %s 的 messages 为空", path)
 	}
 
 	c := &Catalog{
 		Stride:           raw.Stride,
-		VirtualNodes:     raw.VirtualNodes,
 		protected:        make(map[uint32]bool),
 		byType:           make(map[uint32]*Entry),
 		byName:           make(map[string]*Entry),
@@ -140,6 +134,9 @@ func Load(path string) (*Catalog, error) {
 	for _, t := range raw.Protected {
 		c.protected[t] = true
 	}
+	// 边遍历边查重，不能用最终才填充的 byType/byName 做判重。
+	seenType := make(map[uint32]string)
+	seenName := make(map[string]bool)
 	for _, r := range raw.Messages {
 		if r.Name == "" {
 			return nil, fmt.Errorf("编号清单存在缺少 name 的条目")
@@ -159,12 +156,14 @@ func Load(path string) (*Catalog, error) {
 			Name: r.Name, Proto: r.Proto, Transport: r.Transport,
 			App: r.App, Subject: r.Subject, GroupScoped: r.GroupScoped, Deprecated: r.Deprecated,
 		}
-		if prev, ok := c.byType[e.Type]; ok {
-			return nil, fmt.Errorf("编号重复 type=%d（%s 与 %s）", e.Type, prev.Name, e.Name)
+		if prev, ok := seenType[e.Type]; ok {
+			return nil, fmt.Errorf("编号重复 type=%d（%s 与 %s）", e.Type, prev, e.Name)
 		}
-		if _, ok := c.byName[e.Name]; ok {
+		if seenName[e.Name] {
 			return nil, fmt.Errorf("name 重复 %s", e.Name)
 		}
+		seenType[e.Type] = e.Name
+		seenName[e.Name] = true
 		c.Entries = append(c.Entries, e)
 	}
 	for i := range c.Entries {
@@ -208,17 +207,35 @@ func (c *Catalog) SegmentOf(t uint32) int {
 	return int(t) / c.Stride
 }
 
-// ValidateSegments 校验所有 segment >= internalSegmentMax 的条目都已登记。
-func (c *Catalog) ValidateSegments(registered map[int]bool, internalSegmentMax int) error {
+// ValidateRoutes 做清单自校验（替代原来「清单 vs message_routes 两边比对」）：
+// 跨进程段位（segment >= internalSegmentMax，跳过 deprecated 墓碑）字段完整，
+// 且同段位内所有条目的 transport/app/subject/group_scoped 必须一致。
+func (c *Catalog) ValidateRoutes(internalSegmentMax int) error {
 	if internalSegmentMax <= 0 {
 		internalSegmentMax = 4
 	}
-	for _, e := range c.Entries {
-		if e.Segment < internalSegmentMax {
+	first := make(map[int]*Entry)
+	for i := range c.Entries {
+		e := &c.Entries[i]
+		if e.Segment < internalSegmentMax || e.Deprecated {
 			continue
 		}
-		if !registered[e.Segment] {
-			return fmt.Errorf("条目 %s 的段位 %d 未在 config.yml 的 message_routes 登记", e.Name, e.Segment)
+		if e.Transport != "tcp" && e.Transport != "nats" {
+			return fmt.Errorf("条目 %s 的 transport %q 非法（跨进程段位需为 tcp/nats）", e.Name, e.Transport)
+		}
+		if e.App == "" {
+			return fmt.Errorf("条目 %s 缺 app", e.Name)
+		}
+		if e.Transport == "nats" && e.Subject == "" {
+			return fmt.Errorf("条目 %s 走 nats 必须配 subject", e.Name)
+		}
+		if a, ok := first[e.Segment]; ok {
+			if a.Transport != e.Transport || a.App != e.App ||
+				a.Subject != e.Subject || a.GroupScoped != e.GroupScoped {
+				return fmt.Errorf("段位 %d 内 %s 与 %s 的路由字段不一致", e.Segment, a.Name, e.Name)
+			}
+		} else {
+			first[e.Segment] = e
 		}
 	}
 	return nil

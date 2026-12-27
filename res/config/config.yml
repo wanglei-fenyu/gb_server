@@ -139,23 +139,16 @@ lua:
 #   - Go 的 mail / chat 走队列组 <服务名>-svc（SVC_NATS_QUEUE 默认值）
 #   - 广播：gb.<svc>.broadcast.<topic> / gb.<svc>.<group>.broadcast.<topic> / gb.group.<group>.broadcast.<topic>
 #
-# message_stride = 每个段位占用的消息编号跨度：type = segment * message_stride + index。
-#   段位 0..3 为进程内消息（gate 不转发），4=game、5=scene、6=mail、7=chat，8+ 预留；
-#   每段最多放 message_stride-1 个编号。必须与 message_ids.yml 里的 message_stride 一致。
+# 消息编号与段位路由统一由 message_ids.yml 提供（type = segment * message_stride + index）：
+#   每条消息自带的 transport / app / subject / group_scoped 就是路由规则，网关按编号查清单转发，
+#   不再需要第二份段位路由表；app 名由上面的 service_types 反查成 APP_TYPE 数字。
+#   段位 0..3 为进程内消息（gate 不转发），4=game、5=scene、6=mail、7=chat，8+ 预留。
+#   启动自校验：跨进程段位字段完整、同段位规则一致、app 已在 service_types 登记，配歪直接失败。
 # virtual_nodes = 首次登录按玩家 ID 选组时，一致性 hash 环上每个权重单位的虚拟节点数
-#   （组虚拟节点数 = 组权重 * virtual_nodes，组权重 = 组内在线 game 的 -w 之和；
+#   （组虚拟节点数 = 组权重 * virtual_nodes，组权重 = 组内在线 game 的 -w 之和，由 etcd 实时聚合；
 #     总节点超过 65536 时等比压缩，避免环无限膨胀）；由 db 的 PlayerPicker 使用。
-message_stride: 10000
+#   这是静态精度系数，不随在线实例变化，否则环重插会导致已定组玩家漂移。
 virtual_nodes: 64
-# message_routes = 段位路由表（gateway 转发时按段位查表决定发给谁）：
-#   app_type 目标服务类型；name 服务名；transport=tcp 走同组实例 TCP 专线、nats 发 subject；
-#   group_scoped=true 表示必须先绑定会话且只能发给同组实例；subject 为 nats 投递主题。
-#   message_ids.yml 中段位 >= 4 的消息必须在此登记，否则启动校验失败。
-message_routes:
-  4: { app_type: 2, name: game,  transport: tcp,  group_scoped: true }
-  5: { app_type: 3, name: scene, transport: tcp,  group_scoped: true }
-  6: { app_type: 6, name: mail,  transport: nats, group_scoped: false, subject: mail.cmd.send }
-  7: { app_type: 7, name: chat,  transport: nats, group_scoped: false, subject: chat.cmd.message }
 
 # ---- 黑名单（运行时热更新走 etcd /gb/config/blacklist；protected 见 message_ids.yml） ----
 blacklist:

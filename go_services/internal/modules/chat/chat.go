@@ -11,6 +11,7 @@ import (
 
 	"gbserver/go_services/internal/common/httpapi"
 	"gbserver/go_services/internal/common/module"
+	"gbserver/go_services/internal/common/msgids"
 	"gbserver/go_services/internal/common/natsclient"
 	"gbserver/go_services/internal/common/protocol"
 )
@@ -38,7 +39,13 @@ func (m *Module) Init(deps module.Deps) error {
 	m.log = deps.Log.With("component", "chat")
 	m.nats = deps.Nats
 
-	if _, err := deps.Nats.Handle(SubjectCmdMessage, deps.Config.NatsQueueGroup, m.handleMessage); err != nil {
+	// 命令主题只挂一个分发入口，具体回调由 meta.Type 决定；
+	// 以后加聊天消息只需再 Register 一个编号，不用新开主题或订阅。
+	d := deps.Nats.NewDispatcher()
+	if err := d.Register(msgids.TypeChatMessage, m.handleMessage); err != nil {
+		return err
+	}
+	if _, err := deps.Nats.HandleDispatcher(SubjectCmdMessage, deps.Config.NatsQueueGroup, d); err != nil {
 		return err
 	}
 
@@ -64,7 +71,7 @@ func (m *Module) handleHTTPMessage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusBadRequest, "body 不能为空")
 		return
 	}
-	_, resp, err := m.nats.Call(r.Context(), SubjectCmdMessage, 0, body)
+	_, resp, err := m.nats.Call(r.Context(), SubjectCmdMessage, msgids.TypeChatMessage, body)
 	if err != nil {
 		httpapi.WriteCallError(m.log, w, r, "chat.message", err)
 		return
