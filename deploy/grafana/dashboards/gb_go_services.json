@@ -3,7 +3,10 @@
     "list": [
       {
         "builtIn": 1,
-        "datasource": { "type": "grafana", "uid": "-- Grafana --" },
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
         "enable": true,
         "hide": true,
         "iconColor": "rgba(0, 211, 255, 1)",
@@ -21,143 +24,557 @@
   "panels": [
     {
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
       "id": 1,
       "panels": [],
       "title": "概览",
       "type": "row"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
       "fieldConfig": {
-        "defaults": { "color": { "mode": "thresholds" }, "mappings": [], "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }, "unit": "short" },
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "DOWN"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "UP"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        },
         "overrides": []
       },
-      "gridPos": { "h": 4, "w": 12, "x": 0, "y": 1 },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
       "id": 2,
-      "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto", "limit": 100 },
-      "targets": [{ "expr": "up{job=\"gb_go\",app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}}", "refId": "A" }],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "limit": 100
+      },
+      "targets": [
+        {
+          "expr": "up{job=\"gb_go\",app=~\"$app\",instance_name!=\"\"}",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
       "title": "实例存活（1=up）",
       "type": "stat"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "mappings": [], "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }, "unit": "s" }, "overrides": [] },
-      "gridPos": { "h": 4, "w": 12, "x": 12, "y": 1 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
       "id": 3,
-      "options": { "colorMode": "value", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto", "limit": 100 },
-      "targets": [{ "expr": "gb_go_uptime_seconds{app=~\"$app\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_go\",instance_name!=\"\"} == 1)", "legendFormat": "{{app}}", "refId": "A" }],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "limit": 100
+      },
+      "targets": [
+        {
+          "expr": "gb_go_uptime_seconds{app=~\"$app\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_go\",instance_name!=\"\"} == 1)",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
       "title": "进程运行时长",
       "type": "stat"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
       "id": 4,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "sum by (app) (rate(gb_go_http_requests_total{app=~\"$app\",instance_name!=\"\"}[1m]))", "legendFormat": "{{app}}", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (app) (rate(gb_go_http_requests_total{app=~\"$app\",instance_name!=\"\"}[1m]))",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
       "title": "HTTP 请求速率（按服务）",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
       "id": 5,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "sum by (app, code) (rate(gb_go_http_requests_total{app=~\"$app\",instance_name!=\"\",code=~\"4..|5..\"}[1m]))", "legendFormat": "{{app}} {{code}}", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (app, code) (rate(gb_go_http_requests_total{app=~\"$app\",instance_name!=\"\",code=~\"4..|5..\"}[1m]))",
+          "legendFormat": "{{app}} {{code}}",
+          "refId": "A"
+        }
+      ],
       "title": "HTTP 4xx/5xx 速率",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
       "id": 6,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_go_http_request_duration_seconds_bucket{app=~\"$app\",instance_name!=\"\"}[5m])))", "legendFormat": "{{app}} p95", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_go_http_request_duration_seconds_bucket{app=~\"$app\",instance_name!=\"\"}[5m])))",
+          "legendFormat": "{{app}} p95",
+          "refId": "A"
+        }
+      ],
       "title": "HTTP 处理时延 P95",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
       "id": 7,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "gb_go_http_requests_in_flight{app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}}", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "gb_go_http_requests_in_flight{app=~\"$app\",instance_name!=\"\"}",
+          "legendFormat": "{{app}}",
+          "refId": "A"
+        }
+      ],
       "title": "在途 HTTP 请求",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
       "id": 8,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
-        { "expr": "sum by (app) (rate(gb_go_nats_messages_published_total{app=~\"$app\",instance_name!=\"\"}[1m]))", "legendFormat": "{{app}} publish", "refId": "A" },
-        { "expr": "sum by (app, result) (rate(gb_go_nats_calls_total{app=~\"$app\",instance_name!=\"\"}[1m]))", "legendFormat": "{{app}} call {{result}}", "refId": "B" }
+        {
+          "expr": "sum by (app) (rate(gb_go_nats_messages_published_total{app=~\"$app\",instance_name!=\"\"}[1m]))",
+          "legendFormat": "{{app}} publish",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (app, result) (rate(gb_go_nats_calls_total{app=~\"$app\",instance_name!=\"\"}[1m]))",
+          "legendFormat": "{{app}} call {{result}}",
+          "refId": "B"
+        }
       ],
       "title": "NATS 发布 / 请求调用速率",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
       "id": 9,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["min"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "min"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
-        { "expr": "gb_go_nats_connected{app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}} nats", "refId": "A" },
-        { "expr": "gb_go_etcd_connected{app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}} etcd", "refId": "B" }
+        {
+          "expr": "gb_go_nats_connected{app=~\"$app\",instance_name!=\"\"}",
+          "legendFormat": "{{app}} nats",
+          "refId": "A"
+        },
+        {
+          "expr": "gb_go_etcd_connected{app=~\"$app\",instance_name!=\"\"}",
+          "legendFormat": "{{app}} etcd",
+          "refId": "B"
+        }
       ],
       "title": "中间件连接状态（NATS / etcd）",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 29 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 29
+      },
       "id": 10,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
-        { "expr": "sum by (app, op, result) (rate(gb_go_etcd_operations_total{app=~\"$app\",instance_name!=\"\"}[5m]))", "legendFormat": "{{app}} {{op}} {{result}}", "refId": "A" },
-        { "expr": "sum by (app) (rate(gb_go_etcd_connect_failures_total{app=~\"$app\",instance_name!=\"\"}[5m]))", "legendFormat": "{{app}} connect_fail", "refId": "B" }
+        {
+          "expr": "sum by (app, op, result) (rate(gb_go_etcd_operations_total{app=~\"$app\",instance_name!=\"\"}[5m]))",
+          "legendFormat": "{{app}} {{op}} {{result}}",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (app) (rate(gb_go_etcd_connect_failures_total{app=~\"$app\",instance_name!=\"\"}[5m]))",
+          "legendFormat": "{{app}} connect_fail",
+          "refId": "B"
+        }
       ],
       "title": "etcd 操作速率 / 连接失败",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 29 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 29
+      },
       "id": 11,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["max"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_go_nats_call_duration_seconds_bucket{app=~\"$app\",instance_name!=\"\"}[5m])))", "legendFormat": "{{app}} p95", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, app) (rate(gb_go_nats_call_duration_seconds_bucket{app=~\"$app\",instance_name!=\"\"}[5m])))",
+          "legendFormat": "{{app}} p95",
+          "refId": "A"
+        }
+      ],
       "title": "NATS 请求时延 P95",
       "type": "timeseries"
     },
     {
-      "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
-      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
-      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 37 },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
       "id": 12,
-      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"] }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "gb_go_build_info{app=~\"$app\",instance_name!=\"\"}", "legendFormat": "{{app}} {{version}} instance={{instance}}", "refId": "A" }],
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "gb_go_build_info{app=~\"$app\",instance_name!=\"\"}",
+          "legendFormat": "{{app}} {{version}} instance={{instance}}",
+          "refId": "A"
+        }
+      ],
       "title": "构建 / 实例信息",
       "type": "timeseries"
     }
   ],
   "refresh": "10s",
   "schemaVersion": 39,
-  "tags": ["gb_server", "go"],
+  "tags": [
+    "gb_server",
+    "go"
+  ],
   "templating": {
     "list": [
       {
-        "current": { "selected": true, "text": ["All"], "value": ["$__all"] },
-        "datasource": { "type": "prometheus", "uid": "gb-prometheus" },
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "gb-prometheus"
+        },
         "definition": "label_values(up{job=\"gb_go\"}, app)",
         "includeAll": true,
         "allValue": ".*",
@@ -165,7 +582,10 @@
         "multi": true,
         "name": "app",
         "options": [],
-        "query": { "query": "label_values(up{job=\"gb_go\"}, app)", "refId": "StandardVariableQuery" },
+        "query": {
+          "query": "label_values(up{job=\"gb_go\"}, app)",
+          "refId": "StandardVariableQuery"
+        },
         "refresh": 1,
         "regex": "",
         "skipUrlSync": false,
@@ -174,7 +594,10 @@
       }
     ]
   },
-  "time": { "from": "now-1h", "to": "now" },
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "timepicker": {},
   "timezone": "",
   "title": "Go 服务运行总览",
