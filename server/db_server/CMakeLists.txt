@@ -3,6 +3,7 @@
 # ============================================================
 # 账号与玩家路由的业务核心，HTTP 与 NATS 两套入口共用纯逻辑模块：
 #   auth_logic / auth_service  注册、登录、会话、玩家数据（PostgreSQL + Redis）
+#   pg_catalog / pg_cluster   SQL 目录契约与多 database 集群（预创建库 + schema + migration）
 #   route_store                玩家路由花名册（Redis player_route:<id>）
 #   db_nats_handlers           7 个 subject 的薄适配层
 #   DbWorkerLogic             逻辑 Worker（OnStartup 注册订阅）

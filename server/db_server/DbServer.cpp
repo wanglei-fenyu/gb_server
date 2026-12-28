@@ -11,6 +11,8 @@
 #include "security/token.h"
 #include <glaze/glaze.hpp>
 #include "misc/config_loader.h"
+#include "pg_catalog.h"
+#include "pg_cluster.h"
 #include <chrono>
 #include <cstdint>
 #include <utility>
@@ -98,7 +100,9 @@ bool LoadSessionConfig(int64_t& ttl_sec, std::string& err)
 }
 
 /// 从 config.yml 的 pgsql: 段加载并校验 PG 配置。
-bool LoadDbConfig(gb::DbConfig& cfg, std::string& err)
+/// database 现在是维护库（建库用），业务库由 SQL 目录决定；schema 用于环境隔离。
+bool LoadDbConfig(gb::DbConfig& cfg, std::string& schema, std::string& sql_dir,
+                  std::string& err)
 {
     auto* loader = gb::config::ConfigLoader::Instance();
     if (!loader->Load(err))
@@ -160,6 +164,21 @@ bool LoadDbConfig(gb::DbConfig& cfg, std::string& err)
         return false;
     if (timeout > 0)
         cfg.connect_timeout_sec = timeout;
+    int pool = 0;
+    if (!loader->GetInt("pgsql.pool_size", pool, 1, 32, err, false))
+        return false;
+    if (pool > 0)
+        cfg.pool_size = static_cast<size_t>(pool);
+    schema = text("pgsql.schema");
+    if (!gb::db::PgCatalog::IsValidIdentifier(schema))
+    {
+        err = "config.yml: pgsql.schema 非法: \"" + schema +
+              "\"（应为 ^[a-z_][a-z0-9_]*$ 且 <=63 字符，如 dev/test/prod）";
+        return false;
+    }
+    sql_dir = text("pgsql.sql_dir");
+    if (sql_dir.empty())
+        sql_dir = "sql";
     err.clear();
     return true;
 }
@@ -276,9 +295,18 @@ int DbServer::OnServerInit()
 
     // ---- 中间件配置（解析 + 字段校验）----
     gb::DbConfig db_cfg;
-    if (!LoadDbConfig(db_cfg, cfg_err))
+    std::string  pg_schema, pg_sql_dir;
+    if (!LoadDbConfig(db_cfg, pg_schema, pg_sql_dir, cfg_err))
     {
         LOG_ERROR("DbServer: invalid pgsql config: {}", cfg_err);
+        return -1;
+    }
+    // SQL 目录是业务库与建表脚本的唯一事实源（目录名 = database 名）。
+    std::vector<gb::db::SqlDatabase> pg_databases;
+    const std::string sql_root = ResPath::Instance()->FindResPath(pg_sql_dir);
+    if (!gb::db::PgCatalog::Load(sql_root, pg_databases, cfg_err))
+    {
+        LOG_ERROR("DbServer: invalid SQL catalog: {}", cfg_err);
         return -1;
     }
     RedisConfig redis_cfg;
@@ -294,8 +322,15 @@ int DbServer::OnServerInit()
     }
 
     // ---- 创建中间件（与 HTTP 同一 io_context）----
-    auth_db_ = std::make_shared<gb::PgConnection>(io_service);
-    auth_db_->SetAutoReconnect(true);
+    // 一个 PG 实例、多个 database：连接对象构造期就建好，AuthService 等模块可立即持有。
+    pg_cluster_ = std::make_shared<gb::db::PgCluster>(
+        io_service, db_cfg, pg_schema, pg_databases, db_cfg.database);
+    if (!pg_cluster_->Get("user"))
+    {
+        LOG_ERROR("DbServer: SQL 目录缺少 user 库（AuthService 依赖 users/players 表）: {}",
+                  sql_root);
+        return -1;
+    }
     redis_pool_ = std::make_unique<RedisConnectionPool>(io_service);
 
     // Redis 连接池改为异步建连，避免外部依赖不可达时阻塞 HTTP 启动
@@ -316,7 +351,8 @@ int DbServer::OnServerInit()
     gateway_directory_ =
         std::make_shared<gb::db::EtcdGatewayDirectory>(service_directory_, group_ring_);
     auth_service_ = std::make_shared<gb::db::AuthService>(
-        auth_db_, redis_pool_.get(), gateway_directory_, session_ttl_sec_, auth_metrics_);
+        pg_cluster_->Get("user"), redis_pool_.get(), gateway_directory_,
+        session_ttl_sec_, auth_metrics_);
     gb::db::RouteOptions ropts;
     ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
@@ -337,26 +373,14 @@ int DbServer::OnServerInit()
     });
     LOG_INFO("DbServer: {} logic worker shard(s) for NATS handlers", shard_count);
 
-    // PG 异步连接，连接成功后幂等建表
-    auth_db_->AsyncConnect(db_cfg, [this, db_cfg](bool ok) {
+    // 异步启动 PG 集群：维护库查 pg_database 建库（存在就跳过）→ 逐库连库并建
+    // <schema> → 按 schema_migrations 顺序执行未跑过的 V<序号>__*.sql。
+    // 不阻塞 HTTP 启动；迁移失败记 ERROR 日志与汇总错误，服务仍可起来（与旧行为一致）。
+    pg_cluster_->Start([](bool ok, const std::string& cluster_err) {
         if (ok)
-        {
-            LOG_INFO("DbServer: postgres connected ({}:{}/{})",
-                     db_cfg.host, db_cfg.port, db_cfg.database);
-            auth_db_->AsyncExecute(
-                "CREATE TABLE IF NOT EXISTS users ("
-                "username TEXT PRIMARY KEY, "
-                "password TEXT NOT NULL, "
-                "created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
-                [](uint64_t) {});
-            auth_db_->AsyncExecute(gb::db::AuthService::CreatePlayersTableSql(),
-                [](uint64_t) {});
-        }
+            LOG_INFO("DbServer: pg cluster ready (databases initialized, migrations applied)");
         else
-        {
-            LOG_ERROR("DbServer: postgres connect failed ({}:{}/{})",
-                      db_cfg.host, db_cfg.port, db_cfg.database);
-        }
+            LOG_ERROR("DbServer: pg cluster init failed: {}", cluster_err);
     });
 
     // ---- HTTP 路由 ----
@@ -501,18 +525,16 @@ void DbServer::OnStopNetwork()
     http_server_.stop();
     if (redis_pool_)
         redis_pool_->CloseAll();
-    if (auth_db_)
-        auth_db_->AsyncClose([]() {});
+    if (pg_cluster_)
+        pg_cluster_->AsyncClose();
     ServerApp::OnStopNetwork();
 }
 
 int DbServer::OnCleanup()
 {
     http_server_.stop();
-    if (auth_db_)
-    {
-        auth_db_->AsyncClose([]() {});
-    }
+    if (pg_cluster_)
+        pg_cluster_->AsyncClose();
     if (redis_pool_)
     {
         redis_pool_->CloseAll();

@@ -6,6 +6,7 @@
 #include "worker/worker_manager.h"
 #include "script/script.h"          // Script（用于 lua_xmove 迁移到主状态）
 #include "log/log.h"
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -47,11 +48,22 @@ Asio::io_context& GetPgIoContext()
     return g_pg_io_ctx;
 }
 
-/// 保护 g_pg_conn 的互斥锁。
-std::mutex              g_pg_mutex;
+/// 保护 g_pg_conns / g_default_db 的互斥锁。
+std::mutex g_pg_mutex;
 
-/// 全局 PG 连接（通过 AsyncConnect 设置）。
-std::shared_ptr<gb::PgConnection> g_pg_conn;
+/// 命名 PG 连接（通过 AsyncConnect(db, cfg, cb) 设置）。
+/// 与 db_server 的多 database 模型对齐：一个 PG 实例上可同时持有多个库的连接。
+std::map<std::string, std::shared_ptr<gb::PgConnection>> g_pg_conns;
+/// 默认连接名：旧式 AsyncConnect(cfg, cb) 落到这里，pg.Use(db) 可切换。
+std::string g_default_db = "default";
+
+/// 取当前默认连接（快照，保持 shared_ptr 使连接在使用期间不析构）。
+std::shared_ptr<gb::PgConnection> ResolvePgConn()
+{
+    std::lock_guard<std::mutex> lock(g_pg_mutex);
+    auto it = g_pg_conns.find(g_default_db);
+    return it == g_pg_conns.end() ? nullptr : it->second;
+}
 
 } // namespace
 
@@ -60,11 +72,11 @@ void ClosePgConnection()
 {
     {
         std::lock_guard<std::mutex> lock(g_pg_mutex);
-        if (g_pg_conn)
+        for (auto& [name, conn] : g_pg_conns)
         {
-            auto conn = std::move(g_pg_conn);
-            conn->AsyncClose([]() {});
+            if (conn) conn->AsyncClose([]() {});
         }
+        g_pg_conns.clear();
     }
     if (g_pg_thread_started)
     {
@@ -211,17 +223,44 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     // ── 异步连接 ──────────────────────────────────────────────────────────
 
     /// pg.AsyncConnect(config, callback(err, ok))
+    /// pg.AsyncConnect(db_name, config, callback(err, ok))  -- 命名连接，多 database
     ///
-    /// 异步连接 PostgreSQL。连接建立后保存为全局连接，供后续 Async* 调用使用。
+    /// 异步连接 PostgreSQL。连接建立后保存为命名连接，供后续 Async* 调用使用。
+    /// 旧式两参数签名落到默认连接（default），与既有脚本完全兼容。
     ///
     /// @usage
     ///   pg.AsyncConnect({host="127.0.0.1", port=5432, database="test",
     ///                    user="postgres", password=""}, function(err, ok)
     ///       if ok then log.Info("PG connected!") end
     ///   end)
-    pg["AsyncConnect"] = [](sol::table cfg, sol::main_function cb) {
+    ///   pg.AsyncConnect("game", cfg, function(err, ok) ... end)
+    pg["AsyncConnect"] = [](sol::variadic_args va) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
+        if (va.size() < 2)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncConnect 需要 (cfg, cb) 或 (db, cfg, cb)");
+            return;
+        }
+        size_t idx = 0;
+        std::string db_name;
+        {
+            std::lock_guard<std::mutex> lock(g_pg_mutex);
+            db_name = g_default_db;
+        }
+        sol::object first = va[0];
+        if (first.is<std::string>())
+        {
+            db_name = first.as<std::string>();
+            idx = 1;
+        }
+        if (va.size() < idx + 2 || db_name.empty())
+        {
+            LOG_ERROR("[PostgreSQL] AsyncConnect 参数不足或 db 名为空");
+            return;
+        }
+        sol::table         cfg = va[idx].as<sol::table>();
+        sol::main_function cb  = va[idx + 1].as<sol::main_function>();
 
         auto cb_ptr = BridgeCallback(w, std::move(cb));
 
@@ -280,6 +319,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         bool    has_port = false, has_timeout = false;
         if (!read_str("host", config.host) || !read_str("user", config.user) ||
             !read_str("password", config.password) || !read_str("database", config.database) ||
+            !read_str("schema", config.schema) ||
             !read_int("port", port, has_port) || !read_int("connect_timeout", timeout_sec, has_timeout))
             return;
 
@@ -317,21 +357,21 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         (*conn_ptr)->SetAutoReconnect(true);
 
         // 异步连接
-        (*conn_ptr)->AsyncConnect(config, [cb_ptr, weak_w, conn_ptr](bool ok) {
+        (*conn_ptr)->AsyncConnect(config, [cb_ptr, weak_w, conn_ptr, db_name](bool ok) {
             auto w = weak_w.lock();
             if (!w || !cb_ptr->valid()) return;
 
-            w->Post([cb_ptr, ok, conn_ptr]() {
+            w->Post([cb_ptr, ok, conn_ptr, db_name]() {
                 if (!cb_ptr->valid()) {
                     LOG_ERROR("[PostgreSQL] cb_ptr invalid before call");
                     return;
                 }
                 if (ok)
                 {
-                    // 设置全局连接
+                    // 登记到命名连接表（同名覆盖，自动重连的旧连接随之释放）
                     {
                         std::lock_guard<std::mutex> lock(g_pg_mutex);
-                        g_pg_conn = *conn_ptr;
+                        g_pg_conns[db_name] = *conn_ptr;
                     }
                     try {
                         (*cb_ptr)("", true);
@@ -369,11 +409,16 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto cb_ptr = BridgeCallback(w, std::move(cb));
         auto weak_w = std::weak_ptr<gb::Worker>(w);
 
-        // 取出全局连接并清空
+        // 取出当前默认命名连接并从表中移除
         std::shared_ptr<gb::PgConnection> conn;
         {
             std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = std::move(g_pg_conn);
+            auto it = g_pg_conns.find(g_default_db);
+            if (it != g_pg_conns.end())
+            {
+                conn = std::move(it->second);
+                g_pg_conns.erase(it);
+            }
         }
 
         if (conn)
@@ -423,11 +468,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         }
 
         // 获取全局连接（快照，保持 shared_ptr 使连接在使用期间不析构）
-        std::shared_ptr<gb::PgConnection> conn;
-        {
-            std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = g_pg_conn;
-        }
+        std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
         if (!conn) return;
 
         auto cb_ptr = BridgeCallback(w, std::move(cb));
@@ -500,11 +541,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
                 params->push_back(LuaValueToDbValue(args[i]));
         }
 
-        std::shared_ptr<gb::PgConnection> conn;
-        {
-            std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = g_pg_conn;
-        }
+        std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
         if (!conn) {
             LOG_ERROR("[AsyncExecute] no connection");
             return;
@@ -540,11 +577,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
-        std::shared_ptr<gb::PgConnection> conn;
-        {
-            std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = g_pg_conn;
-        }
+        std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
         if (!conn) return;
 
         auto cb_ptr = BridgeCallback(w, std::move(cb));
@@ -565,11 +598,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
-        std::shared_ptr<gb::PgConnection> conn;
-        {
-            std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = g_pg_conn;
-        }
+        std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
         if (!conn) return;
 
         auto cb_ptr = BridgeCallback(w, std::move(cb));
@@ -590,11 +619,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
-        std::shared_ptr<gb::PgConnection> conn;
-        {
-            std::lock_guard<std::mutex> lock(g_pg_mutex);
-            conn = g_pg_conn;
-        }
+        std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
         if (!conn) return;
 
         auto cb_ptr = BridgeCallback(w, std::move(cb));
@@ -612,10 +637,30 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
 
     // ── 同步查询（仅连接状态） ────────────────────────────────────────────
 
-    /// pg.IsConnected() → boolean
+    /// pg.IsConnected() → boolean（当前默认连接）
     pg["IsConnected"] = []() -> bool {
+        auto conn = ResolvePgConn();
+        return conn && conn->IsConnected();
+    };
+
+    /// pg.Use(db_name) → boolean：切换后续 Async* 走的命名连接。
+    pg["Use"] = [](const std::string& db_name) -> bool {
         std::lock_guard<std::mutex> lock(g_pg_mutex);
-        return g_pg_conn && g_pg_conn->IsConnected();
+        if (db_name.empty() || g_pg_conns.find(db_name) == g_pg_conns.end())
+            return false;
+        g_default_db = db_name;
+        return true;
+    };
+
+    /// pg.Databases() → { db_name, ... }：已建立的命名连接列表。
+    pg["Databases"] = [](sol::this_state ts) {
+        lua_State* L = ts;
+        sol::table  out = sol::state_view(L).create_table();
+        std::lock_guard<std::mutex> lock(g_pg_mutex);
+        int i = 1;
+        for (const auto& [name, conn] : g_pg_conns)
+            out[i++] = name;
+        return out;
     };
 
     // ═══════════════════════════════════════════════════════════════════════

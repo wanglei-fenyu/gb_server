@@ -399,6 +399,27 @@ def set_lua_dir(text: str, dir_value: str) -> str:
     return out if out.endswith("\n") else out + "\n"
 
 
+def set_pg_sql_dir(text: str, dir_value: str) -> str:
+    """把 config.yml 的 pgsql.sql_dir 改成 dir_value（指向仓库 res/sql，保留其它配置与注释）。"""
+    lines = text.replace("\r\n", "\n").split("\n")
+    start = next((i for i, l in enumerate(lines) if l.startswith("pgsql:")), None)
+    if start is None:
+        raise LayoutError("config.yml 缺少 pgsql: 段")
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        s = lines[j]
+        if s and not s[0].isspace() and not s.lstrip().startswith("#"):
+            end = j
+            break
+    for j in range(start + 1, end):
+        m = re.match(r"^(\s+)sql_dir:\s*.*$", lines[j])
+        if m:
+            lines[j] = f"{m.group(1)}sql_dir: \"{dir_value}\""
+            out = "\n".join(lines)
+            return out if out.endswith("\n") else out + "\n"
+    raise LayoutError("config.yml 的 pgsql 段缺少 sql_dir 键")
+
+
 def render_layout(instances: dict[str, list[int]], groups: dict[int, dict]) -> tuple[list[str], list[str]]:
     # 服务名对齐到最长名字（gateway）+ 冒号 + 一个空格，和脚本里手写的 LAYOUT 版式一致，
     # 这样面板把增删结果写回脚本时不会顺手把整段格式改掉。
@@ -491,10 +512,22 @@ def materialize(out: Path, config_src: Path, env_src: Path,
             f"输出目录 {out} 与仓库不在同一个盘符，无法用相对路径引用 Lua 脚本；"
             "请用 -o 指到仓库所在磁盘内的目录") from None
 
+    # SQL 迁移脚本同样不往生成目录里拷：把 pgsql.sql_dir 指回仓库的 res/sql，
+    # 改 SQL 文件立即生效，不用每次启动都同步一遍（与 lua.dir 同一套做法）。
+    sql_src = ROOT / "res" / "sql"
+    if not sql_src.is_dir():
+        raise LayoutError(f"找不到 SQL 迁移目录: {sql_src}")
+    try:
+        sql_dir = Path(os.path.relpath(sql_src, res_dir)).as_posix()
+    except ValueError:
+        raise LayoutError(
+            f"输出目录 {out} 与仓库不在同一个盘符，无法用相对路径引用 SQL 目录") from None
+
     inst_block, _grp_block = render_layout(instances, groups)
     text = config_src.read_text(encoding="utf-8")
     text = replace_section(text, "instances", inst_block)
     text = set_lua_dir(text, lua_dir)
+    text = set_pg_sql_dir(text, sql_dir)
     write_if_changed(cfg_dir / "config.yml", text.encode("utf-8"))
 
     env_file = env_src if env_src.exists() else env_src.with_name(".env.example")

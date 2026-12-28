@@ -65,6 +65,7 @@ target_sources(${TARGET_NAME} PRIVATE
     ${MY_INC_SRC_MAIN}
     # 服务专属纯逻辑模块：单测直接链接（不含网络/HTTP 依赖）
     ${CMAKE_SOURCE_DIR}/server/db_server/auth_logic.cpp
+    ${CMAKE_SOURCE_DIR}/server/db_server/pg_catalog.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/gateway_directory.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/group_ring.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/route_store.cpp

@@ -3,7 +3,7 @@
 #include "network/http/server_http.hpp"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/redis/redis_pool.h"
-#include "middleware/postgres/pg_connection.h"
+#include "pg_cluster.h"
 #include "security/rate_limiter.h"
 #include "auth_service.h"
 #include "observability/metric_auth.h"
@@ -66,8 +66,9 @@ private:
 
 private:
     HttpServer http_server_;
-    /// 登录凭证库（PG）。shared_ptr：PgConnection 内部基于 enable_shared_from_this。
-    std::shared_ptr<gb::PgConnection> auth_db_;
+    /// 一个 PG 实例上的多 database 集群（user/game/order ...），
+    /// 启动时按 res/sql/ 目录建库并执行 migration；AuthService 持有其中 user 库的连接。
+    std::shared_ptr<gb::db::PgCluster> pg_cluster_;
     /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
     std::unique_ptr<RedisConnectionPool> redis_pool_;
     /// 会话 token 有效期（秒），来自 <session><ttl_sec>，默认 86400。

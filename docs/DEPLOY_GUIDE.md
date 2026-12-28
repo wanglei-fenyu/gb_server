@@ -195,7 +195,7 @@ $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 �
 
 | 组件 | 端口 | 容器名（实测环境） | `.env` 键 |
 |---|---|---|---|
-| PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` |
+| PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` / `GB_PG_SCHEMA` / `GB_PG_POOL_SIZE` |
 | Redis | 6379 | `redis` | `GB_REDIS_HOST` / `GB_REDIS_PORT` / `GB_REDIS_PASSWORD` |
 | NATS | 4222（监控 8222） | `nats-server` | `GB_NATS_URL=nats://<host>:4222` |
 | etcd | 2379 / 2380 | `etcd-server` | `GB_ETCD_URL=http://<host>:2379` |
@@ -213,20 +213,51 @@ docker ps --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'postgres|red
 ```bash
 docker run -d --name redis -p 6379:6379 redis:7-alpine redis-server --requirepass '<REDIS_PWD>'
 docker run -d --name nats-server -p 4222:4222 -p 8222:8222 nats:latest
-docker run -d --name postgres -p 5432:5432 -e POSTGRES_USER=fys -e POSTGRES_PASSWORD='<PG_PWD>' -e POSTGRES_DB=mydb postgres:16-alpine
+docker run -d --name postgres -p 5432:5432 -e POSTGRES_USER=fys -e POSTGRES_PASSWORD='<PG_PWD>' -e POSTGRES_DB=postgres postgres:16-alpine
 ```
 
 ### 4.3 连通性自检（先于启动服务）
 
 ```bash
 redis-cli -h <PG_OR_REDIS_HOST> -p 6379 -a '<REDIS_PWD>' ping          # PONG
-PGPASSWORD='<PG_PWD>' psql -h <HOST> -U fys -d mydb -c 'select 1'      # 1
+PGPASSWORD='<PG_PWD>' psql -h <HOST> -U fys -d postgres -c 'select 1'   # 1
 curl -s http://<HOST>:8222/varz | head -c 200                            # NATS 监控
 curl -s http://<HOST>:2379/health                                        # etcd
 ```
 
 > 若 Redis 不在 `127.0.0.1/localhost/::1`，**必须**配 `GB_REDIS_PASSWORD`，否则启动 fail-fast；
 > PG 一律要求口令。断线后四种中间件都会自动重连（指数退避 / NATS 无限重试），无需重启进程。
+
+### 4.4 多 database 与 SQL 迁移脚本
+
+一个 PG 实例上按业务拆多个 database，每个库再有 `dev` / `test` / `prod` 三套 schema 做环境隔离。
+`GB_PG_DATABASE` 是**维护库**（通常 `postgres`），只用于启动时查 `pg_database` 和 `CREATE DATABASE`；
+该用户需要有 `CREATEDB` 权限。`GB_PG_SCHEMA` 决定所有裸表名 SQL 落到哪个 schema
+（连接串带 `options=-csearch_path=<schema>`，自动重连也带着）。
+
+库与表结构全部由 `res/sql/` 目录决定，配置里不列库名：
+
+```
+res/sql/
+  user/   V001__init.sql                      # 目录名 = database 名
+  game/   V001__init.sql
+          V002__characters_player_index.sql  # 增量迁移示例
+  order/  V001__init.sql
+```
+
+- 启动 db_server 时：查 `pg_database`，库不存在才 `CREATE DATABASE`（存在就跳过）→ 每库一个连接组
+  → 先连组内主连接 → `CREATE SCHEMA IF NOT EXISTS <schema>` → 按 `<schema>.schema_migrations` 顺序执行未跑过的
+  `V<序号>__<描述>.sql`，成功后记版本。单个文件一次发送，PG 隐式事务，失败即停并记 ERROR 日志。
+- **加库**：在 `res/sql/` 下加同名目录和 `V001__init.sql`；**改表结构**：加 `V002__*.sql`。
+  两者都只需改 SQL 文件，config.yml / .env / C++ 代码零改动，重启即生效。
+- 版本号必须从 1 连续、不可重复；目录名与 schema 名须匹配 `^[a-z_][a-z0-9_]*$`（<=63 字符），
+  校验不通过直接启动失败。已执行版本不会重跑，改过的历史文件不再生效。
+- `tools/quick_start.py` 生成目录会把 `pgsql.sql_dir` 指回仓库 `res/sql`（与 `lua.dir` 同一套做法），
+  改 SQL 文件立即生效，不用同步到生成目录。
+- `GB_PG_POOL_SIZE`（`pgsql.pool_size`，默认 1，范围 1..32）决定每个 database 的连接数：
+  1 = 单连接旧行为；调大后业务 SQL 在组内 round-robin 分发，某条断开会自动跳过其余连接。
+  启动期 DDL / migration 只在主连接上串行执行，因此不会重复跑版本脚本；连接串都带同一个
+  `schema`，环境隔离不随连接数变化。需要跨语句事务时用 `Acquire()` 持有单条连接。
 
 ---
 
@@ -271,7 +302,9 @@ GB_PG_HOST=192.168.31.186
 GB_PG_PORT=5432
 GB_PG_USER=fys
 GB_PG_PASSWORD=<PG 口令>
-GB_PG_DATABASE=mydb
+GB_PG_DATABASE=postgres
+GB_PG_SCHEMA=dev
+GB_PG_POOL_SIZE=1
 
 # Redis
 GB_REDIS_HOST=192.168.31.186

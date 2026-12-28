@@ -64,7 +64,14 @@ pgsql:
   port: "${GB_PG_PORT}"
   user: "${GB_PG_USER}"
   password: "${GB_PG_PASSWORD}"
+  # 维护库：仅用于启动时 SELECT pg_database / CREATE DATABASE，通常是 postgres
   database: "${GB_PG_DATABASE}"
+  # 环境隔离 schema：dev / test / prod，连接串带 options=-csearch_path=<schema>
+  schema: "${GB_PG_SCHEMA}"
+  # 每个 database 的连接数：1 = 单连接（旧行为），调大后按 round-robin 分发 SQL
+  pool_size: "${GB_PG_POOL_SIZE}"
+  # SQL 文件目录（相对 <res> 根）：子目录名即 database 名，V<序号>__<描述>.sql 为迁移脚本
+  sql_dir: "sql"
   use_ssl: false
   connect_timeout: 5
 

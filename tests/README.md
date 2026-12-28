@@ -130,6 +130,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/network/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
 | `unit/worker/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
 | `unit/server/scene_shard_test.cpp` | scene 分片纯逻辑：运行期 `OwnsWorker` 线程归属判断（不含选址公式）、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
+| `unit/server/pg_catalog_test.cpp` | SQL 目录契约：标识符白名单、`V<序号>__<描述>.sql` 文件名解析、目录扫描与库/版本排序、版本不连续或重复与非法目录名拒绝、`schema_migrations` 版本表契约、真实 `res/sql` 目录启动守护（三业务库、V1 连续、文件非空、game 已有 V2） |
 | `unit/server/slice_worker_table_test.cpp` | 片 ID → Worker 全局映射表：首次登记确定性与查表不漂移、无/单 Worker 边界、显式 `Rebind`/`Release`（迁移/片销毁）、`Init` 重新拓扑清表与上限钳制、并发首次登记同一片结果一致；片选址公式的唯一测试点 |
 | `unit/server/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、`ForwardRouter` 按编号查清单转发（黑名单 / 内部段 / TCP 专线 / NATS / 未登记 / 清单写歪兜底）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
 | `unit/server/game_module_test.cpp` | game 模块：PlayerTable / GateSelector、协议转换、GameLoginService 登录编排（含实时读取可变的 gate 目录）、PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验 |
@@ -160,7 +161,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/buffer/buffer_handle_test.cpp` | `BufferHandle` 两种构造与 union 字段语义 |
 | `unit/buffer/lz4_raw_test.cpp` | 原始 LZ4 API：`compressBound`、往返（含 64KB ctx 分支）、ctx/未知输出尺寸版本、截断流返回负值 |
 | `unit/middleware/db_result_test.cpp` | `DbField`/`DbRow`/`DbResult` 行迭代、空行兜底、AffectedRows/Error 模式 |
-| `unit/middleware/middleware_config_test.cpp` | `DbConfig`/`RedisConfig` 缺省值与默认端口 |
+| `unit/middleware/middleware_config_test.cpp` | `DbConfig`/`RedisConfig` 缺省值与默认端口（含 `pool_size` 缺省 1）；`BuildPgConnString` 连接串契约（默认端口、sslmode、timeout 覆盖）与非空 `schema` 注入 `options=-csearch_path=` 的 dev/test/prod 隔离 |
+| `unit/middleware/pg_connection_group_test.cpp` | 连接组门面契约：`Init` 连接数与固定 `Primary`、`Acquire` 与 `HealthyCount`、无健康连接时 `AsyncQuery`/`AsyncExecute` 返回错误结果、`AsyncClose` 全部完成才回调 |
 | `unit/network/http/status_code_test.cpp` | 状态码 reason phrase 双向映射、全表往返与编号前缀 |
 | `unit/network/http/utility_test.cpp` | 大小写不敏感比较/哈希、Percent 编解码与非法序列、QueryString 往返、ScopeRunner 停止语义 |
 | `unit/network/http/crypto_test.cpp` | Base64 已知向量与往返、`to_hex_string`、MD5/SHA1/SHA256/SHA512 向量、多轮迭代、stream 版本、pbkdf2 |
@@ -198,7 +200,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `lua/unit/timer_test.lua` | 一次性/循环定时器、取消与幂等、到期顺序、`RegisterSystem`、回调异常隔离 |
 | `lua/unit/log_test.lua` | Info/Warning/Error 调用、空串/中文/长串/多行、连续输出 |
 | `lua/unit/registration_test.lua` | `net.Listen`/`UnListen`（2 参/3 参）、重复覆盖、注销未注册、`http`/`https` 路由注册、`nats.SubscribeShardedType` raw/msgpack 两种登记 |
-| `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)` |
+| `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)`；`pg.Use`/`pg.Databases` 多 database 命名连接契约（不连 PG） |
 
 ### Lua 集成测试 `[lua-integration]`
 
@@ -231,7 +233,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | Buffer 内存池 / 原始 LZ4 | `buffer_pool`、`buffer_handle`、`lz4_raw`、`buffer` |
 | HTTP 工具 / 摘要 / 状态码 | `status_code`、`utility`、`crypto`、`json_response` |
 | RPC 模板 / timer 池 / IO 池 | `rpc_function_help`、`rpc_timer_pool`、`buffer_pack`、`io_service_pool` |
-| DB 结果集 / 中间件配置 | `db_result`、`middleware_config`、`db_value` |
+| DB 结果集 / 中间件配置 / PG 连接组 | `db_result`、`middleware_config`、`pggroup`、`db_value` |
+| PG 多 database / SQL 目录 / schema 隔离 | `pg_catalog`、`middleware_config`（`BuildPgConnString`）；`[lua-unit]` 的 `config_validation`、`[lua-integration]` 的 `pg_test` |
 | 门面渲染 / Worker 接口 | `metrics_facade`、`worker_logic_interface` |
 
 最省事的做法是全跑一遍：`python tests/scripts/run_tests.py all`。
@@ -241,8 +244,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 以下为 **Debug（未优化）** 构建下的一次实测，仅用于相对比较与回归判断；
 Release 构建请重新运行基准获取数值。
 
-- 单元测试：`[unit]` 404 test cases / 15452 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例、KCP 多连接测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知与 scene 离线清理用例、ServiceDirectory 快照与动态发现用例、以及全量补覆盖时新增的 68 个用例：原子/单例/字符串/.env/APP_TYPE/信号/缓冲池/原始 LZ4/DbResult/HTTP 工具/摘要/RPC timer 池/函数特征/PackBuffer/IO 池/枚举契约/门面渲染/Worker 接口）。
-- Lua 单元测试：7 files / 40 cases；Lua 集成测试：4 files / 32 cases，全部通过。
+- 单元测试：`[unit]` 425 test cases / 15670 assertions，全部通过（含从旧 `test/unit_test` 迁入的 97 个细粒度用例、KCP 多连接测试、多逻辑 Worker 与 scene 分片用例、gateway/game 掉线通知与 scene 离线清理用例、ServiceDirectory 快照与动态发现用例、以及全量补覆盖时新增的 68 个用例：原子/单例/字符串/.env/APP_TYPE/信号/缓冲池/原始 LZ4/DbResult/HTTP 工具/摘要/RPC timer 池/函数特征/PackBuffer/IO 池/枚举契约/门面渲染/Worker 接口）。
+- Lua 单元测试：7 files / 42 cases；Lua 集成测试：4 files / 33 cases，全部通过。
 - Go 侧：`go test ./...` 全部包通过；`appconst`、`lifecycle`、`module`、`modules/chat`、`modules/mail`、`modules/robot/cases` 补了独立测试，`httpapi` 与 `robot` 补了中间件/注册表/错误分类/参数解码用例。
 - 微基准（示例）：
   - `ValidateMessageHeader` ≈ 11.6 ns/op

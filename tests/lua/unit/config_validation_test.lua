@@ -36,3 +36,22 @@ T.test("pg.AsyncConnect rejects invalid config", function()
         T.assert_false(ok, "case " .. i .. " expected ok=false")
     end
 end, { timeout_ms = 15000 })
+
+-- ── 多 database 命名连接的 API 契约（不连 PG，纯注册层行为） ────────
+-- 与 db_server 的多 database 模型对齐：pg.Use(db) 切默认连接，
+-- pg.Databases() 返回已建立的命名连接列表。
+T.test("pg.Use / pg.Databases named connection contract", function()
+    T.assert_type(pg.Use, "function")
+    T.assert_type(pg.Databases, "function")
+
+    local names = pg.Databases()
+    T.assert_type(names, "table")
+    for _, name in ipairs(names) do
+        T.assert_type(name, "string")
+        T.assert_true(pg.Use(name), "declared connection should be selectable: " .. name)
+    end
+
+    T.assert_false(pg.Use(""), "empty db name must be rejected")
+    T.assert_false(pg.Use("no_such_database"), "unknown db must be rejected")
+    T.assert_false(pg.IsConnected(), "unit suite must not hold a live PG connection")
+end, { timeout_ms = 5000 })

@@ -8,7 +8,6 @@
 #include <libpq-fe.h>
 #include <algorithm>
 #include <cstring>
-#include <sstream>
 
 namespace gb
 {
@@ -44,7 +43,7 @@ bool PgConnection::ConnectSync(const DbConfig& cfg)
         conn_ = nullptr;
     }
 
-    auto conn_str = BuildConnString(cfg);
+    auto conn_str = BuildPgConnString(cfg);
     conn_ = PQconnectdb(conn_str.c_str());
     if (!conn_ || PQstatus(conn_) != CONNECTION_OK) {
         LOG_ERROR("[PgConnection] connect failed: {}",
@@ -240,22 +239,6 @@ void PgConnection::CloseSync()
         PQfinish(conn_);
         conn_ = nullptr;
     }
-}
-
-std::string PgConnection::BuildConnString(const DbConfig& cfg)
-{
-    std::ostringstream ss;
-    ss << "host=" << cfg.host;
-    ss << " port=" << (cfg.port > 0 ? cfg.port : DbConfig::DefaultPort(DbType::POSTGRESQL));
-    ss << " user=" << cfg.user;
-    ss << " password=" << cfg.password;
-    ss << " dbname=" << cfg.database;
-    ss << " connect_timeout=" << cfg.connect_timeout_sec;
-    if (cfg.use_ssl)
-        ss << " sslmode=require";
-    else
-        ss << " sslmode=disable";
-    return ss.str();
 }
 
 } // namespace gb

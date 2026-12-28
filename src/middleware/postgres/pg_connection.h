@@ -123,8 +123,6 @@ private:
     static DbResult ParseResult(PGresult* res);
     /// 将 libpq 文本值转为 DbValue。
     static DbValue ToDbValue(const char* value, Oid type_oid);
-    /// 构建连接字符串。
-    std::string BuildConnString(const DbConfig& cfg);
 
 private:
     static constexpr int kReconnectInitialDelayMs = 300;

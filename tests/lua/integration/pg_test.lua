@@ -72,6 +72,22 @@ T.test("connect and select 1", function()
     T.assert_eq(rows[1].num, 1)
 end, { timeout_ms = 12000 })
 
+-- ── 1b. 命名连接（与 db_server 的多 database 模型对齐） ──────────────
+-- 旧式 pg.AsyncConnect(cfg, cb) 落到 "default"，其余 Async* 签名不变；
+-- pg.Use(db) 可把默认连接切到 AsyncConnect(db, cfg, cb) 建立的命名连接。
+T.test("named connections via pg.Use / pg.Databases", function()
+    ensure_pg()
+    local names = pg.Databases()
+    T.assert_type(names, "table")
+    T.assert_true(#names >= 1, "at least the default connection")
+    T.assert_true(pg.Use("default"), "default connection should be selectable")
+    T.assert_true(pg.IsConnected(), "default connection still usable")
+    T.assert_false(pg.Use("no_such_database"), "unknown db must be rejected")
+    local err, rows = pg_query("SELECT 1 AS num")
+    T.assert_eq(err, "")
+    T.assert_eq(rows[1].num, 1)
+end, { timeout_ms = 12000 })
+
 -- ── 2. DDL + 参数化 INSERT / SELECT（异步回调风格） ─────────────────
 T.test("execute and parameterized query", function()
     ensure_pg()

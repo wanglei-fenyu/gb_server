@@ -12,7 +12,7 @@
 namespace gb::db
 {
 
-AuthService::AuthService(std::shared_ptr<gb::PgConnection> db,
+AuthService::AuthService(std::shared_ptr<gb::PgConnectionGroup> db,
                          RedisConnectionPool* redis,
                          std::shared_ptr<IGatewayDirectory> gateways,
                          int64_t session_ttl_sec,
@@ -22,16 +22,6 @@ AuthService::AuthService(std::shared_ptr<gb::PgConnection> db,
       session_ttl_sec_(session_ttl_sec),
       metrics_(std::move(metrics))
 {
-}
-
-const char* AuthService::CreatePlayersTableSql()
-{
-    return "CREATE TABLE IF NOT EXISTS players ("
-           "player_id BIGINT PRIMARY KEY, "
-           "username TEXT NOT NULL UNIQUE, "
-           "level INT NOT NULL DEFAULT 1, "
-           "exp BIGINT NOT NULL DEFAULT 0, "
-           "created_at TIMESTAMPTZ NOT NULL DEFAULT now())";
 }
 
 void AuthService::Register(const std::string& username, const std::string& password,
