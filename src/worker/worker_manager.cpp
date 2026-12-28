@@ -107,6 +107,12 @@ void WorkerManager::ClearCurrentWorker() const
     tl_current_worker.reset();
 }
 
+void WorkerManager::ShutdownMainWorker()
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    main_worker_.reset();
+}
+
 std::vector<std::thread>& WorkerManager::GetThreads()
 {
     return worker_threads;

@@ -7,6 +7,7 @@
 #include "middleware/nats/nats_manager.h"
 #include "middleware/postgres/register_postgresql.h"
 #include "middleware/redis/register_redis.h"
+#include "network/http/register_http.h"
 #include "script/script.h"
 #include "script/lua_sandbox.h"
 #include "worker/worker.h"
@@ -442,7 +443,37 @@ void ShutdownEnv()
     }
     try
     {
+        // HTTP 路由桥把 Lua handler 存在进程级单例里，必须在 Lua state 仍存活时释放，
+        // 否则静态析构阶段 sol::function 会析构到已销毁的 lua_State（退出时堆损坏）。
+        gb::http::ClearHttpLuaBridges();
+    }
+    catch (...)
+    {
+    }
+    try
+    {
+        // net.Listen / net.Register 的函数同样挂在 NetworkManager 的每槽位表与
+        // 冻结快照里，必须在 Lua state 存活时清空，避免静态析构期访问坏 state。
+        gb::NetworkManager::Instance()->ClearLuaRegistrations();
+    }
+    catch (...)
+    {
+    }
+    try
+    {
         gb::ProcessIoContext::Clear();
+    }
+    catch (...)
+    {
+    }
+    // 最后一步：全局 Lua 引用都清完后，主动销毁 main worker 的 Lua state。
+    // 本文件的 g_worker / g_script 与 WorkerManager 的 main_worker_ 都是进程级
+    // shared_ptr，若留到静态析构期再释放，析构顺序不确定会踩到已销毁的 lua_State。
+    g_worker.reset();
+    g_script.reset();
+    try
+    {
+        gb::WorkerManager::Instance()->ShutdownMainWorker();
     }
     catch (...)
     {

@@ -49,6 +49,15 @@ public:
             server_->default_resource[m] = MakeFallbackHandler();
     }
 
+    // 测试收尾：在 Lua state 仍存活时释放本 bridge 持有的所有 sol::function，
+    // 避免进程静态析构阶段单例析构到已关闭的 lua_State（堆损坏）。
+    void Clear()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        route_cfg_.clear();
+        worker_funcs_.clear();
+    }
+
     // Lua 侧注册路由（worker 线程调用；广播注册，同 path 幂等）
     void Register(const std::string& method, const std::string& path,
                   sol::function func, const std::string& uid_source)
@@ -214,5 +223,8 @@ private:
     RouteTable           route_cfg_;    // path → method → {uid_source}：路由配置表
     WorkerTable          worker_funcs_; // worker_index → path → method → sol::function：Worker 处理器表
 };
+
+// HTTP / HTTPS 两套 bridge 的测试收尾清理（实现在 register_http.cpp）。
+void ClearHttpLuaBridges();
 
 } // namespace gb::http

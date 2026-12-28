@@ -457,6 +457,25 @@ void NetworkManager::Freeze()
              listeners, rpc_methods);
 }
 
+void NetworkManager::ClearLuaRegistrations()
+{
+    {
+        std::lock_guard<std::mutex> lock(listen_mutex_);
+        for (auto& m : listen_function_maps_)
+            m.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
+        for (auto& m : rpc_interface_maps_)
+            m.clear();
+    }
+    // 冻结快照持有 Freeze 之前登记的全部 Lua 函数；必须在 Lua state 仍存活时释放，
+    // 之后本函数与析构函数看到的都是 nullptr（delete nullptr 安全）。
+    std::lock_guard<std::mutex> flock(frozen_mutex_);
+    delete frozen_listen_tables_.exchange(nullptr, std::memory_order_acq_rel);
+    delete frozen_rpc_tables_.exchange(nullptr, std::memory_order_acq_rel);
+}
+
 NetworkManager::~NetworkManager()
 {
     delete frozen_listen_tables_.load();

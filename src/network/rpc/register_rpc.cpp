@@ -69,8 +69,11 @@ void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
     luaL_dostring(L, R"(
         function rpc.Await(method, id, setup, ...)
             if id == nil then id = 0 end
-            local co = coroutine.running()
-            if not co then
+            -- Lua 5.2+ 主线程调用 coroutine.running() 也返回协程（第二返回值 ismain=true），
+            -- 只判 co 会让主线程误入下面的 net.Call，报出难以定位的 sol 重载错误。
+            -- 与 redis/pg/nats/etcd 的 Await 桥保持同一口径。
+            local co, ismain = coroutine.running()
+            if not co or ismain then
                 error("rpc.Await() must be called from a coroutine")
             end
             local args = { ... }

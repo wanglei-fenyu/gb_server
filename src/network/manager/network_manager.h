@@ -144,6 +144,10 @@ public:
     /// 调用Freeze()后，FindListenFunction和FindRpcFunction变为无锁
     void Freeze();
 
+    /// 测试收尾：在 Lua state 仍存活时释放处理器表与冻结快照里的 Lua 函数引用。
+    /// 快照由 Freeze/UnListen 写时复制发布，进程静态析构时析构会访问已销毁的 lua_State。
+    void ClearLuaRegistrations();
+
 public:
     /// 按当前线程所属 Worker 槽位查找（主线程/无归属为 0）。
     net_listen_fun FindListenFunction(uint32_t type);

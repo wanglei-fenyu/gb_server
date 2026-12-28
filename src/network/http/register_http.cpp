@@ -105,3 +105,14 @@ void register_http(std::shared_ptr<Script>& scriptPtr)
     RegisterBridgeLua<gb::http::HTTP>(scriptPtr, "http", false);
     RegisterBridgeLua<gb::http::HTTPS>(scriptPtr, "https", true);
 }
+
+namespace gb::http
+{
+
+void ClearHttpLuaBridges()
+{
+    HttpLuaBridge<gb::http::HTTP>::Instance().Clear();
+    HttpLuaBridge<gb::http::HTTPS>::Instance().Clear();
+}
+
+} // namespace gb::http
