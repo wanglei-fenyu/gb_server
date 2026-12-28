@@ -152,6 +152,8 @@ quick_start.bat stop                 :: 停掉本次启动的实例
 | `-o DIR` | 生成目录，默认 `tools/quickstart`（已 gitignore，可随便删） |
 | `-e` / `-c` | 源 `.env` / `config.yml`，默认取 `res/config/` 下 |
 | `--delay` | 相邻实例启动间隔，默认 0.3 秒 |
+| `--ready-timeout` | 启动后等端口就绪的超时秒数，默认 10（全部就绪会提前结束） |
+| `--retries` | 未就绪实例自动补起次数，默认 2 |
 | `--robot` | 只在 `check` 时生效 |
 
 它实际做的事：
@@ -160,6 +162,10 @@ quick_start.bat stop                 :: 停掉本次启动的实例
 2. 把 `instances` 写进生成目录自己的 `res/config/config.yml`（`groups` 不写入，它只用于生成启动参数），
    **不改仓库里的配置**；同时复制 `.env`、`message_ids.yml`。Lua 脚本不复制，`lua.dir` 直接指回 `script/`。
 3. 按公式算出每个实例的端口和参数（含 `-g` / `-w`），依次拉起进程，pid 记到 `<out>/.pids.json`。
+4. **启动后做就绪校验**：等每个实例 pid 存活且它的所有端口都进入监听；Windows 每实例开一个控制台时
+   偶发窗口创建失败（进程连日志都没来得及写），以前会静默留一个 STALE pid 靠手工补起，现在会自动
+   重新拉起该实例（默认最多 2 次），成功会在输出里打印 `~ <实例> 未就绪，自动补起`；仍失败则明确报错，
+   带上 pid 和日志路径。面板的「全部启动」走同一套逻辑。
 
 `stop` 只认 `.pids.json`，不读布局和配置，所以就算 `LAYOUT` 改坏了也能先停掉进程。
 

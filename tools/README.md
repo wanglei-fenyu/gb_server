@@ -16,7 +16,7 @@
 | `services.json` | 服务目录：工具链认识的服务类型清单（名字、app_type、exe、cpp/go、端点类别、分类、分组），见下面「新增一种服务类型」 |
 | `service_catalog.py` | 读取并校验 `services.json`，`quick_start` / `gen_deploy` / `server_panel` 共用 |
 | `gen_deploy.py` | 生成多实例部署目录（`config.yml` / `.env` / `message_ids.yml` / `script/` / exe / 启动脚本） |
-| `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop）；groups 只是布局便签，用于生成 game/gateway 的 `-g` 和 game 的 `-w`，不写进 config.yml。生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#3-自定义多实例quick_start) |
+| `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop）；groups 只是布局便签，用于生成 game/gateway 的 `-g` 和 game 的 `-w`，不写进 config.yml。启动后会校验 pid 与端口监听，偶发没起来的实例自动补起；进程/端口探测实现也供面板复用。生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#3-自定义多实例quick_start) |
 | `server_panel.py` | 本地启服面板后端（`127.0.0.1:8899`）：状态探测、单实例/整批启停、日志尾部、巡检、布局配置、单实例增删、分组编辑，用法见 [启服面板手册](../docs/PANEL.md) |
 | `panel_ui/index.html` | 面板前端单页，无外部依赖 |
 | `profiles/` | 面板里另存的布局配置（`<名字>.yml`），第一次保存时才创建 |

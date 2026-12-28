@@ -17,7 +17,8 @@
   POST /api/open_log_dir {label}              打开该服务的日志目录
   POST /api/panel/quit       只退出面板，服务进程继续运行
 
-进程管理复用 quick_start.py（布局解析、校验、物化配置、spawn_instance、kill_tree），
+进程管理复用 quick_start.py（布局解析、校验、物化配置、spawn_instance、kill_tree、
+进程/端口探测与启动就绪校验），
 pid 仍记在 <out>/.pids.json，和命令行工具互通。面板不常驻状态：每次按 pid 是否存活、
 端口是否监监听现算，关掉重开不会丢。
 
@@ -33,8 +34,6 @@ import os
 import re
 import secrets
 import shutil
-import socket
-import struct
 import subprocess
 import sys
 import threading
@@ -66,167 +65,12 @@ class BusyError(Exception):
 
 
 # ---------------------------------------------------------------------------
-# 进程与端口探测
+# 进程与端口探测：实现下沉在 quick_start.py，面板只引用别名。
+# 启动就绪校验、状态轮询、布局增删实例三处都用同一套判定口径。
 # ---------------------------------------------------------------------------
-
-if IS_WIN:
-    import ctypes
-
-    _k32 = ctypes.windll.kernel32
-    STILL_ACTIVE = 259
-
-    def pid_alive(pid: int) -> bool:
-        """用 OpenProcess + GetExitCodeProcess 探活，避免每次轮询都起 tasklist。"""
-        if not pid or pid <= 0:
-            return False
-        handle = _k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        try:
-            code = ctypes.c_ulong()
-            return bool(_k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == STILL_ACTIVE
-        finally:
-            _k32.CloseHandle(handle)
-else:
-
-    def pid_alive(pid: int) -> bool:
-        if not pid or pid <= 0:
-            return False
-        try:
-            os.kill(pid, 0)
-            return True
-        except OSError:
-            return False
-
-
-def port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            return s.connect_ex((host, port)) == 0
-    except OSError:
-        return False
-
-
-# 只读系统监听表判断端口在不在监听：TCP connect 探测虽然简单，但每 2 秒轮询一次会让
-# 被探测的服务反复 accept/close（C++ 网络层和 db 的日志里会不断冒出连接记录），
-# 也相当于对 HTTP/admin 端点发了一堆空连接。只有系统表读不到时才退回 connect 探测。
-
-_ANY_HOST = {"0.0.0.0", "::", "127.0.0.1", "::1", "::ffff:127.0.0.1"}
-
-if IS_WIN:
-    import ctypes
-    from ctypes import wintypes
-
-    _AF_INET = 2
-    _AF_INET6 = 23
-    _TCP_TABLE_OWNER_PID_LISTENER = 3  # 只含 LISTEN 项（4 是 OWNER_PID_CONNECTIONS，会把已建立连接也读进来）
-    _ERROR_INSUFFICIENT_BUFFER = 122
-
-    class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
-        _fields_ = [
-            ("dwState", wintypes.DWORD),
-            ("dwLocalAddr", wintypes.DWORD),
-            ("dwLocalPort", wintypes.DWORD),
-            ("dwRemoteAddr", wintypes.DWORD),
-            ("dwRemotePort", wintypes.DWORD),
-            ("dwOwningPid", wintypes.DWORD),
-        ]
-
-    class _MIB_TCP6ROW_OWNER_PID(ctypes.Structure):
-        _fields_ = [
-            ("ucLocalAddr", ctypes.c_ubyte * 16),
-            ("dwLocalScopeId", wintypes.DWORD),
-            ("dwLocalPort", wintypes.DWORD),
-            ("ucRemoteAddr", ctypes.c_ubyte * 16),
-            ("dwRemoteScopeId", wintypes.DWORD),
-            ("dwRemotePort", wintypes.DWORD),
-            ("dwState", wintypes.DWORD),
-            ("dwOwningPid", wintypes.DWORD),
-        ]
-
-    _iphlpapi = ctypes.windll.iphlpapi
-    _iphlpapi.GetExtendedTcpTable.restype = wintypes.DWORD
-    _iphlpapi.GetExtendedTcpTable.argtypes = [
-        ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
-        wintypes.ULONG, ctypes.c_int, wintypes.ULONG,
-    ]
-
-    def _listening_table() -> dict[int, set[str]] | None:
-        """返回 {端口: {本地绑定地址}}（IPv4 + IPv6 的 LISTEN 项），查询失败返回 None。"""
-        table: dict[int, set[str]] = {}
-        for family, row_type in ((_AF_INET, _MIB_TCPROW_OWNER_PID),
-                                 (_AF_INET6, _MIB_TCP6ROW_OWNER_PID)):
-            size = wintypes.DWORD(0)
-            ret = _iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False,
-                                                family, _TCP_TABLE_OWNER_PID_LISTENER, 0)
-            if ret not in (0, _ERROR_INSUFFICIENT_BUFFER) or size.value == 0:
-                continue
-            buf = ctypes.create_string_buffer(size.value)
-            ret = _iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False,
-                                                family, _TCP_TABLE_OWNER_PID_LISTENER, 0)
-            if ret != 0:
-                continue
-            count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
-            offset = ctypes.sizeof(wintypes.DWORD)
-            row_size = ctypes.sizeof(row_type)
-            raw = buf.raw
-            for i in range(count):
-                chunk = raw[offset + i * row_size: offset + (i + 1) * row_size]
-                if len(chunk) < row_size:
-                    break
-                row = row_type.from_buffer_copy(chunk)
-                port = socket.ntohs(int(row.dwLocalPort) & 0xFFFF)
-                if family == _AF_INET:
-                    addr = socket.inet_ntoa(struct.pack("<I", int(row.dwLocalAddr)))
-                else:
-                    addr = socket.inet_ntop(socket.AF_INET6, bytes(row.ucLocalAddr))
-                table.setdefault(port, set()).add(addr)
-        return table
-else:
-    def _listening_table() -> dict[int, set[str]] | None:
-        """读 /proc/net/tcp{,6} 的 LISTEN 项（第 4 列 0A）；读不到（如 macOS）返回 None。"""
-        table: dict[int, set[str]] = {}
-        got = False
-        for name in ("tcp", "tcp6"):
-            path = Path("/proc/net") / name
-            try:
-                lines = path.read_text(encoding="ascii").splitlines()[1:]
-                got = True
-            except OSError:
-                continue
-            for line in lines:
-                parts = line.split()
-                if len(parts) < 4 or parts[3] != "0A":
-                    continue
-                try:
-                    addr_hex, port_hex = parts[1].split(":")
-                    port = int(port_hex, 16)
-                    if name == "tcp":
-                        addr = socket.inet_ntoa(struct.pack("<I", int(addr_hex, 16)))
-                    else:
-                        raw = b"".join(bytes.fromhex(addr_hex[j:j + 8])[::-1]
-                                       for j in range(0, 32, 8))
-                        addr = socket.inet_ntop(socket.AF_INET6, raw)
-                except (ValueError, struct.error, OSError):
-                    continue
-                table.setdefault(port, set()).add(addr)
-        return table if got else None
-
-
-def port_listening(port: int, adv: str = "", table: dict[int, set[str]] | None = None) -> bool:
-    """端口是否处于监听（通配地址、127.0.0.1 或 advertise_ip 上的监听都算）。
-
-    用系统监听表被动判断，被探测服务不会收到连接；表不可用时退回 TCP connect 探测。
-    """
-    if adv in ("", "0.0.0.0", "::"):
-        adv = ""
-    if table is None:
-        table = _listening_table()
-    if table is None:
-        return port_open(port) or (bool(adv) and port_open(port, adv, timeout=0.3))
-    return any(addr in _ANY_HOST or (bool(adv) and addr in (adv, f"::ffff:{adv}"))
-               for addr in table.get(port, ()))
+pid_alive = qs.pid_alive
+_listening_table = qs.listening_table
+port_listening = qs.port_listening
 
 
 # ---------------------------------------------------------------------------
@@ -639,10 +483,23 @@ class Panel:
                 log_line(f"start {r['label']} pid={new['pid']}")
                 if self.delay > 0:
                     time.sleep(self.delay)
+            retried: list[str] = []
+
+            def on_retry(label: str, entry: dict, attempt: int) -> None:
+                retried.append(label)
+                log_line(f"start(retry {attempt}) {label} pid={entry['pid']}")
+
+            # 与 CLI 同一套就绪校验：偶发没起来的实例自动补起，不再留 STALE pid 等人手工处理。
+            failed = qs.ensure_started(rows, alive, self.out, True, stamp, log_root, child_env,
+                                       adv=self.advertise_ip, on_retry=on_retry)
+            if failed:
+                raise qs.LayoutError("启动后仍有实例未就绪（自动补起失败）：" + ", ".join(failed))
             skipped = len(rows) - len(todo)
             msg = f"已启动 {len(started)} 个实例"
             if skipped:
                 msg += f"，跳过已在运行的 {skipped} 个"
+            if retried:
+                msg += f"，自动补起 {', '.join(retried)}"
             return {"ok": True, "message": msg, "started": started}
 
     def _wait_dead(self, pid: int, timeout: float = 3.0) -> bool:

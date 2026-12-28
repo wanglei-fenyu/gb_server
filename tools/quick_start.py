@@ -18,7 +18,9 @@ tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
   2. 把 LAYOUT 的 instances 同步写入独立的生成目录 res/config/config.yml（其余沿用仓库根
      config.yml），不改动已入库的 res/config/config.yml；
   3. 按端口公式展开每个实例的端点，按 db→game→scene→gateway→login→mail→chat 启动；
-  4. 记录 pid 到 .pids.json，支持 status / check / stop。
+  4. 启动后校验每个实例「pid 存活 + 端口已监听」，偶发没起来的自动补起（有限次数），
+     仍失败则明确报错，不会静默留一个 STALE 的 pid 记录；
+  5. 记录 pid 到 .pids.json，支持 status / check / stop。
 
 用法：
   python tools/quick_start.py                 # 等同 start
@@ -35,6 +37,8 @@ tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
   -c, --config FILE       源 config.yml（默认 res/config/config.yml）
   -b, --background        后台运行并写日志到项目根 logs/<服务名>/（Windows 默认开新窗口）
   --delay SEC             每个进程启动间隔（默认 0.3）
+  --ready-timeout SEC     启动后等端口就绪的超时（默认 10，全部就绪会提前结束）
+  --retries N             未就绪实例自动补起次数（默认 2）
   --robot                 check 时额外跑 start_robot 等价的全链路自测
 
 前置：C++ 与 Go 的 exe 已编译、res/config/.env 已配好，且 GB_ADVERTISE_IP 是
@@ -46,6 +50,8 @@ import argparse
 import json
 import os
 import re
+import socket
+import struct
 import subprocess
 import sys
 import time
@@ -642,20 +648,159 @@ def check_exes(rows: list[dict], build_type: str) -> None:
     raise LayoutError("\n".join(lines))
 
 
+# ---------------------------------------------------------------------------
+# 进程 / 端口探测：quick_start 与 server_panel 共用同一套实现。
+# 就绪校验要高频轮询，Windows 上不能用 tasklist（每次起一个进程），改用 OpenProcess。
+# 端口一律读系统监听表被动判断，不给被探测服务制造 accept/close 噪音。
+# ---------------------------------------------------------------------------
+if IS_WIN:
+    import ctypes
+    from ctypes import wintypes
+
+    _k32 = ctypes.windll.kernel32
+    _STILL_ACTIVE = 259
+
+
 def pid_alive(pid: int) -> bool:
+    if not pid or pid <= 0:
+        return False
     if not IS_WIN:
         try:
             os.kill(pid, 0)
             return True
         except OSError:
             return False
-    try:
-        # tasklist 在中文 Windows 输出 GBK，不能用 text=True 按 UTF-8 解码。
-        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                             capture_output=True, timeout=5).stdout or b""
-        return str(pid).encode("ascii") in out
-    except (OSError, subprocess.SubprocessError):
+    handle = _k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
         return False
+    try:
+        code = ctypes.c_ulong()
+        return bool(_k32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == _STILL_ACTIVE
+    finally:
+        _k32.CloseHandle(handle)
+
+
+def port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            return s.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+
+
+_ANY_HOST = {"0.0.0.0", "::", "127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+if IS_WIN:
+    _AF_INET = 2
+    _AF_INET6 = 23
+    _TCP_TABLE_OWNER_PID_LISTENER = 3  # 只含 LISTEN 项（4 会把已建立连接也读进来）
+    _ERROR_INSUFFICIENT_BUFFER = 122
+
+    class _MIB_TCPROW_OWNER_PID(ctypes.Structure):
+        _fields_ = [
+            ("dwState", wintypes.DWORD),
+            ("dwLocalAddr", wintypes.DWORD),
+            ("dwLocalPort", wintypes.DWORD),
+            ("dwRemoteAddr", wintypes.DWORD),
+            ("dwRemotePort", wintypes.DWORD),
+            ("dwOwningPid", wintypes.DWORD),
+        ]
+
+    class _MIB_TCP6ROW_OWNER_PID(ctypes.Structure):
+        _fields_ = [
+            ("ucLocalAddr", ctypes.c_ubyte * 16),
+            ("dwLocalScopeId", wintypes.DWORD),
+            ("dwLocalPort", wintypes.DWORD),
+            ("ucRemoteAddr", ctypes.c_ubyte * 16),
+            ("dwRemoteScopeId", wintypes.DWORD),
+            ("dwRemotePort", wintypes.DWORD),
+            ("dwState", wintypes.DWORD),
+            ("dwOwningPid", wintypes.DWORD),
+        ]
+
+    _iphlpapi = ctypes.windll.iphlpapi
+    _iphlpapi.GetExtendedTcpTable.restype = wintypes.DWORD
+    _iphlpapi.GetExtendedTcpTable.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+        wintypes.ULONG, ctypes.c_int, wintypes.ULONG,
+    ]
+
+    def listening_table() -> dict[int, set[str]] | None:
+        """返回 {端口: {本地绑定地址}}（IPv4 + IPv6 的 LISTEN 项），查询失败返回 None。"""
+        table: dict[int, set[str]] = {}
+        for family, row_type in ((_AF_INET, _MIB_TCPROW_OWNER_PID),
+                                 (_AF_INET6, _MIB_TCP6ROW_OWNER_PID)):
+            size = wintypes.DWORD(0)
+            ret = _iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False,
+                                                family, _TCP_TABLE_OWNER_PID_LISTENER, 0)
+            if ret not in (0, _ERROR_INSUFFICIENT_BUFFER) or size.value == 0:
+                continue
+            buf = ctypes.create_string_buffer(size.value)
+            ret = _iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False,
+                                                family, _TCP_TABLE_OWNER_PID_LISTENER, 0)
+            if ret != 0:
+                continue
+            count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
+            offset = ctypes.sizeof(wintypes.DWORD)
+            row_size = ctypes.sizeof(row_type)
+            raw = buf.raw
+            for i in range(count):
+                chunk = raw[offset + i * row_size: offset + (i + 1) * row_size]
+                if len(chunk) < row_size:
+                    break
+                row = row_type.from_buffer_copy(chunk)
+                port = socket.ntohs(int(row.dwLocalPort) & 0xFFFF)
+                if family == _AF_INET:
+                    addr = socket.inet_ntoa(struct.pack("<I", int(row.dwLocalAddr)))
+                else:
+                    addr = socket.inet_ntop(socket.AF_INET6, bytes(row.ucLocalAddr))
+                table.setdefault(port, set()).add(addr)
+        return table
+else:
+    def listening_table() -> dict[int, set[str]] | None:
+        """读 /proc/net/tcp{,6} 的 LISTEN 项（第 4 列 0A）；读不到（如 macOS）返回 None。"""
+        table: dict[int, set[str]] = {}
+        got = False
+        for name in ("tcp", "tcp6"):
+            path = Path("/proc/net") / name
+            try:
+                lines = path.read_text(encoding="ascii").splitlines()[1:]
+                got = True
+            except OSError:
+                continue
+            for line in lines:
+                parts = line.split()
+                if len(parts) < 4 or parts[3] != "0A":
+                    continue
+                try:
+                    addr_hex, port_hex = parts[1].split(":")
+                    port = int(port_hex, 16)
+                    if name == "tcp":
+                        addr = socket.inet_ntoa(struct.pack("<I", int(addr_hex, 16)))
+                    else:
+                        raw = b"".join(bytes.fromhex(addr_hex[j:j + 8])[::-1]
+                                       for j in range(0, 32, 8))
+                        addr = socket.inet_ntop(socket.AF_INET6, raw)
+                except (ValueError, struct.error, OSError):
+                    continue
+                table.setdefault(port, set()).add(addr)
+        return table if got else None
+
+
+def port_listening(port: int, adv: str = "", table: dict[int, set[str]] | None = None) -> bool:
+    """端口是否处于监听（通配地址、127.0.0.1 或 advertise_ip 上的监听都算）。
+
+    用系统监听表被动判断，被探测服务不会收到连接；表不可用时退回 TCP connect 探测。
+    """
+    if adv in ("", "0.0.0.0", "::"):
+        adv = ""
+    if table is None:
+        table = listening_table()
+    if table is None:
+        return port_open(port) or (bool(adv) and port_open(port, adv, timeout=0.3))
+    return any(addr in _ANY_HOST or (bool(adv) and addr in (adv, f"::ffff:{adv}"))
+               for addr in table.get(port, ()))
 
 
 def load_pids(out: Path) -> dict:
@@ -768,7 +913,73 @@ def spawn_instance(r: dict, background: bool, stamp: str,
     }
 
 
-def start(rows: list[dict], out: Path, background: bool, delay: float) -> None:
+def advertise_ip(out: Path) -> str:
+    """从生成目录的 .env 读 GB_ADVERTISE_IP：部分服务（db 的 http）绑的是这个具体 IP。"""
+    try:
+        lines = (out / "res" / "config" / ".env").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        m = re.match(r"\s*GB_ADVERTISE_IP\s*=\s*(.*?)\s*$", line)
+        if m and not line.lstrip().startswith("#"):
+            return m.group(1).strip('"').strip("'")
+    return ""
+
+
+def wait_ready(rows: list[dict], pids: dict[str, dict], timeout: float = 10.0,
+               adv: str = "") -> list[str]:
+    """等整批实例「pid 存活 + 该实例的 TCP 类端口都在监听」，返回始终没就绪的 label。
+
+    Popen 成功不代表进程起来了：Windows 每实例开一个控制台时偶发窗口创建失败，
+    cmd 会立刻退出（日志都没有），或者 exe 起来后监听失败又退出。只认 pid 会漏掉
+    后一种，只认端口会在进程尚未启动时误判，所以两个条件都要满足。
+    kcp 是 UDP 端口，TCP 监听表里查不到，必须排除；其余端口可能绑在 advertise_ip 上，
+    判定要带 adv（监听表读不到时 port_listening 会退回 connect 探测）。
+    """
+    tcp_ports = {r["label"]: [p for kind, p in r["ports"].items() if kind != "kcp"]
+                 for r in rows}
+    pending = {r["label"] for r in rows if r["label"] in pids}
+    deadline = time.time() + timeout
+    while pending and time.time() < deadline:
+        table = listening_table()  # 一轮只读一次系统监听表
+        for label in list(pending):
+            if not pid_alive(int(pids[label].get("pid") or 0)):
+                continue  # 已退出，留在 pending 交给 ensure_started 补起
+            if all(port_listening(p, adv, table) for p in tcp_ports[label]):
+                pending.discard(label)
+        if pending:
+            time.sleep(0.15)
+    return sorted(pending)
+
+
+def ensure_started(rows: list[dict], pids: dict[str, dict], out: Path, background: bool,
+                   stamp: str, log_root: Path, child_env: dict, timeout: float = 10.0,
+                   retries: int = 2, adv: str = "", on_retry=None) -> list[str]:
+    """启动后做就绪校验，没起来的实例按有限次数自动补起，返回最终仍失败的 label。
+
+    pids 会被就地更新并同步落盘，调用方拿到的仍是同一份 pid 表。面板和 CLI 共用。
+    """
+    by_label = {r["label"]: r for r in rows}
+    for attempt in range(retries + 1):
+        pending = wait_ready([by_label[l] for l in pids if l in by_label], pids, timeout, adv)
+        if not pending:
+            return []
+        if attempt == retries:
+            return pending
+        for label in pending:
+            old = pids[label]
+            if pid_alive(int(old.get("pid") or 0)):
+                kill_tree(int(old["pid"]))  # 进程活着但始终没监听，先清干净再补
+            entry = spawn_instance(by_label[label], background, stamp, log_root, child_env)
+            pids[label] = entry
+            save_pids(out, pids)
+            if on_retry:
+                on_retry(label, entry, attempt + 1)
+    return []
+
+
+def start(rows: list[dict], out: Path, background: bool, delay: float,
+          ready_timeout: float = 10.0, retries: int = 2) -> None:
     alive = {k: v for k, v in load_pids(out).items() if pid_alive(v["pid"])}
     if alive:
         raise LayoutError(f"已有 {len(alive)} 个实例在运行；先执行 stop，或换 -o 目录")
@@ -784,6 +995,19 @@ def start(rows: list[dict], out: Path, background: bool, delay: float) -> None:
         if delay > 0:
             time.sleep(delay)
     print(f"\n已启动 {len(pids)} 个进程，pid 记录在 {out / '.pids.json'}")
+
+    def on_retry(label: str, entry: dict, attempt: int) -> None:
+        print(f"  ~ {label:<12} 未就绪，自动补起 pid={entry['pid']}（第 {attempt} 次）")
+
+    failed = ensure_started(rows, pids, out, background, stamp, log_root, child_env,
+                            ready_timeout, retries, adv=advertise_ip(out), on_retry=on_retry)
+    if failed:
+        detail = [f"  {label}: pid={pids[label]['pid']} "
+                  f"日志={pids[label].get('console') or pids[label].get('log') or '-'}"
+                  for label in failed]
+        raise LayoutError("启动后仍有实例未就绪（进程退出或端口未监听），自动补起也未成功：\n"
+                          + "\n".join(detail))
+    print("启动就绪校验通过：全部实例 pid 存活且端口已监听")
     if IS_WIN and not background:
         print("每个实例一个窗口，标题为 <服务名><编号> (端口)；优雅关闭请在窗口按 Ctrl+C")
     print(f"日志目录: {log_root}（<服务名>/<服务名><编号>_{stamp}.log）")
@@ -925,6 +1149,10 @@ def main() -> int:
     ap.add_argument("-c", "--config", default="res/config/config.yml")
     ap.add_argument("-b", "--background", action="store_true")
     ap.add_argument("--delay", type=float, default=0.3)
+    ap.add_argument("--ready-timeout", type=float, default=10.0,
+                    help="启动后等端口就绪的超时秒数（默认 10）")
+    ap.add_argument("--retries", type=int, default=2,
+                    help="未就绪实例自动补起次数（默认 2）")
     ap.add_argument("--robot", action="store_true", help="check 时追加全链路自测")
     args = ap.parse_args()
 
@@ -950,7 +1178,9 @@ def main() -> int:
             check_exes(rows, args.build_type)
         print_plan(rows, out, args.build_type)
         if args.action == "start":
-            start(rows, out, args.background, args.delay)
+            if args.ready_timeout <= 0 or args.retries < 0:
+                raise LayoutError("--ready-timeout 必须 > 0，--retries 必须 >= 0")
+            start(rows, out, args.background, args.delay, args.ready_timeout, args.retries)
         elif args.action == "status":
             status(rows, out)
         elif args.action == "check":
