@@ -309,4 +309,76 @@ TEST_CASE("清单自校验: 真实 res/config 配置必须通过启动校验", "
     REQUIRE(LoadRuntimeConfig(cfg_path.string(), cfg, err));
     REQUIRE(cat.Load(ids_path.string(), err));
     REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
+    // 入库默认不给任何服务启动抢占式线程池，避免每个进程空转线程
+    REQUIRE(cfg.thread_pool_sizes.empty());
+    REQUIRE(cfg.ThreadPoolSizeOf("scene") == 0);
+}
+
+TEST_CASE("runtime_config thread_pool 按服务配置抢占式线程池", "[unit]")
+{
+    // 缺省 / 空 map = 所有服务都不启动
+    {
+        TmpYml tmp{std::string(kYml)};
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.ThreadPoolSizeOf("scene") == 0);
+        REQUIRE(cfg.ThreadPoolSizeOf("game") == 0);
+    }
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool: {}\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.ThreadPoolSizeOf("scene") == 0);
+    }
+    // 只给 scene 配：scene 生效，没写的 gateway / game 不启动
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool:\n  scene: 2\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.ThreadPoolSizeOf("scene") == 2);
+        REQUIRE(cfg.ThreadPoolSizeOf("game") == 0);
+        REQUIRE(cfg.ThreadPoolSizeOf("chat") == 0);
+    }
+    // 多个服务各自独立；写 0 等价于不启动
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool:\n  scene: 4\n  game: 1\n  chat: 0\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.ThreadPoolSizeOf("scene") == 4);
+        REQUIRE(cfg.ThreadPoolSizeOf("game") == 1);
+        REQUIRE(cfg.ThreadPoolSizeOf("chat") == 0);
+        REQUIRE(cfg.thread_pool_sizes.size() == 3);
+    }
+    // 合法范围 0..64
+    for (int n : {1, 8, 64})
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool:\n  scene: " + std::to_string(n) + "\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(cfg.ThreadPoolSizeOf("scene") == n);
+    }
+    // 非法值 / 非整数直接启动失败，并报出「服务名」这个配置项
+    for (const char* bad : {"-1", "65", "abc"})
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool:\n  scene: " + bad + "\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(err.find("thread_pool.scene") != std::string::npos);
+    }
+    // 服务名没在 service_types 登记（含旧的 thread_pool.size 写法）直接失败
+    for (const char* name : {"unknown", "size"})
+    {
+        TmpYml tmp(std::string(kYml) + "thread_pool:\n  " + name + ": 2\n");
+        RuntimeConfig cfg;
+        std::string err;
+        REQUIRE_FALSE(LoadRuntimeConfig(tmp.path.string(), cfg, err));
+        REQUIRE(err.find("thread_pool." + std::string(name)) != std::string::npos);
+        REQUIRE(err.find("service_types") != std::string::npos);
+    }
 }

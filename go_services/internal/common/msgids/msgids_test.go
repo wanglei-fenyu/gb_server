@@ -130,6 +130,7 @@ func TestNumberFormula(t *testing.T) {
 		{"auth_login", 21, 0},
 		{"game_player_offline", 29, 0},
 		{"scene_player_offline", 30, 0},
+		{"scene_switch", 31, 0},
 		{"game_client_msg", 40001, 4},
 		{"game_client_echo", 40002, 4},
 		{"scene_client_msg", 50001, 5},
@@ -233,8 +234,8 @@ func TestCatalogSubjectsFollowNamingSpec(t *testing.T) {
 		}
 		seen[e.Subject] = true
 	}
-	if len(seen) != 3 {
-		t.Errorf("清单应收敛到 3 个 subject（db/mail/chat），实际 %d: %v", len(seen), seen)
+	if len(seen) != 4 {
+		t.Errorf("清单应收敛到 4 个 subject（db/mail/chat/scene switch），实际 %d: %v", len(seen), seen)
 	}
 	for _, tc := range []struct {
 		name string
@@ -249,6 +250,7 @@ func TestCatalogSubjectsFollowNamingSpec(t *testing.T) {
 		{"route_del", SubjectDbReq},
 		{"mail_send", SubjectMailSend},
 		{"chat_message", SubjectChatMessage},
+		{"scene_switch", SubjectSceneSwitch},
 	} {
 		e := c.FindByName(tc.name)
 		if e == nil {
@@ -278,6 +280,7 @@ func TestTypeConstantsMatchCatalog(t *testing.T) {
 		{"player_login", TypePlayerLogin},
 		{"game_player_offline", TypeGamePlayerOffline},
 		{"scene_player_offline", TypeScenePlayerOffline},
+		{"scene_switch", TypeSceneSwitch},
 		{"game_client_msg", TypeGameClientMsg},
 		{"game_client_echo", TypeGameClientEcho},
 		{"game_enter_scene", TypeGameEnterScene},

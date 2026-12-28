@@ -45,35 +45,42 @@ cp res/config/.env.example res/config/.env
 bind_ip: "${GB_BIND_IP}"          # 监听地址，可为 0.0.0.0（不再区分 Windows / Linux）
 advertise_ip: "${GB_ADVERTISE_IP}" # 对外宣告地址：互连 / etcd 注册 / 下发给客户端，必须具体可达
 port_stride: 100                  # 每类服务预留 100 个端口
-port_bases:                       # 按端点类别分带，彼此不重叠
+port_bases:                       # 按端点类别分带，彼此不重叠（共 5 种类别，见 config.yml 注释）
   tcp: 11000
+  kcp: 12000
   http: 20000
   admin: 30000
   go_http: 18000
 service_types:                    # 键 = 连续 APP_TYPE；kinds = 该类监听的端点
   1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
   2: { name: game,    kind: cpp, kinds: [tcp, admin] }
-  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, kcp, admin] }
   4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
   5: { name: login,   kind: go,  kinds: [go_http] }
   6: { name: mail,    kind: go,  kinds: [go_http] }
   7: { name: chat,    kind: go,  kinds: [go_http] }
 instances:                        # 每类服务要启动的实例号（从 1 开始）
-  db: [1]  game: [1]  scene: [1]  gateway: [1]  login: [1]  mail: [1]  chat: [1]
+  db: [1]  game: [1, 2]  scene: [1, 2]  gateway: [1, 2]  login: [1]  mail: [1]  chat: [1]
 worker:                           # 每个 C++ 服务的逻辑 Worker 数量（1..64，缺省 1），改了要重启该服务
   db: 2
   game: 4
   scene: 2
   gateway: 4
+thread_pool: {}                   # 抢占式线程池（重度计算），按服务名配置；未列出/0 = 该服务不启动
+                                  # 例：thread_pool: { scene: 2 }（只给 scene 配 2 条，gateway 不写则不启动）
 admin:    { token: "${GB_ADMIN_TOKEN}" }
-pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ... }
+pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", schema: "${GB_PG_SCHEMA}", ... }
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
 nats:     { url: "${GB_NATS_URL}", ... }
 etcd:     { url: "${GB_ETCD_URL}" }
 session:  { ttl_sec: 86400 }
 log:      { level: info, dir: logs, ... }   # 落盘 logs/<服务名>/<服务名><实例号>_<时间戳>.log
-lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry 留空按服务推导 server/<service>/main.lua
+lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "" }
 ```
+
+> 每一项的**可选值、取值范围、默认值和例子**都写在 `config.yml` 的段注释里（例如 `log.level`、
+> `pgsql.schema`、`thread_pool`、`worker`）；`...` 表示此处省略，完整键以 `config.yml` 为准。
+> `.env.example` 列出了全部 `GB_*` / `SVC_*` 键及可选覆盖项。
 
 ### 各段详细说明去哪查
 
@@ -81,6 +88,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "" }   # entry �
 |---|---|
 | `log:` | [日志模块](../../cpp_services/common/log/README.md) |
 | `lua:` | [Lua 与热重载](../../cpp_services/common/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
+| `worker:` / `thread_pool:` | [Worker 与线程模型](../../cpp_services/common/worker/README.md)（线程池指标见 [可观测模块](../../cpp_services/common/observability/README.md)） |
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/common/observability/README.md) |
 | `pgsql:` / `redis:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/common/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../cpp_services/common/security/README.md) |
@@ -96,7 +104,7 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 
 - `app_type` 为 C++ `cpp_services/common/app/types.h` 中的连续 `APP_TYPE` 枚举值（1..64，0=APP_None 不占端口块），
   C++ 与 Go 服务使用同一张端口表
-- `kind` ∈ `tcp / http / admin / go_http`；每类服务在 `service_types.<type>.kinds` 中声明自己监听哪些端点
+- `kind` ∈ `tcp / kcp / http / admin / go_http`（`kcp` 是 scene 的可靠 UDP 客户端直连端点）；每类服务在 `service_types.<type>.kinds` 中声明自己监听哪些端点
 - `instance_id` **从 1 开始**（1..100），每一类服务都独立编号，同类中第 N 个实例端口依次 +1；
   因不同服务类型之间隔着 `port_stride=100`，**无需手工排端口，也不会跨类型撞车**
 - 加载器会展开全部 `(app_type, kind, instance_id)` 并校验：**端口全局唯一**、

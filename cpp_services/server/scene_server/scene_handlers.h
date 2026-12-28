@@ -19,6 +19,10 @@
 //     scene 未分组时订阅通配 gb.scene.*.broadcast.player.offline）发来 PlayerOfflineNotify：
 //     分片订阅按 player_id 投到某个 Worker，再按实体路由表转发到玩家绑定的场景 Owner
 //     Worker；只有实际托管该玩家的分片会移出玩家并解绑，不在任何场景的分片直接忽略。
+//   - 跨实例切图走 NATS 定向通道 gb.scene.switch.<实例号>（不带队列组）：
+//     发布方点名哪台 scene 实例就只有哪台收到，帧格式复用 SceneClientMessage，
+//     op=enter 迁入指定片 / op=leave 移出当前片并解绑，回包统一 SceneReply。
+//     一次跨实例切图 = 给旧实例发 leave + 给新实例发 enter 两条定向消息。
 // ============================================================================
 #include <cstdint>
 #include <memory>
@@ -58,6 +62,8 @@ private:
     void OnAction(const gb::Meta& meta, const gb::SessionPtr& session,
                   const SceneClientMessage& msg);
     void OnPlayerOffline(const gb::Meta& meta, const std::vector<uint8_t>& data);
+    void OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                       const std::string& reply_to);
 
     std::shared_ptr<SceneShard>    shard_;
     const gb::ShardSet<SceneShard>* shards_{nullptr};

@@ -41,6 +41,10 @@ messages:
   # 玩家离线通知：gate 检测到客户端断线后发 game（同组 TCP 专线）与 scene（NATS 组广播）
   - { segment: 0, index: 29, name: game_player_offline,  proto: PlayerOfflineNotify, transport: tcp,  app: game,  group_scoped: true }
   - { segment: 0, index: 30, name: scene_player_offline, proto: PlayerOfflineNotify, transport: nats, app: scene, group_scoped: true }
+  # 跨实例切图：发布方按目标 scene 实例号定向发 gb.scene.switch.<id>（不带队列组），
+  # 只有该实例收到；消息体复用 SceneClientMessage(op=enter)，回包复用 SceneReply。
+  # 清单里的 subject 是基准主题，实际发布时追加实例号，见 docs/NATS_ROUTING.md。
+  - { segment: 0, index: 31, name: scene_switch, proto: SceneClientMessage, transport: nats, app: scene, subject: gb.scene.switch }
 
   # ---- 段 4：game（TCP 专线，同组） ----
   - { segment: 4, index: 1,  name: game_client_msg,   proto: ClientMessage, transport: tcp, app: game,  group_scoped: true }

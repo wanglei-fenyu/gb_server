@@ -4,12 +4,20 @@
 # C++（tests/unit/middleware/nats_subject_test.cpp）与 Go（msgids/nats_subject_test.go）
 # 共同读取这份表。以后修改命名规则，两端构造器与测试必须同时通过这里，
 # 避免 C++ / Go / Lua 三方拼出来的 subject 对不上。
+#
+# 形态：fixed=gb.<svc>.<group>.<instance>.<action>；any=gb.<svc>.<action>；
+#       instance（定向）=gb.<svc>.<action>.<instance>（id 1..100，追加在动作后）。
+# 任意层由队列组 <svc>-svc 负载均衡，定向层各实例订阅自己的、不带队列组；
+# 通配符只出现在 subscribes 段（订阅端），发布端禁用。
 # ============================================================================
 
 subjects:
   - { kind: fixed,               service: game, group: 1, instance: 3, action: "player.login",  expected: "gb.game.1.3.player.login" }
   - { kind: fixed,               service: scene, group: 2, instance: 1, action: "player.enter", expected: "gb.scene.2.1.player.enter" }
   - { kind: any,                 service: db,                             action: "mail.send",     expected: "gb.db.mail.send" }
+  - { kind: instance,            service: db,         instance: 2,        action: "req",           expected: "gb.db.req.2" }
+  - { kind: instance,            service: mail,       instance: 1,        action: "cmd.send",      expected: "gb.mail.cmd.send.1" }
+  - { kind: instance,            service: scene,      instance: 2,        action: "switch",        expected: "gb.scene.switch.2" }
   - { kind: broadcast,           service: game,                           action: "reload.config", expected: "gb.game.broadcast.reload.config" }
   - { kind: group_broadcast,     service: game, group: 1,                 action: "evt.tick",      expected: "gb.game.1.broadcast.evt.tick" }
   - { kind: group_broadcast,     service: scene, group: 1,                action: "player.offline", expected: "gb.scene.1.broadcast.player.offline" }
@@ -20,6 +28,16 @@ queues:
   - { service: game, expected: "game-svc" }
   - { service: mail, expected: "mail-svc" }
 
+# 订阅端专用：含通配符 * / >，只能用于 Subscribe / QueueSubscribe，发布端禁用。
+# * 匹配一段，> 匹配剩余一段或多段（必须是最后一段）。
+# kind=action 旁听某动作定向层的所有实例，kind=all 全类旁听（监控/审计）。
+# 定向订阅本身用 instance 构造器生成的精确 subject + 不带队列组，见 subjects 段。
+subscribes:
+  - { kind: action, service: db,   action: "req",      expected: "gb.db.req.*" }
+  - { kind: action, service: mail, action: "cmd.send", expected: "gb.mail.cmd.send.*" }
+  - { kind: action, service: scene, action: "switch",  expected: "gb.scene.switch.*" }
+  - { kind: all,    service: db,                       expected: "gb.db.>" }
+
 invalid:
   - { kind: fixed,           service: game, group: 0,  instance: 3, action: "player.login", reason: "group 必须为正整数" }
   - { kind: fixed,           service: game, group: 1,  instance: 0, action: "player.login", reason: "instance 必须为正整数" }
@@ -29,3 +47,8 @@ invalid:
   - { kind: broadcast,       service: game,                        action: "bad..path",    reason: "空 token 非法" }
   - { kind: any,             service: db,                          action: "a.*",          reason: "通配符只能出现在订阅端" }
   - { kind: group_broadcast, service: game, group: -1,             action: "evt",          reason: "group 必须为正整数" }
+  - { kind: instance,        service: db,   instance: 0,           action: "req",          reason: "实例号必须为正整数" }
+  - { kind: instance,        service: db,   instance: 101,         action: "req",          reason: "实例号不能超过 100" }
+  - { kind: instance,        service: group, instance: 1,          action: "req",          reason: "保留词不能当服务名" }
+  - { kind: instance,        service: db,   instance: 2,           action: "a.>",          reason: "发布构造器不接受通配符" }
+  - { kind: any,             service: db,                          action: "req.2",        reason: "动作路径不能含纯数字段" }

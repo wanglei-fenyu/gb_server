@@ -12,10 +12,11 @@
 #     指标名统一 gb_go_* 前缀，与 C++ 侧 gb_* 区分。同样用 admin.token 做 Bearer 鉴权，
 #     token 为空时免鉴权（进程仍会忽略抓请求附带的 Authorization 头）。
 #   - 多实例：admin 端口 = 端口基准 + 类型偏移 + (instance_id - 1)，例如 game1=30200、
-#     game2=30201；gateway1/2=30400/30401。下面的 static_configs 与 tools/quick_start.py
-#     的 LAYOUT 一致（db1、game1/2、scene1、gateway1/2 + Go login1/mail1/chat1，共 9 个）；
-#     scene 当前只有 1 个实例，没有 scene2。改动 LAYOUT 的实例数必须同步改这里，
-#     只跑单实例时多出来的 2 号实例会 down（可删掉对应 target，或保留仅作为占位告警）。
+#     game2=30201、scene1=30300、scene2=30301、gateway1/2=30400/30401。下面的
+#     static_configs 与 tools/quick_start.py 的 LAYOUT 一致（db1、game1/2、scene1/2、
+#     gateway1/2 + Go login1/mail1/chat1，共 10 个：7 个 C++ + 3 个 Go）；
+#     改动 LAYOUT 的实例数必须同步改这里，只跑单实例时多出来的 2 号实例会 down
+#     （可删掉对应 target，或保留仅作为占位告警）。
 #   - 免鉴权探针 /healthz、/livez、/readyz 不属于 Prometheus 文本格式，
 #     如需监控就绪状态请配合 blackbox_exporter（见文末注释示例）。
 # ============================================================================
@@ -56,6 +57,10 @@ scrape_configs:
         labels:
           app: scene
           instance_name: scene1
+      - targets: ['127.0.0.1:30301']
+        labels:
+          app: scene
+          instance_name: scene2
       - targets: ['127.0.0.1:30400']
         labels:
           app: gateway
@@ -94,8 +99,11 @@ scrape_configs:
   #     - targets:
   #         - http://127.0.0.1:30100/readyz
   #         - http://127.0.0.1:30200/readyz
+  #         - http://127.0.0.1:30201/readyz
   #         - http://127.0.0.1:30300/readyz
+  #         - http://127.0.0.1:30301/readyz
   #         - http://127.0.0.1:30400/readyz
+  #         - http://127.0.0.1:30401/readyz
   #         - http://127.0.0.1:18500/readyz
   #         - http://127.0.0.1:18600/readyz
   #         - http://127.0.0.1:18700/readyz

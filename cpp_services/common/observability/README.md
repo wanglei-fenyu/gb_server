@@ -130,6 +130,7 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 | `GatewayMetrics` | `GatewayHandlers` 实例成员 | `gb_gateway_*` |
 | `SceneMetrics` | `SceneWorkerLogic` / `SceneHandlers` 实例成员 | `gb_scene_*` |
 | `WorkerMetrics` | 每个 `Worker` 一个实例（`metric_worker.cpp`） | `gb_worker_*`（含 1s 窗口与平台 CPU 时间） |
+| `ThreadPoolMetrics` | `ThreadPool` 实例成员（默认全局 `Registry`，单测可注入） | `gb_thread_pool_*`（启用态/线程数/积压/任务计数/耗时） |
 
 - `metrics_facade.h/.cpp`：`Metrics` 门面单例，聚合基础设施分组，负责 `gb_uptime_seconds` / `gb_build_info` 与统一 `Render()`；
   `AdminServer::Start` 调 `SetBuildInfo()`，`HandleMetrics` 只调 `Render()`。
@@ -159,6 +160,7 @@ metrics_.OnClientMessageDropped("blacklisted");
 | 丢弃 | `gb_messages_dropped_total{reason}`（`invalid_meta / no_worker / no_handler / no_rpc_handler / unknown_worker`） |
 | RPC | `gb_rpc_calls_total`、`gb_rpc_completed_total`、`gb_rpc_timeout_total`、`gb_rpc_cancelled_total`、`gb_rpc_failed_total`、`gb_rpc_duration_seconds` |
 | Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`（**1=过载，0=正常**）、`gb_worker_pending_rpcs{worker}`、`gb_worker_cpu_percent{worker}`、`gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`（后四项每 1s 窗口汇总）、`gb_backpressure_paused_sessions` |
+| 抢占式线程池 | `gb_thread_pool_enabled`（1=启用/0=未启用或已停止）、`gb_thread_pool_threads`、`gb_thread_pool_pending_tasks`、`gb_thread_pool_tasks_submitted_total`、`gb_thread_pool_tasks_executed_total`、`gb_thread_pool_tasks_discarded_total`、`gb_thread_pool_task_duration_seconds`（直方图）；按 `thread_pool.<服务名>` 配置，某服务未配置/0 时该进程也会登记前三项为 0，用 `gb_build_info{app="..."}` 区分服务；Grafana《gb_server 运行总览》末行「抢占式线程池」有对应面板（见 [Prometheus 说明第 7.3 节](../../../deploy/prometheus/README.md#73-预置看板结构)） |
 | Redis / PG | `gb_redis_connected`、`gb_redis_reconnect_attempts_total`、`gb_redis_reconnect_success_total`；`gb_pg_connected`、`gb_pg_reconnect_attempts_total`、`gb_pg_reconnect_success_total` |
 | NATS | `gb_nats_connected`、`gb_nats_disconnects_total`、`gb_nats_reconnects_total`、`gb_nats_messages_published_total`、`gb_nats_messages_dropped_total{reason}`、`gb_nats_shard_dispatch_skipped_total{reason}` |
 | ETCD | `gb_etcd_connected`、`gb_etcd_connect_failures_total` |

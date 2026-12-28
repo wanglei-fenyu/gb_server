@@ -51,13 +51,14 @@ TEST_CASE("scheduler: ThreadPool Init/Stop", "[unit][scheduler][threadpool]")
     REQUIRE(tp.ThreadCount() == 0);
 }
 
-TEST_CASE("scheduler: ThreadPool Init(0) 使用硬件并发数", "[unit][scheduler][threadpool]")
+TEST_CASE("scheduler: ThreadPool Init(0) 不启动线程（配置关闭）", "[unit][scheduler][threadpool]")
 {
     ThreadPool tp;
-    tp.Init(0);
-    REQUIRE(tp.ThreadCount() > 0);
-    REQUIRE(tp.ThreadCount() <= std::thread::hardware_concurrency());
-    tp.Stop();
+    tp.Init(0);  // 生产语义：thread_pool.<服务名> 未配置 / 0 = 该进程不启动
+    REQUIRE(tp.ThreadCount() == 0);
+    REQUIRE(tp.PendingCount() == 0);
+    tp.Stop();   // 未启用时 Stop 幂等
+    REQUIRE(tp.ThreadCount() == 0);
 }
 
 TEST_CASE("scheduler: ThreadPool 重复 Init 被忽略", "[unit][scheduler][threadpool]")

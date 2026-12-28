@@ -14,6 +14,7 @@
 #include "observability/metric_message.h"
 #include "observability/metric_middleware.h"
 #include "observability/metric_rpc.h"
+#include "observability/metric_thread_pool.h"
 #include "observability/metrics.h"
 
 #include <chrono>
@@ -54,6 +55,7 @@ public:
     EtcdMetrics&         Etcd()          { return etcd_; }
     LuaReloadMetrics&    LuaReload()     { return lua_reload_; }
     AuthMetrics&         Auth()          { return auth_; }
+    ThreadPoolMetrics&   ThreadPool()    { return thread_pool_; }
 
 private:
     static std::string EscapeLabel(std::string_view value);
@@ -69,6 +71,7 @@ private:
     EtcdMetrics                                etcd_;
     LuaReloadMetrics                           lua_reload_;
     AuthMetrics                                auth_;
+    ThreadPoolMetrics                          thread_pool_;
 
     mutable std::mutex                         build_mutex_;
     std::string                                app_name_;

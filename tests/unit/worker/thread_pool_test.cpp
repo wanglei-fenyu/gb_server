@@ -93,3 +93,51 @@ TEST_CASE("threadpool: 并发投递任务全部完成", "[unit][threadpool]")
         10000));
     pool->Stop();
 }
+
+TEST_CASE("threadpool: 配置关闭时不启动，投递被丢弃并计入指标", "[unit][threadpool]")
+{
+    gb::metrics::Registry reg;
+    gb::ThreadPool pool(reg);
+    pool.Init(0);
+    REQUIRE(pool.ThreadCount() == 0);
+    REQUIRE(reg.GaugeValue("gb_thread_pool_enabled") == Catch::Approx(0.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_threads") == Catch::Approx(0.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_pending_tasks") == Catch::Approx(0.0));
+
+    std::atomic<int> ran{0};
+    pool.Execute([&]() { ran.fetch_add(1); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    REQUIRE(ran.load() == 0);
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_discarded_total") == Catch::Approx(1.0));
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_submitted_total") == Catch::Approx(0.0));
+}
+
+TEST_CASE("threadpool: 按配置线程数上报投递/执行/耗时/积压指标", "[unit][threadpool]")
+{
+    gb::metrics::Registry reg;
+    gb::ThreadPool pool(reg);
+    pool.Init(2);
+    REQUIRE(reg.GaugeValue("gb_thread_pool_enabled") == Catch::Approx(1.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_threads") == Catch::Approx(2.0));
+
+    constexpr int kTasks = 50;
+    std::atomic<int> done{0};
+    for (int i = 0; i < kTasks; ++i)
+        pool.Execute([&]() { done.fetch_add(1, std::memory_order_release); });
+    REQUIRE(WaitUntil([&]() { return done.load(std::memory_order_acquire) == kTasks; }, 5000));
+
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_submitted_total") == Catch::Approx(kTasks));
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_executed_total") == Catch::Approx(kTasks));
+    REQUIRE(reg.HistogramCount("gb_thread_pool_task_duration_seconds") == Catch::Approx(kTasks));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_pending_tasks") == Catch::Approx(0.0));
+    const std::string out = reg.Render();
+    REQUIRE(out.find("# HELP gb_thread_pool_enabled") != std::string::npos);
+    REQUIRE(out.find("gb_thread_pool_task_duration_seconds") != std::string::npos);
+
+    pool.Stop();
+    REQUIRE(reg.GaugeValue("gb_thread_pool_enabled") == Catch::Approx(0.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_threads") == Catch::Approx(0.0));
+    std::atomic<int> ran{0};
+    pool.Execute([&]() { ran.fetch_add(1); });
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_discarded_total") == Catch::Approx(1.0));
+}

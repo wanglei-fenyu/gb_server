@@ -11,7 +11,7 @@
 | `worker_manager.h` / `worker_manager.cpp` | 管理所有 Worker：创建 N 个普通 Worker + 1 个主 Worker，提供 `Post`/`GetCurWorker` |
 | `sharding.h` | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
 | `worker_logic_interface.h` | `IWorkerLogic` 接口：`OnStartup` / `OnUpdate` / `OnTick` / `OnCleanup` |
-| `thread_pool.h` / `thread_pool_scheduler.h` | 线程池与调度器（配合 async_simple 的异步执行器） |
+| `thread_pool.h` / `thread_pool_scheduler.h` | 按服务（`thread_pool.<服务名>`）配置启停的抢占式线程池与调度器（配合 async_simple 的异步执行器）；`ThreadPoolMetrics` 埋点在 `observability/metric_thread_pool.h` |
 
 ## 数据怎么流动
 
@@ -35,6 +35,25 @@ IO 线程收到消息
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
 - 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/common/middleware/nats/nats_shard_dispatch.h`。
 - 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
+
+## 抢占式线程池（可选）
+
+与 Worker 帧循环分离的重度计算资源，专门跑寻路、批量计算、加解密等数十毫秒级任务，**不参与消息路由**。
+
+- 配置：**按服务名**写在 `config.yml` 的 `thread_pool:` 段，键必须是 `service_types` 登记的服务名，值范围 0..64：
+  ```yaml
+  thread_pool:
+    scene: 2        # 只给 scene 起 2 条线程；gateway 不写就不启动
+  ```
+  未列出的服务、或写 `0` = **该进程不启动**，一条线程池线程都不创建；`1..64` = 该类服务进程预创建 N 条线程。
+  `ServerApp::OnInit()` 在进程启动时按自身服务名读一次，改了要重启对应服务；服务名写错会直接启动失败。
+- 生产现状：目前没有业务代码投递任务，中间件（etcd 等）也明确不使用它（各有自己的线程池 / reactor），所以入库配置为空、所有服务都不启动，省掉空转线程；真有重度计算时只给需要的服务加一行再接 `ThreadPoolScheduler::Dispatch` / `Schedule<T>`。
+- 未启用或已 `Stop()` 时 `Execute` 会丢弃任务并计入 `gb_thread_pool_tasks_discarded_total`，不会静默丢失。
+- 指标（admin `/metrics`，进程级）：`gb_thread_pool_enabled`、`gb_thread_pool_threads`、`gb_thread_pool_pending_tasks`、
+  `gb_thread_pool_tasks_submitted_total` / `_executed_total` / `_discarded_total`、
+  `gb_thread_pool_task_duration_seconds`。未启用也会登记 `enabled=0` / `threads=0`，便于确认"确实没启动"；
+  Prometheus 侧用 `gb_build_info{app="..."}` / 抓取标签区分是哪个服务。
+- 关闭：本进程启用时 Phase 3 先 Drain 线程池（排干重度任务回投到 Worker 队列），再进入 Worker 任务清空；未启用时跳过 Drain。
 
 ## Lua 状态与热重载
 
@@ -67,7 +86,7 @@ Worker 的清理必须在**所属线程**执行且幂等；`App` 的第 3 阶段
 
 ## 相关测试
 
-`tests/unit/worker/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务）、
+`tests/unit/worker/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务、`size=0` 不启动、投递/执行/耗时/积压指标）、
 `tests/unit/worker/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
 `tests/unit/observability/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
 测试体系见 [测试手册](../../../tests/README.md)。

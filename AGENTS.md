@@ -285,7 +285,7 @@ common/
     worker.h/.cpp           — Worker: ProcessFrame, Post, Lua init, RPC seq alloc, shutdown
     worker_manager.h/.cpp   — WorkerManager (singleton): CreateWorker, GetWorker, PostToWorker
     worker_logic_interface.h— IWorkerLogic (OnStartup/OnUpdate/OnTick/OnCleanup)
-    thread_pool.h           — ThreadPool (preemptive thread pool)
+    thread_pool.h           — ThreadPool (preemptive thread pool; thread_pool.<service> per-service, absent/0 disables it, ThreadPoolMetrics instrumentation)
     thread_pool_scheduler.h — ThreadPoolScheduler (heavy-compute thread pool, async_simple::Executor)
 
 tests/                — unified test suite (single gb_tests binary, Catch2 v3)

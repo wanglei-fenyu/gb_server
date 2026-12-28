@@ -61,6 +61,14 @@ int RuntimeConfig::WorkerCountOf(const std::string& service) const
     return it->second;
 }
 
+int RuntimeConfig::ThreadPoolSizeOf(const std::string& service) const
+{
+    const auto it = thread_pool_sizes.find(service);
+    if (it == thread_pool_sizes.end() || it->second < 1)
+        return 0;
+    return it->second;
+}
+
 bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::string& err)
 {
     out = RuntimeConfig{};
@@ -189,6 +197,42 @@ bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::str
                 return false;
             }
             out.workers[name] = count;
+        }
+    }
+
+    // ---- thread_pool（按服务配置抢占式线程池，0 = 不启动；1..64 = 线程数）----
+    // 键必须是 service_types 登记过的服务名：只给需要的服务写条目，写错直接启动失败，
+    // 避免「以为给 scene 配了，实际拼错服务名却静默不启动」。
+    if (YAML::Node tp = root["thread_pool"]; tp && tp.IsMap())
+    {
+        for (auto it = tp.begin(); it != tp.end(); ++it)
+        {
+            std::string name;
+            try { name = it->first.as<std::string>(); }
+            catch (const YAML::Exception&)
+            {
+                err = At("thread_pool") + " 的服务名必须是字符串";
+                return false;
+            }
+            if (out.app_type_by_name.count(name) == 0)
+            {
+                err = At("thread_pool." + name) + " 服务名未在 service_types 登记";
+                return false;
+            }
+            int count = 0;
+            try { count = it->second.as<int>(); }
+            catch (const YAML::Exception&)
+            {
+                err = At("thread_pool." + name) + " 必须是整数";
+                return false;
+            }
+            if (count < 0 || count > 64)
+            {
+                err = At("thread_pool." + name) + " 数量非法: " + std::to_string(count) +
+                      "（应为 0..64，0 = 不启动）";
+                return false;
+            }
+            out.thread_pool_sizes[name] = count;
         }
     }
     return true;

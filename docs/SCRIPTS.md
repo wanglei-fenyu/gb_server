@@ -110,7 +110,7 @@ LAYOUT = """
 instances:
   db:      [1]
   game:    [1, 2]
-  scene:   [1]
+  scene:   [1, 2]
   gateway: [1, 2]
   login:   [1]
   mail:    [1]

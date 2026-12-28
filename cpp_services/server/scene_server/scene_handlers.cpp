@@ -4,6 +4,7 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "misc/config_loader.h"
 #include "misc/nats_subject.h"
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
@@ -225,6 +226,125 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
              player_id, left_scene, shard->ShardIndex(), reason);
 }
 
+// ── 跨实例切图（NATS 定向 gb.scene.switch.<本实例号>）──────────────────────
+// 帧格式与客户端直连完全一致（Meta + SceneClientMessage），回包统一 SceneReply：
+//   op=enter → 把玩家迁入指定片；op=leave → 把玩家从当前片移出并解绑实体路由。
+// 发布方按目标 scene 实例号定向发，因此只有被点名的实例会处理，
+// 不经过队列组负载、也不会被其它实例重复消费。
+uint64_t SceneSwitchKey(const gb::Meta& /*meta*/, const std::vector<uint8_t>& data)
+{
+    SceneClientMessage msg;
+    if (msg.ParseFromArray(data.data(), static_cast<int>(data.size())) &&
+        msg.player_id() != 0)
+        return msg.player_id();
+    return 0;
+}
+
+gb::Meta SwitchReplyMeta(const gb::Meta& req, uint64_t player_id)
+{
+    gb::Meta out;
+    out.mode           = gb::MsgMode::Response;
+    out.user_unique_id = player_id;
+    out.type           = static_cast<uint32_t>(gb::MT_Scene_Reply);
+    out.method         = req.method;
+    out.sequence       = req.sequence;
+    return out;
+}
+
+void ReplyScene(const std::string& reply_to, const gb::Meta& req, int32_t code,
+                std::string message, uint64_t player_id, uint64_t scene_id,
+                uint32_t op, uint64_t sequence)
+{
+    if (reply_to.empty())
+        return;
+    SceneReply reply;
+    reply.set_code(code);
+    reply.set_message(std::move(message));
+    reply.set_player_id(player_id);
+    reply.set_scene_id(scene_id);
+    reply.set_op(op);
+    reply.set_sequence(sequence);
+    gb::NatsManager::Instance()->Reply(reply_to, SwitchReplyMeta(req, player_id), reply);
+}
+
+/// 在目标片 Owner Worker 上执行：移出本地旧片 → 加入目标片 → 绑定实体路由 → 生效后回 ack。
+void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
+                        const std::shared_ptr<SceneShard>& shard,
+                        uint64_t player_id, uint64_t scene_id,
+                        const gb::Meta& req, const std::string& reply_to,
+                        uint64_t sequence)
+{
+    if (!shard)
+        return;
+    const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
+    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
+    {
+        LOG_ERROR("SceneHandlers: switch shard {} does not own slice {} (player={} owner={})",
+                  shard->ShardIndex(), scene_id, player_id, owner_worker);
+        metrics.OnDropped("switch_wrong_owner");
+        ReplyScene(reply_to, req, 3, "wrong_owner", player_id, scene_id, kSceneOpEnter, sequence);
+        return;
+    }
+
+    // 定向请求没有客户端会话：玩家随后按 game 下发的 kcp_addr 直连本实例，
+    // 直连首包会由 SceneShard::SetSession 把下行连接补上。
+    const uint64_t old_scene = shard->Enter(player_id, scene_id, gb::SessionPtr{}, NowMs());
+    if (old_scene != 0 && old_scene != scene_id)
+        shard->DestroySceneIfEmpty(old_scene);
+
+    gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
+        player_id, owner_worker,
+        [req, reply_to, player_id, scene_id, sequence]() {
+            ReplyScene(reply_to, req, 0, "switched", player_id, scene_id,
+                       kSceneOpEnter, sequence);
+        });
+    metrics.OnEnter();
+    LOG_INFO("SceneHandlers: switch-enter player={} slice={} owner_worker={} prev_slice={} "
+             "shard={} entity_route=registered",
+             player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
+}
+
+/// 在当前片 Owner Worker 上执行：移出场景 → 解绑实体路由 → 生效后回 ack。
+void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
+                        const std::shared_ptr<SceneShard>& shard,
+                        uint64_t player_id, uint64_t scene_id,
+                        const gb::Meta& req, const std::string& reply_to,
+                        uint64_t sequence)
+{
+    if (!shard)
+        return;
+    if (!shard->HasPlayer(player_id))
+    {
+        ReplyScene(reply_to, req, 1, "not_in_scene", player_id, scene_id,
+                   kSceneOpLeave, sequence);
+        return;
+    }
+    const uint64_t current_scene = shard->SceneOf(player_id);
+    if (scene_id != 0 && current_scene != scene_id)
+    {
+        metrics.OnDropped("switch_leave_scene_mismatch");
+        ReplyScene(reply_to, req, 2, "scene_mismatch", player_id, scene_id,
+                   kSceneOpLeave, sequence);
+        return;
+    }
+
+    uint64_t left_scene = 0;
+    shard->Leave(player_id, &left_scene);
+    if (left_scene != 0)
+        shard->DestroySceneIfEmpty(left_scene);
+
+    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
+        player_id,
+        [req, reply_to, player_id, left_scene, sequence]() {
+            ReplyScene(reply_to, req, 0, "left", player_id, left_scene,
+                       kSceneOpLeave, sequence);
+        });
+    metrics.OnLeave();
+    LOG_INFO("SceneHandlers: switch-leave player={} left_slice={} shard={} "
+             "entity_route=removed",
+             player_id, left_scene, shard->ShardIndex());
+}
+
 } // namespace
 
 SceneHandlers::SceneHandlers(std::shared_ptr<SceneShard> shard,
@@ -269,6 +389,23 @@ void SceneHandlers::Register()
                  offline_subject, shard_index_, shard_count_);
     }
 
+    // 跨实例切图定向通道：各 scene 实例只订阅自己的 gb.scene.switch.<id>，
+    // queue 传空串走 Subscribe（不带队列组），所以发布方点名哪个实例就只有哪个处理。
+    // 与 gb.scene.switch（任意层）、离线组广播是互不重叠的地址空间。
+    const std::string switch_subject = gb::nats::Instance(
+        "scene", "switch", gb::config::ConfigLoader::Instance()->InstanceId());
+    if (!switch_subject.empty())
+    {
+        gb::NatsManager::Instance()->RegisterShardTypeHandler(
+            switch_subject, {}, gb::WorkerManager::Instance()->CurrentWorkerIndex(),
+            static_cast<uint32_t>(gb::MT_Scene_Switch),
+            [this](const Meta& meta, const std::vector<uint8_t>& data,
+                   const std::string& reply_to) { OnSceneSwitch(meta, data, reply_to); },
+            SceneSwitchKey);
+        LOG_INFO("SceneHandlers: subscribed directed switch '{}' shard={}/{}",
+                 switch_subject, shard_index_, shard_count_);
+    }
+
     LOG_INFO("SceneHandlers: listening scene_client_msg type={} shard={}/{}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg), shard_index_, shard_count_);
 }
@@ -307,6 +444,86 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     metrics_.OnOfflineIgnored();
     LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
               player_id, shard_index_);
+}
+
+void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                                  const std::string& reply_to)
+{
+    SceneClientMessage msg;
+    if (!msg.ParseFromArray(data.data(), static_cast<int>(data.size())))
+    {
+        IncDropped(metrics_, "bad_switch_msg");
+        LOG_WARN("SceneHandlers: bad SceneClientMessage on switch channel shard={}",
+                 shard_index_);
+        return;
+    }
+    const uint64_t player_id = msg.player_id();
+    const uint64_t scene_id  = msg.scene_id();
+    const uint32_t op        = msg.op();
+    const uint64_t sequence  = msg.sequence();
+    if (player_id == 0 ||
+        (meta.user_unique_id != 0 && meta.user_unique_id != player_id) ||
+        (op != kSceneOpEnter && op != kSceneOpLeave) ||
+        (op == kSceneOpEnter && scene_id == 0))
+    {
+        IncDropped(metrics_, "bad_switch_req");
+        ReplyScene(reply_to, meta, 4, "invalid_request", player_id, scene_id, op, sequence);
+        return;
+    }
+    if (!shard_)
+        return;
+
+    const size_t current_worker = gb::WorkerManager::Instance()->CurrentWorkerIndex();
+    size_t       target_worker  = current_worker;
+    if (op == kSceneOpEnter)
+    {
+        const uint32_t owner = gb::SliceWorkerTable::Instance().Resolve(scene_id);
+        if (owner == 0)
+        {
+            IncDropped(metrics_, "switch_slice_worker_unavailable");
+            ReplyScene(reply_to, meta, 5, "no_owner", player_id, scene_id, op, sequence);
+            return;
+        }
+        target_worker = owner;
+    }
+    else if (!shard_->HasPlayer(player_id) && scene_id != 0)
+    {
+        // 转发/切换窗口：发布方带上旧片 ID，按归属表找到仍托管玩家的那张片。
+        const uint32_t owner = gb::SliceWorkerTable::Instance().Resolve(scene_id);
+        if (owner != 0)
+            target_worker = owner;
+    }
+
+    if (target_worker == current_worker)
+    {
+        if (op == kSceneOpEnter)
+            PerformSwitchEnter(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence);
+        else
+            PerformSwitchLeave(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence);
+        return;
+    }
+
+    auto target_shard = shards_ ? shards_->AtWorkerIndex(target_worker) : nullptr;
+    auto target_worker_ptr = gb::WorkerManager::Instance()->GetWorker(target_worker);
+    if (!target_shard || !target_worker_ptr)
+    {
+        IncDropped(metrics_, "switch_owner_unavailable");
+        ReplyScene(reply_to, meta, 6, "owner_unavailable", player_id, scene_id, op, sequence);
+        return;
+    }
+    const bool posted = target_worker_ptr->Post(
+        [metrics = metrics_, target_shard, player_id, scene_id, op, req = meta,
+         reply_to, sequence]() {
+            if (op == kSceneOpEnter)
+                PerformSwitchEnter(metrics, target_shard, player_id, scene_id, req, reply_to,
+                                   sequence);
+            else
+                PerformSwitchLeave(metrics, target_shard, player_id, scene_id, req, reply_to,
+                                   sequence);
+        });
+    if (!posted)
+        IncDropped(metrics_, "switch_post_failed");
+    metrics_.OnEnterForward();
 }
 
 void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,

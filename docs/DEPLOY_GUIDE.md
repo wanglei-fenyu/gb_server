@@ -689,7 +689,7 @@ docker run -d --name gb-prometheus --network host \
 **Step 5 — 验收**：
 
 ```bash
-curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均 "health":"up"（当前配置 9 个：6 C++ + 3 Go）
+curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均 "health":"up"（当前配置 10 个：7 C++ + 3 Go）
 # 或浏览器打开 http://127.0.0.1:9091/targets，查询 up{job="gb_server"}
 ```
 
@@ -720,7 +720,7 @@ curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均
 
 通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
 多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
-仓库自带的 `deploy/prometheus/prometheus.yml` 已经列了 game/gateway 的 1、2 号实例（30200/30201、30400/30401）和 scene1（30300），带 `instance_name` 标签，共 6 个 C++ + 3 个 Go = 9 个 target；当前 LAYOUT 没有 scene2，所以 30301 未列入。只跑单实例时删掉 game2/gateway2 的 target 即可。完整上线/验收/排障步骤见 [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)。
+仓库自带的 `deploy/prometheus/prometheus.yml` 已经列了 game/gateway/scene 的 1、2 号实例（30200/30201、30400/30401、30300/30301）与 db1（30100），带 `instance_name` 标签，共 7 个 C++ + 3 个 Go = 10 个 target。只跑单实例时删掉对应 2 号实例的 target 即可。完整上线/验收/排障步骤见 [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)。
 
 > 想直接看图：下一节 7.6.1 用仓库自带的 `deploy/grafana/` 把 Grafana 看板接上
 > （Linux 下与 Prometheus 一起用一条 compose 命令启动）。
@@ -757,7 +757,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 | 中间件连接 | redis/pg/nats/etcd 连接状态、重连与失败速率、NATS 发布/丢弃 |
 | Lua 热重载 | 1 小时重载次数（ok/fail）、各 Worker 生效版本 |
 
-- 验证：`curl -s http://127.0.0.1:3300/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 targets 全部 UP（单实例 7 个，按 LAYOUT 起全 game2/gateway2 时 9 个；scene 只有 1 个实例）。
+- 验证：`curl -s http://127.0.0.1:3300/api/health` 返回 `"database":"ok"`；先确认 7.5 Step 5 的 targets 全部 UP（单实例 7 个，按 LAYOUT 全量启动时 10 个：7 个 C++ + 3 个 Go）。
 - **No data 属正常**：指标按首次使用出现（要有连接/消息/RPC/认证等事件），把时间范围拉到 1h 或先制造流量。
 - 面板查询用 `$__rate_interval`（Grafana 按 15s 抓取间隔自动取 ≥4 个采样点），告警规则仍用固定 `[5m]`。
 - **Docker Desktop（Windows/macOS）不支持 host 网络**：按 `deploy/prometheus/README.md` 7.2 节方式 B

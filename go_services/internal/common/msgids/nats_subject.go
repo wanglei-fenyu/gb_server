@@ -6,12 +6,22 @@ package msgids
 //
 //	fixed               gb.<svc>.<group>.<instance>.<action>
 //	any                 gb.<svc>.<action>              （配合队列 <svc>-svc）
+//	instance            gb.<svc>.<action>.<instance>    （不带队列组，定向到某实例）
 //	broadcast           gb.<svc>.broadcast.<topic>
 //	group_broadcast     gb.<svc>.<group>.broadcast.<topic>
 //	group_all_broadcast gb.group.<group>.broadcast.<topic>
 //
+// instance（定向）在现有动作主题后追加一段实例号（1..100），与 any（任意）
+// 互不重叠：任意层仍由队列组 <svc>-svc 负载均衡，定向层由各实例订阅自己的
+// gb.<svc>.*.<id>，不带队列组。不能用一条 gb.<svc>.<action>.* 的队列订阅同时
+// 承担两种语义，否则定向消息会被队列组随机分走，或出现队列组 + 专属订阅
+// 各收一份的重复处理。
 // 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段；
-// 通配符 * / > 只能出现在订阅端，构造器不接受。
+// 动作/主题任一段都不允许是纯数字，以免与组号、实例号段位混淆。
+// 发布端永远发具体 subject，通配符 * / > 只能出现在订阅端：
+// * 匹配一段，> 匹配剩余一段或多段（必须是最后一段，故 > 不能用于「动作不定长 + 末尾实例号」），
+// 由 ActionSubscribeSubject / AllSubscribeSubject 生成，其余构造器不接受。
+// 定向订阅直接用 InstanceSubject 生成的精确 subject 且 queue 传空串。
 
 import (
 	"fmt"
@@ -26,6 +36,7 @@ const (
 	KindUnknown           SubjectKind = "unknown"
 	KindFixed             SubjectKind = "fixed"
 	KindAny               SubjectKind = "any"
+	KindInstance          SubjectKind = "instance"
 	KindBroadcast         SubjectKind = "broadcast"
 	KindGroupBroadcast    SubjectKind = "group_broadcast"
 	KindGroupAllBroadcast SubjectKind = "group_all_broadcast"
@@ -45,8 +56,15 @@ func IsReservedToken(token string) bool {
 	return token == "broadcast" || token == "group" || token == "all"
 }
 
+// maxInstanceID 与 config/loader.go 一致：实例号 1..100。
+const maxInstanceID = 100
+
 func validSingleToken(token string, allowReserved bool) bool {
 	if token == "" || strings.ContainsAny(token, "*>. \t\n\r") {
+		return false
+	}
+	// 动作/主题里不允许纯数字段：数字段位是组号、实例号专用的结构位。
+	if allDigits(token) {
 		return false
 	}
 	return allowReserved || !IsReservedToken(token)
@@ -108,17 +126,39 @@ func FixedSubject(service string, group, instance int, action string) string {
 
 // AnySubject 生成任意实例 subject（无状态服务，配合 QueueForService 队列组）。
 func AnySubject(service, action string) string {
+	// validPath 已拒绝纯数字段，数字段位只能由结构构造器生成。
 	if !validService(service) || !validPath(action) {
 		return ""
 	}
-	first := action
-	if i := strings.IndexByte(action, '.'); i >= 0 {
-		first = action[:i]
-	}
-	if allDigits(first) {
+	return "gb." + service + "." + action
+}
+
+// InstanceSubject 生成定向到某个进程实例的 subject（不分组的服务也适用）：
+// gb.<svc>.<action>.<instance>，instance 1..100；发布用。
+// 定向订阅也用这个精确 subject 且 queue 传空串。
+func InstanceSubject(service, action string, instance int) string {
+	if !validService(service) || !validPath(action) || instance <= 0 || instance > maxInstanceID {
 		return ""
 	}
-	return "gb." + service + "." + action
+	return fmt.Sprintf("gb.%s.%s.%d", service, action, instance)
+}
+
+// ActionSubscribeSubject 生成某动作定向层的旁听订阅 subject（含通配符，仅订阅端可用）：
+// gb.<svc>.<action>.*，* 匹配末尾一段实例号；不带队列组时用于监控/审计。
+func ActionSubscribeSubject(service, action string) string {
+	if !validService(service) || !validPath(action) {
+		return ""
+	}
+	return fmt.Sprintf("gb.%s.%s.*", service, action)
+}
+
+// AllSubscribeSubject 生成全类服务旁听订阅 subject（含通配符，仅订阅端可用）。
+// 不带队列组时每个订阅者各收一份，用于监控/审计旁路，不参与业务处理。
+func AllSubscribeSubject(service string) string {
+	if !validService(service) {
+		return ""
+	}
+	return "gb." + service + ".>"
 }
 
 // BroadcastSubject 生成全体某类服务的广播 subject。
@@ -212,8 +252,20 @@ func ParseSubject(subject string) ParsedSubject {
 		return unknown
 	}
 
+	// gb.<svc>.<action...>.<instance>（定向实例，实例号追加在动作路径之后）
+	// 放在 group / broadcast / fixed 分支之后、Any 之前：数字结构段位优先，
+	// 只有最后一段是 1..100 的实例号且前面是合法动作路径时才算定向。
+	if len(t) >= 4 {
+		if instance, ok := parsePositiveInt(t[len(t)-1]); ok && instance <= maxInstanceID {
+			action := strings.Join(t[2:len(t)-1], ".")
+			if validPath(action) {
+				return ParsedSubject{Kind: KindInstance, Service: t[1], Instance: instance, Action: action}
+			}
+		}
+	}
+
 	action := strings.Join(t[2:], ".")
-	if !validPath(action) || allDigits(t[2]) {
+	if !validPath(action) {
 		return unknown
 	}
 	return ParsedSubject{Kind: KindAny, Service: t[1], Action: action}

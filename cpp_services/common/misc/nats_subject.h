@@ -4,14 +4,24 @@
 //
 // 投递语义由订阅方式决定，subject 只表达"消息给谁"：
 //   固定实例   gb.<svc>.<group>.<instance>.<action>    例 gb.game.1.3.player.login
-//   任意实例   gb.<svc>.<action>                       例 gb.db.mail.send（配合队列 <svc>-svc）
+//   任意实例   gb.<svc>.<action>                       例 gb.db.req（配合队列 <svc>-svc）
+//   定向实例   gb.<svc>.<action>.<instance>            例 gb.db.req.2（不带队列组）
 //   全体广播   gb.<svc>.broadcast.<topic>              例 gb.game.broadcast.reload
 //   组内广播   gb.<svc>.<group>.broadcast.<topic>      例 gb.game.1.broadcast.evt
 //   组全服务   gb.group.<group>.broadcast.<topic>      例 gb.group.1.broadcast.evt
 //
+// 「定向实例」在现有动作主题后追加一段实例号（1..100），与「任意实例」互不重叠：
+// 任意层 gb.<svc>.<action> 仍由队列组 <svc>-svc 负载均衡，定向层由各实例
+// 订阅自己的 gb.<svc>.*.<id>，不带队列组。不能用一条 gb.<svc>.<action>.* 的
+// 队列订阅同时承担两种语义，否则定向消息会被队列组随机分走，或出现
+// 「队列组 + 专属订阅各收一份」的重复处理。
 // 队列名统一 <svc>-svc（与 Go SVC_NATS_QUEUE 默认值一致）。
-// 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段。
-// 通配符 * / > 仅允许出现在订阅端，构造器不接受含通配符的 subject。
+// 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段；
+// 动作/主题任一段都不允许是纯数字，以免与组号、实例号段位混淆。
+// 发布端永远发具体 subject；通配符 * / > 仅允许出现在订阅端：
+// * 匹配一段，> 匹配剩余一段或多段（必须是最后一段，故 > 不能用于「动作不定长 + 末尾实例号」），
+// 由 ActionSubscribe / AllSubscribe 生成，其余构造器不接受含通配符的 subject。
+// 定向订阅直接用 Instance 生成的精确 subject 且不带队列组。
 // 所有 subject 统一以 gb. 开头，必须经本构造器生成（或由 message_ids.yml 声明并
 // 受 Parse 校验）；禁止在业务代码里手写无前缀或旧服务名的字符串。
 // 同段位的多种消息编号共用一个 subject（如 db 的 7 个编号共用 gb.db.req），
@@ -27,6 +37,7 @@ enum class SubjectKind
     Unknown,
     Any,
     Fixed,
+    Instance,
     Broadcast,
     GroupBroadcast,
     GroupAllBroadcast,
@@ -51,6 +62,15 @@ std::string InstancePrefix(const std::string& service, int group, int instance);
 std::string Fixed(const std::string& service, int group, int instance,
                   const std::string& action);
 std::string Any(const std::string& service, const std::string& action);
+/// 定向到某个进程实例（不分组的服务也适用）：gb.<svc>.<action>.<instance>。
+/// instance 1..100；发布用，定向订阅也用这个精确 subject 且不带队列组。
+std::string Instance(const std::string& service, const std::string& action, int instance);
+/// 某动作定向层的旁听订阅 subject（含通配符，仅订阅端可用）：gb.<svc>.<action>.*
+/// * 匹配末尾一段实例号；不带队列组时每个订阅者各收一份，用于监控/审计。
+std::string ActionSubscribe(const std::string& service, const std::string& action);
+/// 全类服务旁听订阅 subject（含通配符，仅订阅端可用）：gb.<svc>.>
+/// 不带队列组时每个订阅者各收一份，用于监控/审计旁路，不参与业务处理。
+std::string AllSubscribe(const std::string& service);
 std::string Broadcast(const std::string& service, const std::string& topic);
 std::string GroupBroadcast(const std::string& service, int group, const std::string& topic);
 std::string GroupAllBroadcast(int group, const std::string& topic);

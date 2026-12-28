@@ -9,6 +9,8 @@
 #include "middleware/nats/nats_manager.h"
 #include "log/log_config.h"
 #include "observability/admin_config.h"
+#include "observability/metrics_facade.h"
+#include "worker/thread_pool_scheduler.h"
 #include "script/lua_reload.h"
 #include "middleware/redis/register_redis.h"
 #include "middleware/postgres/register_postgresql.h"
@@ -334,8 +336,20 @@ int ServerApp::OnInit()
     if (!BootstrapConfig())
         return -1;
 
-    // --- worker — 按服务配置创建 N 个逻辑工作线程（子类通过 CreateWorkerLogic 注入）---
+    // --- 进程身份：线程池与 Worker 都按本服务名查自己的配置 ---
     const std::string service_name = AppTypeMgr::Instance()->GetAppName(appType_);
+
+    // --- 抢占式线程池：只启动 thread_pool.<服务名> 配了线程数的进程 ---
+    // 未配置 / 0 = 不启动（不创建任何线程）；未启用时也要登记指标，Prometheus 上能看到 0。
+    const int tp_size = Runtime().ThreadPoolSizeOf(service_name);
+    if (tp_size > 0)
+        gb::ThreadPoolScheduler::Instance()->Init(static_cast<uint32_t>(tp_size));
+    else
+        gb::metrics::Metrics::Instance().ThreadPool().OnStarted(0);
+    LOG_INFO("ServerApp: {} preemptive thread_pool size={} ({})", service_name, tp_size,
+             tp_size > 0 ? "started" : "disabled");
+
+    // --- worker — 按服务配置创建 N 个逻辑工作线程（子类通过 CreateWorkerLogic 注入）---
     int configured = Runtime().WorkerCountOf(service_name);
     if (configured < 1)
         configured = 1;

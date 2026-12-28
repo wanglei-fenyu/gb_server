@@ -87,7 +87,7 @@ App (cpp_services/common/app/app.h)                     — 帧循环、生命�
 | **Main Thread** | `App::Run()` 帧循环 | 管理操作（系统定时器、实体路由冻结、OnUpdate/OnTick），并驱动 **main_worker 帧循环**（处理 entity_id=0 的系统消息） |
 | **Normal Worker N** | 独立线程，内部帧循环 | 按路由分配的异步消息处理，业务逻辑，Lua 脚本 |
 | **IoWorker** | `io_context::run()` | TCP 网络 IO（收包、拆包、分发到 Router） |
-| **ThreadPool** | 专用线程池 | 重度计算（寻路、批量计算等），执行后回投 Worker |
+| **ThreadPool** | 按服务配置的可选线程池（`thread_pool.<服务名>`，未配置/0 = 不启动） | 重度计算（寻路、批量计算等），执行后回投 Worker |
 
 ## 启动流程
 
@@ -99,9 +99,10 @@ main(argc, argv)
             ├─ WorkerManager::InitMainWorker()       — 创建 Main Worker（管理 + 系统消息）
             ├─ ShutdownManager::Initialize()         — 注册 4 阶段关闭回调
             ├─ SignalHandler::Initialize()           — Ctrl+C / SIGTERM
-            ├─ ThreadPoolScheduler::Instance()->Init() — 预创建线程池线程
             ├─ OnInit()                              — ★ 虚函数，应用层初始化
             │    ├─ [ServerApp] 解析 -t -r CLI 参数
+            │    ├─ [ServerApp] BootstrapConfig() 读 config.yml
+            │    ├─ [ServerApp] 按 thread_pool.<服务名> 启动线程池（未配置则不建线程）
             │    ├─ [ServerApp] 按 worker.<服务名> 创建 N 个 NormalWorker + 注册 Router
             │    ├─ [ServerApp] 创建 Server、启动 TCP
             │    └─ OnServerInit()                   — ★ 子类钩子（注册 Listen/Register、启动 HTTP 等）
@@ -213,13 +214,13 @@ void Worker::ProcessFrame(float elapsed) {
             │    └─ 执行最后一次 ProcessFrame（定时器回调 + 剩余任务）
             │
             ├─ Phase 3: ProcessingTasks
-            │    ├─ ★ 先 Drain ThreadPool —— 重度任务完成后回调投递到 Worker 队列
+            │    ├─ ★ 启用了线程池才 Drain —— 重度任务完成后回调投递到 Worker 队列（size=0 时跳过）
             │    ├─ 所有 Worker EnterShutdownMode（不再接受新任务）
             │    └─ 等待所有 Worker 待处理任务清空（最长 5s）
             │
             └─ Phase 4: Cleaning
                  ├─ App::OnCleanup()
-                 ├─ ThreadPoolScheduler::Stop() + 关闭 Redis 连接池
+                 ├─ ThreadPoolScheduler::Stop()（幂等，未启用则为空操作）+ 关闭 Redis 连接池
                  ├─ 每个 Normal Worker CleanupInWorkerThread(5s)，超时强制 Stop()
                  ├─ join 所有 worker 线程
                  ├─ main_worker->OnCleanup()
@@ -227,7 +228,7 @@ void Worker::ProcessFrame(float elapsed) {
                  └─ SignalHandler::Cleanup()
 ```
 
-**关闭顺序关键：** ThreadPool 先于 Worker drain，确保 ThreadPool 回调已投递到 Worker 队列后才进入 Worker 关闭流程。
+**关闭顺序关键：** 本进程启用了 ThreadPool 时先于 Worker drain，确保 ThreadPool 回调已投递到 Worker 队列后才进入 Worker 关闭流程；未启用该服务的线程池时 Phase 3 不做 Drain。
 
 ---
 
@@ -275,26 +276,45 @@ worker:
 - 状态按片放：`ShardSet<T>` 每片建一个独立对象（比如 gateway 的 `SessionTable`、game 的 `PlayerTable`、db 的 `RouteTable`），只有所属 Worker 线程访问，热路径不用加锁。跨片只读汇总（如 game 总玩家数）用原子计数。
 - 接入方式：`ServerApp` 调 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；子类在 `OnServerInit()` 里 `shards_.Build(WorkerShardCount(), ...)`，在 `OnStartup()` 里取 `shards_->At(shard_index)` 注册处理器或 NATS 分片槽位。
 - 处理器与订阅：`NetworkManager` 的 Listen/RPC 表按 Worker 槽位分开，注册时按当前线程归位，查找时目标槽位没有再回退槽位 0；NATS 用 `NatsManager::RegisterShardSlot(...)`（一个主题一个回调）或 `RegisterShardTypeHandler(...)`（一个主题多个编号，Lua 用 `nats.SubscribeSharded(...)`）每个 `(queue, subject)` 进程内只建一条订阅。选线程统一走 `Router::ResolveWorkerIndex(type, uid)`，投到目标 Worker 后再按 `meta.type` 查该槽位回调表；Go 侧用 `natsclient.Dispatcher` 做同类二次分发。详细规则见 [NATS 路由规范](NATS_ROUTING.md#5-多-worker-怎么分片)。
-- 有状态服务用实体路由表：scene 的 Router 是 `Stateful`，片固定归属 `SliceWorkerTable`（`slice_id -> worker_index` 进程级全局映射表）查出的 Worker（首次由 `Pick` 确定性登记，之后查表，不按 `scene_id % N` 隐式取模）；玩家进入/切换场景后通过 `Router::SubmitBindSingle` 把 `player_id -> 片 Owner Worker` 写入实体表（主线程下帧 `FreezeEntityRoutes` 生效后回 ack），之后该玩家消息直达片 Owner，同片玩家在同一线程。未绑定的进入场景消息通过 `AllowUnboundTypes({MT_Scene_ClientMsg})` 兜底按 uid hash 落片，处理器按消息体 `scene_id` 查表得到 Owner Worker 后转过去。scene 之间不建 TCP 直连，跨实例切图走 NATS。
+- 有状态服务用实体路由表：scene 的 Router 是 `Stateful`，片固定归属 `SliceWorkerTable`（`slice_id -> worker_index` 进程级全局映射表）查出的 Worker（首次由 `Pick` 确定性登记，之后查表，不按 `scene_id % N` 隐式取模）；玩家进入/切换场景后通过 `Router::SubmitBindSingle` 把 `player_id -> 片 Owner Worker` 写入实体表（主线程下帧 `FreezeEntityRoutes` 生效后回 ack），之后该玩家消息直达片 Owner，同片玩家在同一线程。未绑定的进入场景消息通过 `AllowUnboundTypes({MT_Scene_ClientMsg, MT_Scene_Switch})` 兜底按 uid hash 落片，处理器按消息体 `scene_id` 查表得到 Owner Worker 后转过去。scene 之间不建 TCP 直连，跨实例切图走 NATS 定向层 `gb.scene.switch.<实例号>`（`MT_Scene_Switch`=31，不带队列组）：发布方给旧实例发 `op=leave`、给新实例发 `op=enter`，两条消息各只惊动被点名的一台；消息体复用 `SceneClientMessage`、回包复用 `SceneReply`，详见 [NATS 路由规范](NATS_ROUTING.md#22-跨实例切图定向通道的第一个业务接入)。
 - 掉线通知：gateway 检测到客户端断线（TCP 断开经 `ServerApp::OnSessionClosed` 钩子、心跳漏报、idle 超时三条路径统一走 `GatewayHandlers::NotifyOffline`）后，同组 game 走 TCP 专线 `MT_Game_PlayerOffline`（29）按 `player_id` 落到对应分片移出 `PlayerTable`（`RemovePlayerOnOffline` 校验 epoch，避免顶号后旧连接通知误删新会话）；scene 走 NATS 组广播 `gb.scene.<group>.broadcast.player.offline`（`MT_Scene_PlayerOffline`=30）。scene 不参与分组（`-g` 只对 game/gateway 生效，scene 的 etcd 组号为 -1），启动时用通配 `gb.scene.*.broadcast.player.offline` 做分片订阅，收到后按 `player_id` 投片再经实体路由表转发到场景 Owner Worker 执行 `EvictPlayer` + `SubmitUnbind`（不在场景中的玩家忽略）。指标：`gb_gateway_offline_notify_total`、`gb_game_player_offline_total`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`。
 
 改 `worker` 配置后需要重启对应服务实例；运行日志里能看到 `ServerApp: N logic worker(s) created for <service>`、每个片的 `shard i/N started` 和 `sharded-subscribed ... shards=N`。
 
 ## ThreadPoolScheduler（cpp_services/common/worker/thread_pool_scheduler.h）
 
-**重度计算任务专用的固定线程池**，单例 + `async_simple::Executor` 接口。
+**重度计算任务专用的可选线程池**，单例 + `async_simple::Executor` 接口；底层 `ThreadPool` 是可注入 `Registry` 的裸执行引擎（无锁队列 + 条件变量）。
+
+**启动由配置决定，且按服务维度**：`ServerApp::OnInit()` 读完 `config.yml` 后按自身服务名查
+`thread_pool.<服务名>`（键必须是 `service_types` 登记过的服务名，写错直接启动失败），有值才 `Init(n)`：
+
+```yaml
+thread_pool:
+  scene: 2        # scene 进程起 2 条线程；gateway 等没写的服务一律不启动
+```
+
+| `thread_pool.<服务名>` | 行为 |
+|---|---|
+| 未配置 / `0`（缺省） | 该服务进程不创建任何线程池线程；`Execute` 的任务直接丢弃并计入 `gb_thread_pool_tasks_discarded_total` |
+| `1..64` | 该服务进程预创建 N 条线程，启动时一次性确定，改配置需重启该类服务 |
 
 ```cpp
-class ThreadPoolScheduler : public async_simple::Executor, public Singleton<ThreadPoolScheduler> {
-    // Init(thread_num)         — 初始化线程池（App::Init 中预创建）
-    // Stop()                   — 停止并 join（关闭 Phase 4 调用）
-    // Schedule(F&&)            — 提交任务（Executor 接口）
-    // Dispatch(executor, f)    — 在指定 executor 上执行
-    // Post(f)                  — 提交并立即触发
-    // Execute(f)               — 同步语义执行
-    // GetThreadNum()           — 线程数
+class ThreadPoolScheduler : public Singleton<ThreadPoolScheduler>, public async_simple::Executor {
+    // Init(thread_count)    — 按 thread_pool.<服务名> 初始化（未配置/0 = 不启动）
+    // Stop()                — 停止并 join（关闭 Phase 3 调用；未启用为空操作）
+    // ThreadCount()/Running()/PendingCount() — 关闭流程与指标用
+    // Execute(f)            — 裸执行，不回投
+    // Dispatch(w, task, cb) — 在线程池算完，cb 回投发起 Worker
+    // Schedule<T>(f)        — 协程 awaiter，co_await 后在发起 Worker 恢复
+    // schedule(f)           — Executor 接口
 };
 ```
+
+**监控指标**（由 `ThreadPoolMetrics` 埋点，admin `/metrics` 直接暴露）：
+`gb_thread_pool_enabled`、`gb_thread_pool_threads`、`gb_thread_pool_pending_tasks`、
+`gb_thread_pool_tasks_submitted_total` / `_executed_total` / `_discarded_total`、
+`gb_thread_pool_task_duration_seconds`（直方图）。`size=0` 时也会登记 `enabled=0`、`threads=0`，
+便于在 Prometheus 上确认"确实没启动"而不是"没上报"。
 
 **用法：** Worker 帧循环中发现耗时操作（寻路、批量计算、加解密等），把任务丢给 ThreadPoolScheduler，完成后的回调再投递回 Worker 队列，避免阻塞业务帧循环。
 
@@ -310,7 +330,7 @@ w->Post([]() {
 });
 ```
 
-**关闭顺序：** Phase 3 会先 Drain ThreadPool，确保这些回投任务已进入 Worker 队列，再进入 Worker 任务清空流程。
+**关闭顺序：** 启用时 Phase 3 会先 Drain ThreadPool，确保这些回投任务已进入 Worker 队列，再进入 Worker 任务清空流程；`size=0` 时无池可排干，直接跳过。
 
 ## 跨线程投递
 
@@ -1172,11 +1192,11 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 # 模块十四：ETCD 服务发现（cpp_services/common/middleware/etcd/）
 
-基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，用于服务注册与发现。所有操作通过 **ThreadPool** 执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。
+基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，用于服务注册与发现。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
 
 ## 线程模型
 
-- **KV / 租约**：`co_await ThreadPoolScheduler::Schedule<etcd::Response>(...)` 在线程池执行阻塞调用，协程在发起调用的 Worker 帧循环恢复，回调直接在该 Worker 执行；
+- **KV / 租约**：`EtcdPoolAwaiter` 把阻塞调用投到 `op_pool_`，协程在发起调用的 Worker 帧循环恢复，回调直接在该 Worker 执行；
 - **Watch**：etcd watcher 线程收到事件 → 投递到**发起 Watch 的 Worker** 帧循环 → Lua 回调在该 Worker 自己的 Lua 状态上执行（与 NATS 订阅同模型，回调函数不会跨线程）；
 - **租约续约**：`AsyncLeaseKeepAlive` 内部持有 `etcd::KeepAlive`（refresh 周期 = ttl-1s），由 `EtcdManager` 统一管理，`LeaseRevoke` / `Disconnect` 时释放；
 - **关闭**：Watcher / KeepAlive 析构会 join 内部线程，`Disconnect()` / `Shutdown()` 必须在主线程关闭 Phase 4 调用，禁止在 Worker 线程销毁。

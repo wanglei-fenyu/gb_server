@@ -1,7 +1,7 @@
 # Linux 一键起 Prometheus + Grafana + Loki + Promtail（host 网络，直接抓 127.0.0.1 上的 admin 端口）
 #
 # 前置：
-#   1) 按 tools/quick_start.py 的 LAYOUT 启动 9 个进程（6 个 C++ + 3 个 Go），res/config/.env 已配置 GB_ADMIN_TOKEN（≥ 16 字符）；
+#   1) 按 tools/quick_start.py 的 LAYOUT 启动 10 个进程（7 个 C++ + 3 个 Go），res/config/.env 已配置 GB_ADMIN_TOKEN（≥ 16 字符）；
 #      prometheus.yml 的 target 清单必须与该 LAYOUT 一致
 #   2) 准备 token 文件（值必须与 GB_ADMIN_TOKEN 完全一致，单行、末尾无换行）：
 #        mkdir -p deploy/prometheus/secrets

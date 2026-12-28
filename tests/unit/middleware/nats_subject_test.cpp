@@ -41,6 +41,8 @@ std::string Build(const YAML::Node& n)
         return Fixed(service, group, inst, action);
     if (kind == "any")
         return Any(service, action);
+    if (kind == "instance")
+        return Instance(service, action, inst);
     if (kind == "broadcast")
         return Broadcast(service, action);
     if (kind == "group_broadcast")
@@ -50,10 +52,25 @@ std::string Build(const YAML::Node& n)
     return {};
 }
 
+/// 订阅端通配 subject 的构造器分派（subscribes 段）。
+std::string BuildSubscribe(const YAML::Node& n)
+{
+    const std::string kind    = n["kind"].as<std::string>();
+    const std::string service = n["service"] ? n["service"].as<std::string>() : "";
+    const std::string action  = n["action"] ? n["action"].as<std::string>() : "";
+
+    if (kind == "action")
+        return ActionSubscribe(service, action);
+    if (kind == "all")
+        return AllSubscribe(service);
+    return {};
+}
+
 SubjectKind KindFromName(const std::string& name)
 {
     if (name == "fixed") return SubjectKind::Fixed;
     if (name == "any") return SubjectKind::Any;
+    if (name == "instance") return SubjectKind::Instance;
     if (name == "broadcast") return SubjectKind::Broadcast;
     if (name == "group_broadcast") return SubjectKind::GroupBroadcast;
     if (name == "group_all_broadcast") return SubjectKind::GroupAllBroadcast;
@@ -96,6 +113,15 @@ TEST_CASE("nats subject builders match shared fixture", "[unit][nats]")
         CHECK(QueueName(service) == expected);
     }
 
+    for (const auto& n : root["subscribes"])
+    {
+        const std::string expected = n["expected"].as<std::string>();
+        INFO("subscribe fixture entry: " << expected);
+        CHECK(BuildSubscribe(n) == expected);
+        // 通配 subject 只能订阅，Parse（发布侧）必须不认识它。
+        CHECK(Parse(expected).kind == SubjectKind::Unknown);
+    }
+
     for (const auto& n : root["invalid"])
     {
         const std::string reason = n["reason"].as<std::string>();
@@ -117,15 +143,34 @@ TEST_CASE("nats subject prefix and helpers", "[unit][nats]")
     CHECK(IsReservedToken("group"));
     CHECK(IsReservedToken("all"));
     CHECK_FALSE(IsReservedToken("game"));
+    CHECK_FALSE(IsReservedToken("instance"));
     CHECK(IsValidTokenPath("player.login"));
     CHECK_FALSE(IsValidTokenPath("player..login"));
     CHECK_FALSE(IsValidTokenPath("player.*"));
     CHECK_FALSE(IsValidTokenPath("player.>"));
+    CHECK_FALSE(IsValidTokenPath("req.2"));
+    CHECK(Instance("db", "req", 2) == "gb.db.req.2");
+    CHECK(Instance("mail", "cmd.send", 1) == "gb.mail.cmd.send.1");
+    CHECK(Instance("db", "req", 0).empty());
+    CHECK(Instance("db", "req", 101).empty());
+    CHECK(ActionSubscribe("db", "req") == "gb.db.req.*");
+    CHECK(ActionSubscribe("mail", "cmd.send") == "gb.mail.cmd.send.*");
+    CHECK(ActionSubscribe("db", "req.2").empty());
+    CHECK(AllSubscribe("db") == "gb.db.>");
+    CHECK(AllSubscribe("group").empty());
     CHECK(Parse("gb.game.1.3.player.login").kind == SubjectKind::Fixed);
     // 实例前缀必须带 action 才能解析为固定实例（路由表只存前缀，不参与解析）
     CHECK(Parse("gb.game.1.3").kind == SubjectKind::Unknown);
     CHECK(Parse("gb.db.req").kind == SubjectKind::Any);
     CHECK(Parse("gb.db.2024.report").kind == SubjectKind::Unknown);
+    CHECK(Parse("gb.db.req.101").kind == SubjectKind::Unknown);
+    CHECK(Parse("gb.db.req.2").kind == SubjectKind::Instance);
+    CHECK(Parse("gb.db.req.2").instance == 2);
+    CHECK(Parse("gb.db.req.2").action == "req");
+    CHECK(Parse("gb.mail.cmd.send.1").kind == SubjectKind::Instance);
+    CHECK(Parse("gb.mail.cmd.send.1").action == "cmd.send");
+    CHECK(Parse("gb.db.req.*").kind == SubjectKind::Unknown);
+    CHECK(Parse("gb.db.>").kind == SubjectKind::Unknown);
     CHECK(Parse("gb.game.1.broadcast.evt").kind == SubjectKind::GroupBroadcast);
     CHECK(Parse("gb.group.1.broadcast.evt").kind == SubjectKind::GroupAllBroadcast);
     CHECK(ScenePlayerOfflineSubject(1) == "gb.scene.1.broadcast.player.offline");

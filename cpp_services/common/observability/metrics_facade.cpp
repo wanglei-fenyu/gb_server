@@ -24,6 +24,7 @@ Metrics::Metrics(Registry& reg)
     , etcd_(reg)
     , lua_reload_(reg)
     , auth_(reg)
+    , thread_pool_(reg)
 {
     RegisterHelp();
 }

@@ -32,6 +32,7 @@ enum MessageType : uint32_t
 	MT_Internal_Probe		= 28,
 	MT_Game_PlayerOffline	= 29, // gate -> 同组 game（TCP 专线）
 	MT_Scene_PlayerOffline	= 30, // gate -> 同组 scene（NATS 组广播）
+	MT_Scene_Switch			= 31, // 跨实例切图（NATS 定向 gb.scene.switch.<id>，见 nats_subject.h）
 
 	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
 	MT_Segment_Game_Begin	= 40000,

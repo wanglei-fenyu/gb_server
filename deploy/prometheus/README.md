@@ -42,6 +42,9 @@ Go 侧自定义指标（`go_services/internal/common/metrics`，见 [Go 服务�
     `gb_rpc_cancelled_total`、`gb_rpc_failed_total`、`gb_rpc_duration_seconds`（直方图，桶 1ms..10s）
   - Worker 队列与背压：`gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、
     `gb_worker_pending_rpcs{worker}`、`gb_backpressure_paused_sessions`
+  - 抢占式线程池：`gb_thread_pool_enabled`、`gb_thread_pool_threads`、`gb_thread_pool_pending_tasks`、
+    `gb_thread_pool_tasks_submitted_total` / `_executed_total` / `_discarded_total`、
+    `gb_thread_pool_task_duration_seconds`（按 `thread_pool.<服务名>` 配置，未配置该服务的进程前两项登记为 0）
   - 中间件连接与重连：`gb_redis_connected`、`gb_redis_reconnect_attempts_total`、
     `gb_redis_reconnect_success_total`、`gb_pg_connected`、`gb_pg_reconnect_attempts_total`、
     `gb_pg_reconnect_success_total`、`gb_nats_connected`、`gb_nats_disconnects_total`、
@@ -87,7 +90,7 @@ promtool check config deploy/prometheus/prometheus.yml
 promtool check rules deploy/prometheus/alert_rules.yml
 ```
 
-启动后访问 `http://127.0.0.1:9091/targets`，应看到 `gb_server` 任务下 6 个与 `gb_go` 任务下 3 个 target 均为 `UP`（与 `tools/quick_start.py` 的 LAYOUT 一致：db1、game1/2、scene1、gateway1/2 + login1/mail1/chat1）；在 `http://127.0.0.1:9091/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
+启动后访问 `http://127.0.0.1:9091/targets`，应看到 `gb_server` 任务下 7 个与 `gb_go` 任务下 3 个 target 均为 `UP`（与 `tools/quick_start.py` 的 LAYOUT 一致：db1、game1/2、scene1/2、gateway1/2 + login1/mail1/chat1）；在 `http://127.0.0.1:9091/graph` 查询 `up{job="gb_server"}` / `up{job="gb_go"}` 可验证。
 
 ## 5. 告警规则
 
@@ -130,7 +133,7 @@ promtool check rules deploy/prometheus/alert_rules.yml
 | `deploy/grafana/docker-compose.yml` | 一次启动 Prometheus + Grafana（Linux host 网络） |
 | `deploy/grafana/provisioning/datasources/prometheus.yml` | 预置数据源 `gb-prometheus`（uid 固定 `gb-prometheus`，启动即连） |
 | `deploy/grafana/provisioning/dashboards/gb_server.yml` | 看板自动加载（文件夹 `gb_server`，30s 重扫） |
-| `deploy/grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》（7 行 21 个面板） |
+| `deploy/grafana/dashboards/gb_server_overview.json` | 预置看板《gb_server 运行总览》（9 行 31 个面板，含抢占式线程池一行） |
 | `deploy/grafana/dashboards/gb_go_services.json` | 预置看板《Go 服务运行总览》（12 个面板，全部 `gb_go_*` 指标） |
 
 ### 7.1 方式 A：compose 一键起（Linux，推荐）
@@ -161,9 +164,9 @@ docker compose -f deploy/grafana/docker-compose.yml ps
   （同样 host 网络，数据源预置指向 `http://127.0.0.1:9091`）。
 - 该 compose 只起**监控栈**，不包含 `gb_server` 进程与 Redis/PG/NATS/etcd。
 - `GB_GRAFANA_PASSWORD` / `GB_GRAFANA_PORT` 等 env 仅在重建容器时生效（`up -d` 会重建，`restart` 不会）。
-- 多实例：`prometheus.yml` 已列出 game/gateway 的 1、2 号实例 admin 端口（30200/30201、30400/30401）
-  以及 scene1（30300）；当前 LAYOUT 没有 scene2，所以 30301 不在 targets 里（共 6 个 C++ + 3 个 Go = 9 个）。
-  只跑单实例时 game2/gateway2 的 target 会 down，删掉对应 target 即可。完整清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
+- 多实例：`prometheus.yml` 已列出 game/gateway/scene 的 1、2 号实例 admin 端口
+  （30200/30201、30400/30401、30300/30301），共 7 个 C++ + 3 个 Go = 10 个 target。
+  只跑单实例时多出来的 2 号实例 target 会 down，删掉对应 target 即可。完整清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
 
 验收：
 
@@ -213,7 +216,7 @@ docker run -d --name gb-grafana --network host \
 
 ### 7.3 预置看板结构
 
-《gb_server 运行总览》（uid `gb-server-overview`，30s 自动刷新，时间范围默认最近 1h）分 7 行：
+《gb_server 运行总览》（uid `gb-server-overview`，10s 自动刷新，时间范围默认最近 1h）分 9 行：
 
 | 行 | 面板（类型） | PromQL / 数据来源 |
 |---|---|---|
@@ -238,6 +241,11 @@ docker run -d --name gb-grafana --network host \
 | | NATS 发布与丢弃速率 | `gb_nats_messages_published_total`、`gb_nats_messages_dropped_total` |
 | Lua 热重载 | 热重载次数（1h 增量） | `sum by (instance_name, result) (increase(gb_lua_reload_total{...}[1h]))` |
 | | 生效的 Lua 版本 (stat) | `gb_lua_version_info{...} == 1`，图例 `{{instance_name}} / w{{worker}} v{{version}}` |
+| 抢占式线程池 | 线程池启用状态 (stat) | `gb_thread_pool_enabled{...}`（1=启用绿 / 0=未启用红），与 `up` 联动 |
+| | 配置线程数 (stat) | `gb_thread_pool_threads{...}`，按 `thread_pool.<服务名>` 启动时确定 |
+| | 队列积压 (timeseries) | `max by (instance_name) (gb_thread_pool_pending_tasks{...})` |
+| | 任务投递/执行/丢弃速率 | `gb_thread_pool_tasks_submitted_total` / `_executed_total` / `_discarded_total` 的 `rate(...[$__rate_interval])` |
+| | 任务耗时 P50/P95/P99 | `histogram_quantile(0.95, sum by (le, instance_name) (rate(gb_thread_pool_task_duration_seconds_bucket{...}[$__rate_interval])))` |
 
 > 表中 `{...}` 省略了公共标签 `job="gb_server",app=~"$app",instance_name=~"$instance"`。所有面板按实例（而非仅按服务）分组，完整表达式以 JSON 为准。
 
@@ -246,6 +254,7 @@ docker run -d --name gb-grafana --network host \
 - **模板变量 `app` / `instance`**：分别按服务、按实例（`game1`、`game2`…）多选 + All；可组合筛选，例如只看 `game` 服务的 `game2`。
 - **`$__rate_interval`**：Grafana 按数据源 `timeInterval: 15s` 取至少 4 个采样点，避免稀疏数据时 `rate` 空窗；告警规则里仍用固定 `[5m]`。
 - **No data 属正常**：指标按首次使用出现（`gb_messages_*` 要收发、`gb_auth_*` 只在有认证接口的进程、`gb_rpc_duration_seconds_*` 只统计成功 RPC）；把时间范围拉长到 1h 或先制造流量。
+- **抢占式线程池一行**：`enabled` / `threads` / `pending_tasks` 是 gauge，启动时即登记（未配置该服务的进程为 0）；`*_tasks_*_total` 与 `task_duration_seconds_bucket` 只在真正投递/执行过任务后出现，当前没有业务代码投递任务，所以速率与耗时面板为空属正常。出现 `discarded` 才说明有代码在未启用线程池的进程里调用了 `Execute`。
 - **`gb_build_info` 的 app 标签**：target 自带 `app`（db/game/scene/gateway），Prometheus 默认 `honor_labels: false`，会把进程自报的 app 改名为 `exported_app`；按 `app=~"$app"` 过滤、看 `version` 即可（预置表格已隐藏多余标签）。
 - **告警不在看板里**：预置看板只做可视化，告警口径见 7.5。
 
@@ -260,6 +269,8 @@ docker run -d --name gb-grafana --network host \
 | 注册 / 会话签发 | `sum by (app) (rate(gb_auth_register_total{job="gb_server"}[$__rate_interval]))`、`gb_auth_session_issued_total` 同理 |
 | 指定 Worker 的 Lua 版本 | `gb_lua_version_info{job="gb_server",app="login",worker="0"} == 1` |
 | 中间件断开筛选 | `gb_redis_connected{job="gb_server"} == 0`（pg/nats/etcd 同理） |
+| 哪些服务启用了抢占式线程池 | `gb_thread_pool_enabled{job="gb_server"} == 1`（`gb_thread_pool_threads` 看线程数） |
+| 线程池任务被丢弃的实例 | `sum by (instance_name) (rate(gb_thread_pool_tasks_discarded_total{job="gb_server"}[$__rate_interval])) > 0` |
 
 ### 7.5 告警联动（Grafana 侧）
 
@@ -277,8 +288,9 @@ docker run -d --name gb-grafana --network host \
 | 看不到「gb_server 运行总览」 | provisioning 未挂载：检查 compose 的 `./provisioning`、`./dashboards` 挂载；`docker logs gb-grafana` 看 provisioning 报错；文件夹名为 `gb_server` |
 | 数据源测试报 `dial tcp 127.0.0.1:9091: connect: connection refused` | Grafana 与 Prometheus 不在同一网络：host 网络用 `127.0.0.1:9091`；Docker Desktop 用 `http://host.docker.internal:9091`；Linux bridge 容器加 `--add-host=host.docker.internal:host-gateway` 或改 host 网络 |
 | 面板提示 `Datasource gb-prometheus was not found` | 手工建的数据源 UID 随机，不是 `gb-prometheus`：挂载 provisioning（7.1/B1），或把看板 JSON 里的 uid 替换成你的数据源 UID 后重新导入 |
-| 面板全是 No data | 先在 `http://127.0.0.1:9091/targets` 确认 target 全部 UP（第 4 节，多实例配置下应为 9 个：6 个 C++ + 3 个 Go）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
+| 面板全是 No data | 先在 `http://127.0.0.1:9091/targets` 确认 target 全部 UP（第 4 节，多实例配置下应为 10 个：7 个 C++ + 3 个 Go）；在 Explore 跑 `up{job="gb_server"}` / `sum by (app) (gb_connections_current)`；无流量时 `gb_*` 可能尚未出现（拉长时间范围到 1h）；模板变量选了无数据的服务 |
 | 选 All 时个别面板为空 | 指标只在部分服务存在（`gb_auth_*` 只在有认证接口的进程、`gb_lua_*` 只在 C++ 服务），属正常 |
+| 「抢占式线程池」启用状态全是 0、速率/耗时面板 No data | 符合当前配置：`thread_pool: {}` 表示所有服务都不启动线程池；给需要的服务加 `thread_pool: { scene: 2 }` 并重启该类服务后，`enabled=1` / `threads=2` 才会出现。速率与耗时只在有任务投递后才有数据 |
 | 曲线锯齿 / 跳变 | 用 `[$__rate_interval]`（不要写死 `[15s]`）；进程重启 counter 归零时 `rate` 会自动处理 |
 | Grafana 端口被占 | `ss -lntp \| grep :3300` 查占用者；用 `GB_GRAFANA_PORT=3001 docker compose ... up -d` 换端口（host 网络下直接换监听端口） |
 | 改了 `gb_server_overview.json` 未生效 | provider 每 30s 重扫；确认 JSON 合法、挂载路径正确；`docker logs gb-grafana` 搜 dashboard loading error |

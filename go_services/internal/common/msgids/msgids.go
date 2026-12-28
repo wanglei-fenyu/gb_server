@@ -32,6 +32,9 @@ const (
 	SubjectDbReq       = "gb.db.req"
 	SubjectMailSend    = "gb.mail.cmd.send"
 	SubjectChatMessage = "gb.chat.cmd.message"
+	// SubjectSceneSwitch 是跨实例切图的基准主题；实际发布追加目标实例号
+	// （InstanceSubject("scene", "switch", id) → gb.scene.switch.<id>）。
+	SubjectSceneSwitch = "gb.scene.switch"
 )
 
 // 消息编号常量（与 res/config/message_ids.yml、C++ message_type.h 一致；
@@ -49,6 +52,7 @@ const (
 	TypePlayerLogin        = 27
 	TypeGamePlayerOffline  = 29
 	TypeScenePlayerOffline = 30
+	TypeSceneSwitch        = 31
 	TypeGameClientMsg      = 40001
 	TypeGameClientEcho     = 40002
 	TypeGameEnterScene     = 40003

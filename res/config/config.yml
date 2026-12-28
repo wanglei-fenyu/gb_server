@@ -1,21 +1,24 @@
 # ============================================================================
 # res/config/config.yml — 结构配置（入库）
 #
-# 敏感信息（口令 / IP / 密钥 / URL）一律放在同目录 .env，这里只用 ${KEY} 引用。
-# 规则：进程环境变量优先、.env 兜底；缺 key 立即启动失败并报出 yml 路径 + key 名。
+# 敏感信息（口令 / IP / 密钥 / URL）放同目录 .env，这里只用 ${KEY} 引用。
+# 取值：进程环境变量 > .env；缺 key 立即 fail-fast（报出 yml 路径 + key 名）。
 # 端口：port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
-#       app_type 为连续 APP_TYPE 枚举值（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）
-#       instance_id ∈ [1, 100]，每一类服务都从 1 开始，按类型自动分块，互不冲突
-#       展开后全部端口仍校验全局唯一，冲突直接 fail-fast。
+# 完整取值规则、端口总表见 res/config/README.md
 # ============================================================================
 
-# 监听地址：可以是 0.0.0.0 / :: 通配，只用于 socket bind。
+# 监听地址：0.0.0.0 / :: / 具体 IP，只用于 socket bind
 bind_ip: "${GB_BIND_IP}"
-# 对外宣告地址：其他进程连接、etcd 注册、下发给客户端的 gate 地址都用它，
-# 必须是具体可达 IP，不能是 0.0.0.0 / ::。
+# 对外宣告地址：其他进程互连、etcd 注册、下发给客户端的 gate 地址
+# 必须是具体可达 IP；0.0.0.0 / :: / [::] / ::0 一律 fail-fast
 advertise_ip: "${GB_ADVERTISE_IP}"
 
-# ---- 端口分块参数（按服务类型自动算块，无需手工排端口）----
+# ---- 端口分块 ----
+# port_stride：每类服务预留的端口数，1..1000（默认 100）
+# port_bases：端点类别 → 基准端口 1..65535，至少配一个；展开后端口全局唯一，冲突 fail-fast
+# 可选类别共 5 种：tcp 业务 TCP / kcp 可靠 UDP(仅 scene 客户端直连) / http db HTTP /
+#                  admin 运维管理面 / go_http Go 服务 HTTP
+# 例：gateway(app_type=4) 实例 2 的 tcp = 11000 + 4*100 + (2-1) = 11401
 port_stride: 100
 port_bases:
   tcp: 11000
@@ -24,7 +27,10 @@ port_bases:
   admin: 30000
   go_http: 18000
 
-# ---- 服务类型表（键 = APP_TYPE 枚举值；kinds = 该类服务监听的端点类别）----
+# ---- 服务类型表 ----
+# 键 = APP_TYPE 连续枚举值（1..64；0=APP_None 不占端口块）
+# kind：cpp | go；kinds：该类监听的端点类别（tcp / kcp / http / admin / go_http）
+# 新增类型：此处加一行 + tools/services.json 加一条，详见 tools/README.md
 service_types:
   1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
   2: { name: game,    kind: cpp, kinds: [tcp, admin] }
@@ -34,57 +40,68 @@ service_types:
   6: { name: mail,    kind: go,  kinds: [go_http] }
   7: { name: chat,    kind: go,  kinds: [go_http] }
 
-# ---- 每类服务要启动的实例号（每类都从 1 开始）----
+# ---- 每类服务要启动的实例号 ----
+# 每类都从 1 开始（1..100），同类第 N 个实例端口依次 +1；服务名须在 service_types 登记
+# 例：gateway: [1, 2, 3] → 11400/30400、11401/30401、11402/30402
 instances:
   db:      [1]
-  game:    [1]
-  scene:   [1]
-  gateway: [1]
+  game:    [1, 2]
+  scene:   [1, 2]
+  gateway: [1, 2]
   login:   [1]
   mail:    [1]
   chat:    [1]
 
-# ---- 工作线程（按服务分别配置 Normal Worker 数量，每个 Worker 独立线程 + 独立 Lua 状态）----
-# 键为 service_types 中的服务名；未列出的服务默认 1。范围 1..64。
-# 每类服务的消息按玩家/实体 hash 固定落到其中一个 Worker（同玩家始终同线程处理）。
-# 修改后需要整类重启该服务实例才生效（Worker 数在进程启动时确定）。
+# ---- Normal Worker 数（按服务配置）----
+# 每个 Worker = 独立线程 + 独立 Lua 状态；消息按玩家/实体 hash 固定落到同一 Worker
+# 键 = service_types 的服务名，值 1..64，未列出的服务默认 1；改了要重启该服务实例
 worker:
   db: 2
   game: 4
   scene: 2
   gateway: 4
 
+# ---- 抢占式线程池（重度计算专用，与 Worker 帧循环隔离）----
+# 键 = service_types 登记过的服务名（写错直接启动失败），值 0..64
+# 未列出 / 0 = 该进程不启动，一条线程都不创建；线程数启动时确定，改了要重启对应服务
+# 例：thread_pool: { scene: 2 }   → 只给 scene 配 2 条，gateway 不写就不启动
+# 运行时观测：gb_thread_pool_* 指标 + Grafana《gb_server 运行总览》
+thread_pool: {}
+
 # ---- 运维管理面 ----
+# token ≥16 字符；/metrics、/admin/log/level 需 Bearer 鉴权，空或过短启动失败
 admin:
   token: "${GB_ADMIN_TOKEN}"
 
 # ---- PostgreSQL ----
+# 一个 PG 实例、多个 database：业务库与建表脚本由 sql_dir 下的 SQL 文件决定
+# 脚本名 V<序号>__<描述>.sql，子目录名 = database 名；例：sql/user/V001__init.sql
+# schema：环境隔离 dev / test / prod，格式 ^[a-z_][a-z0-9_]*$ 且 ≤63 字符
 pgsql:
   host: "${GB_PG_HOST}"
-  port: "${GB_PG_PORT}"
+  port: "${GB_PG_PORT}"              # 1..65535，缺省 5432
   user: "${GB_PG_USER}"
-  password: "${GB_PG_PASSWORD}"
-  # 维护库：仅用于启动时 SELECT pg_database / CREATE DATABASE，通常是 postgres
-  database: "${GB_PG_DATABASE}"
-  # 环境隔离 schema：dev / test / prod，连接串带 options=-csearch_path=<schema>
-  schema: "${GB_PG_SCHEMA}"
-  # 每个 database 的连接数：1 = 单连接（旧行为），调大后按 round-robin 分发 SQL
-  pool_size: "${GB_PG_POOL_SIZE}"
-  # SQL 文件目录（相对 <res> 根）：子目录名即 database 名，V<序号>__<描述>.sql 为迁移脚本
-  sql_dir: "sql"
-  use_ssl: false
-  connect_timeout: 5
+  password: "${GB_PG_PASSWORD}"      # 非空；也支持 file:PATH / env:VAR
+  database: "${GB_PG_DATABASE}"      # 维护库：启动时 SELECT pg_database / CREATE DATABASE，通常 postgres
+  schema: "${GB_PG_SCHEMA}"          # 连接串带 options=-csearch_path=<schema>
+  pool_size: "${GB_PG_POOL_SIZE}"    # 每个 database 的连接数 1..32，>1 时按 round-robin 分发 SQL
+  sql_dir: "sql"                     # 相对 <res> 根
+  use_ssl: false                     # true | false
+  connect_timeout: 5                 # 秒，1..600
 
 # ---- Redis ----
+# 非本机地址（非 127.0.0.1 / localhost / ::1）时 password 必须非空
 redis:
   host: "${GB_REDIS_HOST}"
-  port: "${GB_REDIS_PORT}"
+  port: "${GB_REDIS_PORT}"           # 1..65535，缺省 6379
   password: "${GB_REDIS_PASSWORD}"
-  db: 0
-  pool_size: 2
-  timeout: 5000
+  db: 0                             # 0..15
+  pool_size: 2                      # 1..64
+  timeout: 5000                     # 毫秒，100..600000
 
 # ---- NATS / etcd ----
+# nats.url 为空则跳过 NATS 连接（只告警）；etcd.url 必填，可逗号分隔多个端点
+# 以下 4 个 NATS 客户端参数为预留项（当前仅 url 生效），单位依次为 ms / ms / 次 / 秒
 nats:
   url: "${GB_NATS_URL}"
   connect_timeout_ms: 5000
@@ -97,73 +114,63 @@ etcd:
 
 # ---- 会话 ----
 session:
-  ttl_sec: 86400
+  ttl_sec: 86400                    # 秒，60..2592000（30 天）
 
-# ---- 日志 ----
-# 所有 C++ / Go 服务共用同一套落盘规则（相对项目根）：
-#   <dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log
-# 例如 logs/game/game2_20261226_173000.log。dir 可用 GB_LOG_ROOT 覆盖；
-# 时间戳可用 GB_LOG_STAMP 统一注入（quick_start 等编排脚本一次启动共用一个）。
+# ---- 日志（C++ / Go 共用）----
+# level 可选：trace / debug / info / warn(warning) / error(err) / critical(crit) / off，默认 info
+#   注：Go 服务只接受 debug / info / warn / error
+# console / async 布尔：true | 1 / false | 0
+# dir 不能含 ".."；GB_LOG_ROOT 可覆盖，GB_LOG_STAMP 统一注入时间戳（YYYYMMDD_HHMMSS）
+# file（可选）：纯文件名，不含路径分隔符与 ".."；缺省由服务名 + 实例号 + 时间戳生成
+# 落盘：<dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log
+#   例：logs/game/game2_20261226_173000.log
 log:
   level: info
   dir: logs
   console: true
   async: true
-  max_size_mb: 100
-  max_files: 10
+  max_size_mb: 100                  # 1..4096，单文件轮转大小（MB）
+  max_files: 10                     # 1..100，保留文件数
 
 # ---- Lua 沙箱 / 热重载 ----
+# watch / debug：true | false；watch_interval_ms 100..10000；debounce_ms 50..5000
+# dir 相对 <res>；entry 留空推导 server/<service>/main.lua（Normal Worker）
+# main_entry 留空用 common/main_worker.lua（Main Worker，worker=0）
+#   例：entry: "server/game/main.lua"、main_entry: "server/scene/main.lua"（重启生效）
 lua:
   watch: false
   debug: false
   watch_interval_ms: 500
   debounce_ms: 400
   dir: ../script
-  # 入口脚本（相对 dir）：留空按当前服务推导为 server/<service>/main.lua（Normal Worker）
   entry: ""
-  # 主线程（Main Worker，worker=0）入口脚本（相对 dir）：留空用 common/main_worker.lua；
-  # 可随时外部指定其它路径（如 server/<service>/main.lua）切换主线程加载的脚本，重启服务生效
   main_entry: ""
 
-# ---- 分组与权重（不写在配置里：由进程启动参数声明，db 从 etcd 实时聚合）----
-#   - 属于哪个组：game / gateway 启动时加 -g <组号>（1..100，默认 1）
-#     例：game_server   -t 2 -i 1 -r res -g 1
-#         gateway_server -t 4 -i 1 -r res -g 1
-#   - 机器性能权重：game 启动时加 -w <权重>（1..100，默认 1；gateway 不需要）
-#     例：高配机器 game_server -t 2 -i 2 -r res -g 2 -w 3（相当于 3 台普通机）
-#   - 启动后实例会把 group / weight 写进 etcd 注册值，组键写到
-#     /gb/groups/<组>/<服务>/<实例>；不在任何组里的服务（db/scene/login/mail/chat）不写组键。
-#   - db 每次选址时从 etcd 在线 game 快照实时汇总「每组权重 = 组内在线 game 的 -w 之和」：
-#     当前有哪些组、每组权重多少都由在线实例决定，新开组 3/组 4 不用改配置、不用重启 db；
-#     某组 game 全部下线，该组自动从选组环移除。
-#   - 首次登录按玩家 ID 一致性 hash 落到组（组权重越大分到越多玩家），再在组内挑最闲的
-#     game（有效容量 = capacity_per_game * weight，高配机器分到更多玩家）；
-#     之后玩家固定跟随同组 gateway 与 game（记录在 Redis 花名册）。
+# ---- 分组与权重（不写在配置里：启动参数声明，db 从 etcd 实时聚合）----
+# game / gateway 用 -g <组号 1..100，默认 1>；game 另用 -w <权重 1..100，默认 1>
+# 例：game_server -t 2 -i 2 -r res -g 2 -w 3   （高配机相当于 3 台普通机）
+# 组权重 = 组内在线 game 的 -w 之和，db 每次选址实时汇总；详见 tools/README.md
 
-# ---- 消息编号与路由（编号清单在 res/config/message_ids.yml） ----
-# NATS 投递语义约定见 docs/NATS_ROUTING.md：
-#   - db 统一走 gb.db.req + 队列组 db-svc，按 meta.type 分发（多实例时一条请求只处理一次）
-#   - game 固定实例 subject：gb.game.<group>.<instance>.<action>
-#   - Go 的 mail / chat 走队列组 <服务名>-svc（SVC_NATS_QUEUE 默认值）
-#   - 广播：gb.<svc>.broadcast.<topic> / gb.<svc>.<group>.broadcast.<topic> / gb.group.<group>.broadcast.<topic>
-#
-# 消息编号与段位路由统一由 message_ids.yml 提供（type = segment * message_stride + index）：
-#   每条消息自带的 transport / app / subject / group_scoped 就是路由规则，网关按编号查清单转发，
-#   不再需要第二份段位路由表；app 名由上面的 service_types 反查成 APP_TYPE 数字。
-#   段位 0..3 为进程内消息（gate 不转发），4=game、5=scene、6=mail、7=chat，8+ 预留。
-#   启动自校验：跨进程段位字段完整、同段位规则一致、app 已在 service_types 登记，配歪直接失败。
-# virtual_nodes = 首次登录按玩家 ID 选组时，一致性 hash 环上每个权重单位的虚拟节点数
-#   （组虚拟节点数 = 组权重 * virtual_nodes，组权重 = 组内在线 game 的 -w 之和，由 etcd 实时聚合；
-#     总节点超过 65536 时等比压缩，避免环无限膨胀）；由 db 的 PlayerPicker 使用。
-#   这是静态精度系数，不随在线实例变化，否则环重插会导致已定组玩家漂移。
+# ---- 消息编号与段位路由（唯一事实源：res/config/message_ids.yml）----
+# type = segment * message_stride + index；每条消息自带 transport / app / subject / group_scoped
+# 段位 0..3 进程内（gate 不转发），4=game 5=scene 6=mail 7=chat，8+ 预留
+# transport：internal（进程内）/ tcp / nats / direct；NATS 语义见 docs/NATS_ROUTING.md
+# 启动自校验：跨进程段位字段完整、同段位规则一致、app 已在 service_types 登记
+# virtual_nodes：一致性 hash 环上每份组权重的虚拟节点数（静态精度系数，默认 64）
+#   组虚拟节点数 = 组权重 * virtual_nodes；总节点 >65536 时等比压缩
+#   必须是静态值，随在线实例变化会导致已定组玩家漂移；由 db 的 PlayerPicker 使用
 virtual_nodes: 64
 
-# ---- 黑名单（运行时热更新走 etcd /gb/config/blacklist；protected 见 message_ids.yml） ----
+# ---- 黑名单 ----
+# types：消息编号列表；segments：段位列表；空列表 = 不拉黑
+#   例：types: [40001, 40002]  或  segments: [6]（整段 mail 消息）
+# protected 编号（见 message_ids.yml）禁止拉黑；运行时热更新走 etcd /gb/config/blacklist
 blacklist:
   types: []
   segments: []
 
-# ---- 心跳（客户端公网 / 内网专线分开配，切勿共用一个超时值） ----
+# ---- 心跳（客户端公网 / 内网专线分开配）----
+# client：interval_sec ≥1、miss ≥1、idle_timeout_sec ≥ interval_sec，否则启动失败
 heartbeat:
   client:
     interval_sec: 10
@@ -174,7 +181,9 @@ heartbeat:
     tcp_keepalive_interval_sec: 10
     tcp_keepalive_count: 3
 
-# ---- 玩家路由花名册（Redis，由 db 的 gb.player.route.* 统一读写） ----
+# ---- 玩家路由花名册（Redis，db 的 gb.player.route.* 统一读写）----
+# pick_strategy 当前唯一可选值 consistent_hash；key_prefix 非空，ttl_sec ≥1，capacity_per_game ≥1
+# 有效容量 = capacity_per_game * weight；load_report_interval_sec 为负载上报间隔（秒）
 player_route:
   key_prefix: "player_route:"
   ttl_sec: 86400

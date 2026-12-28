@@ -4,6 +4,7 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
+#include "misc/config_loader.h"
 #include "misc/nats_subject.h"
 #include "network/router/message_type.h"
 #include "worker/worker_manager.h"
@@ -116,13 +117,19 @@ void FillRouteReply(RouteReply& r, const PlayerRoute& route)
 void DbNatsHandlers::Register()
 {
     // db 的账号/花名册都在外部 PG/Redis：全部请求统一走 gb.db.req + 队列组 db-svc
-    // （一条请求只被其中一个 db 进程处理），进程只建立一条 NATS 订阅；按 meta.type
-    // 分发到 7 个业务回调，由 Router 按 body/meta 里的 player_id 选中逻辑 Worker，
-    // 同一玩家的 register/login/load/route.* 始终落在同一片。
-    auto*             mgr     = NatsManager::Instance();
-    const std::string queue   = nats::QueueName("db");
-    const std::string subject = nats::Any("db", "req");
-    const size_t      wi      = WorkerManager::Instance()->CurrentWorkerIndex();
+    // （一条请求只被其中一个 db 进程处理）；按 meta.type 分发到 7 个业务回调，
+    // 由 Router 按 body/meta 里的 player_id 选中逻辑 Worker，同一玩家的
+    // register/login/load/route.* 始终落在同一片。
+    // 另有一条定向通道 gb.db.req.<本实例号>：不带队列组，只有本进程收到，
+    // 供运维/灰度单独给某个 db 实例发消息，与任意层是不重叠的两段地址空间。
+    // 两条订阅都通过 RegisterShardTypeHandler 登记，ActivateSharded 统一激活，
+    // 消息到了走同一套 Router + 按 type 查回调的分发骨架。
+    auto*             mgr      = NatsManager::Instance();
+    const std::string queue    = nats::QueueName("db");
+    const std::string subject  = nats::Any("db", "req");
+    const std::string directed = nats::Instance(
+        "db", "req", gb::config::ConfigLoader::Instance()->InstanceId());
+    const size_t      wi       = WorkerManager::Instance()->CurrentWorkerIndex();
 
     const struct TypeHandler
     {
@@ -138,9 +145,14 @@ void DbNatsHandlers::Register()
         {gb::MT_Route_Pick,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); }},
     };
     for (const auto& h : handlers)
+    {
         mgr->RegisterShardTypeHandler(subject, queue, wi, h.type, h.fn, DbRequestKey);
-    LOG_INFO("DbNatsHandlers: {} 个消息编号已登记到 {}（worker={}，队列组 {}）",
-             std::size(handlers), subject, wi, queue);
+        if (!directed.empty())
+            mgr->RegisterShardTypeHandler(directed, "", wi, h.type, h.fn, DbRequestKey);
+    }
+    LOG_INFO("DbNatsHandlers: {} 个消息编号已登记到 {}（worker={}，队列组 {}）与定向 {}",
+             std::size(handlers), subject, wi, queue,
+             directed.empty() ? "未生成（实例号无效）" : directed);
 }
 
 gb::Meta DbNatsHandlers::ResponseMeta(const gb::Meta& req)

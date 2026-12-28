@@ -44,14 +44,13 @@ class ThreadPoolScheduler : public Singleton<ThreadPoolScheduler>,
                             public async_simple::Executor
 {
 public:
-    /// 初始化线程池。
-    /// @param thread_count  线程数（0 = 硬件并发数）。
+    /// 按配置初始化线程池（0 = 不启动，线程数来自 config.yml 的 thread_pool.<服务名>）。
     void Init(uint32_t thread_count = 0)
     {
         thread_pool_.Init(thread_count);
     }
 
-    /// 关闭线程池（等待所有已投递任务完成）。
+    /// 关闭线程池（等待所有已投递任务完成）。未启动时为空操作。
     void Stop()
     {
         thread_pool_.Stop();
@@ -59,6 +58,10 @@ public:
 
     /// 当前待处理任务数。
     size_t PendingCount() const { return thread_pool_.PendingCount(); }
+
+    /// 当前线程数（0 = 未启用）；关闭流程据此决定是否需要 Drain。
+    size_t ThreadCount() const { return thread_pool_.ThreadCount(); }
+    bool   Running() const { return thread_pool_.ThreadCount() > 0; }
 
     // ── 裸执行（不回投）────────────────────────────────
 

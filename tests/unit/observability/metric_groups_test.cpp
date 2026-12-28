@@ -53,6 +53,10 @@ TEST_CASE("metric_groups: 基础设施指标分组写入与 HELP 登记", "[unit
     m.LuaReload().SetVersion("0", "src#abc", true);
     m.Auth().OnLoginFailed();
     m.Auth().OnRateLimited();
+    m.ThreadPool().OnStarted(2);
+    m.ThreadPool().OnSubmitted(3);
+    m.ThreadPool().OnExecuted(0.004, 2);
+    m.ThreadPool().OnDiscarded();
 
     REQUIRE(reg.CounterValue("gb_connections_total") == Catch::Approx(1.0));
     REQUIRE(reg.GaugeValue("gb_connections_current") == Catch::Approx(0.0));
@@ -71,6 +75,13 @@ TEST_CASE("metric_groups: 基础设施指标分组写入与 HELP 登记", "[unit
     REQUIRE(reg.GaugeValue("gb_lua_version_info", {{"worker", "0"}, {"version", "src#abc"}}) ==
             Catch::Approx(1.0));
     REQUIRE(reg.CounterValue("gb_auth_login_failed_total") == Catch::Approx(1.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_enabled") == Catch::Approx(1.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_threads") == Catch::Approx(2.0));
+    REQUIRE(reg.GaugeValue("gb_thread_pool_pending_tasks") == Catch::Approx(2.0));
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_submitted_total") == Catch::Approx(1.0));
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_executed_total") == Catch::Approx(1.0));
+    REQUIRE(reg.CounterValue("gb_thread_pool_tasks_discarded_total") == Catch::Approx(1.0));
+    REQUIRE(reg.HistogramCount("gb_thread_pool_task_duration_seconds") == Catch::Approx(1.0));
 
     const std::string out = m.Render();
     REQUIRE(out.find("gb_uptime_seconds") != std::string::npos);
@@ -78,6 +89,7 @@ TEST_CASE("metric_groups: 基础设施指标分组写入与 HELP 登记", "[unit
     REQUIRE(out.find("# HELP gb_connections_total Total accepted TCP connections.") != std::string::npos);
     REQUIRE(out.find("# TYPE gb_rpc_duration_seconds histogram") != std::string::npos);
     REQUIRE(out.find("gb_nats_messages_dropped_total{reason=\"no_handler\"} 1") != std::string::npos);
+    REQUIRE(out.find("# HELP gb_thread_pool_enabled") != std::string::npos);
 }
 
 TEST_CASE("metric_groups: 业务指标按实例独立构造并写共享注册表", "[unit][metrics_group]")

@@ -15,6 +15,21 @@ bool IsReservedToken(std::string_view token)
     return token == "broadcast" || token == "group" || token == "all";
 }
 
+/// 与 config_loader.h 的 kMaxInstanceId 一致：实例号 1..100。
+constexpr int kInstanceMax = 100;
+
+bool IsAllDigits(std::string_view token)
+{
+    if (token.empty())
+        return false;
+    for (char c : token)
+    {
+        if (c < '0' || c > '9')
+            return false;
+    }
+    return true;
+}
+
 bool HasIllegalChar(std::string_view token)
 {
     for (char c : token)
@@ -29,6 +44,10 @@ bool HasIllegalChar(std::string_view token)
 bool IsValidSingleToken(std::string_view token, bool allowReserved)
 {
     if (token.empty() || HasIllegalChar(token))
+        return false;
+    // 动作/主题里不允许纯数字段：数字段位是组号、实例号专用的结构位。
+    // 服务名同样受此约束（allowReserved 只放行保留词，不放行数字）。
+    if (IsAllDigits(token))
         return false;
     if (!allowReserved && IsReservedToken(token))
         return false;
@@ -62,16 +81,21 @@ bool IsValidService(const std::string& service)
     return IsValidSingleToken(service, false);
 }
 
-std::string JoinTokens(const std::vector<std::string>& tokens, size_t from)
+std::string JoinTokens(const std::vector<std::string>& tokens, size_t from, size_t end)
 {
     std::string out;
-    for (size_t i = from; i < tokens.size(); ++i)
+    for (size_t i = from; i < end && i < tokens.size(); ++i)
     {
         if (i > from)
             out.push_back('.');
         out += tokens[i];
     }
     return out;
+}
+
+std::string JoinTokens(const std::vector<std::string>& tokens, size_t from)
+{
+    return JoinTokens(tokens, from, tokens.size());
 }
 
 /// 正向十进制整数（拒绝 + - 0 01 等非规范形式）。
@@ -140,24 +164,32 @@ std::string Fixed(const std::string& service, int group, int instance,
 
 std::string Any(const std::string& service, const std::string& action)
 {
+    // IsValidTokenPath 已拒绝纯数字段，数字段位只能由结构构造器生成。
     if (!IsValidService(service) || !IsValidTokenPath(action))
         return {};
-    // gb.<svc>.<group>... 是固定实例/组广播的占位，动作首段不能是纯数字，
-    // 否则解析时会被误判成组号。
-    const size_t dot = action.find('.');
-    const std::string first = action.substr(0, dot);
-    bool all_digits = !first.empty();
-    for (char c : first)
-    {
-        if (c < '0' || c > '9')
-        {
-            all_digits = false;
-            break;
-        }
-    }
-    if (all_digits)
-        return {};
     return "gb." + service + "." + action;
+}
+
+std::string Instance(const std::string& service, const std::string& action, int instance)
+{
+    if (!IsValidService(service) || !IsValidTokenPath(action) ||
+        instance <= 0 || instance > kInstanceMax)
+        return {};
+    return "gb." + service + "." + action + "." + std::to_string(instance);
+}
+
+std::string ActionSubscribe(const std::string& service, const std::string& action)
+{
+    if (!IsValidService(service) || !IsValidTokenPath(action))
+        return {};
+    return "gb." + service + "." + action + ".*";
+}
+
+std::string AllSubscribe(const std::string& service)
+{
+    if (!IsValidService(service))
+        return {};
+    return "gb." + service + ".>";
 }
 
 std::string Broadcast(const std::string& service, const std::string& topic)
@@ -270,6 +302,27 @@ ParsedSubject Parse(const std::string& subject)
             return parsed;
         }
         return parsed;
+    }
+
+    // gb.<svc>.<action...>.<instance>（定向实例，实例号追加在动作路径之后）
+    // 放在 group / broadcast / fixed 分支之后、Any 之前：数字结构段位优先，
+    // 只有最后一段是 1..100 的实例号且前面是合法动作路径时才算定向。
+    if (t.size() >= 4)
+    {
+        int instance = 0;
+        if (ParsePositiveInt(t.back(), instance) && instance <= kInstanceMax)
+        {
+            const std::string action = JoinTokens(t, 2, t.size() - 1);
+            std::vector<std::string> action_tokens;
+            if (SplitPath(action, action_tokens))
+            {
+                parsed.kind     = SubjectKind::Instance;
+                parsed.service  = t[1];
+                parsed.instance = instance;
+                parsed.action   = action;
+                return parsed;
+            }
+        }
     }
 
     // gb.<svc>.<action...>（任意实例）

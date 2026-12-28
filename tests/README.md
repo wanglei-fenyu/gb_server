@@ -106,7 +106,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/buffer/buffer_test.cpp` | `WriteBuffer`/`ReadBuffer` 往返、空缓冲、跨多块扩展、Reserve/SetData、Next/BackUp/Skip/ByteCount、`Append(ReadBuffer*)` |
 | `unit/buffer/compression_test.cpp` | LZ4 / Gzip / Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型返回空指针 |
 | `unit/timer/timer_test.cpp` | 一次性定时器、循环定时器、系统定时器、到期顺序、回调异常隔离、关闭模式拒绝新注册并取消未到期、剩余时间查询 |
-| `unit/worker/thread_pool_test.cpp` | 初始化/任务执行/`IsThreadPoolThread`、停止后丢弃任务、重复启停、4 线程并发投递 1000 任务 |
+| `unit/worker/thread_pool_test.cpp` | 初始化/任务执行/`IsThreadPoolThread`、停止后丢弃任务、重复启停、4 线程并发投递 1000 任务；`size=0` 不启动且丢弃计数、投递/执行/耗时/积压指标（注入独立 `Registry`） |
 | `unit/middleware/redis_value_test.cpp` | 所有类型工厂与 `as_*` 容错转换、数组/键值对、`FromReply` 覆盖 NIL/INT/DOUBLE/BOOL/STATUS/ERROR/ARRAY/MAP |
 | `unit/middleware/db_value_test.cpp` | `DbValue` 全标量类型构造读取、可空、自定义类型标签、`DbFieldTypeName` 全枚举覆盖 |
 | `unit/msgpack/msgpack_test.cpp` | 标量/容器/多参数往返、截断数据返回错误码不崩溃、200 轮随机字节不崩溃 |
@@ -267,7 +267,8 @@ Release 构建请重新运行基准获取数值。
 - `LoopbackServer` 使用真实网络栈与随机空闲端口，每个用例结束后必须 `Stop()`；端口探测存在
   极小概率竞争，`Start()` 内部最多重试 5 次。
 - `[macrobench]` 依赖本机回环网络与 CPU 性能，耗时较长（秒级），CI 中可按需单独运行。
-- `ThreadPool` 为进程级单例，各用例自行 `Init/Stop`，不依赖 `App`。
+- `ThreadPool` 为进程级单例，各用例自行 `Init/Stop`，不依赖 `App`；也可栈上构造并注入独立 `Registry`
+  验证指标。`Init(0)` 表示配置关闭（不启动线程），生产由 `thread_pool.<服务名>` 按服务决定。
 - Lua 测试脚本在文件顶层调用 `luatest.test(name, fn, { timeout_ms = ... })` 注册用例；
   异步用例可用 `luatest.wait_until(pred, ms, label)` 轮询回调结果，或直接在用例函数内
   使用 `redis.Await` / `pg.Await` / `nats.Await` / `etcd.Await` 协程风格。

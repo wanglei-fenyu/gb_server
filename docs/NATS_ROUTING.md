@@ -22,7 +22,8 @@ subject 上：队列组正常分活，旁路的监听（监控/审计）也能�
 | 目标 | 模板 | 例子 | 订阅方式 |
 |---|---|---|---|
 | 固定实例 | `gb.<服务>.<组>.<实例>.<动作>` | `gb.game.1.3.player.login` | 实例订阅自己的 |
-| 任意实例 | `gb.<服务>.<动作>` | `gb.db.mail.send` | 队列组 `<服务>-svc` |
+| 任意实例 | `gb.<服务>.<动作>` | `gb.db.req` | 队列组 `<服务>-svc` |
+| 定向实例 | `gb.<服务>.<动作>.<实例号>` | `gb.db.req.2` | 该实例普通订阅（不带队列组） |
 | 全体某类服务 | `gb.<服务>.broadcast.<主题>` | `gb.game.broadcast.reload` | 各实例普通订阅 |
 | 组内某类服务 | `gb.<服务>.<组>.broadcast.<主题>` | `gb.game.1.broadcast.evt` | 组内实例按自己的组号订阅 |
 | 组内所有服务 | `gb.group.<组>.broadcast.<主题>` | `gb.group.1.broadcast.evt` | 组内 game + gateway 订阅 |
@@ -30,14 +31,94 @@ subject 上：队列组正常分活，旁路的监听（监控/审计）也能�
 规则：
 
 - `broadcast`、`group`、`all` 是保留词，不能当服务名，也不能出现在动作/主题里。
-- 组号、实例号必须是正整数；“任意实例”的动作第一段不能是纯数字（否则解析时会和组号混淆）。
-- 通配符 `*` / `>` **只能用在订阅端**，发布永远发具体 subject。想收所有组的事件，订阅 `gb.game.*.broadcast.evt`。
+- 组号、实例号必须是正整数（定向实例号 1..100，与 `config.yml` 实例号范围一致）；
+  动作/主题**任一段都不允许是纯数字**，否则会和组号、实例号段位混淆。
+- 通配符 `*` 匹配一段、`>` 匹配剩余一段或多段（必须是最后一段），
+  **只能用在订阅端**，发布永远发具体 subject。想收所有组的事件，订阅 `gb.game.*.broadcast.evt`。
 - 所有 subject 统一以 `gb.` 开头，必须经 C++/Go 构造器生成或由 `message_ids.yml` 声明，
   并接受 `Parse` / `ParseSubject` 校验；不再保留无前缀或旧服务名的历史主题。
 - 同段位的多种消息编号共用一个 subject（如 db 的 7 个编号共用 `gb.db.req`，mail/chat 分别用
   `gb.mail.cmd.send` / `gb.chat.cmd.message`），由 `meta.type` 在目标 Worker 内查回调，
   不按消息编号拆主题。
 - 固定实例的前缀 `gb.game.<组>.<实例>` 用 `InstancePrefix` 生成，后面再接 `.player.login` 这类动作。
+
+### 2.1 定向到某个进程实例
+
+`gb.db.req` 这类任意实例主题靠队列组负载均衡，没法只发给某一个进程。定向通道在动作主题
+**后面追加一段实例号**：`gb.<服务>.<动作>.<实例号>`（1..100），例 `gb.db.req.2`、
+`gb.mail.cmd.send.1`。构造器：C++ `nats::Instance(service, action, instance)`、
+Go `msgids.InstanceSubject(service, action, instance)`；`Parse` / `ParseSubject` 识别为
+`instance` 类型。
+
+| 想要的效果 | 发布 subject | 订阅方式 |
+|---|---|---|
+| 任意一个 db 处理 | `gb.db.req` | `gb.db.req` + 队列组 `db-svc`（现状不变） |
+| 只发给 db 实例 2 | `gb.db.req.2` | 实例 2 订阅 `gb.db.req.2`，**不带队列组** |
+| 看某动作发给所有实例的消息 | —（发布不用） | `gb.db.req.*`（`ActionSubscribe`），不带队列组 |
+| 看 db 全部消息 | —（发布不用） | `gb.db.>`（`AllSubscribe`），不带队列组 |
+
+**为什么定向和任意不能共用一条通配队列订阅**：如果所有实例都
+`QueueSubscribe("gb.db.req.*", "db-svc")`，发 `gb.db.req.2` 时队列组会随机挑一个成员，
+定向就失效；若实例 2 再单独订阅 `gb.db.req.2`，NATS 会同时给「队列组一份 + 专属订阅一份」，
+db 写账号/路由，一条请求执行两次。NATS 没有订阅排除语法，所以两段地址空间必须不重叠：
+任意层是 `gb.db.req`（无实例号），定向层是 `gb.db.req.<id>`。
+`*` / `>` 只给订阅端用来收和观察，不参与业务负载均衡。
+
+因为 `>` 只能是最后一段，「动作不定长 + 末尾实例号」没法用一条通配订阅一网打尽，
+所以定向订阅直接用 `Instance` 生成的**精确 subject**（queue 传空串）。
+旁听用 `ActionSubscribe` → `gb.<svc>.<action>.*`（`*` 匹配末尾一段实例号）或
+`AllSubscribe` → `gb.<svc>.>`。
+
+落地方式（现有发布方一行都不用改）：
+
+- C++ db：`DbNatsHandlers::Register()` 把 7 个编号同时登记到 `gb.db.req`（队列组 `db-svc`）
+  和 `gb.db.req.<InstanceId()>`（queue 传空串），两条都走 `RegisterShardTypeHandler` /
+  `ActivateSharded`；消息到了由同一套 Router + `meta.type` 分发骨架处理，每个 db 进程多一条 NATS 订阅。
+- Go mail/chat：同一个 dispatcher 再挂一次自己的定向 subject，`HandleDispatcher(directed, "", d)`。
+- 新增服务照此办理：无状态服务用 `Instance("<svc>", "<action>", ServiceID)` 生成定向 subject，
+  queue 传空串，别把定向层塞进队列组。
+
+### 2.2 跨实例切图：定向通道的第一个业务接入
+
+scene 之间不建 TCP 直连，跨实例切图走 NATS。这里的诉求恰好是「单独给某一个发」：
+玩家从 scene 实例 A 的片切到实例 B 的片，只想让 A 解绑、B 接管，不能广播给所有 scene，
+也不能让队列组挑一个来处理。所以切图走定向层 `gb.scene.switch.<实例号>`。
+
+| 项 | 取值 |
+|---|---|
+| 编号 | `MT_Scene_Switch = 31`（`message_ids.yml` 段 0 index 31，`TypeSceneSwitch`） |
+| 基准 subject | `gb.scene.switch`（清单里登记，供校验） |
+| 实际发布 subject | `gb.scene.switch.<id>`，由 `Instance("scene", "switch", id)` 生成 |
+| 消息体 / 回包 | 复用 `SceneClientMessage` / `SceneReply`（不新增 proto） |
+| 订阅方式 | 每个 scene 实例订阅自己那条，**不**带队列组 |
+
+`op` 沿用 `scene_shard.h` 的定义：`0=enter`（迁入 `scene_id` 指定片）、
+`1=leave`（移出当前片并解绑）。**一次跨实例切图 = 两条定向消息**：
+
+```
+给旧实例 A：-instance A -op leave  -slice <旧片ID>
+给新实例 B：-instance B -op enter  -slice <新片ID>
+```
+
+发布方用 `go_services/cmd/scene_switch`（可复跑，非临时探针）：
+
+```
+go run ./cmd/scene_switch -instance 1 -player 1001 -slice 9001 -op leave
+go run ./cmd/scene_switch -instance 2 -player 1001 -slice 9002 -op enter
+```
+
+消息到了 scene 实例后与客户端直连走同一套骨架：`RegisterShardTypeHandler` 登记编号，
+入站由 Router 选 Worker（`MT_Scene_Switch` 与 `MT_Scene_ClientMsg` 一样登记在
+`AllowUnboundTypes`，未绑定实体时按 uid hash 兜底），处理器再查 `SliceWorkerTable`
+转到目标片 Owner Worker，执行状态变更 + `SubmitBindSingle` / `SubmitUnbind`，
+**绑定生效后**才回 `SceneReply`，避免 ack 先于路由生效导致后续消息被丢。
+
+两点边界：
+
+- 定向请求没有客户端会话，`enter` 时 `SceneShard::Enter` 存的是空 session；玩家随后按
+  game 下发的 `kcp_addr` 直连新实例，首包由 `SetSession` 补上下行连接。
+- 旧实例的清理由发布方显式发 `leave`（本通道），不依赖广播或超时；这样一次切图
+  只惊动两台被点名的实例。
 
 ## 3. 三端怎么写
 
@@ -208,7 +289,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 - `cpp_services/common/misc/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
-- 共享契约：`tests/fixtures/nats_subjects.yml`
+- 共享契约：`tests/fixtures/nats_subjects.yml`（`subjects` / `queues` / `subscribes` / `invalid` 四段，订阅端通配形态也在其中）
 - 多 Worker：`cpp_services/common/worker/sharding.h`、`cpp_services/common/network/router/router.*`、`cpp_services/common/network/manager/network_manager.cpp`、
   `cpp_services/common/middleware/nats/nats_manager*.cpp`、`cpp_services/common/middleware/nats/nats_shard_dispatch.*`、
   `go_services/internal/common/natsclient/dispatcher.go`、`server/*/*_shard.h`、

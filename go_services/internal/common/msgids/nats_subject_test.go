@@ -25,9 +25,10 @@ type queueCase struct {
 }
 
 type subjectFixture struct {
-	Subjects []subjectCase `yaml:"subjects"`
-	Queues   []queueCase   `yaml:"queues"`
-	Invalid  []subjectCase `yaml:"invalid"`
+	Subjects   []subjectCase `yaml:"subjects"`
+	Queues     []queueCase   `yaml:"queues"`
+	Subscribes []subjectCase `yaml:"subscribes"`
+	Invalid    []subjectCase `yaml:"invalid"`
 }
 
 func loadSubjectFixture(t *testing.T) subjectFixture {
@@ -53,12 +54,26 @@ func buildSubject(c subjectCase) string {
 		return FixedSubject(c.Service, c.Group, c.Instance, c.Action)
 	case "any":
 		return AnySubject(c.Service, c.Action)
+	case "instance":
+		return InstanceSubject(c.Service, c.Action, c.Instance)
 	case "broadcast":
 		return BroadcastSubject(c.Service, c.Action)
 	case "group_broadcast":
 		return GroupBroadcastSubject(c.Service, c.Group, c.Action)
 	case "group_all_broadcast":
 		return GroupAllBroadcastSubject(c.Group, c.Action)
+	default:
+		return ""
+	}
+}
+
+// buildSubscribe 分派订阅端通配 subject 的构造器（subscribes 段）。
+func buildSubscribe(c subjectCase) string {
+	switch c.Kind {
+	case "action":
+		return ActionSubscribeSubject(c.Service, c.Action)
+	case "all":
+		return AllSubscribeSubject(c.Service)
 	default:
 		return ""
 	}
@@ -92,6 +107,16 @@ func TestSubjectBuildersMatchFixture(t *testing.T) {
 			t.Errorf("queue(%s)=%q, want %q", q.Service, got, q.Expected)
 		}
 	}
+	for _, c := range f.Subscribes {
+		if got := buildSubscribe(c); got != c.Expected {
+			t.Errorf("subscribe %s: got %q, want %q", c.Kind, got, c.Expected)
+			continue
+		}
+		// 通配 subject 只能订阅，ParseSubject（发布侧）必须不认识它。
+		if p := ParseSubject(c.Expected); p.Kind != KindUnknown {
+			t.Errorf("parse subscribe %q: kind=%q, want unknown", c.Expected, p.Kind)
+		}
+	}
 	for _, c := range f.Invalid {
 		if got := buildSubject(c); got != "" {
 			t.Errorf("invalid case (%s) produced %q, want empty", c.Reason, got)
@@ -114,8 +139,32 @@ func TestSubjectHelpersMatchCPP(t *testing.T) {
 			t.Errorf("%s 应为保留词", tok)
 		}
 	}
-	if IsReservedToken("game") {
-		t.Error("game 不是保留词")
+	if IsReservedToken("game") || IsReservedToken("instance") {
+		t.Error("game / instance 不是保留词")
+	}
+	if got := InstanceSubject("db", "req", 2); got != "gb.db.req.2" {
+		t.Errorf("InstanceSubject=%q", got)
+	}
+	if InstanceSubject("db", "req", 0) != "" || InstanceSubject("db", "req", 101) != "" {
+		t.Error("InstanceSubject 应拒绝 1..100 之外的实例号")
+	}
+	if got := ActionSubscribeSubject("db", "req"); got != "gb.db.req.*" {
+		t.Errorf("ActionSubscribeSubject=%q", got)
+	}
+	if got := AllSubscribeSubject("db"); got != "gb.db.>" {
+		t.Errorf("AllSubscribeSubject=%q", got)
+	}
+	if p := ParseSubject("gb.db.req.2"); p.Kind != KindInstance || p.Instance != 2 || p.Action != "req" {
+		t.Errorf("parse gb.db.req.2: %+v", p)
+	}
+	if ParseSubject("gb.mail.cmd.send.1").Kind != KindInstance {
+		t.Error("gb.mail.cmd.send.1 应识别为定向实例 subject")
+	}
+	if ParseSubject("gb.db.req.101").Kind != KindUnknown {
+		t.Error("超过 100 的实例号不应识别为定向")
+	}
+	if ParseSubject("gb.db.req.*").Kind != KindUnknown || ParseSubject("gb.db.>").Kind != KindUnknown {
+		t.Error("通配订阅 subject 不应被 ParseSubject 识别")
 	}
 	if ParseSubject("gb.game.1.3").Kind != KindUnknown {
 		t.Error("实例前缀不带 action 时不应识别为 Fixed")

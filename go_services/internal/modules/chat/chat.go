@@ -48,6 +48,13 @@ func (m *Module) Init(deps module.Deps) error {
 	if _, err := deps.Nats.HandleDispatcher(msgids.SubjectChatMessage, deps.Config.NatsQueueGroup, d); err != nil {
 		return err
 	}
+	// 定向通道 gb.chat.cmd.message.<本实例号>：queue 传空串，只有本进程收到，
+	// 与任意层是不重叠的地址空间，沿用同一个 dispatcher 按 meta.Type 分发。
+	if directed := msgids.InstanceSubject("chat", "cmd.message", deps.Config.ServiceID); directed != "" {
+		if _, err := deps.Nats.HandleDispatcher(directed, "", d); err != nil {
+			return err
+		}
+	}
 
 	deps.HTTP.Mux().HandleFunc("POST /api/v1/chat/message", m.handleHTTPMessage)
 	return nil

@@ -23,10 +23,14 @@ int SceneApp::OnInit()
     // 必须在 ServerApp::OnInit() 创建/注册 Worker 之前设置策略
     auto& router = gb::NetworkManager::Instance()->GetRouter();
     router.SetPolicy(gb::Router::Policy::Stateful);
-    router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg)});
+    // 首次进入与跨实例切图请求都还没绑定实体路由：登记为允许未绑定入口，
+    // 由 Router 按 uid hash 兜底落片，处理器再查 SliceWorkerTable 转到片 Owner Worker。
+    router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
+                              static_cast<uint32_t>(gb::MT_Scene_Switch)});
     LOG_INFO("SceneApp: router policy=Stateful (player_id -> slice owner worker via entity route), "
-             "first-enter fallback type={}",
-             static_cast<uint32_t>(gb::MT_Scene_ClientMsg));
+             "unbound fallback types={},{}",
+             static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
+             static_cast<uint32_t>(gb::MT_Scene_Switch));
     return ServerApp::OnInit();
 }
 

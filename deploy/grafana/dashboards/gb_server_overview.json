@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "gb_server 运行总览：按实例（instance_name）展示服务存活、连接与消息、Worker 背压、RPC、登录风控、中间件重连、Lua 热重载。数据源固定为 Prometheus（uid=gb-prometheus），配合 deploy/grafana 的 provisioning 开箱即用。",
+  "description": "gb_server 运行总览：按实例（instance_name）展示服务存活、连接与消息、Worker 背压、RPC、登录风控、中间件重连、Lua 热重载、抢占式线程池。数据源固定为 Prometheus（uid=gb-prometheus），配合 deploy/grafana 的 provisioning 开箱即用。",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -2696,6 +2696,495 @@
       ],
       "title": "转发丢弃原因速率",
       "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 109
+      },
+      "id": 35,
+      "panels": [],
+      "title": "抢占式线程池",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_thread_pool_enabled：1=已按 thread_pool.<服务名> 启动，0=未启用/已停止。未配置该服务的进程会登记 0；与 up 联动，进程退出显示 No data。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "未启用"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "启用"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 0,
+        "y": 110
+      },
+      "id": 36,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "limit": 100
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "gb_thread_pool_enabled{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance_name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "线程池启用状态",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_thread_pool_threads：进程启动时按 thread_pool.<服务名> 预创建的线程数；未配置该服务为 0，线程数只在启动时确定，改配置需重启。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 6,
+        "y": 110
+      },
+      "id": 37,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "wideLayout": true,
+        "limit": 100
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "gb_thread_pool_threads{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"} and on(instance_name) (up{job=\"gb_server\",instance_name!=\"\"} == 1)",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance_name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "配置线程数",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_thread_pool_pending_tasks：已投递尚未执行的任务数。持续增长说明线程池不够用；未启用时始终 0。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 110
+      },
+      "id": 38,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max by (instance_name) (gb_thread_pool_pending_tasks{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"})",
+          "legendFormat": "{{instance_name}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "队列积压",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "submitted / executed / discarded 每秒速率。discarded 只应出现在未启用线程池却调用了 Execute 的进程（漏配或关闭后仍投递），正常为 0。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 118
+      },
+      "id": 39,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (instance_name) (rate(gb_thread_pool_tasks_submitted_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 投递",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (instance_name) (rate(gb_thread_pool_tasks_executed_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 执行",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (instance_name) (rate(gb_thread_pool_tasks_discarded_total{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval]))",
+          "legendFormat": "{{instance_name}} 丢弃",
+          "range": true,
+          "refId": "C"
+        }
+      ],
+      "title": "任务投递 / 执行 / 丢弃速率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "gb-prometheus"
+      },
+      "description": "gb_thread_pool_task_duration_seconds 直方图分位（桶 1ms..10s）。只有真正执行过任务才有数据；全部服务未启用线程池时为空属正常。",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 118
+      },
+      "id": 40,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.50, sum by (le, instance_name) (rate(gb_thread_pool_task_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P50",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le, instance_name) (rate(gb_thread_pool_task_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P95",
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gb-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.99, sum by (le, instance_name) (rate(gb_thread_pool_task_duration_seconds_bucket{job=\"gb_server\",app=~\"$app\",instance_name=~\"$instance\",instance_name!=\"\"}[$__rate_interval])))",
+          "legendFormat": "{{instance_name}} P99",
+          "range": true,
+          "refId": "C"
+        }
+      ],
+      "title": "任务耗时（P50 / P95 / P99）",
+      "type": "timeseries"
     }
   ],
   "refresh": "10s",
@@ -2789,6 +3278,6 @@
   "timezone": "browser",
   "title": "gb_server 运行总览",
   "uid": "gb-server-overview",
-  "version": 3,
+  "version": 4,
   "weekStart": ""
 }

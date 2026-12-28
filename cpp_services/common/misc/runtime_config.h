@@ -3,7 +3,7 @@
 // common/misc/runtime_config.h — 新增配置段的结构化读取（C++ 侧）
 //
 // 只解析 config.yml 里的纯结构段（service_types / blacklist /
-// heartbeat / player_route / worker / virtual_nodes），不做 ${KEY} 展开：这些段不含敏感信息，
+// heartbeat / player_route / worker / thread_pool / virtual_nodes），不做 ${KEY} 展开：这些段不含敏感信息，
 // 展开工作由 ConfigLoader 负责其余部分。消息编号与段位路由统一由 message_ids.yml 提供。
 // 分组不再写在配置里：game/gateway 实例用启动参数 -g <组号>、-w <权重> 声明身份，
 // 当前有哪些组、每组权重由 db 从 etcd 在线实例实时聚合。
@@ -56,6 +56,9 @@ struct RuntimeConfig
     PlayerRouteDef        player_route;
     /// 每类服务的 Normal Worker 数量（config.yml 的 worker: 段，键为服务名，缺省 1）。
     std::map<std::string, int> workers;
+    /// 各服务的抢占式线程池线程数（config.yml 的 thread_pool: 段，键为服务名，
+    /// 值 0..64；未列出的服务不启动线程池）。
+    std::map<std::string, int> thread_pool_sizes;
 
     /// 服务名反查 APP_TYPE；未登记返回 0。
     int AppTypeOf(const std::string& service) const;
@@ -63,6 +66,8 @@ struct RuntimeConfig
     std::set<std::string> ServiceNames() const;
     /// 某类服务配置的 Worker 数；未配置返回 1。
     int WorkerCountOf(const std::string& service) const;
+    /// 某类服务配置的抢占式线程池线程数；未配置或 0 返回 0（不启动）。
+    int ThreadPoolSizeOf(const std::string& service) const;
     /// 构造某组某实例 game 的专属 NATS 通道前缀。
     static std::string GameSubject(int group, int instance);
 };

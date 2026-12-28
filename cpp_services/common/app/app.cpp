@@ -119,8 +119,8 @@ int App::Init()
         rollback_init();
         return -1;
     }
-    gb::ThreadPoolScheduler::Instance()->Init();
-
+    // 抢占式线程池不在 App 层无条件启动：ServerApp 读完 config.yml 的
+    // thread_pool.<服务名> 后按配置 Init（未配置/0 = 不启动），见 ServerApp::OnInit。
     if (OnInit() != 0)
     {
         rollback_init();
@@ -183,9 +183,14 @@ void App::OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase)
 {
     LOG_INFO("=== Phase 3: Processing pending tasks ===");
 
-    LOG_INFO("Draining ThreadPool (pending: {})", gb::ThreadPoolScheduler::Instance()->PendingCount());
-    gb::ThreadPoolScheduler::Instance()->Stop();
-    LOG_INFO("ThreadPool drained");
+    // 未启用（size=0）时无需 Drain；启用时先把重度任务的回投排干再停池。
+    auto* tp = gb::ThreadPoolScheduler::Instance();
+    if (tp->Running())
+    {
+        LOG_INFO("Draining ThreadPool (threads: {}, pending: {})", tp->ThreadCount(), tp->PendingCount());
+        tp->Stop();
+        LOG_INFO("ThreadPool drained");
+    }
 
     // 普通 worker 已在阶段 2 于各自线程中排干任务；此处仅主 worker 由主线程安全排干
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
