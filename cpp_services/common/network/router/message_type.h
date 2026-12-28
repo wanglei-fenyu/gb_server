@@ -33,6 +33,10 @@ enum MessageType : uint32_t
 	MT_Game_PlayerOffline	= 29, // gate -> 同组 game（TCP 专线）
 	MT_Scene_PlayerOffline	= 30, // gate -> 同组 scene（NATS 组广播）
 	MT_Scene_Switch			= 31, // 跨实例切图（NATS 定向 gb.scene.switch.<id>，见 nats_subject.h）
+	MT_Slice_Resolve		= 32, // game -> db：解析/首次登记片归属（gb:slices，无 pub/sub）
+	MT_Scene_Presence_Get	= 33, // 查玩家当前场景位置（player_scene:<player_id>）
+	MT_Scene_Presence_Bind	= 34, // scene -> db：进入/切图后覆盖写玩家场景位置
+	MT_Scene_Presence_Unbind = 35, // scene -> db：离开/离线按 scene_instance+slice_id 条件删
 
 	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
 	MT_Segment_Game_Begin	= 40000,

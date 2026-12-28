@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Generate/complete res\config\.env from .env.example and sync deploy\prometheus\secrets\admin_token.
+rem Generate/complete resource\config\.env from .env.example and sync deploy\prometheus\secrets\admin_token.
 rem Equivalent to tools/init_env.sh; logic lives in tools\init_env.py.
 rem
 rem Usage:

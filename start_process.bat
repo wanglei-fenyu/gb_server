@@ -3,7 +3,7 @@ setlocal enabledelayedexpansion
 
 set "PROJECT_ROOT=%~dp0"
 cd /d "%PROJECT_ROOT%"
-set RES_PATH=%PROJECT_ROOT%res
+set RES_PATH=%PROJECT_ROOT%resource
 set BUILD_TYPE=
 set EXE_NAME=
 set SERVER_PRESET=
@@ -194,10 +194,10 @@ if not exist "%CLIENT_EXE%" (
     exit /b 1
 )
 
-:: Secrets are read from res/config/.env by default (process env vars take priority, .env is the fallback).
+:: Secrets are read from resource/config/.env by default (process env vars take priority, .env is the fallback).
 if not exist "%ENV_FILE%" (
     echo ERROR: %ENV_FILE% not found.
-    echo        Copy res/config/.env.example to res/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
+    echo        Copy resource/config/.env.example to resource/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
     pause
     exit /b 1
 )
@@ -218,7 +218,7 @@ echo   -t, --type TYPE     Build type: Debug or Release
 echo   -i, --instance ID   Instance id 1..100 (default: 1; port = base + app_type*stride + id - 1)
 echo   -g, --group ID      Group id 1..100 (default: 1; only game / gateway register group keys)
 echo   -w, --weight N      Machine weight 1..100 (default: 1; only game: higher gets more players)
-echo   -e, --env FILE      .env path (default: res\config\.env)
+echo   -e, --env FILE      .env path (default: resource\config\.env)
 echo   -n, --name NAME     Executable name (e.g., game_server.exe)
 echo   -a, --app-type N    APP_TYPE value (only meaningful with -n; preset sets it automatically)
 echo   -h, --help          Show this help message

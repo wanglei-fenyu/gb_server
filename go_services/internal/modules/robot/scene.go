@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// 场景操作码，与 res/proto/msg.proto 的 SceneClientMessage.op 一致。
+// 场景操作码，与 resource/proto/msg.proto 的 SceneClientMessage.op 一致。
 const (
 	SceneOpEnter  uint32 = 0 // 进入/切换场景片，scene_id 即 slice_id
 	SceneOpLeave  uint32 = 1 // 离开当前片，解绑玩家实体路由

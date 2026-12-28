@@ -18,7 +18,7 @@
 | 用脚本启停 / 开多实例 / 切布局 | [启动与部署脚本手册](SCRIPTS.md) |
 | 用面板看状态、翻日志、巡检、改分组 | [启服面板手册](PANEL.md) |
 | 起 Prometheus + Grafana、配告警 | [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
-| 改配置、端口、`.env` | [配置说明](../res/config/README.md)、[运维手册](operations/README.md) |
+| 改配置、端口、`.env` | [配置说明](../resource/config/README.md)、[运维手册](operations/README.md) |
 | 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/common/script/README.md) |
 | 加一条消息、加一个新服务类型（C++ / Go，大白话步骤） | [怎么加消息、怎么加服务](HOWTO_ADD_MESSAGE_AND_SERVICE.md) |
 | 查 NATS subject、消息发给谁、队列组 | [NATS 路由规范](NATS_ROUTING.md) |
@@ -29,7 +29,7 @@
 | 查日志、链路 id、指标含义 | [可观测模块](../cpp_services/common/observability/README.md) |
 | 认证、登录、会话、限流 | [安全模块](../cpp_services/common/security/README.md) |
 | 加协议字段 / 重生成 protobuf | [protobuf 说明](../protobuf/README.md)、[Go protobuf](../go_services/protobuf/README.md)、[工具说明](../tools/README.md) |
-| 生成开发证书 | [res/ssl 说明](../res/ssl/README.md)、`tools/gen_dev_certs.sh` |
+| 生成开发证书 | [resource/ssl 说明](../resource/ssl/README.md)、`tools/gen_dev_certs.sh` |
 | 检查模块依赖方向 | `python tools/check_deps.py`，见 [工具说明](../tools/README.md) |
 | 生成一套多实例部署目录 | [工具说明 · gen_deploy](../tools/README.md) |
 
@@ -63,8 +63,8 @@
 |---|---|---|
 | `server` | [服务器进程](../cpp_services/server/README.md) | 4 个 C++ 进程、APP_TYPE、接口 |
 | `script` | [Lua 业务脚本](../script/README.md) | 业务脚本入口、改完怎么生效 |
-| `res/config` | [配置说明](../res/config/README.md) | `.env` + `config.yml`、端口公式、多实例 |
-| `res/ssl` | [开发证书](../res/ssl/README.md) | 自签证书生成 |
+| `resource/config` | [配置说明](../resource/config/README.md) | `.env` + `config.yml`、端口公式、多实例 |
+| `resource/ssl` | [开发证书](../resource/ssl/README.md) | 自签证书生成 |
 | `deploy` | [部署配置](../deploy/README.md) | 监控目录总览、[上线清单](../deploy/MONITORING_CHECKLIST.md) |
 | `go_services` | [Go 服务约定](../go_services/README.md) | 目录结构、与 C++ 的 NATS/HTTP 通信 |
 | `tests` | [测试手册](../tests/README.md) | 测试套件、按模块找用例、怎么跑 |

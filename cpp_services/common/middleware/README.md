@@ -7,10 +7,10 @@
 
 | 子目录 | 做什么 | 主要文件 |
 |---|---|---|
-| `redis/` | Redis 连接池与重连 | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`register_redis*` |
+| `redis/` | Redis 连接池/重连、片归属契约（纯逻辑） | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`redis_config_loader.*`、`slice_directory.*`、`register_redis*` |
 | `postgres/` | PostgreSQL 连接池与重连 | `pg_connection.*`、`db_pool.*`、`db_result.h`、`db_value.h`、`register_postgresql.*` |
 | `nats/` | NATS 发布/订阅/请求应答 | `nats_manager*`、`register_nats.cpp` |
-| `etcd/` | 服务注册与 KV、目录快照 | `etcd_manager*`、`service_registry.*`、`service_directory.*`、`slice_catalog.*`、`slice_directory.*`、`register_etcd.cpp` |
+| `etcd/` | 服务注册与发现（带 lease 的在线实例、组/权重/负载） | `etcd_manager*`、`service_registry.*`、`service_directory.*`、`register_etcd.cpp` |
 
 大文件按职责拆成多个 `.cpp`（同一类/同一注册入口的实现分文件），跨编译单元共享的
 内部定义放在 `*_internal.h`，接口头文件与调用方不变；CMake 用 `GLOB_RECURSE CONFIGURE_DEPENDS`
@@ -65,11 +65,16 @@ Lua 的 `redis.Connect` / `pg.AsyncConnect` 同样先校验再连，非法配置
 - Go 没有独立 admin 端口，`admin_addr` 与 `http_addr` 相同。
 - 如果 etcd 里还看到旧的 `http://...` 字符串值，说明跑的是旧 Go 编译产物，重新 `go build` 即可。
 
-`/gb/slices/<slice_id>` 是另一份 etcd 数据，同一族契约放在同目录：`slice_directory.*` 定义键、
-`SliceRoute` JSON 值和无锁快照的纯逻辑（不碰网络、可单测），`slice_catalog.*` 负责 watch / 拉全量 /
-put 的接入流程（与 `service_directory.*` 同一套做法）。归属是持久业务状态，不挂 lease；
-客户端拿 game 下发的 `kcp_addr` 直连 scene 后，**scene 进程内**「片 ID → Worker」的映射是业务专属状态，
-放 `cpp_services/server/scene_server/slice_worker_table.*`，不属于公共层。
+片归属表**不在 etcd**，放 Redis hash `gb:slices`（field=十进制 slice_id，value=`SliceRoute` JSON），
+读写统一由 db 的 `server/db_server/scene_store.*` 代理：game 进场景时发 `gb.db.req`（`slice.resolve`），
+db 在一条 Lua 里 `HGET` 命中即返回、未命中则 `HSETNX` 首次登记并直接返回权威归属；
+**不走 pub/sub 通知、game 侧不缓存本地快照**，每次需要时现查一次（玩家当前位置同理由 db 代理：
+`player_scene:<player_id>` → `PlayerScene` JSON，进入/切图成功后覆盖写，离开/离线按 `scene_instance + slice_id`
+条件删，长 TTL 只作删除丢失兜底，见 `scene_store.*` 与 db 服务说明）。
+`slice_directory.*` 仅保留跨服务共用的纯逻辑（片 ID 位域、field 编解码、JSON、候选取模，不碰网络、可单测）。
+归属是不容丢的业务状态，**Redis 需开启 AOF（`appendonly yes`）**；客户端拿 game 下发的 `kcp_addr` 直连
+scene 后，**scene 进程内**「片 ID → Worker」的映射是业务专属状态，放
+`cpp_services/server/scene_server/slice_worker_table.*`，不属于公共层。
 
 ## 5. 和 Go 服务怎么互通
 

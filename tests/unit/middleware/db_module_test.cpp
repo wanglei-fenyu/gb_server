@@ -1,11 +1,12 @@
 // ============================================================================
 // tests/unit/middleware/db_module_test.cpp — db 服务纯逻辑模块单测
-//   auth_logic（输入校验 / 玩家 ID 生成）、route_store（花名册值与内存视图）
+//   auth_logic（输入校验）、route_store（花名册值与内存视图）、scene_store（片归属/玩家场景位置）
 // ============================================================================
 #include "common/test_common.h"
 
 #include "auth_logic.h"
 #include "route_store.h"
+#include "scene_store.h"
 
 #include <string>
 
@@ -29,16 +30,6 @@ TEST_CASE("auth_logic 输入校验与现有 security 规则一致", "[unit]")
 
     CHECK(std::string(gb::db::CodeName(AuthCode::UserExists)) == "username already exists");
     CHECK(std::string(gb::db::CodeName(AuthCode::Ok)) == "ok");
-}
-
-TEST_CASE("auth_logic 玩家 ID 稳定且可区分", "[unit]")
-{
-    const uint64_t a1 = gb::db::MakePlayerId("alice");
-    const uint64_t a2 = gb::db::MakePlayerId("alice");
-    const uint64_t b  = gb::db::MakePlayerId("bob");
-    CHECK(a1 == a2);
-    CHECK(a1 != b);
-    CHECK(a1 != 0);
 }
 
 TEST_CASE("route_store 花名册 JSON 往返", "[unit]")
@@ -83,8 +74,10 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
     REQUIRE(table.Get(1001) != nullptr);
     CHECK(table.Get(1001)->epoch == 1);
     CHECK(table.Get(9999) == nullptr);
-    CHECK(table.NextEpoch(1001) == 2);
-    CHECK(table.NextEpoch(9999) == 1);
+    const uint64_t e1 = table.NextEpoch(1001);
+    CHECK(e1 > 1); // 毫秒时间戳起步（不再从 1 重新数）
+    CHECK(table.NextEpoch(1001) > e1);
+    CHECK(table.NextEpoch(9999) > 0);
 
     SECTION("拒绝旧 epoch")
     {
@@ -112,6 +105,22 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
         CHECK_FALSE(table.Del(1001));
         CHECK(table.Size() == 0);
     }
+    SECTION("epoch 条件删除：旧会话延迟下线不误删新路由")
+    {
+        CHECK_FALSE(table.Del(1001, 99)); // epoch 不一致拒绝删除
+        REQUIRE(table.Get(1001) != nullptr);
+        CHECK(table.Del(1001, 1)); // 一致才删
+        CHECK(table.Get(1001) == nullptr);
+        CHECK_FALSE(table.Del(1001, 1)); // 已不存在，幂等
+    }
+    SECTION("重新签发的 epoch 严格递增，不因删除/重复调用回落")
+    {
+        const uint64_t old_epoch = table.Get(1001)->epoch;
+        CHECK(table.Del(1001, old_epoch));
+        const uint64_t next = table.NextEpoch(1001);
+        CHECK(next > old_epoch); // 删除后重新登录拿到的新 epoch 仍大于旧会话
+        CHECK(table.NextEpoch(1001) > next);
+    }
 }
 
 TEST_CASE("route_store 键构造与选项", "[unit]")
@@ -122,4 +131,45 @@ TEST_CASE("route_store 键构造与选项", "[unit]")
     gb::db::RouteStore store(nullptr, opts);
     CHECK(store.Key(1001) == "player_route:1001");
     CHECK(store.Options().ttl_sec == 3600);
+}
+
+TEST_CASE("scene_store 玩家场景位置 JSON 往返", "[unit]")
+{
+    gb::db::PlayerScene s;
+    s.player_id      = 131063991488349184ull;
+    s.slice_id       = 9001;
+    s.scene_instance = 2;
+    s.kcp_addr       = "192.168.31.124:12301";
+
+    std::string json;
+    REQUIRE(gb::db::EncodePlayerScene(s, json));
+    CHECK(json.find("\"slice_id\":9001") != std::string::npos);
+    CHECK(json.find("\"scene_instance\":2") != std::string::npos);
+
+    gb::db::PlayerScene out;
+    REQUIRE(gb::db::DecodePlayerScene(json, out));
+    CHECK(out.player_id == s.player_id);
+    CHECK(out.slice_id == s.slice_id);
+    CHECK(out.scene_instance == s.scene_instance);
+    CHECK(out.kcp_addr == s.kcp_addr);
+
+    CHECK_FALSE(gb::db::DecodePlayerScene("not json", out));
+    CHECK_FALSE(gb::db::DecodePlayerScene("{}", out));
+    // 任一必填字段缺失/非法即视为坏值
+    CHECK_FALSE(gb::db::DecodePlayerScene(
+        R"({"player_id":1,"slice_id":0,"scene_instance":1,"kcp_addr":"a:1"})", out));
+    CHECK_FALSE(gb::db::DecodePlayerScene(
+        R"({"player_id":1,"slice_id":7,"scene_instance":0,"kcp_addr":"a:1"})", out));
+    CHECK_FALSE(gb::db::DecodePlayerScene(
+        R"({"player_id":1,"slice_id":7,"scene_instance":1,"kcp_addr":""})", out));
+}
+
+TEST_CASE("scene_store 键构造与选项", "[unit]")
+{
+    gb::db::SceneStoreOptions opts;
+    opts.ttl_sec = 604800;
+    gb::db::SceneStore store(nullptr, opts);
+    CHECK(store.SceneKey(1001) == "player_scene:1001");
+    CHECK(store.Options().slice_hash_key == "gb:slices");
+    CHECK(store.Options().ttl_sec == 604800);
 }

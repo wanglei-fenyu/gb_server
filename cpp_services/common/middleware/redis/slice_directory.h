@@ -1,10 +1,14 @@
 #pragma once
 // ============================================================================
-// common/middleware/etcd/slice_directory.h — /gb/slices/ 的片归属契约与内存快照
+// common/middleware/redis/slice_directory.h — 片归属契约（纯逻辑，无缓存）
 //
-// 与 service_registry.h（/gb/services/ 的值契约）、service_directory.h（服务快照）
-// 同族：定义 etcd 上这份数据的键格式、JSON 值结构和纯逻辑快照，供跨进程共用；
-// 真正连 etcd 做 watch / put 的是同目录的 slice_catalog.*。
+// 归属表存在 Redis 单个 hash `gb:slices`：field 是十进制 slice_id，value 是
+// SliceRoute JSON。读写都只经 db 代理完成（game 发 gb.db.req / slice.resolve，
+// db 在一条 Lua 里 HSETNX 首次登记并直接返回权威归属），不再发 pub/sub 通知，
+// 也不在 game 侧维护本地快照——每次进场景/切图现查一次，见 server/db_server/scene_store.*。
+//
+// 本文件只放跨服务共用的纯逻辑（片 ID 位域、field 编解码、归属记录 JSON、
+// 首次分配候选取模），不碰 Redis/网络，便于单测。
 //
 // 片（Slice）是场景的聚合根：大世界区域、副本、房间、一场对局都各是一片，
 // 客户端带上自己的片 ID（房间 ID / 区域 ID / 副本 ID）请求进入，
@@ -15,16 +19,12 @@
 //   - shard：进程内逻辑 Worker 槽位，同片玩家同线程；
 //   - 「片 ID → Worker」的实例内映射是 scene 进程专属状态，见
 //     server/scene_server/slice_worker_table.h，不放在公共层。
-//
-// 本文件是纯逻辑（片 ID 编解码、归属记录 JSON、内存快照），不碰 etcd / 网络，
-// 便于单测。
 // ============================================================================
 #include <cstdint>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
-/// 片归属记录（etcd /gb/slices/<slice_id> 的值）。
+/// 片归属记录（Redis hash gb:slices 某个 field 的值）。
 /// glaze 反射要求全局命名空间 + 外部链接，与 GbServiceInstance 一致。
 struct SliceRoute
 {
@@ -37,7 +37,7 @@ struct SliceRoute
 namespace gb
 {
 
-/// 片类型（与 res/proto/msg.proto 的 EnterSceneReq.slice_type 一致）。
+/// 片类型（与 resource/proto/msg.proto 的 EnterSceneReq.slice_type 一致）。
 enum class SliceType : uint32_t
 {
     Unknown     = 0,
@@ -73,38 +73,25 @@ struct SceneCandidate
     std::string kcp_addr;
 };
 
-/// 片归属内存快照：接收 etcd 前缀 watch 的 put/delete 事件。
-/// 单线程调用（由发起 watch 的 Worker 帧循环驱动），无锁、纯逻辑、可单测。
 class SliceDirectory
 {
 public:
-    static constexpr const char* kKeyPrefix = "/gb/slices/";
+    /// 全部片归属共用的 Redis hash（db 侧经 SceneStore 读写）。
+    static constexpr const char* kHashKey = "gb:slices";
 
-    /// 十进制片 ID 作键，日志与 etcdctl 里都直观可读。
-    static std::string Key(uint64_t slice_id);
-    /// 从键反解片 ID；非法或前缀不符返回 0。
-    static uint64_t    SliceIdFromKey(const std::string& key);
+    /// 十进制片 ID 作 hash field，日志与 redis-cli 里都直观可读。
+    static std::string Field(uint64_t slice_id);
+    /// 从 field 反解片 ID；非法或 0 返回 0。
+    static uint64_t    SliceIdFromField(const std::string& field);
 
     static bool Encode(const SliceRoute& in, std::string& out);
     static bool Decode(const std::string& json, SliceRoute& out);
-
-    void ApplyPut(const std::string& key, const std::string& value);
-    void ApplyDelete(const std::string& key);
-    void Clear();
-
-    /// 查片归属；未登记返回 nullptr。
-    const SliceRoute* Lookup(uint64_t slice_id) const;
-    size_t            Size() const { return routes_.size(); }
-    const std::unordered_map<uint64_t, SliceRoute>& All() const { return routes_; }
 
     /// 首次分配：按 slice_id 固定取模选一台在线 scene，实例增减不改动已登记归属。
     /// 返回候选下标，候选为空返回 -1。
     static int  PickIndex(uint64_t slice_id, const std::vector<SceneCandidate>& candidates);
     /// 从候选里取指定下标的实例；越界返回空指针。
     static const SceneCandidate* At(const std::vector<SceneCandidate>& candidates, int index);
-
-private:
-    std::unordered_map<uint64_t, SliceRoute> routes_;
 };
 
 } // namespace gb

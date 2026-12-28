@@ -1,7 +1,7 @@
 #pragma once
 // 日志配置解析、日志路径规则与运行时级别控制。
 //
-// res/config/config.yml 示例（属性均可省略，缺省取默认值）：
+// resource/config/config.yml 示例（属性均可省略，缺省取默认值）：
 //   log: { level: info, dir: logs, console: true, async: true,
 //          max_size_mb: 100, max_files: 10 }
 //

@@ -3,7 +3,7 @@
 // tests/common/config_fixture.h — 统一配置体系的测试夹具
 //
 // 在临时目录里写 config.yml 与 .env，并把 ConfigLoader 指过去；
-// 析构时恢复为项目自带的 res/config 配置并清理临时目录。
+// 析构时恢复为项目自带的 resource/config 配置并清理临时目录。
 // ============================================================================
 #include "common/test_common.h"
 
@@ -39,7 +39,7 @@ public:
     ~ConfigFixture()
     {
         // 复原到项目自带配置，避免单例残留影响其它套件
-        const auto root = ProjectRoot() / "res" / "config";
+        const auto root = ProjectRoot() / "resource" / "config";
         loader_->SetPaths((root / "config.yml").string(), (root / ".env").string());
         loader_->SetInstanceId(1);
         std::error_code ec;

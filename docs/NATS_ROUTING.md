@@ -37,7 +37,7 @@ subject 上：队列组正常分活，旁路的监听（监控/审计）也能�
   **只能用在订阅端**，发布永远发具体 subject。想收所有组的事件，订阅 `gb.game.*.broadcast.evt`。
 - 所有 subject 统一以 `gb.` 开头，必须经 C++/Go 构造器生成或由 `message_ids.yml` 声明，
   并接受 `Parse` / `ParseSubject` 校验；不再保留无前缀或旧服务名的历史主题。
-- 同段位的多种消息编号共用一个 subject（如 db 的 7 个编号共用 `gb.db.req`，mail/chat 分别用
+- 同段位的多种消息编号共用一个 subject（如 db 的 11 个编号共用 `gb.db.req`，mail/chat 分别用
   `gb.mail.cmd.send` / `gb.chat.cmd.message`），由 `meta.type` 在目标 Worker 内查回调，
   不按消息编号拆主题。
 - 固定实例的前缀 `gb.game.<组>.<实例>` 用 `InstancePrefix` 生成，后面再接 `.player.login` 这类动作。
@@ -71,7 +71,7 @@ db 写账号/路由，一条请求执行两次。NATS 没有订阅排除语法�
 
 落地方式（现有发布方一行都不用改）：
 
-- C++ db：`DbNatsHandlers::Register()` 把 7 个编号同时登记到 `gb.db.req`（队列组 `db-svc`）
+- C++ db：`DbNatsHandlers::Register()` 把 11 个编号同时登记到 `gb.db.req`（队列组 `db-svc`）
   和 `gb.db.req.<InstanceId()>`（queue 传空串），两条都走 `RegisterShardTypeHandler` /
   `ActivateSharded`；消息到了由同一套 Router + `meta.type` 分发骨架处理，每个 db 进程多一条 NATS 订阅。
 - Go mail/chat：同一个 dispatcher 再挂一次自己的定向 subject，`HandleDispatcher(directed, "", d)`。
@@ -189,7 +189,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 |---|---|---|---|
 | gateway | `SessionTable` / `PendingReplyTable` / `GatewayHandlers` | `ForwardRouter`、`GameLinkManager`（链路表由 etcd `/gb/groups/<group>/game/` 发现维护）、`GameDiscovery` | 不订阅 NATS；TCP 处理器校验 `meta.user_unique_id == msg.player_id()`，不一致丢弃 |
 | game | `PlayerTable` / `GateSelector` / `GameLoginService` / `GameNatsHandlers` / `GameTcpHandlers` | 路由/配置等只读依赖、`ServiceDirectory`（同组 gateway 目录，登录时实时读） | `gb.game.<组>.<实例>.player.login`（不进队列组）；key 取 `PlayerLoginReq.player_id`，解析不到用 `meta.user_unique_id` |
-| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`PlayerPicker`、运行时配置、`ServiceDirectory`（etcd 中全部服务实例目录：route.pick 读 game，HTTP 登录/会话校验读 gateway） | 单一 `gb.db.req` + 队列组 `db-svc`，按 `meta.type` 分发 7 个编号；key 取请求体 `player_id`；register/login 只有 username，用 `MakePlayerId(username)` 对齐路由 |
+| db | `RouteTable`（内部加锁，防异步回调与 Worker 并发） | `AuthService`、`RouteStore`、`SceneStore`（Redis `gb:slices` 片归属 + `player_scene:<id>` 玩家场景位置）、`PlayerPicker`、运行时配置、`ServiceDirectory`（etcd 中全部服务实例目录：route.pick 读 game，HTTP 登录/会话校验读 gateway） | 单一 `gb.db.req` + 队列组 `db-svc`，按 `meta.type` 分发 11 个编号（注册/登录/加载/route.* / slice.resolve / scene.presence.*）；key 取请求体 `player_id`（slice.resolve 取 `slice_id`）；register/login 只有 username，按 username 稳定 hash（`PlayerPicker::Hash`）选片（认证无分片状态），load / route.* 按雪花 `player_id` 选片 |
 | scene | `SceneShard`（按场景 Owner 分片，同场景玩家在同一线程） | `SceneHandlers` 只持引用；广播只在本 Worker 内遍历 | 玩家消息走 TCP；离线通知见下 |
 
 两个硬约束：
@@ -201,7 +201,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 **有状态服务（scene）不按 uid 取模，按实体路由表找 Worker：**
 
 - scene 的 Router 是 `Stateful`，`entity_route_table_` 存 `player_id -> 片 Owner Worker`。
-- 片归属由 `SliceWorkerTable`（`slice_id -> worker_index`，scene 进程级全局映射表）决定：
+- 两级选址别混：**片 → scene 实例**由 Redis hash `gb:slices` 决定（db 的 `scene_store.*` 代理读写，game 进场景时经 `gb.db.req` 现查、不缓存不订 pub/sub），**片 → Worker**由 `SliceWorkerTable`（`slice_id -> worker_index`，scene 进程级全局映射表）决定：
   首次进入按 `Pick` 的选址策略确定性登记，之后一律查表，不按 `scene_id % N` 隐式取模。
   一个 Worker 可托管多张片，同片所有玩家都在同一线程里，片内交互不用加锁。
   替换选址策略只改 `SliceWorkerTable::Pick`，`SceneShard` 不含选址公式。
@@ -259,7 +259,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ## 8. 新增服务 / 新增事件怎么加
 
-1. 在 `res/config/config.yml` 的 `service_types` 和 `instances` 里加服务；消息编号与段位路由统一在
+1. 在 `resource/config/config.yml` 的 `service_types` 和 `instances` 里加服务；消息编号与段位路由统一在
    `message_ids.yml` 登记（不再有 `message_routes` 第二份表）。
 2. 无状态服务用 `QueueSubscribe(subject, QueueName("<svc>"), ...)`；
    有状态服务用 `InstancePrefix("<svc>", group, instance)` 拼自己的专属 subject。
@@ -268,10 +268,10 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ### 新增一条消息要改哪几个文件（已有段位内）
 
-1. `res/config/message_ids.yml` 加一行：`segment + index + name + proto + transport + app [+ subject/group_scoped]`。
+1. `resource/config/message_ids.yml` 加一行：`segment + index + name + proto + transport + app [+ subject/group_scoped]`。
    这一行同时也是路由规则：`app` 名必须在 `config.yml` 的 `service_types` 里（由它反查 APP_TYPE 数字），
    且与**同段位其它条目**的 `transport / app / subject / group_scoped` 完全一致；启动自校验会检查。
-2. `res/proto/msg.proto` 加消息体（如需新结构），重新生成 protobuf。
+2. `resource/proto/msg.proto` 加消息体（如需新结构），重新生成 protobuf。
 3. 业务侧注册回调：
    - C++ TCP：`NetworkManager::Listen(type, ...)`；
    - C++ NATS 分片：`RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler)`，
@@ -298,4 +298,4 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 - scene 实体路由：`cpp_services/server/scene_server/scene_shard.*`、`scene_handlers.*`、`SceneWorkerLogic.*`、
   `tests/unit/server/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`
-- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db_server/db_nats_handlers.cpp`、`res/proto/msg.proto`
+- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db_server/db_nats_handlers.cpp`、`resource/proto/msg.proto`

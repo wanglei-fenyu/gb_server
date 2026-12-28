@@ -23,6 +23,9 @@
 //     发布方点名哪台 scene 实例就只有哪台收到，帧格式复用 SceneClientMessage，
 //     op=enter 迁入指定片 / op=leave 移出当前片并解绑，回包统一 SceneReply。
 //     一次跨实例切图 = 给旧实例发 leave + 给新实例发 enter 两条定向消息。
+//   - 玩家场景位置：进入/切图成功后经 db（gb.db.req scene.presence.bind）覆盖写
+//     player_scene:<player_id>；离开/离线发 scene.presence.unbind（按 scene_instance +
+//     slice_id 条件删，旧场景延迟到达的清理不会误删新位置）。
 // ============================================================================
 #include <cstdint>
 #include <memory>
@@ -47,7 +50,9 @@ public:
                   const gb::ShardSet<SceneShard>* shards,
                   size_t shard_index,
                   size_t shard_count,
-                  int group = 0);
+                  int group = 0,
+                  int scene_instance = 0,
+                  std::string kcp_addr = {});
 
     /// 在所属逻辑 Worker 的 OnStartup 中调用（早于 NetworkManager::Freeze）。
     void Register();
@@ -70,6 +75,9 @@ private:
     size_t                         shard_index_{0};
     size_t                         shard_count_{1};
     int                            group_{0};
+    /// 本实例号与 KCP 直连地址：进/切场景成功后随 player_scene 写入 db（scene.get 查得到）
+    int                            scene_instance_{0};
+    std::string                    kcp_addr_;
     gb::metrics::SceneMetrics      metrics_;
 };
 

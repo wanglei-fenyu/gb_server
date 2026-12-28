@@ -8,6 +8,7 @@
 #include "auth_service.h"
 #include "group_ring.h"
 #include "route_store.h"
+#include "scene_store.h"
 
 #include "middleware/etcd/service_directory.h"
 #include "middleware/nats/nats_manager.h"
@@ -33,6 +34,8 @@ public:
         std::shared_ptr<AuthService>  auth;
         std::shared_ptr<RouteStore>   routes;
         std::shared_ptr<RouteTable>   table;
+        /// 片归属表（gb:slices）与玩家场景位置（player_scene:<player_id>）
+        std::shared_ptr<SceneStore>   scenes;
         /// 选组环：每次 route.pick 先 Sync 在线 game 权重再挑组
         std::shared_ptr<DynamicGroupRing> ring;
         std::shared_ptr<config::RuntimeConfig> runtime;
@@ -60,6 +63,14 @@ private:
                     const std::string& reply_to);
     void OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t>& data,
                      const std::string& reply_to);
+    void OnSliceResolve(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                        const std::string& reply_to);
+    void OnScenePresenceGet(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                            const std::string& reply_to);
+    void OnScenePresenceBind(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                             const std::string& reply_to);
+    void OnScenePresenceUnbind(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                               const std::string& reply_to);
 
     /// 从 etcd game 目录快照构造候选节点（实例上下线、负载变化实时生效）。
     /// exclude_instance > 0 时排除该实例（路由失效重选，避免再次选中刚失败的节点）。

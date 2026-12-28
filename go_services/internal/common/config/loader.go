@@ -240,7 +240,7 @@ func durationFrom(es envSource, key string, def time.Duration) time.Duration {
 }
 
 // resolveLogDir 把相对日志根目录解析为绝对路径，基准是项目（或部署目录）根。
-// config.yml 固定位于 <root>/res/config/config.yml，因此向上三级即为 <root>；
+// config.yml 固定位于 <root>/resource/config/config.yml，因此向上三级即为 <root>；
 // 与 C++ 侧由 -r 资源根推导项目根一致。纯环境变量模式没有 config.yml，按 cwd 解析。
 // 已是绝对路径（含 GB_LOG_ROOT 注入的绝对路径）原样返回；空值表示不写文件。
 func resolveLogDir(dir, ymlPath string) string {
@@ -309,14 +309,14 @@ func deriveDBHTTPAddr(flat map[string]string, endpoints []Endpoint, instanceID i
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
-// findDefaultYml 从当前目录逐级向上查找 res/config/config.yml（最多 6 层）。
+// findDefaultYml 从当前目录逐级向上查找 resource/config/config.yml（最多 6 层）。
 func findDefaultYml() string {
 	dir, err := os.Getwd()
 	if err != nil {
 		return ""
 	}
 	for i := 0; i < 6; i++ {
-		candidate := filepath.Join(dir, "res", "config", "config.yml")
+		candidate := filepath.Join(dir, "resource", "config", "config.yml")
 		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 			return candidate
 		}

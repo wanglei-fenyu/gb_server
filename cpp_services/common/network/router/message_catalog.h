@@ -2,7 +2,7 @@
 // ============================================================================
 // common/network/router/message_catalog.h — 消息编号清单（唯一事实来源的 C++ 视图）
 //
-// 与 res/config/message_ids.yml、Go 侧 internal/common/msgids 语义一致：
+// 与 resource/config/message_ids.yml、Go 侧 internal/common/msgids 语义一致：
 //   type = segment * message_stride + index
 // 职责单一：加载 + 校验 + 查询编号、段位、黑名单、protected、段位路由；不碰网络、不碰业务。
 // 清单本身就是唯一事实源：每条消息的 transport / app / subject / group_scoped 即路由规则，

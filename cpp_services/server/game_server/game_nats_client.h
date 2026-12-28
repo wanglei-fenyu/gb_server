@@ -6,6 +6,7 @@
 // 隔开：业务层不知道 subject / Meta / protobuf 序列化，本层不知道登录规则。
 // ============================================================================
 #include "game_login_service.h"
+#include "slice_resolver.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
 
@@ -48,6 +49,14 @@ public:
 
 private:
     std::string game_subject_;
+};
+
+/// 经 gb.db.req / MT_Slice_Resolve 让 db 解析（必要时首次登记）片归属。
+class NatsSliceResolver : public ISliceResolver
+{
+public:
+    void Resolve(uint64_t slice_id, const SceneCandidate& target, uint64_t epoch,
+                 Done done) override;
 };
 
 /// 周期性把本实例负载写进 etcd（供 db 的 route.pick 挑最闲 game）。

@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 
 :: start_robot.bat - configurable test/load robot
-:: Reads res/config/robot.yml by default (including target.login_url).
+:: Reads resource/config/robot.yml by default (including target.login_url).
 :: Use -login URL or -i ID to override the login target explicitly.
 :: Prereq: db/game/gateway/login ready, and go_services\bin\robot.exe built.
 
@@ -27,7 +27,7 @@ goto :loop
 
 :check_args
 if defined INSTANCE_ID (
-    set "CFG_FILE=%PROJECT_ROOT%res\config\config.yml"
+    set "CFG_FILE=%PROJECT_ROOT%resource\config\config.yml"
     set "PORT_STRIDE=100"
     set "GO_HTTP_BASE=18000"
     for /f "tokens=2 delims=:" %%a in ('findstr /r /c:"^port_stride:" "%CFG_FILE%"') do set /a "PORT_STRIDE=%%a"
@@ -51,7 +51,7 @@ exit /b %ERRORLEVEL%
 echo Usage: %~nx0 [OPTIONS]
 echo   -i ID             Derive local login go_http port from config.yml (overrides robot.yml login_url)
 echo   -login URL        Override target.login_url in robot.yml
-echo   -c PATH           Pass -config PATH to robot (default res/config/robot.yml)
+echo   -c PATH           Pass -config PATH to robot (default resource/config/robot.yml)
 echo   -u USERNAME       Override account (single fixed account)
 echo   -p PASSWORD       Override password
 echo   -n COUNT          Override client_echo message count

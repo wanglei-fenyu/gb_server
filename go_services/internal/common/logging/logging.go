@@ -5,7 +5,7 @@
 // 全部按 log/slog 的结构化 key-value 方式打日志，无需感知 zap；日志的编码、
 // 双写（控制台 + 文件）、轮转、异步刷盘与运行时改级别由本包集中处理。
 //
-// 配置项与 C++ 侧共用 res/config/config.yml 的 log: 段（level/dir/console/
+// 配置项与 C++ 侧共用 resource/config/config.yml 的 log: 段（level/dir/console/
 // async/max_size_mb/max_files），SVC_* 环境变量可覆盖；落盘规则与 C++ 完全一致：
 // <dir>/<service>/<service><instance>_<YYYYMMDD_HHMMSS>.log，
 // 由服务名、实例号与启动时间共同确定，一次启动一个文件。

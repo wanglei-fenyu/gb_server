@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	realCatalogPath = "../../../../res/config/message_ids.yml"
-	realConfigPath  = "../../../../res/config/config.yml"
+	realCatalogPath = "../../../../resource/config/message_ids.yml"
+	realConfigPath  = "../../../../resource/config/config.yml"
 	realProtoGoPath = "../../../protobuf/msg.pb.go"
 )
 

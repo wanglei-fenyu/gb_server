@@ -2,7 +2,8 @@
 // ============================================================================
 // server/db_server/route_store.h — 玩家路由花名册（Redis 权威 + 内存视图）
 //
-// Redis：player_route:<player_id> → PlayerRoute JSON（SETEX，TTL 与 session 对齐）
+// Redis：player_route:<player_id> → PlayerRoute JSON（SETEX；主清理是玩家下线时
+//        gateway 发的 MT_Route_Del（带 epoch 条件删除），TTL 只作删除丢失时的兜底）
 // 纯逻辑：RouteTable 维护内存视图与 epoch 递增；可独立单测，不碰网络。
 // ============================================================================
 #include "middleware/redis/redis_connection.h"
@@ -37,7 +38,8 @@ bool DecodeRoute(const std::string& json, PlayerRoute& out);
 struct RouteOptions
 {
     std::string key_prefix{"player_route:"};
-    int         ttl_sec{86400};
+    /// 兜底 TTL（秒）：默认 7 天，远大于会话时长；正常下线会立即删除路由。
+    int         ttl_sec{604800};
 };
 
 /// 内存视图：只做增删查与 epoch 递增，供选址与单测使用。
@@ -47,9 +49,13 @@ class RouteTable
 {
 public:
     bool        Set(const PlayerRoute& route, std::string& err);
-    bool        Del(uint64_t player_id);
+    /// 删除：epoch==0 无条件删（兼容旧调用）；epoch!=0 仅当现存路由 epoch 一致才删，
+    /// 旧会话延迟到达的下线通知不会误删玩家重新登录后写入的新路由。
+    bool        Del(uint64_t player_id, uint64_t epoch = 0);
     /// 返回内部指针（有效期至下一次增删改）；单测/诊断使用。
     const PlayerRoute* Get(uint64_t player_id) const;
+    /// 签发新 epoch：毫秒时间戳起步、进程内严格递增（删除路由 / 进程重启都不回落），
+    /// 避免重新登录拿到与旧会话相同的 epoch 使下线条件删除失效。
     uint64_t    NextEpoch(uint64_t player_id) const;
     std::size_t Size() const;
     void        Clear();
@@ -73,7 +79,8 @@ public:
 
     void AsyncGet(uint64_t player_id, GetCb cb);
     void AsyncSet(const PlayerRoute& route, SetCb cb);
-    void AsyncDel(uint64_t player_id, SetCb cb);
+    /// epoch==0 无条件删；epoch!=0 用 Lua 原子比较 JSON 里的 epoch 一致才删（CAS）。
+    void AsyncDel(uint64_t player_id, uint64_t epoch, SetCb cb);
 
     const RouteOptions& Options() const { return opts_; }
 

@@ -33,9 +33,9 @@ int main(int argc, char* argv[]) {
 }
 ```
 
-命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 4 -r "../res"`。
+命令行最少要传 `-t <app_type> -r <res_path>`，例如 `gateway_server -t 4 -r "../resource"`。
 可选 `-i <实例号>`（1..100，端口 = `port_bases[kind] + app_type * port_stride + (实例号 - 1)`）、`-e <.env 路径>`（实例专属敏感信息）。
-`ServerApp` 用 cxxopts 解析，按 `APP_TYPE` 与实例号去 `res/config/config.yml` 的端口表找 IP/端口启动 TCP 服务；
+`ServerApp` 用 cxxopts 解析，按 `APP_TYPE` 与实例号去 `resource/config/config.yml` 的端口表找 IP/端口启动 TCP 服务；
 同时读取同文件的 `worker.<服务名>`（1..64，缺省 1），用 `CreateWorkerLogic(shard_index, shard_count)` 为每片创建一个 Normal Worker 并注册到 Router；
 每个 Worker 在自己的线程执行 `OnStartup()`。配置值来自 `.env` 的 `${KEY}` 展开。
 

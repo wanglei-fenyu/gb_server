@@ -38,11 +38,11 @@ log4/
 !**/.env.example
 
 # Secrets / certificates — 禁止提交私钥与证书，开发证书用 tools/gen_dev_certs.* 生成
-res/ssl/*.key
-res/ssl/*.crt
-res/ssl/*.csr
-res/ssl/*.srl
-res/ssl/*.pem
+resource/ssl/*.key
+resource/ssl/*.crt
+resource/ssl/*.csr
+resource/ssl/*.srl
+resource/ssl/*.pem
 *.p12
 *.pfx
 

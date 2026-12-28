@@ -3,7 +3,7 @@
 """gen_deploy.py — 生成多实例部署目录（env + yml + exe + 启动脚本）。
 
 服务清单（服务名、app_type、exe、cpp/go、监听端点类别）来自 tools/services.json，
-与 res/config/config.yml 的 service_types 对齐校验；本脚本不再单独维护一份服务表。
+与 resource/config/config.yml 的 service_types 对齐校验；本脚本不再单独维护一份服务表。
 敏感信息只在 .env，config.yml 用 ${KEY} 引用；端口按 (服务类型, 实例号) 自动分块：
       port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
     app_type 为连续 APP_TYPE 枚举值（1..64），每一类服务的实例号都从 1 开始，无需手工排端口；
@@ -18,9 +18,9 @@
 
 输出（默认 out = deploy/）：
   deploy/
-    res/config/config.yml        # instances: 段按实例数生成；不再包含 groups（分组走 -g / -w 启动参数）
-    res/config/.env              # 共用敏感信息（从源 .env 拷贝）
-    res/config/message_ids.yml   # C++ 运行时必需，从源配置目录拷贝
+    resource/config/config.yml        # instances: 段按实例数生成；不再包含 groups（分组走 -g / -w 启动参数）
+    resource/config/.env              # 共用敏感信息（从源 .env 拷贝）
+    resource/config/message_ids.yml   # C++ 运行时必需，从源配置目录拷贝
     script/                      # Lua 脚本（config.yml 的 lua.dir: ../script）
     login1/  login-server(.exe)  .env  start.sh / start.bat
     login2/  ...
@@ -53,7 +53,7 @@ MAX_APP_TYPE = 64
 KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
 
 # 服务目录（tools/services.json）：名字、app_type、exe、cpp/go、监听端点类别、是否参与分组。
-# 数组顺序即启动顺序；app_type 与 kinds 必须与 res/config/config.yml 的 service_types 一致。
+# 数组顺序即启动顺序；app_type 与 kinds 必须与 resource/config/config.yml 的 service_types 一致。
 try:
     CATALOG = load_catalog()
 except CatalogError as e:
@@ -424,7 +424,7 @@ def write_control_scripts(out: Path, all_starts: list[tuple[str, str]], platform
 def write_start_scripts(dest: Path, name: str, spec: dict, instance: str,
                         instance_id: int, platform: str, res_dir: Path, exe_name: str,
                         extra_args: list[str] | None = None):
-    """C++ / Go 统一启动参数：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>，
+    """C++ / Go 统一启动参数：-t <APP_TYPE> -i <实例号> -e <.env> -r <resource>，
     分组实例另加 -g <组号>（game 再加 -w <权重>）。"""
     res_arg = str(res_dir.resolve()).replace("\\", "/")
     extra = "".join(" " + a for a in (extra_args or []))
@@ -451,7 +451,7 @@ def main() -> int:
     parser.add_argument("--service", action="append", default=[], metavar="NAME:N",
                         help="通用写法，可重复；覆盖同名 --NAME 参数")
     parser.add_argument("--out", default="deploy", help="输出目录（默认 deploy/）")
-    parser.add_argument("--config", default="res/config/config.yml", help="源 config.yml")
+    parser.add_argument("--config", default="resource/config/config.yml", help="源 config.yml")
     parser.add_argument("--env", default="", help="源 .env（默认 <config 目录>/.env，缺失时用 .env.example）")
     parser.add_argument("--bin-dir", default="build/Debug/Debug/bin",
                         help="C++ 可执行文件目录（默认 build/Debug/Debug/bin）")
@@ -517,7 +517,7 @@ def main() -> int:
     if out.exists() and any(out.iterdir()) and not args.force:
         raise SystemExit(f"输出目录非空: {out}（加 --force 覆盖）")
     out.mkdir(parents=True, exist_ok=True)
-    res_dir = out / "res"
+    res_dir = out / "resource"
     cfg_dir = res_dir / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
 
@@ -534,7 +534,7 @@ def main() -> int:
             if len(values) != want_n:
                 raise SystemExit(f"{plan_name} {svc} 给了 {len(values)} 个值，但 {svc} 实例数是 {want_n}")
 
-    # C++ 启动时还会读 <res>/config/message_ids.yml 与 <res>/../script（lua.dir），
+    # C++ 启动时还会读 <resource>/config/message_ids.yml 与 <resource>/../script（lua.dir），
     # 少了会在 BootstrapConfig / Lua 加载阶段直接 fail-fast。
     ids_src = config_src.parent / "message_ids.yml"
     if not ids_src.exists():
@@ -604,11 +604,11 @@ def main() -> int:
     readme = [
         "# 部署目录（由 tools/gen_deploy.py 生成）", "",
         f"- 平台：`{platform}`",
-        f"- config.yml：`res/config/config.yml`（instances 段由脚本生成；不含分组配置）",
+        f"- config.yml：`resource/config/config.yml`（instances 段由脚本生成；不含分组配置）",
         "- 同目录已带上 C++ 需要的 `message_ids.yml`，以及 `<部署目录>/script/`（Lua 脚本）",
         "- 分组：game / gateway 启动参数带 `-g <组号>`，game 另带 `-w <权重>`；"
         "db 从 etcd 在线 game 的 `-w` 实时汇总组权重，改分组/权重只需重启对应实例",
-        f"- 共用敏感信息：`res/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
+        f"- 共用敏感信息：`resource/config/.env`；每个实例目录下还有专属 `.env`（含 `GB_INSTANCE_ID`）",
         f"- 端口公式：`port = port_bases[kind] + app_type * {cfg['stride']} + (instance_id - 1)`，每类从 1 开始",
         f"- 端口参数来自源 `{config_src}`（`port_stride` / `port_bases`），已校验与 `service_types` 一致",
         f"- exe 来源：C++ `{cpp_bin_dir}`；Go `{go_desc}`",
@@ -619,7 +619,7 @@ def main() -> int:
         f"- 全部启动：`{'start_all.bat' if platform == 'windows' else './start_all.sh'}`（按 {' → '.join(START_ORDER)} 顺序）",
         f"- 全部停止：`{'stop_all.bat' if platform == 'windows' else './stop_all.sh'}`",
         f"- 单个：进入 `login1/` 等目录，运行 `{'start.bat' if platform == 'windows' else './start.sh'}`",
-        "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`，"
+        "- C++ 与 Go 服务统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <resource>`，"
         "game / gateway 另带 `-g`（game 另带 `-w`）；",
         "  Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 环境变量覆盖。",
         *(["- Linux：`start_all.sh` 前台 `wait`，收到 Ctrl+C / `kill -TERM` 会向全部实例转发 SIGTERM，",

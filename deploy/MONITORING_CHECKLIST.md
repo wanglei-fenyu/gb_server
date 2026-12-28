@@ -8,13 +8,13 @@
 ## 0. 准备（只需做一次）
 
 ```bash
-# 生成/补全 res/config/.env（随机 GB_ADMIN_TOKEN、GB_ADVERTISE_IP 等）
+# 生成/补全 resource/config/.env（随机 GB_ADMIN_TOKEN、GB_ADVERTISE_IP 等）
 # 同时写入 deploy/prometheus/secrets/admin_token（644 权限、无换行；容器内 Prometheus 以 nobody 运行，不能是 600）
 ./tools/init_env.sh          # 或 python3 tools/init_env.py
 
 # 核对 token 一致（末尾必须无换行）
 tr -d '\r\n' < deploy/prometheus/secrets/admin_token \
-  | diff - <(grep '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2-) && echo TOKEN_OK
+  | diff - <(grep '^GB_ADMIN_TOKEN=' resource/config/.env | cut -d= -f2-) && echo TOKEN_OK
 ```
 
 ## 1. 编译并启动业务服务
@@ -86,11 +86,18 @@ curl -s 'http://127.0.0.1:9091/api/v1/query?query=gb_go_build_info' | head -c 30
 
 # 3) 告警规则已加载
 curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
+
+# 4) 片归属表 + 玩家场景位置在 Redis（db 代理读写）+ AOF 已开
+redis-cli -h 127.0.0.1 CONFIG GET appendonly        # 期望 yes
+redis-cli -h 127.0.0.1 HLEN gb:slices               # 跑过进场景后 > 0
+redis-cli -h 127.0.0.1 HGETALL gb:slices            # field=slice_id，value=SliceRoute JSON
+redis-cli -h 127.0.0.1 KEYS 'player_scene:*'        # 在线玩家在场景内时存在；离开/离线即删
 ```
 
 预期：
 - 第 1 条共 10 行，全部 `up`，`lastError` 为空（`gb_server` job 7 行 + `gb_go` job 3 行）。
 - 第 3 条能看到 `TargetDown`、`LoginFailedBurst`、`RateLimitBurst`。
+- 第 4 条 `appendonly=yes`；`gb:slices` 为持久归属表，`player_scene:*` 为玩家当前位置（覆盖写 + 条件删 + 7 天兜底 TTL）。
 
 打开 Grafana：
 - 浏览器 `http://<本机IP>:3300`（或 `GB_GRAFANA_PORT` 指定的端口）；打不开用 SSH 隧道

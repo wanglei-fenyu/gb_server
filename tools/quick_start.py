@@ -15,8 +15,8 @@ tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
 
 脚本会做完整的事：
   1. 按 LAYOUT 校验（服务名、实例号、组内成员归属、端口冲突、exe 是否存在）；
-  2. 把 LAYOUT 的 instances 同步写入独立的生成目录 res/config/config.yml（其余沿用仓库根
-     config.yml），不改动已入库的 res/config/config.yml；
+  2. 把 LAYOUT 的 instances 同步写入独立的生成目录 resource/config/config.yml（其余沿用仓库根
+     config.yml），不改动已入库的 resource/config/config.yml；
   3. 按端口公式展开每个实例的端点，按 db→game→scene→gateway→login→mail→chat 启动；
   4. 启动后校验每个实例「pid 存活 + 端口已监听」，偶发没起来的自动补起（有限次数），
      仍失败则明确报错，不会静默留一个 STALE 的 pid 记录；
@@ -33,15 +33,15 @@ tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
 选项：
   -t, --build-type TYPE   Debug / Release（默认 Debug）
   -o, --out DIR           生成目录（默认 tools/quickstart）
-  -e, --env FILE          源 .env（默认 res/config/.env）
-  -c, --config FILE       源 config.yml（默认 res/config/config.yml）
+  -e, --env FILE          源 .env（默认 resource/config/.env）
+  -c, --config FILE       源 config.yml（默认 resource/config/config.yml）
   -b, --background        后台运行并写日志到项目根 logs/<服务名>/（Windows 默认开新窗口）
   --delay SEC             每个进程启动间隔（默认 0.3）
   --ready-timeout SEC     启动后等端口就绪的超时（默认 10，全部就绪会提前结束）
   --retries N             未就绪实例自动补起次数（默认 2）
   --robot                 check 时额外跑 start_robot 等价的全链路自测
 
-前置：C++ 与 Go 的 exe 已编译、res/config/.env 已配好，且 GB_ADVERTISE_IP 是
+前置：C++ 与 Go 的 exe 已编译、resource/config/.env 已配好，且 GB_ADVERTISE_IP 是
 本机可达的具体 IP（不能是 0.0.0.0 / ::）。中间件自带重连，启动顺序不敏感。
 """
 from __future__ import annotations
@@ -250,7 +250,7 @@ def read_port_config(path: Path) -> dict:
         if not st or st["name"] != name:
             raise LayoutError(
                 f"service_types.{spec['app_type']} 应为 {name}，实际 {(st or {}).get('name')!r}；"
-                "res/config/config.yml 与 tools/services.json 不一致")
+                "resource/config/config.yml 与 tools/services.json 不一致")
         if set(st["kinds"]) != set(spec["kinds"]):
             raise LayoutError(
                 f"service_types.{spec['app_type']}.kinds={st['kinds']}，与 tools/services.json 里 "
@@ -406,7 +406,7 @@ def set_lua_dir(text: str, dir_value: str) -> str:
 
 
 def set_pg_sql_dir(text: str, dir_value: str) -> str:
-    """把 config.yml 的 pgsql.sql_dir 改成 dir_value（指向仓库 res/sql，保留其它配置与注释）。"""
+    """把 config.yml 的 pgsql.sql_dir 改成 dir_value（指向仓库 resource/sql，保留其它配置与注释）。"""
     lines = text.replace("\r\n", "\n").split("\n")
     start = next((i for i, l in enumerate(lines) if l.startswith("pgsql:")), None)
     if start is None:
@@ -497,16 +497,16 @@ def write_if_changed(path: Path, data: bytes) -> bool:
 
 def materialize(out: Path, config_src: Path, env_src: Path,
                 instances: dict[str, list[int]], groups: dict[int, dict]) -> Path:
-    """生成独立 res 目录：替换后的 config.yml + 共用 .env + 消息编号。
+    """生成独立 resource 目录：替换后的 config.yml + 共用 .env + 消息编号。
 
     config.yml 不再有 groups 段（分组只体现在启动参数 -g / -w），这里只重写 instances。
     """
-    res_dir = out / "res"
+    res_dir = out / "resource"
     cfg_dir = res_dir / "config"
     cfg_dir.mkdir(parents=True, exist_ok=True)
 
     # Lua 脚本不往生成目录里拷：这里直接把生成 config.yml 的 lua.dir 指回仓库的 script/
-    # （相对 <res> 的路径，例如 tools/quickstart/res 就是 ../../../script），
+    # （相对 <resource> 的路径，例如 tools/quickstart/resource 就是 ../../../script），
     # 改脚本立即生效，也不用每次启动都同步一遍。
     script_src = ROOT / "script"
     if not script_src.is_dir():
@@ -518,9 +518,9 @@ def materialize(out: Path, config_src: Path, env_src: Path,
             f"输出目录 {out} 与仓库不在同一个盘符，无法用相对路径引用 Lua 脚本；"
             "请用 -o 指到仓库所在磁盘内的目录") from None
 
-    # SQL 迁移脚本同样不往生成目录里拷：把 pgsql.sql_dir 指回仓库的 res/sql，
+    # SQL 迁移脚本同样不往生成目录里拷：把 pgsql.sql_dir 指回仓库的 resource/sql，
     # 改 SQL 文件立即生效，不用每次启动都同步一遍（与 lua.dir 同一套做法）。
-    sql_src = ROOT / "res" / "sql"
+    sql_src = ROOT / "resource" / "sql"
     if not sql_src.is_dir():
         raise LayoutError(f"找不到 SQL 迁移目录: {sql_src}")
     try:
@@ -542,7 +542,7 @@ def materialize(out: Path, config_src: Path, env_src: Path,
     env_bytes = env_file.read_bytes()
     write_if_changed(cfg_dir / ".env", env_bytes)
 
-    # C++ 运行时还要读 <res>/config/message_ids.yml（消息编号唯一事实源），
+    # C++ 运行时还要读 <resource>/config/message_ids.yml（消息编号唯一事实源），
     # 生成目录必须补齐，否则 ServerApp::BootstrapConfig 会 fail-fast。
     ids_src = config_src.with_name("message_ids.yml")
     if ids_src.exists():
@@ -916,7 +916,7 @@ def spawn_instance(r: dict, background: bool, stamp: str,
 def advertise_ip(out: Path) -> str:
     """从生成目录的 .env 读 GB_ADVERTISE_IP：部分服务（db 的 http）绑的是这个具体 IP。"""
     try:
-        lines = (out / "res" / "config" / ".env").read_text(encoding="utf-8").splitlines()
+        lines = (out / "resource" / "config" / ".env").read_text(encoding="utf-8").splitlines()
     except OSError:
         return ""
     for line in lines:
@@ -1145,8 +1145,8 @@ def main() -> int:
                     choices=["start", "plan", "status", "check", "stop"])
     ap.add_argument("-t", "--build-type", default="Debug", choices=["Debug", "Release"])
     ap.add_argument("-o", "--out", default="tools/quickstart")
-    ap.add_argument("-e", "--env", default="res/config/.env")
-    ap.add_argument("-c", "--config", default="res/config/config.yml")
+    ap.add_argument("-e", "--env", default="resource/config/.env")
+    ap.add_argument("-c", "--config", default="resource/config/config.yml")
     ap.add_argument("-b", "--background", action="store_true")
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--ready-timeout", type=float, default=10.0,
@@ -1170,7 +1170,7 @@ def main() -> int:
         cfg = read_port_config(resolve(args.config))
         validate(instances, groups, cfg)
         out.mkdir(parents=True, exist_ok=True)
-        res_dir = out / "res"
+        res_dir = out / "resource"
         if args.action == "start":
             materialize(out, resolve(args.config), resolve(args.env), instances, groups)
         rows = expand(instances, groups, cfg, res_dir, args.build_type)

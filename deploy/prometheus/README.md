@@ -4,7 +4,7 @@
 
 本目录提供 Prometheus 抓取配置与告警规则示例，接入对象是每个进程内置的 admin HTTP 服务（监听 `GB_BIND_IP`，默认 `0.0.0.0`）。
 C++ 进程走 job `gb_server`（`gb_*` 指标），Go 服务走 job `gb_go`（`gb_go_*` 指标，直接在 `go_http` 端口暴露 `/metrics`）；
-两者共用同一个 Bearer token 与 `res/config/config.yml` 的 `admin.token`。
+两者共用同一个 Bearer token 与 `resource/config/config.yml` 的 `admin.token`。
 
 ## 1. 端口与端点
 

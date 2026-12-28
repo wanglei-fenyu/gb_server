@@ -68,7 +68,7 @@ func buildRequest(instance int, player, slice uint64, op string, sequence uint64
 	return subject, body, nil
 }
 
-// natsURL 依次取 -nats、GB_NATS_URL 环境变量、项目 res/config/.env、默认值。
+// natsURL 依次取 -nats、GB_NATS_URL 环境变量、项目 resource/config/.env、默认值。
 func natsURL(flagValue string) string {
 	if flagValue != "" {
 		return flagValue
@@ -76,7 +76,7 @@ func natsURL(flagValue string) string {
 	if v := os.Getenv("GB_NATS_URL"); v != "" {
 		return v
 	}
-	for _, p := range []string{"../res/config/.env", "../../res/config/.env", "res/config/.env"} {
+	for _, p := range []string{"../resource/config/.env", "../../resource/config/.env", "resource/config/.env"} {
 		f, err := os.Open(p)
 		if err != nil {
 			continue
@@ -100,7 +100,7 @@ func main() {
 		player   = flag.Uint64("player", 0, "玩家 ID（必填）")
 		slice    = flag.Uint64("slice", 0, "目标/当前片 ID（enter 必填）")
 		op       = flag.String("op", "enter", "enter | leave")
-		url      = flag.String("nats", "", "NATS 地址，默认读 GB_NATS_URL 或 res/config/.env")
+		url      = flag.String("nats", "", "NATS 地址，默认读 GB_NATS_URL 或 resource/config/.env")
 		timeout  = flag.Duration("timeout", 2*time.Second, "请求超时")
 	)
 	flag.Parse()

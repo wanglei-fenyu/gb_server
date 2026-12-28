@@ -1,7 +1,7 @@
 -- ============================================================================
 -- tests/lua/lib/env.lua — Lua 集成测试公共配置与连接辅助
 --
--- 默认连接参数由 res/config/.env 提供（lua_runner.cpp 注入到 _gb_test_env），
+-- 默认连接参数由 resource/config/.env 提供（lua_runner.cpp 注入到 _gb_test_env），
 -- 可用以下 GB_TEST_* 进程环境变量显式覆盖：
 --   GB_TEST_REDIS_HOST / GB_TEST_REDIS_PORT / GB_TEST_REDIS_PASSWORD / GB_TEST_REDIS_DB
 --   GB_TEST_PG_HOST / GB_TEST_PG_PORT / GB_TEST_PG_USER / GB_TEST_PG_PASSWORD / GB_TEST_PG_DATABASE

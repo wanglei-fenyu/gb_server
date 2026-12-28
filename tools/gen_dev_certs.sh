@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# 生成开发/测试用自签证书到 res/ssl（CA + server + client）。
+# 生成开发/测试用自签证书到 resource/ssl（CA + server + client）。
 #
 # 生成物（*.key/*.crt/*.csr/*.srl）已被 .gitignore 忽略，禁止提交到仓库；
 # 生产环境请使用正式 CA 签发，并通过部署系统注入，不要走本脚本。
 #
 # 用法：
-#   tools/gen_dev_certs.sh            # 生成/覆盖 res/ssl 下证书
+#   tools/gen_dev_certs.sh            # 生成/覆盖 resource/ssl 下证书
 #   CERT_DAYS=365 tools/gen_dev_certs.sh
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SSL_DIR="${ROOT_DIR}/res/ssl"
+SSL_DIR="${ROOT_DIR}/resource/ssl"
 DAYS="${CERT_DAYS:-825}"
 
 if ! command -v openssl >/dev/null 2>&1; then

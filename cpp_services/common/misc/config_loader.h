@@ -3,8 +3,8 @@
 // common/misc/config_loader.h — 统一配置加载器
 //
 // 配置体系（C++ 与 Go 服务语义一致）：
-//   res/config/.env        敏感信息：口令 / IP / 密钥 / URL，仅此一份，不入库
-//   res/config/config.yml  结构配置：值用 ${KEY} 引用 .env 中的键
+//   resource/config/.env        敏感信息：口令 / IP / 密钥 / URL，仅此一份，不入库
+//   resource/config/config.yml  结构配置：值用 ${KEY} 引用 .env 中的键
 //
 // 规则：
 //   1. 进程环境变量优先于 .env（容器/CI 注入同名变量即可覆盖文件中的值），.env 兜底

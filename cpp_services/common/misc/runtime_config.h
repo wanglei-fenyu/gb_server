@@ -37,7 +37,7 @@ struct HeartbeatDef
 struct PlayerRouteDef
 {
     std::string key_prefix{"player_route:"};
-    int         ttl_sec{86400};
+    int         ttl_sec{604800}; // 兜底 TTL（7 天）；下线时 gateway 发 MT_Route_Del 主动删除
     std::string pick_strategy{"consistent_hash"};
     int         load_report_interval_sec{5};
     int         capacity_per_game{1000};

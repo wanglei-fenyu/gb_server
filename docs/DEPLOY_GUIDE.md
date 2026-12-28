@@ -20,7 +20,7 @@
 | 2 | 编译构建 | `build/Debug/Debug/bin/*` | 5 个可执行文件 + `gb_tests` 存在 |
 | 3 | 测试验收 | 测试报告 | 五套件全绿 |
 | 4 | 中间件准备 | PG / Redis / NATS / etcd 容器 | `docker ps` 4 个 healthy |
-| 5 | 配置 | `res/config/.env` + `config.yml` | 启动不 fail-fast |
+| 5 | 配置 | `resource/config/.env` + `config.yml` | 启动不 fail-fast |
 | 6 | 首次启动 | 单进程 | `/healthz` = 200 |
 | 7 | **运维检测** | admin 探针 / 日志 / metrics / Prometheus / 告警 / Grafana 看板（可选） | `/targets` 全部 UP（单实例 7 个 / 多实例 10 个）、巡检脚本全 OK |
 | 8 | 多实例部署 | `deploy/` 目录（生成器产物） | 端口清单无冲突 |
@@ -77,8 +77,8 @@ gb_server/
 ├── start_process.bat / start_process.sh   # 单进程启动脚本
 ├── conanfile.py                       # 依赖清单（yaml-cpp、glaze、Catch2…）
 ├── profiles/                          # Conan profile（编译器 / Debug|Release）
-├── res/config/                        # ★ .env（不入库）+ config.yml（入库）
-├── res/ssl/                           # 开发证书（不入库）
+├── resource/config/                        # ★ .env（不入库）+ config.yml（入库）
+├── resource/ssl/                           # 开发证书（不入库）
 ├── script/                            # Lua 业务脚本（common/ + server/<服务>/ + debug/，支持热重载）
 ├── cpp_services/                        # C++ 工程：common/ 框架源码 + server/ 4 个进程入口
 ├── go_services/                 # Go 服务（单 go.mod + 公共层 + 业务模块）
@@ -152,8 +152,8 @@ make build               # → bin/login-server(.exe)、mail-server(.exe)、chat
 go test ./... -count=1   # 公共层（含 logging/metrics/etcdclient）与业务模块单测
 go vet ./...
 
-# 改了 res/proto/*.proto 后重新生成 Go 契约
-cd res/proto && ./proto_go.sh        # Windows: proto_go.bat
+# 改了 resource/proto/*.proto 后重新生成 Go 契约
+cd resource/proto && ./proto_go.sh        # Windows: proto_go.bat
 ```
 
 ---
@@ -187,8 +187,12 @@ $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 �
 
 ## 4. 模块四：中间件准备
 
-`db_server` 需要 PG + Redis；跨语言通信需要 NATS；服务发现用 etcd。
+`db_server` 需要 PG + Redis；`game_server` 不直连 Redis（片归属与玩家场景位置都经 NATS 走 db 代理；scene 的 KCP 地址读 etcd 服务发现）；跨语言通信需要 NATS；服务发现用 etcd。
 配置段见 `config.yml` 的 `pgsql:` / `redis:` / `nats:` / `etcd:`。
+
+> **Redis 必须开启 AOF**：片归属 `gb:slices` 是不带 TTL、不容丢的业务状态，只靠 RDB 快照会在宕机时丢归属；
+> 玩家场景位置 `player_scene:<player_id>` 与花名册 `player_route:<player_id>` 带 7 天兜底 TTL，正常下线/离开会条件删除。
+> 启动命令加 `--appendonly yes`（或 redis.conf 里 `appendonly yes`），建议 `appendfsync everysec`。
 
 ### 4.1 期望端口
 
@@ -234,10 +238,10 @@ curl -s http://<HOST>:2379/health                                        # etcd
 该用户需要有 `CREATEDB` 权限。`GB_PG_SCHEMA` 决定所有裸表名 SQL 落到哪个 schema
 （连接串带 `options=-csearch_path=<schema>`，自动重连也带着）。
 
-库与表结构全部由 `res/sql/` 目录决定，配置里不列库名：
+库与表结构全部由 `resource/sql/` 目录决定，配置里不列库名：
 
 ```
-res/sql/
+resource/sql/
   user/   V001__init.sql                      # 目录名 = database 名
   game/   V001__init.sql
           V002__characters_player_index.sql  # 增量迁移示例
@@ -247,11 +251,11 @@ res/sql/
 - 启动 db_server 时：查 `pg_database`，库不存在才 `CREATE DATABASE`（存在就跳过）→ 每库一个连接组
   → 先连组内主连接 → `CREATE SCHEMA IF NOT EXISTS <schema>` → 按 `<schema>.schema_migrations` 顺序执行未跑过的
   `V<序号>__<描述>.sql`，成功后记版本。单个文件一次发送，PG 隐式事务，失败即停并记 ERROR 日志。
-- **加库**：在 `res/sql/` 下加同名目录和 `V001__init.sql`；**改表结构**：加 `V002__*.sql`。
+- **加库**：在 `resource/sql/` 下加同名目录和 `V001__init.sql`；**改表结构**：加 `V002__*.sql`。
   两者都只需改 SQL 文件，config.yml / .env / C++ 代码零改动，重启即生效。
 - 版本号必须从 1 连续、不可重复；目录名与 schema 名须匹配 `^[a-z_][a-z0-9_]*$`（<=63 字符），
   校验不通过直接启动失败。已执行版本不会重跑，改过的历史文件不再生效。
-- `tools/quick_start.py` 生成目录会把 `pgsql.sql_dir` 指回仓库 `res/sql`（与 `lua.dir` 同一套做法），
+- `tools/quick_start.py` 生成目录会把 `pgsql.sql_dir` 指回仓库 `resource/sql`（与 `lua.dir` 同一套做法），
   改 SQL 文件立即生效，不用同步到生成目录。
 - `GB_PG_POOL_SIZE`（`pgsql.pool_size`，默认 1，范围 1..32）决定每个 database 的连接数：
   1 = 单连接旧行为；调大后业务 SQL 在组内 round-robin 分发，某条断开会自动跳过其余连接。
@@ -266,8 +270,8 @@ res/sql/
 
 | 文件 | 职责 | 入库 |
 |---|---|---|
-| `res/config/.env` | 敏感信息：口令、IP、token、URL | ❌（`.gitignore` 忽略，只有 `.env.example` 入库） |
-| `res/config/config.yml` | 结构：端口表、实例表、中间件段、日志、会话、Lua | ✅ |
+| `resource/config/.env` | 敏感信息：口令、IP、token、URL | ❌（`.gitignore` 忽略，只有 `.env.example` 入库） |
+| `resource/config/config.yml` | 结构：端口表、实例表、中间件段、日志、会话、Lua | ✅ |
 
 ```
 进程环境变量 > 实例 .env > config.yml 的 ${KEY} 展开 > 代码默认值
@@ -282,7 +286,7 @@ res/sql/
 ### 5.2 首次生成 `.env`
 
 ```bash
-cp res/config/.env.example res/config/.env
+cp resource/config/.env.example resource/config/.env
 ```
 
 按机器实际填（下面是结构示例，值请替换）：
@@ -433,7 +437,7 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 ```
 
-生成物在 `res/ssl/`，`*.key/.crt/.csr/.srl/.pem` 已被 `.gitignore` 忽略；
+生成物在 `resource/ssl/`，`*.key/.crt/.csr/.srl/.pem` 已被 `.gitignore` 忽略；
 **生产证书由部署系统注入**，不要用开发脚本生成生产凭据。
 
 ---
@@ -444,9 +448,9 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 
 ```
 -t / --type <APP_TYPE>       必需，十进制连续枚举：1=db / 2=game / 3=scene / 4=gateway / 5=login / 6=mail / 7=chat
--r / --res <资源根目录>      指向 res/，程序读 <res>/config/config.yml 与 <res>/config/.env
+-r / --res <资源根目录>      指向 resource/，程序读 <resource>/config/config.yml 与 <resource>/config/.env
 -i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + app_type * stride + (该值 - 1)
--e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <res>/config/.env
+-e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <resource>/config/.env
 -g / --group <1..100>        组号，默认 1；仅 game / gateway 生效（写入 etcd 组键 /gb/groups/<组>/<服务>/<实例>）
 -w / --weight <1..100>       机器权重，默认 1；仅 game 生效（同组在线 game 的 -w 汇总为组权重）
 ```
@@ -467,11 +471,11 @@ start_process.bat -s chat    -t Debug
 ```bash
 # LINUX
 sh start_process.sh -s login -t Debug
-# 其他服务：-s db / -s game / -s scene / -s gateway / -s mail / -s chat；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 res/config/.env）、-g <组号>（默认 1）、-w <权重>（默认 1）
+# 其他服务：-s db / -s game / -s scene / -s gateway / -s mail / -s chat；可加 -i <实例号>（默认 1）、-e <.env 路径>（默认 resource/config/.env）、-g <组号>（默认 1）、-w <权重>（默认 1）
 ```
 
 脚本会：按自身所在目录定位项目根 → 由 `-s` 预设解析 exe 与 `APP_TYPE` → 拼出 `build/<type>/<type>/bin/<exe>`（Go 服务为 `go_services/bin/`）→
-检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口（若有）→ 带 `-t <APP_TYPE> -i <实例号> -r <res> -e <.env>` 启动；
+检查 exe 与 `.env` 存在 → 打印本服务 Lua 入口（若有）→ 带 `-t <APP_TYPE> -i <实例号> -r <resource> -e <.env>` 启动；
 game / gateway 额外带 `-g <组号>`，game 还带 `-w <权重>`（不传分别默认 1）。
 `-n <exe>` 可直接指定可执行文件（配合 `-a <APP_TYPE>`）。`-s` 预设与 `APP_TYPE`：
 
@@ -491,12 +495,12 @@ game / gateway 额外带 `-g <组号>`，game 还带 `-w <权重>`（不传分�
 
 ```bash
 # LINUX（在仓库根）
-build/Debug/Debug/bin/gateway_server -t 4 -r "$PWD/res"
-go_services/bin/login-server -t 5 -r "$PWD/res"
+build/Debug/Debug/bin/gateway_server -t 4 -r "$PWD/resource"
+go_services/bin/login-server -t 5 -r "$PWD/resource"
 
 # WIN
-build\Debug\Debug\bin\gateway_server.exe -t 4 -r "%CD%\res"
-go_services\bin\login-server.exe -t 5 -r "%CD%\res"
+build\Debug\Debug\bin\gateway_server.exe -t 4 -r "%CD%\resource"
+go_services\bin\login-server.exe -t 5 -r "%CD%\resource"
 ```
 
 ### 6.4 预期结果
@@ -545,7 +549,7 @@ token 由 `admin.token: "${GB_ADMIN_TOKEN}"` 注入。**不要暴露到公网**�
 审计日志形如 `[Admin] op=<op> remote=<ip> result=ok|fail|bad_request`。
 
 ```bash
-TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
+TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' resource/config/.env | cut -d= -f2)
 curl -s http://127.0.0.1:30400/healthz
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30400/version
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
@@ -776,9 +780,9 @@ docker compose -f deploy/grafana/docker-compose.yml up -d
 
 对每个 admin 端口依次检查 `/healthz`、`/livez`、`/readyz`、`/metrics`（带 token 且含
 `gb_uptime_seconds`）、`/version`（带 token）。token 自动从 `--token` / `--token-file` /
-`GB_ADMIN_TOKEN` / `deploy/prometheus/secrets/admin_token` / `res/config/.env` 里找。
+`GB_ADMIN_TOKEN` / `deploy/prometheus/secrets/admin_token` / `resource/config/.env` 里找。
 
-默认端口**按 `res/config/config.yml` 动态展开**：读 `port_bases.admin` / `port_stride` /
+默认端口**按 `resource/config/config.yml` 动态展开**：读 `port_bases.admin` / `port_stride` /
 `service_types` / `instances`，按端口公式算出全部实例的 admin 端口（多实例自动覆盖），
 并用 `login1`、`gateway2` 之类标注实例名；解析不到配置才回退到单实例内置值。
 
@@ -791,7 +795,7 @@ python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token 
 期望输出：
 
 ```
-=== gb_server 巡检  host=127.0.0.1  token=res/config/.env:GB_ADMIN_TOKEN ===
+=== gb_server 巡检  host=127.0.0.1  token=resource/config/.env:GB_ADMIN_TOKEN ===
   :30400  gateway  healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
   :30300  scene    healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
   :30200  game     healthz=OK  livez=OK  readyz=OK  metrics=OK  version=OK
@@ -848,7 +852,7 @@ Windows 计划任务用 `python tools\check_health.py --ports ...` 即可（脚�
 | `--db N` / `--game N` / `--scene N` / `--gateway N` / `--login N` / `--mail N` / `--chat N` | 各类实例数（不给参数默认 `--login 3`） |
 | `--service NAME:N` | 通用写法，可重复 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
-| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
+| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `resource/config/` 下） |
 | `--bin-dir DIR` | **C++** 已编译 exe 目录（默认 `build/Debug/Debug/bin`） |
 | `--go-bin-dir DIR` | **Go** 已编译 exe 目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | exe 后缀与启动脚本格式 |
@@ -874,9 +878,9 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 
 ```
 deploy_prod/
-├── res/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g/-w）
-├── res/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
-├── res/config/message_ids.yml  # C++ 必需的消息编号清单
+├── resource/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g/-w）
+├── resource/config/.env             # 共用敏感信息（剔除实例号与两个定位键）
+├── resource/config/message_ids.yml  # C++ 必需的消息编号清单
 ├── script/                     # Lua 脚本（lua.dir: ../script）
 ├── login1/
 │   ├── login-server            # 从 --go-bin-dir 拷贝/链接（C++ 从 --bin-dir）
@@ -896,7 +900,7 @@ C++ 实例：
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
-exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res" -g 1
+exec "$DIR/gateway_server" -t 4 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/resource" -g 1
 ```
 
 game 实例的启动命令会再带 `-w <权重>`；组号和权重来自生成本目录时的 `--group` / `--group-plan` / `--weight-plan`。
@@ -907,10 +911,10 @@ Go 实例（与 C++ 统一 `-t/-i/-e/-r`，另设三个环境变量供配置加�
 #!/bin/sh
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
-export GB_CONFIG_FILE="/abs/path/deploy_prod/res/config/config.yml"
+export GB_CONFIG_FILE="/abs/path/deploy_prod/resource/config/config.yml"
 export GB_ENV_FILE="$DIR/.env"
 export GB_INSTANCE_ID=1
-exec "$DIR/login-server" -t 5 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/res"
+exec "$DIR/login-server" -t 5 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/resource"
 ```
 
 > ⚠️ `-r` / `GB_CONFIG_FILE` 写的是**生成机上的绝对路径**。若把目录拷到另一台机器，
@@ -1022,7 +1026,7 @@ tail -20 logs/gateway/gateway1_*.log
 
 ```bash
 kill -TERM $(cat /var/run/gb_server.pid) && sleep 2
-# 替换二进制与 res/（res/config、res/proto、script/）
+# 替换二进制与 resource/（resource/config、resource/proto、script/）
 nohup ./deploy_prod/start_all.sh > /var/log/gb_server_start.log 2>&1 &
 python tools/check_health.py && echo "发布 OK" || echo "发布失败，回退旧二进制/配置"
 ```
@@ -1042,9 +1046,9 @@ python tests/scripts/run_tests.py all
 # 4 中间件
 cd ~/docker && docker compose up -d && cd -
 # 5 配置
-cp res/config/.env.example res/config/.env && $EDITOR res/config/.env
+cp resource/config/.env.example resource/config/.env && $EDITOR resource/config/.env
 # 6 监控 token
-TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' res/config/.env | cut -d= -f2)
+TOKEN=$(grep -E '^GB_ADMIN_TOKEN=' resource/config/.env | cut -d= -f2)
 sudo mkdir -p /etc/prometheus/secrets && printf '%s' "$TOKEN" | sudo tee /etc/prometheus/secrets/admin_token >/dev/null
 sudo chmod 644 /etc/prometheus/secrets/admin_token   # 运行 Prometheus 的用户（容器内是 nobody）必须可读
 promtool check config deploy/prometheus/prometheus.yml && promtool check rules deploy/prometheus/alert_rules.yml
@@ -1084,7 +1088,7 @@ sleep 3 && python tools/check_health.py --ports 30100,30200,30300,30400
 |---|---|
 | 手册总索引 | [docs/README.md](README.md) |
 | 运维手册（端口/发布回滚/FAQ） | [docs/operations/README.md](operations/README.md) |
-| 配置说明 | [res/config/README.md](../res/config/README.md) |
+| 配置说明 | [resource/config/README.md](../resource/config/README.md) |
 | 部署生成器 / 巡检脚本 | [tools/README.md](../tools/README.md) |
 | Prometheus 接入 | [deploy/prometheus/README.md](../deploy/prometheus/README.md) |
 | Grafana 看板接入（预置数据源 / 看板 / compose） | [deploy/grafana/README.md](../deploy/grafana/README.md)、[deploy/prometheus/README.md 第 7 节](../deploy/prometheus/README.md#7-grafana-看板接入) |

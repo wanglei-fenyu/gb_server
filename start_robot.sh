@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # start_robot.sh - configurable test/load robot
-# Reads res/config/robot.yml by default (including target.login_url).
+# Reads resource/config/robot.yml by default (including target.login_url).
 # Use -login URL or -i ID to override the login target explicitly.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CFG="$ROOT/res/config/config.yml"
+CFG="$ROOT/resource/config/config.yml"
 INSTANCE_ID=""
 EXTRA_ARGS=()
 

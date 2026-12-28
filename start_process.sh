@@ -17,7 +17,7 @@ set -e
 # 项目根目录 = 本脚本所在目录
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$PROJECT_ROOT"
-RES_PATH="$PROJECT_ROOT/res"
+RES_PATH="$PROJECT_ROOT/resource"
 ENV_FILE=""
 
 # 默认值
@@ -38,7 +38,7 @@ show_help() {
     echo "  -i, --instance ID    Instance id 1..100 (default: 1; port = base + app_type*stride + id - 1)"
     echo "  -g, --group ID       Group id 1..100 (default: 1; only game / gateway use it)"
     echo "  -w, --weight N       Machine weight 1..100 (default: 1; only game uses it)"
-    echo "  -e, --env FILE       .env path (default: res/config/.env)"
+    echo "  -e, --env FILE       .env path (default: resource/config/.env)"
     echo "  -a, --app-type N     APP_TYPE value (only meaningful with -n; preset sets it automatically)"
     echo "  -h, --help           Show this help message"
     echo
@@ -240,10 +240,10 @@ if [ ! -f "$CLIENT_EXE" ]; then
     exit 1
 fi
 
-# 敏感值默认从 res/config/.env 读取（进程环境变量优先、.env 兜底）
+# 敏感值默认从 resource/config/.env 读取（进程环境变量优先、.env 兜底）
 if [ ! -f "$ENV_FILE" ]; then
     echo "ERROR: $ENV_FILE not found."
-    echo "       Copy res/config/.env.example to res/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc."
+    echo "       Copy resource/config/.env.example to resource/config/.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc."
     exit 1
 fi
 

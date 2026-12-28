@@ -22,7 +22,7 @@ server_panel.bat
 | `--port N` | `8899` | 面板端口，只监听 `127.0.0.1` |
 | `-t Debug\|Release` | `Debug` | 对应 `build/<类型>/<类型>/bin` 的 C++ 程序 |
 | `-o DIR` | `tools/quickstart` | 和 `quick_start.py` 共用同一份 pid 和配置 |
-| `-c` / `-e` | `res/config/config.yml` / `.env` | 源配置 |
+| `-c` / `-e` | `resource/config/config.yml` / `.env` | 源配置 |
 | `--delay` | `0.3` | 全部启动时相邻实例间隔（秒） |
 | `--no-browser` | 关 | 只起后端，不开窗口 |
 
@@ -188,5 +188,5 @@ POST 都要带 `X-Panel-Token`（令牌在页面源码里）。
 - **切布局提示还有实例在运行**：先「全部停止」再切；切换只影响下次启动。
 - **删不掉某个组 / 保存分组报「xxx 未归属任何 group」**：每组至少要有一个 game 和一个 gateway，
   先把要保留的实例勾到别的组，再删空组。
-- **面板里看不到新加的服务类型**：确认 `tools/services.json` 和 `res/config/config.yml` 的
+- **面板里看不到新加的服务类型**：确认 `tools/services.json` 和 `resource/config/config.yml` 的
   `service_types` 都加了同一条，然后重启面板进程。

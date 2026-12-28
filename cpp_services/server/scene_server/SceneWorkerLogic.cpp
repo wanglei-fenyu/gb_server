@@ -16,7 +16,8 @@ int SceneWorkerLogic::OnStartup()
     worker_label_ = std::to_string(deps_.shard_index + 1);
 
     handlers_ = std::make_shared<gb::scene::SceneHandlers>(
-        shard_, deps_.shards, deps_.shard_index, deps_.shard_count, deps_.group);
+        shard_, deps_.shards, deps_.shard_index, deps_.shard_count, deps_.group,
+        deps_.instance, deps_.kcp_addr);
     // 注册处理器必须在 NetworkManager::Freeze() 之前（App::Run 保证该顺序）。
     handlers_->Register();
 

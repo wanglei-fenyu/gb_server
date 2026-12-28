@@ -10,7 +10,7 @@
   Bearer  GET /version  构建信息       -> 200
 
 token 取值顺序：--token > --token-file > 环境变量 GB_ADMIN_TOKEN >
-                deploy/prometheus/secrets/admin_token > res/config/.env 的 GB_ADMIN_TOKEN
+                deploy/prometheus/secrets/admin_token > resource/config/.env 的 GB_ADMIN_TOKEN
 没有 token 时跳过两个 Bearer 项并给出 WARN（不算失败）。
 
 用法：
@@ -144,7 +144,7 @@ def find_token(explicit: str, token_file: str) -> tuple[str, str]:
     candidates = ([Path(token_file)] if token_file else []) + [
         ROOT / "deploy/prometheus/secrets/admin_token",
         Path("/etc/prometheus/secrets/admin_token"),
-        ROOT / "res/config/.env",
+        ROOT / "resource/config/.env",
     ]
     for p in candidates:
         if not p.is_file():
@@ -176,7 +176,7 @@ def http_get(url: str, token: str, timeout: float) -> tuple[int, str]:
 
 
 def main() -> int:
-    default_ports, app_names = load_admin_endpoints(ROOT / "res/config/config.yml")
+    default_ports, app_names = load_admin_endpoints(ROOT / "resource/config/config.yml")
     ap = argparse.ArgumentParser(description="gb_server admin 端点巡检")
     ap.add_argument("--host", default="127.0.0.1", help="admin 监听地址（默认 127.0.0.1）")
     ap.add_argument("--ports", default=",".join(str(p) for p in default_ports),

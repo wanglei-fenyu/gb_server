@@ -44,7 +44,7 @@ bool ValidateUsername(const std::string& username, std::string& err);
 /// 密码：8..128 字节，禁止空白字符。
 bool ValidatePassword(const std::string& password, std::string& err);
 
-/// 由用户名稳定生成玩家 ID（FNV-1a，与选址 hash 同源；注册与登录必须得到同一值）。
-uint64_t MakePlayerId(const std::string& username);
+// 玩家 ID 由 AuthService 在注册时通过 common 的雪花生成器分配
+// （APP_DB + db 实例号，见 misc/snowflake.h）；登录按 username 查 players 拿回同一 ID。
 
 } // namespace gb::db

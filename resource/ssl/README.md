@@ -1,4 +1,4 @@
-# res/ssl — 仅开发/测试用自签证书
+# resource/ssl — 仅开发/测试用自签证书
 
 > 📖 项目手册总索引：[docs/README.md](../../docs/README.md)。
 

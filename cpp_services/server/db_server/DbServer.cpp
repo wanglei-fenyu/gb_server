@@ -11,6 +11,9 @@
 #include "security/token.h"
 #include <glaze/glaze.hpp>
 #include "misc/config_loader.h"
+#include "middleware/postgres/db_result.h"
+#include "middleware/postgres/db_value.h"
+#include "middleware/redis/redis_config_loader.h"
 #include "pg_catalog.h"
 #include "pg_cluster.h"
 #include <chrono>
@@ -183,79 +186,6 @@ bool LoadDbConfig(gb::DbConfig& cfg, std::string& schema, std::string& sql_dir,
     return true;
 }
 
-/// 从 config.yml 的 redis: 段加载并校验 Redis 配置。
-bool LoadRedisConfig(RedisConfig& cfg, std::string& err)
-{
-    auto* loader = gb::config::ConfigLoader::Instance();
-    if (!loader->Load(err))
-        return false;
-
-    auto text = [&](const std::string& path) -> std::string {
-        std::string v;
-        (void)loader->GetString(path, v, err, false);
-        return v;
-    };
-
-    cfg = RedisConfig{};
-    cfg.host = text("redis.host");
-    if (cfg.host.empty())
-    {
-        err = "config.yml: redis.host 缺失或为空";
-        return false;
-    }
-    const std::string port_str = text("redis.port");
-    if (!port_str.empty())
-    {
-        if (!strutil::parse_port(port_str, cfg.port))
-        {
-            err = "config.yml: redis.port 非法: \"" + port_str + "\"（应为 1..65535）";
-            return false;
-        }
-    }
-    else
-        cfg.port = 6379;
-
-    {
-        const std::string raw_password = text("redis.password");
-        cfg.password.clear();
-        if (!raw_password.empty())
-        {
-            std::string pwd_err;
-            if (!gb::config::ResolveSecret(raw_password, cfg.password, pwd_err))
-            {
-                err = "config.yml: redis.password: " + pwd_err;
-                return false;
-            }
-        }
-        auto is_loopback = [](const std::string& h) {
-            return h == "127.0.0.1" || h == "localhost" || h == "::1";
-        };
-        if (cfg.password.empty() && !is_loopback(cfg.host))
-        {
-            err = "config.yml: redis.password 为空：非本机 Redis（" + cfg.host +
-                  "）必须配置密码（在 .env 中设置 GB_REDIS_PASSWORD）";
-            return false;
-        }
-    }
-
-    auto parse_int_field = [&](const std::string& path, int& out, int lo, int hi) -> bool {
-        int v = 0;
-        if (!loader->GetInt(path, v, lo, hi, err, false))
-            return false;
-        if (v != 0 || loader->Has(path))
-            out = v;
-        return true;
-    };
-    if (!parse_int_field("redis.db", cfg.db_index, 0, 15))
-        return false;
-    if (!parse_int_field("redis.pool_size", cfg.pool_size, 1, 64))
-        return false;
-    if (!parse_int_field("redis.timeout", cfg.timeout_ms, 100, 600000))
-        return false;
-    err.clear();
-    return true;
-}
-
 } // namespace
 
 DbServer::DbServer(int argc, char* argv[])
@@ -310,7 +240,7 @@ int DbServer::OnServerInit()
         return -1;
     }
     RedisConfig redis_cfg;
-    if (!LoadRedisConfig(redis_cfg, cfg_err))
+    if (!gb::LoadRedisConfig(redis_cfg, cfg_err))
     {
         LOG_ERROR("DbServer: invalid redis config: {}", cfg_err);
         return -1;
@@ -352,11 +282,15 @@ int DbServer::OnServerInit()
         std::make_shared<gb::db::EtcdGatewayDirectory>(service_directory_, group_ring_);
     auth_service_ = std::make_shared<gb::db::AuthService>(
         pg_cluster_->Get("user"), redis_pool_.get(), gateway_directory_,
-        session_ttl_sec_, auth_metrics_);
+        session_ttl_sec_, gb::config::ConfigLoader::Instance()->InstanceId(),
+        auth_metrics_);
     gb::db::RouteOptions ropts;
     ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
     route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_.get(), ropts);
+    gb::db::SceneStoreOptions sopts;
+    sopts.ttl_sec = runtime_cfg_->player_route.ttl_sec; // 与玩家路由同档长 TTL（默认 7 天兜底）
+    scene_store_ = std::make_shared<gb::db::SceneStore>(redis_pool_.get(), sopts);
     const size_t shard_count = WorkerShardCount();
     shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
         auto state   = std::make_shared<gb::db::DbShard>();
@@ -368,6 +302,7 @@ int DbServer::OnServerInit()
         deps.ring    = group_ring_;
         deps.runtime = runtime_cfg_;
         deps.games   = service_directory_;
+        deps.scenes  = scene_store_;
         state->nats_handlers = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
         return state;
     });
@@ -650,16 +585,48 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                                          ApiResponse{1, "internal error"});
                                 return;
                             }
-                            // 缓存地址已离线 / 缺失时实时读 etcd 在线快照重选，
-                            // 与 /api/login 的 gateway 选择规则保持一致。
-                            if (gateway_directory_ &&
-                                (gateway.empty() || !gateway_directory_->IsOnline(gateway)))
+                            // 缓存地址在线就直接返回，无需查库
+                            if (!gateway_directory_ ||
+                                (!gateway.empty() && gateway_directory_->IsOnline(gateway)))
                             {
-                                gateway = gateway_directory_->PickForPlayer(
-                                    gb::db::MakePlayerId(username));
+                                SendJson(res, gb::http::StatusCode::success_ok,
+                                         DataResponse<SessionData>{0, "ok", SessionData{username, gateway}});
+                                return;
                             }
-                            SendJson(res, gb::http::StatusCode::success_ok,
-                                     DataResponse<SessionData>{0, "ok", SessionData{username, gateway}});
+                            // 缓存地址已离线 / 缺失：按 username 查真实 player_id 后实时读
+                            // etcd 在线快照重选，与登录时的 gateway 选择规则保持一致
+                            // （玩家 ID 是注册时分配的雪花值，不能再用 username 哈希代替）。
+                            std::shared_ptr<gb::PgConnectionGroup> user_db =
+                                pg_cluster_ ? pg_cluster_->Get("user") : nullptr;
+                            if (!user_db)
+                            {
+                                LOG_WARN("DbServer: session verify player lookup unavailable");
+                                SendJson(res, gb::http::StatusCode::success_ok,
+                                         DataResponse<SessionData>{0, "ok", SessionData{username, gateway}});
+                                return;
+                            }
+                            std::vector<gb::DbValue> params{gb::DbValue(username)};
+                            user_db->AsyncQuery("SELECT player_id FROM players WHERE username=$1",
+                                params,
+                                [this, res, username, gateway](gb::DbResult pr) {
+                                    std::string chosen = gateway;
+                                    if (!pr.is_ok())
+                                    {
+                                        LOG_WARN("DbServer: session verify player lookup failed: {}",
+                                                 pr.error().message);
+                                    }
+                                    else if (pr.rows_count() > 0)
+                                    {
+                                        gb::DbRow row = pr.next();
+                                        const uint64_t player_id =
+                                            static_cast<uint64_t>(row["player_id"].as_int64());
+                                        if (player_id != 0 && gateway_directory_)
+                                            chosen = gateway_directory_->PickForPlayer(player_id);
+                                    }
+                                    SendJson(res, gb::http::StatusCode::success_ok,
+                                             DataResponse<SessionData>{0, "ok",
+                                                                       SessionData{username, chosen}});
+                                });
                         });
                 });
         });

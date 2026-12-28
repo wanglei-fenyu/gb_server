@@ -16,7 +16,7 @@
 // 会错位，或者收到 Go 的消息时前 30 字节被当成 Meta 吃掉。
 //
 // 业务 body 的编码由具体契约决定：
-//   - 与 C++ 的 protobuf 接口：body 为序列化后的 proto 字节（见 res/proto/）
+//   - 与 C++ 的 protobuf 接口：body 为序列化后的 proto 字节（见 resource/proto/）
 //   - 纯 Go 内部/HTTP 透传：建议 UTF-8 JSON，便于调试
 package protocol
 

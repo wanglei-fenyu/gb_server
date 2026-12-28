@@ -25,7 +25,7 @@ fmt 风格变参，不用自己拼字符串。所有宏都走 `GB_LOG_CALL`，�
 
 示例：`DbServer.cpp:403|tid=aabb...| DbServer: http request POST /api/login from 127.0.0.1`。
 
-## 配置（`res/config/config.yml` 的 `log:` 段）
+## 配置（`resource/config/config.yml` 的 `log:` 段）
 
 ```yaml
 log:

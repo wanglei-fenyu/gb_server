@@ -2,8 +2,8 @@
 // ============================================================================
 // server/db_server/pg_catalog.h — SQL 文件目录契约（纯逻辑，不碰 PG / 网络）
 //
-// 唯一事实源是 res/sql/ 目录：
-//   res/sql/<database>/V<序号>__<描述>.sql
+// 唯一事实源是 resource/sql/ 目录：
+//   resource/sql/<database>/V<序号>__<描述>.sql
 //     - 目录名 = PostgreSQL 的 database 名（user / game / order ...）
 //     - 文件名 = migration 版本，按序号升序执行，从 1 开始连续
 // 加一个库 = 加一个目录；改表结构 = 加一个 V002__*.sql；配置零改动。

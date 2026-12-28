@@ -1,6 +1,5 @@
 #include "auth_logic.h"
 
-#include "player_picker.h"
 #include "security/credentials.h"
 
 namespace gb::db
@@ -29,11 +28,6 @@ bool ValidateUsername(const std::string& username, std::string& err)
 bool ValidatePassword(const std::string& password, std::string& err)
 {
     return gb::security::ValidatePassword(password, err);
-}
-
-uint64_t MakePlayerId(const std::string& username)
-{
-    return gb::PlayerPicker::Hash("player:" + username);
 }
 
 } // namespace gb::db

@@ -43,7 +43,7 @@ gateway_server ──▶ game_server / scene_server   （同机或跨进程，�
 每个 C++ 进程还有一个**运维管理端口**（看指标、探活、热更 Lua）：
 db `30100`、game `30200`、scene `30300`、gateway `30400`。
 端口统一按 `基准端口 + 服务类型×100 + (实例号-1)` 算，**实例 2 全部 +1**（game2 是 30201，以此类推）。
-规则细节看 [配置说明](res/config/README.md)。
+规则细节看 [配置说明](resource/config/README.md)。
 
 ---
 
@@ -56,7 +56,7 @@ db `30100`、game `30200`、scene `30300`、gateway `30400`。
 
 ```bash
 ./tools/init_env.sh        # Windows 用 tools\init_env.bat
-# 它会把 res/config/.env 补全并生成随机 GB_ADMIN_TOKEN；
+# 它会把 resource/config/.env 补全并生成随机 GB_ADMIN_TOKEN；
 # 你只需要按实际改 PG / Redis / NATS / etcd 地址、GB_PG_PASSWORD、GB_REDIS_PASSWORD、GB_ADVERTISE_IP（本机内网 IP）
 ```
 
@@ -125,7 +125,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 
 ## 上手前记住这几件事
 
-- **配置分两份**：`res/config/.env` 放敏感信息（口令、IP、token），`res/config/config.yml` 放结构并用 `${KEY}` 引用它。进程环境变量优先于 `.env`。
+- **配置分两份**：`resource/config/.env` 放敏感信息（口令、IP、token），`resource/config/config.yml` 放结构并用 `${KEY}` 引用它。进程环境变量优先于 `.env`。
 - **启动前必须有 `GB_ADMIN_TOKEN`**（至少 16 字符）；`db_server` 还必须要有 PG / Redis 口令。缺了会直接退出并说明原因。
 - **一个 C++ 进程里跑着多个 Worker 线程**：每个 Worker 有自己的帧循环和 Lua 状态。玩家消息按 `player_id` 固定落在同一个 Worker 上（不用到处加锁）。`config.yml` 的 `worker.<服务>` 决定数量，默认 1（当前仓库 game=4、gateway=4、scene=2、db=2）。
 - **主线程不跑玩家业务**：只有 `uid == 0` 的系统消息、HTTP 默认请求会进主线程。主线程的 Lua 入口是 `script/common/main_worker.lua`，可以用 `config.yml` 的 `lua.main_entry` 换成别的脚本。
@@ -142,8 +142,8 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 | `cpp_services/server/` | 各 C++ 服务入口与业务逻辑：`db_server` / `game_server` / `scene_server` / `gateway_server` |
 | `go_services/` | Go 服务：`login` / `mail` / `chat`，公共层在 `internal/common` |
 | `script/` | Lua 业务脚本 |
-| `res/` | 配置（`config.yml`、`.env.example`）、协议 `.proto`、证书等资源 |
-| `protobuf/` | 由 `res/proto/*.proto` 生成的 C++ 代码（别手改） |
+| `resource/` | 配置（`config.yml`、`.env.example`）、协议 `.proto`、证书等资源 |
+| `protobuf/` | 由 `resource/proto/*.proto` 生成的 C++ 代码（别手改） |
 | `deploy/` | 监控：Prometheus 抓取/告警、Grafana 数据源与看板、上线清单 |
 | `tests/` | C++ 单测与基准、Lua 单测与集成测试 |
 | `tools/` | 工具脚本：`init_env`、`quick_start`、`gen_deploy`、`check_health`、启服面板、证书/协议生成 |
@@ -161,7 +161,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 | 从零部署一遍 | [全流程教程](docs/DEPLOY_GUIDE.md) |
 | 用脚本启停 / 多实例 | [启动与部署脚本手册](docs/SCRIPTS.md)、[启服面板手册](docs/PANEL.md) |
 | 起 Prometheus + Grafana | [监控栈上线操作清单](deploy/MONITORING_CHECKLIST.md) |
-| 改配置、端口、`.env` | [配置说明](res/config/README.md)、[运维手册](docs/operations/README.md) |
+| 改配置、端口、`.env` | [配置说明](resource/config/README.md)、[运维手册](docs/operations/README.md) |
 | 改 Lua 脚本 / 热更新 | [脚本说明](script/README.md)、[Lua 实现手册](cpp_services/common/script/README.md) |
 | 查 NATS subject / 消息发给谁 | [NATS 路由规范](docs/NATS_ROUTING.md) |
 | 看线程/消息/RPC/路由机制 | [架构与模块手册（深入篇）](docs/ARCHITECTURE.md) |

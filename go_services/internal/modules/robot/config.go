@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config 是 res/config/robot.yml 的完整结构。
+// Config 是 resource/config/robot.yml 的完整结构。
 type Config struct {
 	Target      TargetConfig                  `yaml:"target"`
 	Run         RunConfig                     `yaml:"run"`

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 由 res/proto/*.proto 生成 Go 侧 protobuf 代码到 go_services/protobuf/。
+# 由 resource/proto/*.proto 生成 Go 侧 protobuf 代码到 go_services/protobuf/。
 # 与 C++ 侧 proto.sh 对应；proto.sh 会在末尾自动调用本脚本。
 set -euo pipefail
 cd "$(dirname "$0")"

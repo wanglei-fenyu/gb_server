@@ -5,7 +5,7 @@
 // 调度器、配置解析、报告均无需改动。
 package cases
 
-// 用例编号清单（只增不复用，与 res/config/message_ids.yml 同一规矩）。
+// 用例编号清单（只增不复用，与 resource/config/message_ids.yml 同一规矩）。
 const (
 	IDRegister      = 1  // 注册账号（POST /api/register）
 	IDLogin         = 2  // 登录并拿到 player_id / token / gateway

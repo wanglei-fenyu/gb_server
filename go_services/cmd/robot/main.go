@@ -1,6 +1,6 @@
 // cmd/robot — 可配置用例链的测试与压测机器人。
 //
-// 默认读取 res/config/robot.yml（可用 -config 指定），按 run.cases 编号数组顺序
+// 默认读取 resource/config/robot.yml（可用 -config 指定），按 run.cases 编号数组顺序
 // 执行用例；每个虚拟用户独立顺序执行，支持账号范围、并发、爬坡、思考时间、
 // 限流、熔断与分用例延迟报告。旧参数 -u/-p/-n/-payload/-timeout 仍可直接使用，
 // 未找到配置文件时自动回退为原来的单账号全链路自测，兼容 CI 巡检。
@@ -23,7 +23,7 @@ import (
 
 func main() {
 	var (
-		configPath  = flag.String("config", "", "robot.yml 路径（留空自动查找 res/config/robot.yml）")
+		configPath  = flag.String("config", "", "robot.yml 路径（留空自动查找 resource/config/robot.yml）")
 		loginURL    = flag.String("login", "http://127.0.0.1:18500", "login 服务 HTTP 地址")
 		username    = flag.String("u", "robot", "单账号模式的测试账号（覆盖 accounts）")
 		password    = flag.String("p", "robot_pass", "单账号模式的密码（覆盖 accounts）")
@@ -188,7 +188,7 @@ func findDefaultConfig() string {
 	dir, err := os.Getwd()
 	if err == nil {
 		for i := 0; i <= 6; i++ {
-			p := filepath.Join(dir, "res", "config", "robot.yml")
+			p := filepath.Join(dir, "resource", "config", "robot.yml")
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				return p
 			}
@@ -202,7 +202,7 @@ func findDefaultConfig() string {
 	if exe, err := os.Executable(); err == nil {
 		dir := filepath.Dir(exe)
 		for i := 0; i <= 4; i++ {
-			p := filepath.Join(dir, "res", "config", "robot.yml")
+			p := filepath.Join(dir, "resource", "config", "robot.yml")
 			if st, err := os.Stat(p); err == nil && !st.IsDir() {
 				return p
 			}

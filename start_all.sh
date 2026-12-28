@@ -47,7 +47,7 @@ if [ "$WEIGHT" -lt 1 ] || [ "$WEIGHT" -gt 100 ]; then
     echo "ERROR: Weight must be 1..100, got $WEIGHT"; exit 2
 fi
 
-RES="$ROOT/res"
+RES="$ROOT/resource"
 ENV_FILE="$RES/config/.env"
 CFG_FILE="$RES/config/config.yml"
 BIN_DIR="$ROOT/build/$BUILD_TYPE/$BUILD_TYPE/bin"
@@ -55,7 +55,7 @@ GO_BIN_DIR="$ROOT/go_services/bin"
 
 if [ ! -f "$ENV_FILE" ]; then
     echo "ERROR: $ENV_FILE not found."
-    echo "       cp res/config/.env.example res/config/.env and fill required keys."
+    echo "       cp resource/config/.env.example resource/config/.env and fill required keys."
     exit 1
 fi
 if [ ! -f "$CFG_FILE" ]; then

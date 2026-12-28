@@ -14,7 +14,7 @@
 ```
 
 端口按 `port_bases[kind] + app_type * port_stride + (instance_id - 1)` 从
-`res/config/config.yml` 计算；有 `-r` 时取 `<res>/config/config.yml`，否则向上最多 6 层查找。
+`resource/config/config.yml` 计算；有 `-r` 时取 `<resource>/config/config.yml`，否则向上最多 6 层查找。
 找不到 config.yml 时回退纯环境变量模式（端口由 `SVC_HTTP_ADDR` 决定，仅适合本地调试）。
 
 启动流程固定：加载并校验配置 → 初始化 zap/lumberjack 日志 + `gb_go_*` 指标注册表 → 连 NATS
@@ -28,7 +28,7 @@
 |---|---|---|
 | Go | 1.26+（`nats.go v1.56` 要求） | `go version` |
 | NATS | 有一个可达的 NATS 服务 | `GB_NATS_URL` 所指地址可达 |
-| 配置 | 根 `res/config/.env` 已按 `.env.example` 填好 | `ls res/config/.env` |
+| 配置 | 根 `resource/config/.env` 已按 `.env.example` 填好 | `ls resource/config/.env` |
 | 工具 | `curl` | `curl --version` |
 
 > 只跑单元测试不需要 NATS / etcd：`cd go_services && go test ./...`。
@@ -51,9 +51,9 @@ go build -trimpath -o bin/chat-server  ./cmd/chat
 go build -trimpath -o bin/robot        ./cmd/robot    # 全链路自测机器人（可选）
 
 # 手动启动（平时直接用根目录的 quick_start.sh / start_all.sh 即可）
-./bin/login-server -t 5 -i 1 -e ../../res/config/.env -r ../../res
-./bin/mail-server  -t 6 -i 1 -e ../../res/config/.env -r ../../res
-./bin/chat-server  -t 7 -i 1 -e ../../res/config/.env -r ../../res
+./bin/login-server -t 5 -i 1 -e ../../resource/config/.env -r ../../resource
+./bin/mail-server  -t 6 -i 1 -e ../../resource/config/.env -r ../../resource
+./bin/chat-server  -t 7 -i 1 -e ../../resource/config/.env -r ../../resource
 ```
 
 启动日志应出现 `服务已启动 app_type=6 service=mail instance=1 http=[::]:18600 ...`。
@@ -84,7 +84,7 @@ game(`gb.game.<g>.<i>.player.login`) → 返回该 game 同组的 gate 地址；
 
 ### A. 本地最快：纯环境变量模式
 
-不接 `config.yml`（从一个不含 `res/config/config.yml` 的目录启动），回退纯 env 模式：
+不接 `config.yml`（从一个不含 `resource/config/config.yml` 的目录启动），回退纯 env 模式：
 
 ```bash
 SVC_NATS_URL=nats://127.0.0.1:4222 SVC_HTTP_ADDR=127.0.0.1:18080 \
@@ -95,7 +95,7 @@ SVC_NATS_URL=nats://127.0.0.1:4222 SVC_HTTP_ADDR=127.0.0.1:18080 \
 
 ### B. 接根配置（推荐，与 C++ 一致）
 
-见第 2 节。`-r` 指向项目根 `res`，`-e` 指向 `res/config/.env`，`-t` 决定端口块、服务名与 NATS 队列组。
+见第 2 节。`-r` 指向项目根 `res`，`-e` 指向 `resource/config/.env`，`-t` 决定端口块、服务名与 NATS 队列组。
 
 ### C. 多实例 / 生产：部署生成器
 
@@ -107,8 +107,8 @@ python tools/gen_deploy.py --login 1 --mail 1 --chat 2 --platform linux \
 ./deploy_prod/start_all.sh
 ```
 
-生成器会重写 `deploy_prod/res/config/config.yml` 的 `instances:` 段、写共用 `res/config/.env`、
-为每个实例写专属 `.env`，并生成启动脚本（统一 `-t <APP_TYPE> -i <实例号> -e <.env> -r <res>`）。
+生成器会重写 `deploy_prod/resource/config/config.yml` 的 `instances:` 段、写共用 `resource/config/.env`、
+为每个实例写专属 `.env`，并生成启动脚本（统一 `-t <APP_TYPE> -i <实例号> -e <.env> -r <resource>`）。
 C++ 与 Go 混合部署时一次指定即可：
 
 ```bash
@@ -159,7 +159,7 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 改 `.env` / `config.yml` 后**必须重启进程**（只有 Lua 脚本与日志级别支持运行时变更）。
 
 日志写成 `<日志根>/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`，和 C++ 同一套命名。
-`SVC_LOG_DIR` / `log.dir` 写相对路径时按 `config.yml` 位置（`<根>/res/config/config.yml`）
+`SVC_LOG_DIR` / `log.dir` 写相对路径时按 `config.yml` 位置（`<根>/resource/config/config.yml`）
 向上推出项目根再拼；纯环境变量模式没有 config.yml，就按当前目录解析。绝对路径原样使用。
 
 ### 4.3 端口公式
@@ -265,7 +265,7 @@ Go 服务没有单独的 admin 端口，管理端点挂在 `go_http` 上，所�
 `NewDispatcher()` + `Register(msgids.TypeXxx, handler)` 按 `meta.Type` 二次分发，
 HTTP 入口仍按路径注册、调 `Call` 时带上对应消息编号（不要传 0）。
 body 编码由接口契约决定：对接 C++ protobuf 接口时是
-序列化后的 proto 字节（契约放 `res/proto/<domain>.proto`，生成物在 `go_services/protobuf/`），
+序列化后的 proto 字节（契约放 `resource/proto/<domain>.proto`，生成物在 `go_services/protobuf/`），
 纯内部接口可用 JSON。生成方式见 [protobuf/README.md](protobuf/README.md)。
 
 ---
@@ -278,8 +278,8 @@ body 编码由接口契约决定：对接 C++ protobuf 接口时是
 cd go_services
 docker build --build-arg SERVICE=login -t gbserver/login .
 docker run --rm -p 18500:18500 \
-  -v /path/to/res/config:/app/res/config:ro \
-  gbserver/login -t 5 -i 1 -e /app/res/config/.env -r /app/res
+  -v /path/to/resource/config:/app/resource/config:ro \
+  gbserver/login -t 5 -i 1 -e /app/resource/config/.env -r /app/resource
 ```
 
 mail / chat 分别用 `-t 6` / `-t 7` 与 `18600` / `18700`。
@@ -293,7 +293,7 @@ mail / chat 分别用 `-t 6` / `-t 7` 与 `18600` / `18700`。
 |---|---|---|
 | `-t=6 与可执行文件编译的服务类型 APP_TYPE=7 不一致` | 把 chat-server 当 mail 启动 | 用对应 exe，或改 `-t` 与编译类型一致 |
 | `配置校验失败: config.yml 未找到端点: app_type=6, kind=go_http` | 该类型未在 `service_types`/`instances` 登记 | 在 `config.yml` 补登记，或核对 `-t` |
-| `端口是 :8080，配置像没生效` | 没找到 `config.yml`，静默回退纯 env 模式 | 显式传 `-r <res>`，看启动日志里的 `http=` |
+| `端口是 :8080，配置像没生效` | 没找到 `config.yml`，静默回退纯 env 模式 | 显式传 `-r <resource>`，看启动日志里的 `http=` |
 | `端口冲突 18600 — ...` | 端口表里两个端点撞了 | 调 `port_bases` / `port_stride` / `instances` |
 | `readyz` 返回 503 | NATS 未连上 | 检查 `GB_NATS_URL` / 网络；运行期断线自动重连 |
 | `/metrics` 或 `/admin/log/level` 返回 401 | 配了 `admin.token` 但没带 Bearer | 请求头加 `Authorization: Bearer $GB_ADMIN_TOKEN` |
@@ -313,7 +313,7 @@ go test ./...                                   # 单测（不需要 NATS/etcd�
 go vet ./...                                    # 静态检查
 make build                                      # 构建全部 Go 服务（Windows 无 make 用 go build，见第 2 节）
 SVC_TEST_NATS_URL=nats://host:4222 go test ./internal/common/natsclient -run Integration -v
-cd res/proto && ./proto_go.sh                    # 重新生成 go_services/protobuf/*.pb.go
+cd resource/proto && ./proto_go.sh                    # 重新生成 go_services/protobuf/*.pb.go
 python3 ../tools/gen_deploy.py --login 1 --mail 1 --chat 1 --go-bin-dir go_services/bin  # 项目根执行
 ```
 
@@ -323,7 +323,7 @@ python3 ../tools/gen_deploy.py --login 1 --mail 1 --chat 1 --go-bin-dir go_servi
 
 `cmd/robot` 与 `internal/modules/robot` 与其他 Go 服务同构（复用 `common/msgids`、
 `common/protocol`、`common/tcpframe`），区别只是**主动发起请求的客户端**：不监听 HTTP、不注册 etcd，
-按 `res/config/robot.yml` 的用例编号数组执行，成功打印 `PASS` 并返回 0，适合 CI / 本地一键自测与压测。
+按 `resource/config/robot.yml` 的用例编号数组执行，成功打印 `PASS` 并返回 0，适合 CI / 本地一键自测与压测。
 
 ```bash
 # 先启动整套服务（项目根）
@@ -339,7 +339,7 @@ start_robot.bat                     # Linux 用 ./start_robot.sh
 # 覆盖用例、账号、并发与时长
 start_robot.bat -cases 5 -concurrency 50 -duration 60s -u robot -p robot_pass
 # 或直接
-go_services/bin/robot -login http://127.0.0.1:18500 -config res/config/robot.yml -cases @gate_echo
+go_services/bin/robot -login http://127.0.0.1:18500 -config resource/config/robot.yml -cases @gate_echo
 ```
 
 ### 用例编号与扩展
@@ -384,7 +384,7 @@ go_services/bin/robot.exe -keep-alive=false -cases 1,2,3,7,8,9,10,11 \
 并在 `init()` 调用 `robot.Register`；编号登记在 `cases/ids.go`，配置层、调度器与报告无需改动。
 `run.cases` 可混用编号与 `@场景名`（场景定义在 `robot.yml` 的 `scenarios`）。
 
-### 配置要点（`res/config/robot.yml`）
+### 配置要点（`resource/config/robot.yml`）
 
 - `accounts.mode`：`fixed`（列表，支持 `user:pass`）/ `range`（前缀+起止+补零）/ `file`（CSV）/ `random`；
   多机压测用 `shard_index` / `shard_total` 切分账号池，避免撞号。

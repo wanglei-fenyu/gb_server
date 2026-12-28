@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""init_env.py — 从 res/config/.env.example 生成/补全 res/config/.env。
+"""init_env.py — 从 resource/config/.env.example 生成/补全 resource/config/.env。
 
-幂等：已有 res/config/.env 时保留已填值，只补缺失项并清理模板遗留项：
+幂等：已有 resource/config/.env 时保留已填值，只补缺失项并清理模板遗留项：
   1. 补 GB_ADVERTISE_IP（优先 --host-ip > 已有有效值 > 自动探测本机出口 IP），
      以及 GB_BIND_IP / 中间件 host、port、URL / GB_INSTANCE_ID 等缺失默认值；
   2. 移除 SVC_NAME / SVC_NATS_QUEUE（Go 服务按服务类型自动推导服务名与队列组，
@@ -14,7 +14,7 @@
 用法：
   python tools/init_env.py --host-ip 192.168.31.186
   python tools/init_env.py --force-token
-  python tools/init_env.py --env res/config/.env --example res/config/.env.example
+  python tools/init_env.py --env resource/config/.env --example resource/config/.env.example
 """
 from __future__ import annotations
 
@@ -75,11 +75,11 @@ def detect_lan_ip() -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="生成/补全 res/config/.env 并同步 Prometheus token")
-    ap.add_argument("--env", default=str(ROOT / "res" / "config" / ".env"),
-                    help="目标 .env（默认 res/config/.env）")
-    ap.add_argument("--example", default=str(ROOT / "res" / "config" / ".env.example"),
-                    help="模板路径（默认 res/config/.env.example）")
+    ap = argparse.ArgumentParser(description="生成/补全 resource/config/.env 并同步 Prometheus token")
+    ap.add_argument("--env", default=str(ROOT / "resource" / "config" / ".env"),
+                    help="目标 .env（默认 resource/config/.env）")
+    ap.add_argument("--example", default=str(ROOT / "resource" / "config" / ".env.example"),
+                    help="模板路径（默认 resource/config/.env.example）")
     ap.add_argument("--host-ip", default="", help="对外宣告 IP（写入 GB_ADVERTISE_IP，并作为各中间件默认 host）")
     ap.add_argument("--force-token", action="store_true", help="强制重新生成 GB_ADMIN_TOKEN")
     ap.add_argument("--skip-prometheus-token", action="store_true",

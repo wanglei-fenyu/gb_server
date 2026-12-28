@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-// Go 生成物输出包（go_services/protobuf/msg.pb.go），由 res/proto/proto_go.sh|bat 生成。
+// Go 生成物输出包（go_services/protobuf/msg.pb.go），由 resource/proto/proto_go.sh|bat 生成。
 option go_package = "gbserver/go_services/protobuf;msgpb";
 
 // ---- 兼容保留：早期全链路 echo 压测 ----
@@ -57,6 +57,42 @@ message RouteReply {
     string gate_addr = 6;
     uint64 epoch = 7;
     string subject = 8;
+}
+
+// ---- 场景片归属与玩家场景位置（game/scene -> db，gb.db.req）----
+// 片归属 hash gb:slices：field=slice_id，value=SliceRoute JSON。
+// 首次进入时 game 带候选 scene 请求解析，db 在一条 Lua 里 HGET/HSETNX 直接返回权威归属，
+// 不再发 pub/sub 通知（调用方每次需要时现查，不做本地快照）。
+message SliceResolveReq {
+    uint64 slice_id       = 1;
+    int32  scene_instance = 2; // 首次分配候选 scene 实例（已登记时忽略）
+    string kcp_addr       = 3; // 候选 scene 的 KCP 直连地址
+    uint64 epoch          = 4;
+}
+message SliceResolveResp {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 slice_id       = 3;
+    int32  scene_instance = 4;
+    string kcp_addr       = 5;
+    uint64 epoch          = 6;
+}
+
+// 玩家场景位置 player_scene:<player_id>：覆盖写玩家当前所在 scene 与片，
+// 进/切场景成功后写，离开/离线按 scene_instance + slice_id 条件删。
+message ScenePresenceRequest {
+    uint64 player_id      = 1;
+    uint64 slice_id       = 2;
+    int32  scene_instance = 3;
+    string kcp_addr       = 4; // Bind 时必填，Unbind 忽略
+}
+message ScenePresenceReply {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 player_id      = 3;
+    uint64 slice_id       = 4;
+    int32  scene_instance = 5;
+    string kcp_addr       = 6;
 }
 
 // ---- 玩家登录通知（login -> 指定 game 实例） ----

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 生成/补全 res/config/.env，并同步 deploy/prometheus/secrets/admin_token（等价于 tools/init_env.bat）。
+# 生成/补全 resource/config/.env，并同步 deploy/prometheus/secrets/admin_token（等价于 tools/init_env.bat）。
 #
 # 幂等：已有 .env 时保留已填值；补 GB_ADVERTISE_IP / 中间件默认值、清理模板遗留的
 # SVC_NAME / SVC_NATS_QUEUE、占位 token 自动替换为随机值。

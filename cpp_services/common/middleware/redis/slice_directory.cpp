@@ -1,4 +1,4 @@
-#include "middleware/etcd/slice_directory.h"
+#include "middleware/redis/slice_directory.h"
 
 #include <glaze/glaze.hpp>
 
@@ -35,22 +35,18 @@ bool SliceId::IsKnownType(uint32_t type)
            type <= static_cast<uint32_t>(SliceType::Match);
 }
 
-std::string SliceDirectory::Key(uint64_t slice_id)
+std::string SliceDirectory::Field(uint64_t slice_id)
 {
-    return std::string(kKeyPrefix) + std::to_string(slice_id);
+    return std::to_string(slice_id);
 }
 
-uint64_t SliceDirectory::SliceIdFromKey(const std::string& key)
+uint64_t SliceDirectory::SliceIdFromField(const std::string& field)
 {
-    const std::string prefix(kKeyPrefix);
-    if (key.size() <= prefix.size() || key.compare(0, prefix.size(), prefix) != 0)
-        return 0;
-    const std::string tail = key.substr(prefix.size());
-    if (tail.empty() || tail.find('/') != std::string::npos)
+    if (field.empty())
         return 0;
     uint64_t id = 0;
-    const auto [ptr, ec] = std::from_chars(tail.data(), tail.data() + tail.size(), id);
-    if (ec != std::errc{} || ptr != tail.data() + tail.size() || id == 0)
+    const auto [ptr, ec] = std::from_chars(field.data(), field.data() + field.size(), id);
+    if (ec != std::errc{} || ptr != field.data() + field.size() || id == 0)
         return 0;
     return id;
 }
@@ -68,39 +64,6 @@ bool SliceDirectory::Decode(const std::string& json, SliceRoute& out)
         return false;
     out = std::move(*parsed);
     return out.slice_id > 0 && out.scene_instance > 0 && !out.kcp_addr.empty();
-}
-
-void SliceDirectory::ApplyPut(const std::string& key, const std::string& value)
-{
-    const uint64_t id = SliceIdFromKey(key);
-    if (id == 0)
-        return;
-    SliceRoute route;
-    if (!Decode(value, route) || route.slice_id != id)
-    {
-        // 非法值或键与值里的片 ID 不一致，等同删除，避免脏归属留在快照里。
-        routes_.erase(id);
-        return;
-    }
-    routes_[id] = std::move(route);
-}
-
-void SliceDirectory::ApplyDelete(const std::string& key)
-{
-    const uint64_t id = SliceIdFromKey(key);
-    if (id != 0)
-        routes_.erase(id);
-}
-
-void SliceDirectory::Clear()
-{
-    routes_.clear();
-}
-
-const SliceRoute* SliceDirectory::Lookup(uint64_t slice_id) const
-{
-    auto it = routes_.find(slice_id);
-    return it == routes_.end() ? nullptr : &it->second;
 }
 
 int SliceDirectory::PickIndex(uint64_t slice_id, const std::vector<SceneCandidate>& candidates)

@@ -1,5 +1,5 @@
 @echo off
-REM Generate Go protobuf code from res/proto/*.proto into go_services\protobuf\.
+REM Generate Go protobuf code from resource/proto/*.proto into go_services\protobuf\.
 REM Counterpart of the C++ proto.bat; proto.bat calls this script at the end.
 setlocal
 pushd "%~dp0"

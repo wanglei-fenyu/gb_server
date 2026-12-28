@@ -76,19 +76,19 @@ TEST_CASE("misc: strutil 字符串工具", "[unit][misc]")
 TEST_CASE("misc: ResPath 路径拼接与规范化", "[unit][misc]")
 {
     auto* res = ResPath::Instance();
-    res->SetResRootPath("D:/work_space/gb_server/res");
+    res->SetResRootPath("D:/work_space/gb_server/resource");
     REQUIRE(res->FindResPath("config/config.yml")
-            == "D:/work_space/gb_server/res/config/config.yml");
+            == "D:/work_space/gb_server/resource/config/config.yml");
     // 开头的 / 应被去除，避免双斜杠
     REQUIRE(res->FindResPath("/config/a.xml")
-            == "D:/work_space/gb_server/res/config/a.xml");
+            == "D:/work_space/gb_server/resource/config/a.xml");
     // 反斜杠统一转换为正斜杠
     REQUIRE(res->FindResPath("config\\b.xml")
-            == "D:/work_space/gb_server/res/config/b.xml");
+            == "D:/work_space/gb_server/resource/config/b.xml");
 
     // 根目录以 / 结尾时应避免重复斜杠
-    res->SetResRootPath("D:/work_space/gb_server/res/");
-    REQUIRE(res->FindResPath("x.xml") == "D:/work_space/gb_server/res/x.xml");
+    res->SetResRootPath("D:/work_space/gb_server/resource/");
+    REQUIRE(res->FindResPath("x.xml") == "D:/work_space/gb_server/resource/x.xml");
 
     REQUIRE_FALSE(res->GetCurrentExePath().empty());
     REQUIRE_FALSE(res->GetCurrentExeDirectory().empty());

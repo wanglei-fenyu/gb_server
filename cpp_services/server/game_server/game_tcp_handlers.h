@@ -11,8 +11,8 @@
 // 玩家状态规则在 game_state，协议转换在 game_protocol。
 // ============================================================================
 #include "game_state.h"
+#include "slice_resolver.h"
 #include "middleware/etcd/service_directory.h"
-#include "middleware/etcd/slice_catalog.h"
 #include "observability/metric_game.h"
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
@@ -36,8 +36,8 @@ public:
     {
         std::shared_ptr<PlayerTable>            players;
         std::shared_ptr<gb::net::MessageCatalog> catalog;
-        /// 片归属目录（/gb/slices/）与在线 scene 实例目录（/gb/services/scene/）。
-        std::shared_ptr<gb::SliceCatalog>        slices;
+        /// 片归属解析（经 db 查 Redis gb:slices）与在线 scene 实例目录（etcd）。
+        std::shared_ptr<ISliceResolver>          resolver;
         std::shared_ptr<gb::ServiceDirectory>    scenes;
         int                                     group{0};
         int                                     instance{0};

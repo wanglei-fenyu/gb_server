@@ -1,5 +1,5 @@
 // Command chat-server 是聊天服务（APP_CHAT=6）的薄入口。
-// 与 C++ 服务一致：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>。
+// 与 C++ 服务一致：-t <APP_TYPE> -i <实例号> -e <.env> -r <resource>。
 package main
 
 import (

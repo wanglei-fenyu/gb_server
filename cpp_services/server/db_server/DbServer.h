@@ -10,6 +10,7 @@
 #include "gateway_directory.h"
 #include "group_ring.h"
 #include "route_store.h"
+#include "scene_store.h"
 #include "db_nats_handlers.h"
 #include "db_shard.h"
 #include "DbWorkerLogic.h"
@@ -67,7 +68,7 @@ private:
 private:
     HttpServer http_server_;
     /// 一个 PG 实例上的多 database 集群（user/game/order ...），
-    /// 启动时按 res/sql/ 目录建库并执行 migration；AuthService 持有其中 user 库的连接。
+    /// 启动时按 resource/sql/ 目录建库并执行 migration；AuthService 持有其中 user 库的连接。
     std::shared_ptr<gb::db::PgCluster> pg_cluster_;
     /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
     std::unique_ptr<RedisConnectionPool> redis_pool_;
@@ -79,6 +80,8 @@ private:
     // ---- 业务模块（HTTP 与 NATS 两套入口共用共享依赖；RouteTable 按分片独立）----
     std::shared_ptr<gb::db::AuthService>   auth_service_;
     std::shared_ptr<gb::db::RouteStore>    route_store_;
+    /// 片归属表 gb:slices 与玩家场景位置 player_scene:<player_id>（游戏/场景经 NATS 代理读写）
+    std::shared_ptr<gb::db::SceneStore>    scene_store_;
     std::shared_ptr<gb::PlayerPicker>      picker_;
     std::shared_ptr<gb::config::RuntimeConfig> runtime_cfg_;
     /// etcd 服务目录（/gb/services/ 全量主键，shard 0 启动 watch）：

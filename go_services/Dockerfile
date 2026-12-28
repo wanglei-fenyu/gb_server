@@ -21,11 +21,11 @@ FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/server /server
 # Go 服务端口按 app_type 分块：login=18500 / mail=18600 / chat=18700
 EXPOSE 18500 18600 18700
-ENV GB_CONFIG_FILE=/app/res/config/config.yml
-ENV GB_ENV_FILE=/app/res/config/.env
-# 运行需挂载 res/config/（含 config.yml 与 .env）；启动参数与 C++ 一致：
-#   -t 5 -i 1 -e /app/res/config/.env -r /app/res   (login, 18500)
-#   -t 6 -i 1 -e /app/res/config/.env -r /app/res   (mail, 18600)
-#   -t 7 -i 1 -e /app/res/config/.env -r /app/res   (chat, 18700)
+ENV GB_CONFIG_FILE=/app/resource/config/config.yml
+ENV GB_ENV_FILE=/app/resource/config/.env
+# 运行需挂载 resource/config/（含 config.yml 与 .env）；启动参数与 C++ 一致：
+#   -t 5 -i 1 -e /app/resource/config/.env -r /app/resource   (login, 18500)
+#   -t 6 -i 1 -e /app/resource/config/.env -r /app/resource   (mail, 18600)
+#   -t 7 -i 1 -e /app/resource/config/.env -r /app/resource   (chat, 18700)
 USER nonroot:nonroot
 ENTRYPOINT ["/server"]

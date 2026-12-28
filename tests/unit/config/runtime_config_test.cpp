@@ -5,7 +5,7 @@
 // 覆盖：
 //   - 各结构段解析、worker 范围校验、service_types 的 name → app_type 反查
 //   - 清单即唯一事实源：MessageCatalog::ValidateRoutes 清单自校验（各写歪分支）
-//   - 真实 res/config/config.yml + message_ids.yml 必须通过启动校验
+//   - 真实 resource/config/config.yml + message_ids.yml 必须通过启动校验
 // ============================================================================
 #include "common/test_common.h"
 
@@ -295,11 +295,11 @@ messages:
     REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
 }
 
-TEST_CASE("清单自校验: 真实 res/config 配置必须通过启动校验", "[unit]")
+TEST_CASE("清单自校验: 真实 resource/config 配置必须通过启动校验", "[unit]")
 {
     const auto root = RepoRoot();
-    const auto cfg_path = root / "res" / "config" / "config.yml";
-    const auto ids_path = root / "res" / "config" / "message_ids.yml";
+    const auto cfg_path = root / "resource" / "config" / "config.yml";
+    const auto ids_path = root / "resource" / "config" / "message_ids.yml";
     REQUIRE(std::filesystem::exists(cfg_path));
     REQUIRE(std::filesystem::exists(ids_path));
 
@@ -309,9 +309,11 @@ TEST_CASE("清单自校验: 真实 res/config 配置必须通过启动校验", "
     REQUIRE(LoadRuntimeConfig(cfg_path.string(), cfg, err));
     REQUIRE(cat.Load(ids_path.string(), err));
     REQUIRE(cat.ValidateRoutes(cfg.ServiceNames(), err));
-    // 入库默认不给任何服务启动抢占式线程池，避免每个进程空转线程
-    REQUIRE(cfg.thread_pool_sizes.empty());
-    REQUIRE(cfg.ThreadPoolSizeOf("scene") == 0);
+    // 仓库默认保留给 scene 的抢占式线程池配置（scene: 2），业务暂未投递任务；
+    // 未列出的服务必须为 0（不启动），避免误把线程池铺到所有服务
+    REQUIRE(cfg.ThreadPoolSizeOf("scene") == 2);
+    REQUIRE(cfg.ThreadPoolSizeOf("game") == 0);
+    REQUIRE(cfg.ThreadPoolSizeOf("gateway") == 0);
 }
 
 TEST_CASE("runtime_config thread_pool 按服务配置抢占式线程池", "[unit]")

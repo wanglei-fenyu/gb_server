@@ -165,12 +165,12 @@ bool EnsureEnv()
     lua_setglobal(L, "_gb_lua_root");
 
     // 注入外部服务连接配置：
-    //   优先级 GB_TEST_* 进程环境变量 > res/config/.env 的通用键 > lib/env.lua 的兜底值
+    //   优先级 GB_TEST_* 进程环境变量 > resource/config/.env 的通用键 > lib/env.lua 的兜底值
     //   敏感信息与 C++ / Go 共用同一份 .env，脚本里不再写死具体机器 IP。
     gb::config::EnvMap dotenv;
     {
         const auto env_path = (LuaRootDir().parent_path().parent_path() /
-                               "res" / "config" / ".env").string();
+                               "resource" / "config" / ".env").string();
         std::string env_err;
         (void)gb::config::ReadEnvFile(env_path, dotenv, env_err);
     }

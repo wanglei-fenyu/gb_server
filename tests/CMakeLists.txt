@@ -70,6 +70,7 @@ target_sources(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/gateway_directory.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/group_ring.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/route_store.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/scene_store.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_state.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_protocol.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_login_service.cpp

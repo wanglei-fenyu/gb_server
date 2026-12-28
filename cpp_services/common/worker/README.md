@@ -29,7 +29,7 @@ IO 线程收到消息
 
 ## 多逻辑 Worker（分片）
 
-每个 C++ 服务进程按 `res/config/config.yml` 的 `worker.<service>` 起 N 个 Normal Worker（1..64，缺省 1），主线程 Worker 下标 0 只处理 `user_unique_id == 0` 的系统消息。`worker` 配置只在进程启动时读，改了要重启服务。
+每个 C++ 服务进程按 `resource/config/config.yml` 的 `worker.<service>` 起 N 个 Normal Worker（1..64，缺省 1），主线程 Worker 下标 0 只处理 `user_unique_id == 0` 的系统消息。`worker` 配置只在进程启动时读，改了要重启服务。
 
 - 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。

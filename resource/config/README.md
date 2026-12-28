@@ -1,4 +1,4 @@
-# 运行配置（res/config）
+# 运行配置（resource/config）
 
 一句话：**`.env` 存敏感信息，`config.yml` 存结构，`${KEY}` 把两者连起来**。
 口令、IP、密钥、URL 不写进 `config.yml`，只在 `.env` 里维护一份（C++ 与 Go 服务共用）。
@@ -12,7 +12,7 @@
 | `config.yml` | 结构配置：端口表、实例表、服务类型表、中间件段、日志、会话、Lua、`virtual_nodes` | ✅ |
 | `message_ids.yml` | 消息编号清单（C++ / Go 共用唯一事实来源）：`message_stride`、每条消息的编号与路由字段 | ✅ |
 
-启动时通过 `-r <res_path>` 指定资源根目录，程序读 `<res>/config/config.yml` 与 `<res>/config/.env`。
+启动时通过 `-r <res_path>` 指定资源根目录，程序读 `<resource>/config/config.yml` 与 `<resource>/config/.env`。
 部署生成器 `tools/gen_deploy.py` 会按实例数量重写 `instances:` 段，并为每个实例生成专属 `.env`。
 
 ## 取值规则（C++ / Go 完全一致）
@@ -29,7 +29,7 @@
 # 方式一：脚本生成/补全（Linux 用 init_env.sh，Windows 用 init_env.bat）
 tools/init_env.sh --host-ip 192.168.31.186     # 自动补默认值、生成 token、同步 Prometheus admin_token
 # 方式二：手动复制后编辑
-cp res/config/.env.example res/config/.env
+cp resource/config/.env.example resource/config/.env
 # 填入 GB_ADMIN_TOKEN（≥16 字符）、GB_PG_PASSWORD、GB_REDIS_PASSWORD、各 HOST / URL，
 # 以及 GB_ADVERTISE_IP（本机真实可达 IP，不能是 0.0.0.0）
 ```
@@ -136,9 +136,9 @@ port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 
 ```
 deploy/
-  res/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g / -w）
-  res/config/.env             # 共用敏感信息
-  res/config/message_ids.yml  # C++ 运行时必需，从源配置目录复制
+  resource/config/config.yml       # instances: 段按实例数重写；不含 groups（分组走启动脚本里的 -g / -w）
+  resource/config/.env             # 共用敏感信息
+  resource/config/message_ids.yml  # C++ 运行时必需，从源配置目录复制
   script/                     # Lua 脚本（对应 config.yml 的 lua.dir: ../script）
   login1/  login-server(.exe)  .env  start.sh|start.bat
   login2/  ...
@@ -157,7 +157,7 @@ python tools/gen_deploy.py --login 3 --scene 1 --mail 1 --chat 1 \
 
 exe 路径由 `--bin-dir`（C++，默认 `build/Debug/Debug/bin`）与 `--go-bin-dir`（Go，默认依次查 `--bin-dir` 和 `go_services/bin`）指定，
 生成器会把 exe 拷贝/链接到各实例目录。C++ 与 Go 服务统一带
-`-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`（Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 覆盖）。
+`-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <resource>`（Go 侧仍支持 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 覆盖）。
 Linux 的 `start_all.sh` 会把子进程 pid 写入 `.pids`，收到 `Ctrl+C` / `SIGTERM` 时向全部实例转发 `SIGTERM`（最多等 15s 后兜底 KILL）；
 `stop_all.sh` 据此优雅关闭。端口参数由生成器从 `config.yml` 的 `port_stride` / `port_bases` 读取并校验与 `service_types` 一致，
 不与配置漂移。详见 [工具手册](../../tools/README.md)。

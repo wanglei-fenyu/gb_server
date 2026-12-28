@@ -44,6 +44,18 @@ std::shared_ptr<gb::IWorkerLogic> SceneApp::CreateWorkerLogic(size_t shard_index
     // scene 不参与分组（-g/-w 只对 game / gateway 有意义）：-1 表示未分组，
     // 离线通知退化为通配订阅（见 nats_subject.h）。
     deps.group       = -1;
+    deps.instance    = gb::config::ConfigLoader::Instance()->InstanceId();
+    std::pair<std::string, std::string> kcp_ep;
+    std::string                         kcp_err;
+    if (AppTypeMgr::Instance()->TryGetServerIpPort(
+            appType_, gb::config::EndpointKind::Kcp, kcp_ep, kcp_err))
+    {
+        deps.kcp_addr = kcp_ep.first + ":" + kcp_ep.second;
+    }
+    else
+    {
+        LOG_WARN("SceneApp: kcp endpoint unresolved: {}", kcp_err);
+    }
     return std::make_shared<SceneWorkerLogic>(std::move(deps));
 }
 

@@ -8,7 +8,7 @@
 #include "misc/runtime_config.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
-#include "middleware/etcd/slice_catalog.h"
+#include "network/io/io_service_pool.h"
 
 #include <string>
 #include <utility>
@@ -30,7 +30,7 @@ std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
     deps.load                  = &load_reporter_;
     deps.discovery             = &gate_directory_;
     deps.scenes                = &scene_directory_;
-    deps.slices                = &slice_catalog_;
+    deps.resolver              = &slice_resolver_;
     deps.report_interval_sec   = Runtime().player_route.load_report_interval_sec;
     return std::make_shared<GameWorkerLogic>(std::move(deps));
 }
@@ -45,9 +45,10 @@ int GameApp::OnServerInit()
     // 同组 gateway 走 etcd 发现：shard 0 在 OnStartup 建立 watch，登录时实时读快照。
     gate_directory_ = std::make_shared<gb::ServiceDirectory>(
         gb::GroupServicePrefix(group, "gateway"));
-    // 在线 scene 实例（含 kcp_addr）与片归属表：进场景请求按片 ID 查归属后回直连地址。
+    // 在线 scene 实例（含 kcp_addr）走 etcd 服务发现；片归属每次进场景经 db 查 Redis
+    // gb:slices（无本地快照、无 pub/sub），拿到权威归属后把 KCP 直连地址回给客户端。
     scene_directory_ = std::make_shared<gb::ServiceDirectory>(gb::ServicePrefix("scene"));
-    slice_catalog_   = std::make_shared<gb::SliceCatalog>();
+    slice_resolver_  = std::make_shared<gb::game::NatsSliceResolver>();
     auto gate_directory = std::make_shared<gb::game::EtcdGatewayDirectory>(group, gate_directory_);
     const size_t shard_count = WorkerShardCount();
 
@@ -78,7 +79,7 @@ int GameApp::OnServerInit()
         gb::game::GameTcpHandlers::Deps td;
         td.players  = state->players;
         td.catalog  = Catalog();
-        td.slices   = slice_catalog_;
+        td.resolver = slice_resolver_;
         td.scenes   = scene_directory_;
         td.group    = group;
         td.instance = instance;
@@ -113,7 +114,5 @@ int GameApp::OnCleanup()
         gate_directory_->Stop();
     if (scene_directory_)
         scene_directory_->Stop();
-    if (slice_catalog_)
-        slice_catalog_->Stop();
     return ServerApp::OnCleanup();
 }

@@ -1,5 +1,5 @@
 // Command mail-server 是邮件服务（APP_MAIL=5）的薄入口。
-// 与 C++ 服务一致：-t <APP_TYPE> -i <实例号> -e <.env> -r <res>。
+// 与 C++ 服务一致：-t <APP_TYPE> -i <实例号> -e <.env> -r <resource>。
 package main
 
 import (

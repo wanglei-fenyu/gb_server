@@ -7,9 +7,9 @@
 | 路径 | 作用 |
 |---|---|
 | `gen_dev_certs.sh` / `.bat` | 生成**开发/测试用** CA + server + client 证书（SAN 含 `localhost/127.0.0.1`，默认 825 天） |
-| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `res/config/.env`：补 `GB_ADVERTISE_IP` 等默认值、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
+| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`：补 `GB_ADVERTISE_IP` 等默认值、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
 | `conan/` | Conan 相关辅助文件 |
-| `protoc` / `protoc.exe` | protobuf 编译器，用来从 `res/proto/*.proto` 生成 `protobuf/msg.pb.{h,cc}` |
+| `protoc` / `protoc.exe` | protobuf 编译器，用来从 `resource/proto/*.proto` 生成 `protobuf/msg.pb.{h,cc}` |
 | `luasocket/` | LuaSocket 源码（LuaPanda 调试器依赖 `socket.core`） |
 | `utf8.py` | 源码编码辅助脚本 |
 | `check_deps.py` | 模块依赖方向检查（防劣化守卫） |
@@ -31,17 +31,17 @@
 tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 ```
 
-生成物落在 `res/ssl/`，该目录下的 `*.key/*.crt/*.csr/*.srl/*.pem` 已被 `.gitignore` 忽略，
-**禁止入库**。说明见 [res/ssl/README.md](../res/ssl/README.md)。
+生成物落在 `resource/ssl/`，该目录下的 `*.key/*.crt/*.csr/*.srl/*.pem` 已被 `.gitignore` 忽略，
+**禁止入库**。说明见 [resource/ssl/README.md](../resource/ssl/README.md)。
 
 > ⚠️ 旧证书与旧口令 `fengyu` 曾进入 Git 历史，需要人工轮换；生产证书应由部署系统在部署期注入，
 > 不要用这个脚本生成生产凭据。见 [安全模块](../cpp_services/common/security/README.md)。
 
 ## 重新生成 protobuf 代码
 
-`res/proto/*.proto` 改动后，用 `tools/protoc` 重新生成 `protobuf/msg.pb.cc` / `msg.pb.h`；
-Go 侧产物在 `go_services/protobuf/`，由 `res/proto/proto_go.sh`（Windows `proto_go.bat`）用
-`protoc-gen-go` 生成。一次生成两套用 `res/proto/proto.sh` / `proto.bat`。
+`resource/proto/*.proto` 改动后，用 `tools/protoc` 重新生成 `protobuf/msg.pb.cc` / `msg.pb.h`；
+Go 侧产物在 `go_services/protobuf/`，由 `resource/proto/proto_go.sh`（Windows `proto_go.bat`）用
+`protoc-gen-go` 生成。一次生成两套用 `resource/proto/proto.sh` / `proto.bat`。
 C++ 生成文件会被各可执行目标通过 `collectAllSrcFiles` 一并编译，见 [构建配置](../cmake/README.md)；
 Go 生成物由 `go_services/go.mod` 管理，见 [Go protobuf 生成物](../go_services/protobuf/README.md)。
 
@@ -68,7 +68,7 @@ python tools/gen_deploy.py --login 3 --gateway 1 --scene 1 --mail 1 --chat 1 \
 | `--login N` / `--gateway N` / `--scene N` / `--game N` / `--db N` / `--mail N` / `--chat N` | 各类服务的实例数（不给参数默认 `--login 3`） |
 | `--service NAME:N` | 通用写法，可重复，覆盖同名快捷参数 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
-| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `res/config/` 下） |
+| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `resource/config/` 下） |
 | `--bin-dir DIR` | **C++** 可执行文件目录（默认 `build/Debug/Debug/bin`） |
 | `--go-bin-dir DIR` | **Go** 可执行文件目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | 决定 exe 后缀与启动脚本格式（默认按当前系统） |
@@ -88,8 +88,8 @@ python tools/gen_deploy.py --login 3 --gateway 1 --scene 1 --mail 1 --chat 1 \
 
 ```
 deploy/
-  res/config/config.yml   # instances: login: [1, 2, 3]
-  res/config/.env         # 共用敏感信息
+  resource/config/config.yml   # instances: login: [1, 2, 3]
+  resource/config/.env         # 共用敏感信息
   login1/ login-server(.exe)  .env  start.sh|start.bat
   login2/ ...   login3/ ...
   start_all.sh|start_all.bat   # 一键全启（按推荐顺序）
@@ -97,12 +97,12 @@ deploy/
   README.md               # 实例端口清单、启停与巡检说明
 ```
 
-C++ / Go 服务的启动脚本统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <res>`，
+C++ / Go 服务的启动脚本统一带 `-t <APP_TYPE> -i <实例号> -e <实例 .env> -r <resource>`，
 Go 服务同时设置 `GB_CONFIG_FILE` / `GB_ENV_FILE` / `GB_INSTANCE_ID` 供配置加载使用。
 Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，收到 `Ctrl+C` / `SIGTERM`
 即向全部实例转发 `SIGTERM`（最多等 15s 后兜底 `KILL`）；`stop_all.sh` 据此精确关闭，
 不会误杀其它部署目录的同名进程。Windows 的 `stop_all.bat` 用 `taskkill /F`（控制台程序无法优雅 TERM，
-需要四阶段关闭请在各窗口按 Ctrl+C）。详见 [配置说明](../res/config/README.md)。
+需要四阶段关闭请在各窗口按 Ctrl+C）。详见 [配置说明](../resource/config/README.md)。
 
 ## 新增一种服务类型：改 `tools/services.json`
 
@@ -111,10 +111,10 @@ Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，�
 
 1. 把可执行文件编出来（C++ 放 `build/<类型>/<类型>/bin`，Go 放 `go_services/bin`），记下
    `app_type` 和要监听的端点类别。
-2. 在 `res/config/config.yml` 的 `service_types` 加一行（键就是新的 `app_type`，`kinds` 要和下面一致）；
+2. 在 `resource/config/config.yml` 的 `service_types` 加一行（键就是新的 `app_type`，`kinds` 要和下面一致）；
    用到新的端点类别时在 `port_bases` 里补基准端口。需要走消息路由的，在 `message_ids.yml`
    登记新段位/消息（清单即唯一路由表，不再有 `message_routes`）；
-   C++ 侧还要实现对应的服务逻辑，见 [配置说明](../res/config/README.md)。
+   C++ 侧还要实现对应的服务逻辑，见 [配置说明](../resource/config/README.md)。
 3. 在 `tools/services.json` 的 `services` 数组里加一条对象。
 4. `python tools/quick_start.py plan` 会校验两边是否对齐；重启面板后新服务自动出现在左列、
    添加实例弹窗和分组页签（进程已经在跑的话要重启面板进程才能读到新目录）。
@@ -142,7 +142,7 @@ Linux 的 `start_all.sh` 把子进程 pid 写入 `.pids` / `.start_all.pid`，�
 
 对每个 admin 端口依次检查 `/healthz`、`/livez`、`/readyz`（免鉴权）与
 `/metrics`、`/version`（Bearer），只用 Python 标准库、跨平台。
-**默认端口按 `res/config/config.yml` 动态展开**（`port_bases.admin` + `app_type * port_stride` + 实例号 - 1，
+**默认端口按 `resource/config/config.yml` 动态展开**（`port_bases.admin` + `app_type * port_stride` + 实例号 - 1，
 多实例自动覆盖并标注 `login1` 等实例名），解析不到配置才回退到单实例内置值：
 
 ```bash
@@ -152,7 +152,7 @@ python tools/check_health.py --token-file deploy/prometheus/secrets/admin_token 
 ```
 
 token 取值顺序：`--token` > `--token-file` > `GB_ADMIN_TOKEN` 环境变量 >
-`deploy/prometheus/secrets/admin_token` > `res/config/.env` 的 `GB_ADMIN_TOKEN`。
+`deploy/prometheus/secrets/admin_token` > `resource/config/.env` 的 `GB_ADMIN_TOKEN`。
 退出码 `0` 全通过、`1` 有 FAIL、`2` 参数错误；适合放 cron / systemd timer / CI 冒烟。
 完整接入方式见 [全流程教程·运维检测](../docs/DEPLOY_GUIDE.md)。
 
@@ -195,6 +195,6 @@ python tools/check_deps.py --upward     # 列出所有"低层引用高层"的边
 
 ## 相关文档
 
-- [开发证书说明](../res/ssl/README.md)
+- [开发证书说明](../resource/ssl/README.md)
 - [构建脚本与 profiles](../cmake/README.md)、[Conan profiles](../profiles/README.md)
 - [运维手册](../docs/operations/README.md)

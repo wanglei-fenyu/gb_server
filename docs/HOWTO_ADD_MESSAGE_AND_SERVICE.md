@@ -12,7 +12,7 @@
 一条消息就是 **一个数字编号 + 一串数据**。
 
 - 数字编号告诉程序「这是干什么的事」，比如 `20` 是注册、`21` 是登录、`60001` 是发邮件；
-- 数据是具体的内容，比如用户名、密码，用 protobuf 定义（在 `res/proto/msg.proto`）。
+- 数据是具体的内容，比如用户名、密码，用 protobuf 定义（在 `resource/proto/msg.proto`）。
 
 发消息的人带上编号，收消息的人按编号查表找到对应的处理函数。**两边数字对不上，就谁也收不到谁。**
 
@@ -37,7 +37,7 @@
 
 ### 3. 有一份「总账本」
 
-`res/config/message_ids.yml` 是**唯一的编号总账本**，C++ 和 Go 启动时都会读它自己校验。
+`resource/config/message_ids.yml` 是**唯一的编号总账本**，C++ 和 Go 启动时都会读它自己校验。
 
 - 账本里一行就同时写明了「编号是多少」和「该发给谁、走什么通道」；
 - 填错了服务**直接启动失败**，不会静默出错，这是好事；
@@ -55,7 +55,7 @@
 
 **第 1 步：在总账本登记编号**
 
-打开 `res/config/message_ids.yml`，在段 0 那一片加一行：
+打开 `resource/config/message_ids.yml`，在段 0 那一片加一行：
 
 ```yaml
 - { segment: 0, index: 31, name: player_bag_get, proto: PlayerBagGetReq, transport: nats, app: db, subject: gb.db.req }
@@ -90,7 +90,7 @@ TypePlayerBagGet = 31
 
 **第 4 步：如果数据格式是新的，改 proto 并重新生成**
 
-打开 `res/proto/msg.proto`，加上你的消息体，比如：
+打开 `resource/proto/msg.proto`，加上你的消息体，比如：
 
 ```protobuf
 message PlayerBagGetReq {
@@ -102,9 +102,9 @@ message PlayerBagGetReq {
 
 ```bash
 # Windows
-res\proto\proto.bat
+resource\proto\proto.bat
 # Linux
-bash res/proto/proto.sh
+bash resource/proto/proto.sh
 ```
 
 **千万不要手改 `protobuf/` 和 `go_services/protobuf/` 里的文件**，那些都是机器生成的，下次生成会被覆盖。
@@ -140,11 +140,11 @@ bash res/proto/proto.sh
 
 | 文件 | 改什么 | 什么时候必须改 |
 |---|---|---|
-| `res/config/message_ids.yml` | 加一行编号 + 路由规则 | **每次都要** |
+| `resource/config/message_ids.yml` | 加一行编号 + 路由规则 | **每次都要** |
 | `cpp_services/common/network/router/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
 | `go_services/internal/common/msgids/msgids.go` | 加 `TypeXxx = 编号` | Go 用到就要 |
 | `go_services/internal/common/msgids/msgids_test.go` | 清单对照表补一条 | 加了 Go 常量时 |
-| `res/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
+| `resource/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
 | 接收方业务代码 | 注册编号 → 处理函数 | **每次都要** |
 | 发送方业务代码 | 调用时带上编号 | **每次都要** |
 | `cpp_services/server/gateway_server/gateway_handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |
@@ -186,7 +186,7 @@ bash res/proto/proto.sh
 
 **第 2 步：告诉配置系统有这个服务**
 
-打开 `res/config/config.yml`：
+打开 `resource/config/config.yml`：
 
 ```yaml
 service_types:
@@ -227,7 +227,7 @@ worker:
 
 段位 8 及以后是预留的。比如 pay 用段 8：
 
-- `res/config/message_ids.yml` 加一段：
+- `resource/config/message_ids.yml` 加一段：
   ```yaml
   # ---- 段 8：pay（NATS 队列组，不限组） ----
   - { segment: 8, index: 1, name: pay_create_order, proto: PayCreateOrderReq, transport: nats, app: pay, subject: gb.pay.cmd.create_order }

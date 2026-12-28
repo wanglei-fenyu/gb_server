@@ -163,11 +163,11 @@ TEST_CASE("pg_catalog: migration 版本表契约", "[unit][db][pg_catalog]")
     CHECK(PgCatalog::IsValidIdentifier(PgCatalog::kMigrationTable));
 }
 
-TEST_CASE("pg_catalog: 真实 res/sql 目录符合启动契约", "[unit][db][pg_catalog]")
+TEST_CASE("pg_catalog: 真实 resource/sql 目录符合启动契约", "[unit][db][pg_catalog]")
 {
     // 守护线上 SQL 目录：db_server 启动时直接 Load 这个目录，
     // 目录名 / 文件名 / 版本连续性写歪会让服务起不来，这里提前拦住。
-    const auto root = testutil::ProjectRoot() / "res" / "sql";
+    const auto root = testutil::ProjectRoot() / "resource" / "sql";
     REQUIRE(fs::exists(root));
 
     std::vector<SqlDatabase> dbs;

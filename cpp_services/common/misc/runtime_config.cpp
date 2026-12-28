@@ -154,7 +154,7 @@ bool LoadRuntimeConfig(const std::string& yml_path, RuntimeConfig& out, std::str
     if (YAML::Node pr = root["player_route"]; pr && pr.IsMap())
     {
         out.player_route.key_prefix               = Scalar<std::string>(pr, "key_prefix", "player_route:");
-        out.player_route.ttl_sec                  = Scalar<int>(pr, "ttl_sec", 86400);
+        out.player_route.ttl_sec                  = Scalar<int>(pr, "ttl_sec", 604800);
         out.player_route.pick_strategy            = Scalar<std::string>(pr, "pick_strategy", "consistent_hash");
         out.player_route.load_report_interval_sec = Scalar<int>(pr, "load_report_interval_sec", 5);
         out.player_route.capacity_per_game        = Scalar<int>(pr, "capacity_per_game", 1000);

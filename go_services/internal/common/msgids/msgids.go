@@ -1,4 +1,4 @@
-// Package msgids 是消息编号清单（res/config/message_ids.yml）的 Go 视图。
+// Package msgids 是消息编号清单（resource/config/message_ids.yml）的 Go 视图。
 //
 // 与 C++ 侧 common/network/router/message_catalog.* 语义一致：
 //
@@ -37,7 +37,7 @@ const (
 	SubjectSceneSwitch = "gb.scene.switch"
 )
 
-// 消息编号常量（与 res/config/message_ids.yml、C++ message_type.h 一致；
+// 消息编号常量（与 resource/config/message_ids.yml、C++ message_type.h 一致；
 // msgids_test.go 会校验真实清单与这些常量逐项相符）。
 const (
 	TypeHeartbeatPing      = 10
@@ -53,6 +53,10 @@ const (
 	TypeGamePlayerOffline  = 29
 	TypeScenePlayerOffline = 30
 	TypeSceneSwitch        = 31
+	TypeSliceResolve       = 32
+	TypeScenePresenceGet   = 33
+	TypeScenePresenceBind  = 34
+	TypeScenePresenceUnbind = 35
 	TypeGameClientMsg      = 40001
 	TypeGameClientEcho     = 40002
 	TypeGameEnterScene     = 40003

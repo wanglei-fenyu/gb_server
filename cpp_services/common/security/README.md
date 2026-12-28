@@ -7,9 +7,9 @@
 
 ## 1. 密钥放哪里
 
-- 口令、IP、token 一律放 `res/config/.env`（不入库），`config.yml` 里用 `${GB_PG_PASSWORD}` / `${GB_REDIS_PASSWORD}` / `${GB_ADMIN_TOKEN}` 引用。
-  首次生成用 `tools/init_env.sh`（见 [配置说明](../../../res/config/README.md)）。
-- 证书私钥 `res/ssl/` 被 `.gitignore` 忽略；开发/测试证书用 `tools/gen_dev_certs.sh`（Windows `gen_dev_certs.bat`）重新生成，说明见 [res/ssl/README.md](../../../res/ssl/README.md)。
+- 口令、IP、token 一律放 `resource/config/.env`（不入库），`config.yml` 里用 `${GB_PG_PASSWORD}` / `${GB_REDIS_PASSWORD}` / `${GB_ADMIN_TOKEN}` 引用。
+  首次生成用 `tools/init_env.sh`（见 [配置说明](../../../resource/config/README.md)）。
+- 证书私钥 `resource/ssl/` 被 `.gitignore` 忽略；开发/测试证书用 `tools/gen_dev_certs.sh`（Windows `gen_dev_certs.bat`）重新生成，说明见 [resource/ssl/README.md](../../../resource/ssl/README.md)。
 - 历史上进入过 Git 的旧口令/旧证书需要人工轮换（`tests/lua/legacy/` 的历史脚本已改为读 `GB_*` 环境变量）。
 
 ### 注入语法（`cpp_services/common/misc/config_value.h`）

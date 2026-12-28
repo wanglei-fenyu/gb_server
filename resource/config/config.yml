@@ -1,10 +1,10 @@
 # ============================================================================
-# res/config/config.yml — 结构配置（入库）
+# resource/config/config.yml — 结构配置（入库）
 #
 # 敏感信息（口令 / IP / 密钥 / URL）放同目录 .env，这里只用 ${KEY} 引用。
 # 取值：进程环境变量 > .env；缺 key 立即 fail-fast（报出 yml 路径 + key 名）。
 # 端口：port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
-# 完整取值规则、端口总表见 res/config/README.md
+# 完整取值规则、端口总表见 resource/config/README.md
 # ============================================================================
 
 # 监听地址：0.0.0.0 / :: / 具体 IP，只用于 socket bind
@@ -64,9 +64,9 @@ worker:
 # ---- 抢占式线程池（重度计算专用，与 Worker 帧循环隔离）----
 # 键 = service_types 登记过的服务名（写错直接启动失败），值 0..64
 # 未列出 / 0 = 该进程不启动，一条线程都不创建；线程数启动时确定，改了要重启对应服务
-# 例：thread_pool: { scene: 2 }   → 只给 scene 配 2 条，gateway 不写就不启动
+# 当前先给 scene 配 2 条（业务暂未投递任务，配置保留备用）；gateway 等不写就不启动
 # 运行时观测：gb_thread_pool_* 指标 + Grafana《gb_server 运行总览》
-thread_pool: {}
+thread_pool: { scene: 2 }
 
 # ---- 运维管理面 ----
 # token ≥16 字符；/metrics、/admin/log/level 需 Bearer 鉴权，空或过短启动失败
@@ -85,11 +85,13 @@ pgsql:
   database: "${GB_PG_DATABASE}"      # 维护库：启动时 SELECT pg_database / CREATE DATABASE，通常 postgres
   schema: "${GB_PG_SCHEMA}"          # 连接串带 options=-csearch_path=<schema>
   pool_size: "${GB_PG_POOL_SIZE}"    # 每个 database 的连接数 1..32，>1 时按 round-robin 分发 SQL
-  sql_dir: "sql"                     # 相对 <res> 根
+  sql_dir: "sql"                     # 相对 <resource> 根
   use_ssl: false                     # true | false
   connect_timeout: 5                 # 秒，1..600
 
 # ---- Redis ----
+# 会话/花名册/玩家场景位置带 TTL；片归属表 gb:slices 为持久状态，需开启 AOF（appendonly yes）
+# player_scene:<player_id> 存玩家当前场景位置（进入/切图覆盖写，离开/离线条件删，TTL 7 天兜底）
 # 非本机地址（非 127.0.0.1 / localhost / ::1）时 password 必须非空
 redis:
   host: "${GB_REDIS_HOST}"
@@ -134,7 +136,7 @@ log:
 
 # ---- Lua 沙箱 / 热重载 ----
 # watch / debug：true | false；watch_interval_ms 100..10000；debounce_ms 50..5000
-# dir 相对 <res>；entry 留空推导 server/<service>/main.lua（Normal Worker）
+# dir 相对 <resource>；entry 留空推导 server/<service>/main.lua（Normal Worker）
 # main_entry 留空用 common/main_worker.lua（Main Worker，worker=0）
 #   例：entry: "server/game/main.lua"、main_entry: "server/scene/main.lua"（重启生效）
 lua:
@@ -151,7 +153,7 @@ lua:
 # 例：game_server -t 2 -i 2 -r res -g 2 -w 3   （高配机相当于 3 台普通机）
 # 组权重 = 组内在线 game 的 -w 之和，db 每次选址实时汇总；详见 tools/README.md
 
-# ---- 消息编号与段位路由（唯一事实源：res/config/message_ids.yml）----
+# ---- 消息编号与段位路由（唯一事实源：resource/config/message_ids.yml）----
 # type = segment * message_stride + index；每条消息自带 transport / app / subject / group_scoped
 # 段位 0..3 进程内（gate 不转发），4=game 5=scene 6=mail 7=chat，8+ 预留
 # transport：internal（进程内）/ tcp / nats / direct；NATS 语义见 docs/NATS_ROUTING.md
@@ -184,9 +186,11 @@ heartbeat:
 # ---- 玩家路由花名册（Redis，db 的 gb.player.route.* 统一读写）----
 # pick_strategy 当前唯一可选值 consistent_hash；key_prefix 非空，ttl_sec ≥1，capacity_per_game ≥1
 # 有效容量 = capacity_per_game * weight；load_report_interval_sec 为负载上报间隔（秒）
+# 路由主清理：gateway 下线时发 MT_Route_Del（带 epoch 条件删除）；ttl_sec 只是删除丢失时的兜底，
+# 建议远大于 session.ttl_sec（默认 7 天），避免在线玩家跨会话时长后路由自然过期。
 player_route:
   key_prefix: "player_route:"
-  ttl_sec: 86400
+  ttl_sec: 604800                  # 秒，兜底 TTL，默认 604800（7 天）
   pick_strategy: "consistent_hash"
   load_report_interval_sec: 5
   capacity_per_game: 1000

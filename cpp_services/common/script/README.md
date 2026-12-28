@@ -19,7 +19,7 @@
 - 主线程与普通 Worker 的入口互相独立，热重载时各自重新加载自己的入口。
 - Go 服务（login / mail / chat）不加载 Lua。
 
-## 2. 配置（`res/config/config.yml` 的 `lua:` 段）
+## 2. 配置（`resource/config/config.yml` 的 `lua:` 段）
 
 ```yaml
 # 开发：保存 script/ 下任意 .lua 约 1s 自动生效，完整标准库 + LuaPanda
@@ -35,7 +35,7 @@ lua: { watch: false, debug: false, watch_interval_ms: 500, debounce_ms: 400, dir
 | `debug` | `true` / `false` | `true`：完整标准库 + `socket.core` + LuaPanda；`false`：生产沙箱 |
 | `watch_interval_ms` | 500 | 轮询间隔，100..10000（越界截断） |
 | `debounce_ms` | 400 | 文件变更去抖窗口 |
-| `dir` | `../script` | 脚本根目录（相对 res 根解析） |
+| `dir` | `../script` | 脚本根目录（相对 resource 根解析） |
 | `entry` | `""`（按服务推导） | 普通 Worker 入口，见上表 |
 | `main_entry` | `""`（用 `common/main_worker.lua`） | 主线程入口 |
 

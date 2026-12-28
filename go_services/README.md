@@ -10,7 +10,7 @@
 | `login-server` | 5 | 登录/注册 HTTP 入口：`POST /api/register`、`POST /api/login`；走 NATS 找 db 校验、让 game 记录玩家、选同组 gateway | 18500 |
 | `mail-server` | 6 | 邮件：HTTP 入口 + NATS 订阅处理 | 18600 |
 | `chat-server` | 7 | 聊天：HTTP 入口 + NATS 订阅处理 | 18700 |
-| `robot` | — | 可配置用例链的自测/压测机器人（客户端，不监听端口、不注册 etcd），按 `res/config/robot.yml` 执行 | — |
+| `robot` | — | 可配置用例链的自测/压测机器人（客户端，不监听端口、不注册 etcd），按 `resource/config/robot.yml` 执行 | — |
 
 > 登录链路：`login` 收到登录请求 → NATS `gb.auth.login` 调 db 校验密码 → `gb.player.route.pick` 选组/选 game/gateway →
 > `gb.game.<组>.<实例>.player.login` 让 game 记录玩家 → 把 `gateway` 地址、`token` 等返回给客户端。
@@ -22,7 +22,7 @@
 | `cmd/<名字>/main.go` | 薄入口，一行调用 `lifecycle.Run(appconst.AppXxx, xxx.New)` |
 | `internal/modules/<名字>/` | 业务：`Name()`、NATS 处理器、HTTP 路由、业务逻辑 |
 | `internal/common/` | 公共层，不写业务：配置、协议、NATS 客户端、日志、指标、HTTP 中间件、etcd 注册、生命周期 |
-| `protobuf/` | 由 `res/proto/*.proto` 生成的 `msg.pb.go`（勿手改，生成命令见 [protobuf/README.md](protobuf/README.md)） |
+| `protobuf/` | 由 `resource/proto/*.proto` 生成的 `msg.pb.go`（勿手改，生成命令见 [protobuf/README.md](protobuf/README.md)） |
 | `bin/` | 编译产物：`login-server`、`mail-server`、`chat-server`、`robot`（Windows 带 `.exe`） |
 
 `internal/common/` 里几个关键包：`config`（读 `.env` + `config.yml`，按 app_type 查端口）、`protocol`（30 字节 `Meta` + protobuf）、
@@ -45,12 +45,12 @@ go build -trimpath -o bin/chat-server  ./cmd/chat
 go build -trimpath -o bin/robot        ./cmd/robot
 ```
 
-启动参数和 C++ 完全一致：`-t <APP_TYPE> -i <实例号> -e <res/config/.env> -r <res 目录>`。
+启动参数和 C++ 完全一致：`-t <APP_TYPE> -i <实例号> -e <resource/config/.env> -r <res 目录>`。
 日常直接用根目录脚本（`quick_start.sh` / `start_all.sh` / `start_process.sh -s login`）一起拉起即可，不用手敲。
 
 ```bash
 # 手动起一个看看
-./bin/login-server -t 5 -i 1 -e ../res/config/.env -r ../res
+./bin/login-server -t 5 -i 1 -e ../resource/config/.env -r ../resource
 curl -i http://127.0.0.1:18500/healthz
 curl -i http://127.0.0.1:18500/readyz          # NATS 连上才是 200
 curl -s http://127.0.0.1:18600/metrics -H "Authorization: Bearer $GB_ADMIN_TOKEN" | grep '^gb_go_'
@@ -102,10 +102,10 @@ C++ 做游戏玩法与转发，Go 做外部业务与渠道集成；两边只通�
 
 1. 登记类型：`cpp_services/common/app/types.h` 加 `APP_PAY = 8`（同步 `AppTypeMgr::_names` 和 `APP_MAX`），
    `internal/common/appconst/app_type.go` 加 `AppPay = 8`；
-   `res/config/config.yml` 的 `service_types` / `instances` 增加 `8: { name: pay, kind: go, kinds: [go_http] }` 与 `pay: [1]`；
+   `resource/config/config.yml` 的 `service_types` / `instances` 增加 `8: { name: pay, kind: go, kinds: [go_http] }` 与 `pay: [1]`；
    部署生成器 `tools/gen_deploy.py` 的 `SERVICES` / `ORDER` / `START_ORDER` 加 `pay`（端口 18000+8*100=18800）。
 2. 写业务：复制 `internal/modules/mail` 为 `internal/modules/pay`，改 subject、`Name()`、NATS 处理器、HTTP 路由；
-   protobuf 契约放 `res/proto/pay.proto`（记得 `go_package`）。
+   protobuf 契约放 `resource/proto/pay.proto`（记得 `go_package`）。
 3. 加薄入口：`cmd/pay/main.go` 调 `lifecycle.Run(appconst.AppPay, pay.New)`；
    `Makefile` 的 `SERVICES` 和 `Dockerfile` 的 `ARG SERVICE` 支持新名字。
 4. 构建与监控：`go build -trimpath -o bin/pay-server ./cmd/pay`；
@@ -120,4 +120,4 @@ C++ 做游戏玩法与转发，Go 做外部业务与渠道集成；两边只通�
 
 - [使用手册 USAGE.md](USAGE.md)：参数、配置项、日志/指标、排障、自测机器人
 - [go protobuf 生成物](protobuf/README.md)、[C++ protobuf](../protobuf/README.md)
-- [部署指南](../docs/DEPLOY_GUIDE.md)、[监控配置](../deploy/prometheus/README.md)、[配置说明](../res/config/README.md)
+- [部署指南](../docs/DEPLOY_GUIDE.md)、[监控配置](../deploy/prometheus/README.md)、[配置说明](../resource/config/README.md)

@@ -1,6 +1,6 @@
 // Package config 负责服务的全部配置。
 //
-// 配置体系与 C++ 侧一致：res/config/.env 存敏感信息，res/config/config.yml 存结构，
+// 配置体系与 C++ 侧一致：resource/config/.env 存敏感信息，resource/config/config.yml 存结构，
 // yml 里用 ${KEY} 引用 .env；进程环境变量优先、.env 兜底，缺 key 立即 fail-fast。
 // 端口 = port_bases[kind] + app_type * port_stride + (instance_id - 1)；app_type 与
 // C++ APP_TYPE 连续枚举一致（1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）。

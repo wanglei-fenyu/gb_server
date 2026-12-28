@@ -17,13 +17,14 @@
 | `process_io_context.h/.cpp` | 进程级 `io_context` |
 | `config_loader.h/.cpp`、`runtime_config.h/.cpp`、`env_file.h/.cpp` | 配置加载、运行期配置与 `.env` 文件解析 |
 | `nats_subject.h/.cpp` | NATS subject 命名规范（C++ / Go / 四个 server 共用的契约） |
+| `snowflake.h/.cpp` | 雪花 ID 生成器：时间(41)\|类型(5)\|实例(7)\|序列(10)，db/game 等共用，进程内线程安全 |
 
 ## 最常用的：密钥注入
 
 配置文件里**不写明文口令**，写引用：
 
 ```yaml
-# res/config/config.yml（结构）里用 ${KEY} 引用 .env 中的敏感值
+# resource/config/config.yml（结构）里用 ${KEY} 引用 .env 中的敏感值
 pgsql:
   password: "${GB_PG_PASSWORD}"
 admin:

@@ -25,6 +25,9 @@ public:
         size_t                                     shard_index{0};
         size_t                                     shard_count{1};
         int                                        group{0};
+        /// 本实例号与 KCP 直连地址：随 player_scene 写进 Redis，供 scene.get 查询
+        int                                        instance{0};
+        std::string                                kcp_addr;
     };
 
     explicit SceneWorkerLogic(Deps deps) : deps_(std::move(deps)) {}

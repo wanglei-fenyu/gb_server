@@ -1,7 +1,7 @@
 # 启动与部署脚本
 
 想干某件事该敲哪条命令、命令背后做了什么、报错看哪里，这一篇说清楚。
-配置字段和端口规则看 [配置说明](../res/config/README.md)，从零部署看 [全流程教程](DEPLOY_GUIDE.md)。
+配置字段和端口规则看 [配置说明](../resource/config/README.md)，从零部署看 [全流程教程](DEPLOY_GUIDE.md)。
 
 Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换成 `python3`。
 脚本会自动切到仓库根目录，不过从仓库根执行最省事。
@@ -17,7 +17,7 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
 | 用图形界面启停、看日志、改分组 | `server_panel.bat` / `./server_panel.sh` | [5](#5-图形面板server_panel) |
 | 停掉所有服务 | `stop_all.bat` / `stop_all.sh` / `quick_start.sh stop` | [6](#6-停服务) |
 | 把服务打包成能拷去别的机器的目录 | `python tools/gen_deploy.py ...` | [7](#7-打包部署目录gen_deploypy) |
-| 编译、生成 protobuf、生成开发证书 | `build.*`、`res/proto/proto.*`、`tools/gen_dev_certs.*` | [8](#8-构建与生成脚本) |
+| 编译、生成 protobuf、生成开发证书 | `build.*`、`resource/proto/proto.*`、`tools/gen_dev_certs.*` | [8](#8-构建与生成脚本) |
 | 巡检端口、查依赖方向、跑测试、全链路自测 | `check_health.py`、`check_deps.py`、`run_tests.py`、`start_robot.*` | [9](#9-自测与巡检) |
 
 ## 1. 启动前要知道的 4 件事
@@ -31,8 +31,8 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
                  （注册到 etcd 的 /gb/groups/<组号>/<服务>/<实例号>）
 -w <权重>        1..100，默认 1；只有 game 使用，代表这台机器的性能权重
                  （同组在线 game 的 -w 相加 = 组权重，db 据此按比例把玩家分到各组）
--r <res 目录>    资源目录，里面要有 config/config.yml
--e <.env 路径>   敏感信息（IP、口令、token、中间件地址），默认 res/config/.env
+-r <resource 目录>    资源目录，里面要有 config/config.yml
+-e <.env 路径>   敏感信息（IP、口令、token、中间件地址），默认 resource/config/.env
 ```
 
 启动脚本会自动填好这些参数，你平时不用管。`config.yml` 里没有任何分组配置：有哪些组、每组权重多少，
@@ -50,7 +50,7 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
 端口 = port_bases[类型] + APP_TYPE × port_stride + (实例号 - 1)
 ```
 
-当前 `res/config/config.yml`：`port_stride: 100`，`port_bases` 为 tcp=11000、http=20000、admin=30000、go_http=18000。
+当前 `resource/config/config.yml`：`port_stride: 100`，`port_bases` 为 tcp=11000、http=20000、admin=30000、go_http=18000。
 启动时会把整张端口表展开并检查不冲突，冲突直接启动失败。实例 1 的端口：
 
 | 服务 | 业务 TCP | admin | 业务 HTTP | Go http |
@@ -150,7 +150,7 @@ quick_start.bat stop                 :: 停掉本次启动的实例
 | `-t Debug\|Release` | 构建类型，默认 Debug |
 | `-b` | 后台运行，控制台输出写到 `logs/<服务名>/*.console.log`；Windows 不加则每个实例开窗口 |
 | `-o DIR` | 生成目录，默认 `tools/quickstart`（已 gitignore，可随便删） |
-| `-e` / `-c` | 源 `.env` / `config.yml`，默认取 `res/config/` 下 |
+| `-e` / `-c` | 源 `.env` / `config.yml`，默认取 `resource/config/` 下 |
 | `--delay` | 相邻实例启动间隔，默认 0.3 秒 |
 | `--ready-timeout` | 启动后等端口就绪的超时秒数，默认 10（全部就绪会提前结束） |
 | `--retries` | 未就绪实例自动补起次数，默认 2 |
@@ -159,7 +159,7 @@ quick_start.bat stop                 :: 停掉本次启动的实例
 它实际做的事：
 
 1. 校验布局（服务名、实例号、组内成员都在 `instances` 里、每个实例只属于一个组、端口不冲突）。
-2. 把 `instances` 写进生成目录自己的 `res/config/config.yml`（`groups` 不写入，它只用于生成启动参数），
+2. 把 `instances` 写进生成目录自己的 `resource/config/config.yml`（`groups` 不写入，它只用于生成启动参数），
    **不改仓库里的配置**；同时复制 `.env`、`message_ids.yml`。Lua 脚本不复制，`lua.dir` 直接指回 `script/`。
 3. 按公式算出每个实例的端口和参数（含 `-g` / `-w`），依次拉起进程，pid 记到 `<out>/.pids.json`。
 4. **启动后做就绪校验**：等每个实例 pid 存活且它的所有端口都进入监听；Windows 每实例开一个控制台时
@@ -177,7 +177,7 @@ start_process.bat -s gateway -t Debug -i 2
 ```
 
 ```bash
-./start_process.sh -s login -t Debug -e res/config/.env
+./start_process.sh -s login -t Debug -e resource/config/.env
 ```
 
 | 选项 | 作用 |
@@ -188,7 +188,7 @@ start_process.bat -s gateway -t Debug -i 2
 | `-i` | 实例号，默认 1 |
 | `-g` | 组号 1..100，默认 1；仅 game / gateway 生效 |
 | `-w` | 机器权重 1..100，默认 1；仅 game 生效（同组在线 game 的 `-w` 汇总为该组权重） |
-| `-e` | `.env` 路径，默认 `res/config/.env` |
+| `-e` | `.env` 路径，默认 `resource/config/.env` |
 
 常驻进程的 Lua 入口默认是 `server/<服务>/main.lua`；主线程 Worker 走通用入口 `common/main_worker.lua`
 （可用 `config.yml` 的 `lua.main_entry` 改）。Go 服务不加载 Lua。
@@ -233,7 +233,7 @@ python3 tools/gen_deploy.py \
 | `--<服务名> N` | 每类服务开几个实例；一个都不传时默认 3 个 login |
 | `--service NAME:N` | 通用写法，可写多次 |
 | `--out` | 输出目录，默认 `deploy/`；建议用 `deploy_prod` 这类新目录，别覆盖仓库自带的 `deploy/` |
-| `--config` / `--env` | 源配置，默认取 `res/config/` 下 |
+| `--config` / `--env` | 源配置，默认取 `resource/config/` 下 |
 | `--bin-dir` / `--go-bin-dir` | C++ / Go 可执行文件目录 |
 | `--platform` | `auto` / `windows` / `linux` |
 | `--group N` | 生成的 game / gateway 都带 `-g N`，默认 1 |
@@ -246,9 +246,9 @@ python3 tools/gen_deploy.py \
 
 ```text
 deploy_prod/
-  res/config/config.yml          # 按实例数重写了 instances
-  res/config/.env
-  res/config/message_ids.yml     # C++ 启动必需
+  resource/config/config.yml          # 按实例数重写了 instances
+  resource/config/.env
+  resource/config/message_ids.yml     # C++ 启动必需
   script/                        # Lua 脚本
   db1/ game1/ game2/ ...         # 每个实例一个目录：exe + .env + start 脚本
   start_all.bat|sh  stop_all.bat|sh
@@ -266,10 +266,10 @@ deploy_prod/
 | `build.bat` | `build.bat [rebuild]` | Windows 构建；要在 VS 的 x64 命令行里跑 |
 | `build.sh` | `./build.sh [venv路径] [rebuild]` | Linux 构建 |
 | `conan_install.bat/.sh` | `--clean` | 安装 Conan 依赖；bat 默认 `msvc_debug_pr`，sh 默认 `clang_debug_pr` |
-| `res/proto/proto.bat/.sh` | — | 同时生成 C++ 和 Go 的 protobuf 代码 |
-| `res/proto/proto_go.bat/.sh` | — | 只生成 Go 侧 |
-| `res/proto/proto_to_lua.py` | — | 生成 Lua 侧协议绑定 |
-| `tools/gen_dev_certs.bat/.sh` | — | 生成开发测试证书到 `res/ssl/`，不要提交，不能上生产 |
+| `resource/proto/proto.bat/.sh` | — | 同时生成 C++ 和 Go 的 protobuf 代码 |
+| `resource/proto/proto_go.bat/.sh` | — | 只生成 Go 侧 |
+| `resource/proto/proto_to_lua.py` | — | 生成 Lua 侧协议绑定 |
+| `tools/gen_dev_certs.bat/.sh` | — | 生成开发测试证书到 `resource/ssl/`，不要提交，不能上生产 |
 
 构建参数见 [构建说明](../cmake/README.md)、profile 见 [Profiles](../profiles/README.md)。
 
@@ -293,7 +293,7 @@ cd go_services && go test ./... && go vet ./...
 两个提醒：
 
 - `check_health.py` 的 token 查找顺序：`--token` → `--token-file` → `GB_ADMIN_TOKEN` →
-  `deploy/prometheus/secrets/admin_token` → `res/config/.env`。都没找到会跳过需要鉴权的项并给 WARN。
+  `deploy/prometheus/secrets/admin_token` → `resource/config/.env`。都没找到会跳过需要鉴权的项并给 WARN。
 - Go 的探针挂在 `go_http` 端口上，返回 `{code,msg}` 而不是 C++ admin 的 `{status}`，
   **不要把 Go 端口传给 `check_health.py --ports`**。要一起查用 `quick_start.sh check`。
 
@@ -343,4 +343,4 @@ python3 tools/gen_deploy.py --db 1 --game 2 --scene 1 --gateway 2 --login 1 --ma
 | 找不到日志 | 现在统一在项目根 `logs/<服务名>/`，旧的 `log4/` 可以删 |
 
 相关文档：[全流程教程](DEPLOY_GUIDE.md)、[工具说明](../tools/README.md)、
-[配置说明](../res/config/README.md)、[运维手册](operations/README.md)、[测试手册](../tests/README.md)。
+[配置说明](../resource/config/README.md)、[运维手册](operations/README.md)、[测试手册](../tests/README.md)。

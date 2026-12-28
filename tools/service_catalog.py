@@ -11,7 +11,7 @@ services.json 是工具链对「服务类型」的唯一事实源：
                             发现下没有服务需要，留空即可（见 tools/README.md）
 
 数组顺序就是启动顺序（也是面板左列、添加弹窗里的顺序）。
-新增服务类型时在这里加一条，再同步 res/config/config.yml 的 service_types，三个工具自动认识。
+新增服务类型时在这里加一条，再同步 resource/config/config.yml 的 service_types，三个工具自动认识。
 """
 from __future__ import annotations
 

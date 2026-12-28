@@ -24,7 +24,7 @@
 namespace gb::scene
 {
 
-/// SceneClientMessage.op 取值（与 res/proto/msg.proto 注释一致）
+/// SceneClientMessage.op 取值（与 resource/proto/msg.proto 注释一致）
 inline constexpr uint32_t kSceneOpEnter  = 0; // 进入/切换场景
 inline constexpr uint32_t kSceneOpLeave  = 1; // 离开当前场景
 inline constexpr uint32_t kSceneOpAction = 2; // 场景内动作（广播给同场景玩家）

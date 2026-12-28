@@ -72,7 +72,7 @@ App (cpp_services/common/app/app.h)                     — 帧循环、生命�
       └─ GatewayApp                     — 网关服务器
 ```
 
-**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`，另有可选 `-i <实例号>`、`-e <.env>`、`-g <组号>`、`-w <权重>`），按 `config.yml` 的 `worker.<服务名>`（1..64，缺省 1）创建 N 个 Normal Worker（`CreateWorkerLogic(shard_index, shard_count)` 每片一个，缺省 `DefaultWorkerLogic`），逐个注册到 Router；`OnStartup()` 时每个 Worker 在自己的线程里跑 `OnStartup` 注册处理器/订阅。随后启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./res`）。
+**ServerApp** 处理 CLI 参数（`-t <type> -r <path>`，另有可选 `-i <实例号>`、`-e <.env>`、`-g <组号>`、`-w <权重>`），按 `config.yml` 的 `worker.<服务名>`（1..64，缺省 1）创建 N 个 Normal Worker（`CreateWorkerLogic(shard_index, shard_count)` 每片一个，缺省 `DefaultWorkerLogic`），逐个注册到 Router；`OnStartup()` 时每个 Worker 在自己的线程里跑 `OnStartup` 注册处理器/订阅。随后启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./resource`）。
 
 **分组与权重（全部走启动参数，不再有 `config.yml groups` 段）**：`-g <组号>`（1..100，默认 1）只有 game / gateway 生效，注册 etcd 时写到 `/gb/groups/<组>/<服务>/<实例>`（scene 和 Go 服务组号固定 -1，不写组键）；`-w <权重>`（1..100，默认 1）只有 game 生效，写入服务实例 JSON 的 `weight` 字段。db 的 `DynamicGroupRing` 从 etcd 在线 game 的 `weight` 实时聚合「组 → 组权重（同组 game 的 `-w` 之和）」，变化就重建 `PlayerPicker` 一致性 hash 选组环；`EtcdGatewayDirectory` 与 `route.pick` 共用这条环定组。新开组（带新 `-g` 起 game / gateway）不用改配置、不用重启已有进程，db 和上下游 discovery 都从 etcd 实时跟随。
 
@@ -375,7 +375,7 @@ enum class TRANSPORT_TYPE : int8_t
 - 证书配置：
   - 服务端 `ServerOptions.ssl_cert_file` + `ssl_key_file`（证书链 + 私钥，`use_certificate_chain_file` + `use_private_key_file`）；
   - 客户端 `ClientOptions.ssl_ca_file`（CA 证书，`load_verify_file` + `verify_peer` 校验服务端证书链）。
-- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`NET_LOG_ERROR` 记录 `handshake error`，见模块十）。自签名测试证书**不入库**，用 `tools/gen_dev_certs.sh`（Windows：`tools\gen_dev_certs.bat`）生成到 `res/ssl/`（ca/server/client × .crt/.key，默认 825 天，见 `res/ssl/README.md`）。
+- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`NET_LOG_ERROR` 记录 `handshake error`，见模块十）。自签名测试证书**不入库**，用 `tools/gen_dev_certs.sh`（Windows：`tools\gen_dev_certs.bat`）生成到 `resource/ssl/`（ca/server/client × .crt/.key，默认 825 天，见 `resource/ssl/README.md`）。
 
 ## KCP（可靠 UDP）
 
@@ -858,7 +858,7 @@ Worker::OnStart()
 
 ## Lua 沙箱与热重载
 
-配置（`res/config/config.yml` 的 `lua:` 段，缺省值随构建模式：Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false`）：
+配置（`resource/config/config.yml` 的 `lua:` 段，缺省值随构建模式：Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false`）：
 
 ```yaml
 lua:
@@ -917,8 +917,8 @@ lua:
 ## protobuf ↔ Lua
 
 - `cpp_services/common/script/lua_pb_parse.h/.cpp` — protobuf 消息与 Lua table 互转；
-- `register_proto_msg.cpp` — 由 `res/proto/proto_to_sol.py` 生成的 sol2 绑定（`create_msg` 取 `_G[proto_name]`）；
-- 协议代码生成：`res/proto/proto.sh`（protoc 生成 descriptors.pb + `protobuf/*.pb.h/.pb.cc`）→ `proto_to_sol.py` 生成 Lua 绑定 → `register_proto_msg.cpp`。
+- `register_proto_msg.cpp` — 由 `resource/proto/proto_to_sol.py` 生成的 sol2 绑定（`create_msg` 取 `_G[proto_name]`）；
+- 协议代码生成：`resource/proto/proto.sh`（protoc 生成 descriptors.pb + `protobuf/*.pb.h/.pb.cc`）→ `proto_to_sol.py` 生成 Lua 绑定 → `register_proto_msg.cpp`。
 
 ---
 
@@ -957,13 +957,19 @@ void HttpServer::Stop();
 `POST /api/login`、`/api/register`、`/api/session/verify`、`/api/logout`。`POST /api/login`
 查 PG `users` 表做 Argon2id 校验、从 Redis `gateway:<username>` 取网关地址并签发会话 token，
 返回 `{"code":0,"msg":"ok","data":{"gateway":"ip:port","token":"...","expires_in":86400}}`。
+玩家 ID 在注册时由 common 的雪花生成器分配（`misc/snowflake.h`，服务类型 `APP_DB` + db 实例号），
+登录按 `username` join `players` 取回同一 ID（不再用用户名哈希充当玩家 ID）。
 
 面向客户端的登录入口在 Go 侧（`go_services/internal/modules/login/login.go`，`APP_LOGIN=5`，
 `go_http` 18500）：`/api/register` 与 `/api/login` 先做 JSON 参数校验，随后全部走 NATS：
 注册 → db `gb.auth.register`；登录 → db `gb.auth.login`（校验凭据）→ db `gb.player.route.pick`
 （一致性 hash 选址）→ 目标 game `gb.game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
 写 Redis 花名册），最后把该 game 同组的 gate 地址返回客户端。
-`gb.player.route.get/set/del` 由 gateway 首包绑会话与 game 写花名册共用。
+`gb.player.route.get/set/del` 由 gateway 首包绑会话、game 写花名册与 gateway 下线清理共用：
+玩家断开时 gateway 向 `gb.db.req` 发 `MT_Route_Del`（带该会话 epoch），db 只在内存 `RouteTable`
+与 Redis（Lua 比较路由 JSON 的 `epoch`）仍是同一次会话写入时才删，旧连接延迟到达的下线通知不会
+误删重登后的新路由；epoch 由 db 以毫秒时间戳起步严格递增签发，不因删路由/重启回落；
+`player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
 旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
 ## HttpClient（cpp_services/common/network/http/client_http.hpp）
@@ -1141,11 +1147,11 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 
 基于 **cnats（NATS C 客户端）** 的异步消息系统，支持**普通消息 + 请求/响应**，与 `Meta` 无缝对接。
 
-## 配置（`res/config/config.yml` 的 `nats:` 段）
+## 配置（`resource/config/config.yml` 的 `nats:` 段）
 
 ```yaml
 nats:
-  url: "${GB_NATS_URL}"          # 真实地址在 res/config/.env
+  url: "${GB_NATS_URL}"          # 真实地址在 resource/config/.env
   connect_timeout_ms: 5000
   reconnect_wait_ms: 2000
   max_reconnect_attempts: 60
@@ -1192,7 +1198,9 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 # 模块十四：ETCD 服务发现（cpp_services/common/middleware/etcd/）
 
-基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，用于服务注册与发现。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
+基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，**只用于服务注册与发现**：带 lease 的在线实例主键 `/gb/services/`、组键 `/gb/groups/`、组权重与负载上报；实例下线即自动消失。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
+
+> 片到 scene 实例的**持久归属表不在 etcd**，放在 Redis hash `gb:slices`，由 db 的 `server/db_server/scene_store.*` 统一代理读写：game 进场景时发 `gb.db.req`（`slice.resolve`），db 在一条 Lua 里 `HGET/HSETNX` 返回权威归属，**不发 pub/sub、不在 game 侧缓存快照**，每次使用现查一次；玩家当前位置同理由 db 代理到 `player_scene:<player_id>`（进入/切图覆盖写、离开/离线按 `scene_instance + slice_id` 条件删，长 TTL 兜底）。片归属是不带 TTL、不容丢的业务状态，需要 Redis 开启 AOF。详见 [中间件说明](../cpp_services/common/middleware/README.md)。
 
 ## 线程模型
 

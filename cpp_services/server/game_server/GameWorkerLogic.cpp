@@ -24,15 +24,13 @@ int GameWorkerLogic::OnStartup()
         if (!(*deps_.discovery)->Start(err))
             LOG_WARN("GameWorkerLogic: gateway discovery not started: {}", err);
     }
-    // 片寻址依赖的两个 etcd 目录同样只由 shard 0 驱动 watch，其余分片读快照。
+    // 在线 scene 实例目录走 etcd watch，只由 shard 0 驱动，其余分片读加锁后的快照；
+    // 片归属不再缓存，进场景时经 db 现查 Redis（deps_.resolver）。
     if (deps_.shard_index == 0)
     {
         std::string err;
         if (deps_.scenes && *deps_.scenes && !(*deps_.scenes)->Start(err))
             LOG_WARN("GameWorkerLogic: scene discovery not started: {}", err);
-        err.clear();
-        if (deps_.slices && *deps_.slices && !(*deps_.slices)->Start(err))
-            LOG_WARN("GameWorkerLogic: slice catalog not started: {}", err);
     }
     LOG_INFO("GameWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);

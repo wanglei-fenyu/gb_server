@@ -167,11 +167,11 @@ ServerApp::ServerApp(int argc, char* argv[])
     cxxopts::Options options("server", "game server");
     options.add_options()
         ("t,type", "process type (APP_TYPE enum: 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat)", cxxopts::value<std::string>())
-        ("r,res",  "resource path", cxxopts::value<std::string>())
+        ("r,resource",  "resource path", cxxopts::value<std::string>())
         ("i,instance", "instance id (1..100), port = port_bases[kind] + app_type * port_stride + id - 1", cxxopts::value<int>())
         ("g,group", "group id (1..100, default 1; game/gateway register etcd group key)", cxxopts::value<int>())
         ("w,weight", "machine weight (1..100, default 1; game only, larger gets more players)", cxxopts::value<int>())
-        ("e,env",  "path to the .env file (default: <res>/config/.env)", cxxopts::value<std::string>());
+        ("e,env",  "path to the .env file (default: <resource>/config/.env)", cxxopts::value<std::string>());
 
     try
     {
@@ -203,9 +203,9 @@ ServerApp::ServerApp(int argc, char* argv[])
             cli_error_ = "缺少必需参数 -t/--type <APP_TYPE>（如 1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat）";
         }
 
-        if (result.count("res"))
+        if (result.count("resource"))
         {
-            std::string res_path = result["res"].as<std::string>();
+            std::string res_path = result["resource"].as<std::string>();
             ResPath::Instance()->SetResRootPath(res_path);
         }
 
@@ -273,7 +273,7 @@ GbLogOptions ServerApp::BuildLogOptions()
     }
 
     // 日志根目录：GB_LOG_ROOT > log.dir 为绝对路径 > 项目根/log.dir。
-    // 项目根由 -r 指定的资源根推导（资源根即 <项目根>/res），不落到 res/log4；
+    // 项目根由 -r 指定的资源根推导（资源根即 <项目根>/res），不落到 resource/log4；
     // 相对路径一律相对项目根解析，和 Go 侧 resolveLogDir 保持一致（不依赖 cwd）。
     std::string res = ResPath::Instance()->FindResPath("");
     while (!res.empty() && (res.back() == '/' || res.back() == '\\'))
@@ -289,7 +289,7 @@ GbLogOptions ServerApp::BuildLogOptions()
     }
     else
     {
-        // 没传 -r 且恰好在 res 目录里启动时，退回当前目录作为基准。
+        // 没传 -r 且恰好在 resource 目录里启动时，退回当前目录作为基准。
         project_root = std::filesystem::current_path(ec);
         if (ec)
             project_root = ".";

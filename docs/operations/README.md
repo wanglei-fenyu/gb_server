@@ -6,7 +6,7 @@
 
 ## 1. 启动前必须准备的东西
 
-所有进程启动时都读 `res/config/.env`（不入库，模板是 `.env.example`）。不想手写就跑：
+所有进程启动时都读 `resource/config/.env`（不入库，模板是 `.env.example`）。不想手写就跑：
 
 ```bash
 ./tools/init_env.sh        # Windows: tools\init_env.bat
@@ -47,7 +47,7 @@ token 文件。必须确认的几项：
 - Go 服务没有单独 admin 端口，运维接口直接挂在业务 HTTP 端口上（`/metrics`、`/healthz`、`/readyz`）。
 - 启动时会展开整张端口表并检查全局唯一，冲突直接启动失败。
 
-配置里容易改坏的地方（完整字段见 [配置说明](../../res/config/README.md)）：
+配置里容易改坏的地方（完整字段见 [配置说明](../../resource/config/README.md)）：
 
 ```yaml
 port_stride: 100
@@ -63,7 +63,7 @@ lua:
 
 1. 构建：`cmake --preset conan-debug && cmake --build --preset conan-debug --parallel`
    （Linux 先按 [Profiles](../../profiles/README.md) 用 clang/gcc profile，Go 用 `cd go_services && make build`）。
-2. 停旧进程（`Ctrl+C` 或 TERM → 四阶段优雅关闭，退出码 0），替换 exe 和 `res/` 下的配置/协议文件。
+2. 停旧进程（`Ctrl+C` 或 TERM → 四阶段优雅关闭，退出码 0），替换 exe 和 `resource/` 下的配置/协议文件。
 3. 启动后确认环境变量已生效，再看探针：
    - `GET http://127.0.0.1:<admin端口>/healthz`：进程活着
    - `GET .../livez` / `GET .../readyz`：逐项就绪，未就绪返回 503 并列出哪项没好
@@ -122,6 +122,6 @@ curl http://127.0.0.1:30200/admin/lua/status -H "Authorization: Bearer $GB_ADMIN
 
 - `GB_ADMIN_TOKEN`、PG/Redis 口令由部署环境注入并定期轮换，不入仓库、不进镜像；
   换 token 后记得同时更新 `deploy/prometheus/secrets/admin_token` 并**重启服务**。
-- `res/ssl/` 下的私钥和证书已被 `.gitignore` 忽略。开发测试证书用 `tools/gen_dev_certs.sh` 生成，
+- `resource/ssl/` 下的私钥和证书已被 `.gitignore` 忽略。开发测试证书用 `tools/gen_dev_certs.sh` 生成，
   不能用于生产；生产证书在部署时注入。
 - 历史提交里出现过旧口令和旧证书，已全部轮换；如果发现哪里还写死着旧值，按安全流程处理。

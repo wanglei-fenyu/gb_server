@@ -25,7 +25,7 @@
 ## 接入前提
 
 1. 每个进程按 `config.yml` 端口分块规则（`port_bases.admin + app_type * port_stride + (实例号 - 1)`，实例号从 1 起）启动 admin 端口（监听 GB_BIND_IP，默认 0.0.0.0）；
-2. 在 `res/config/.env` 中设置 `GB_ADMIN_TOKEN`（至少 16 字符，`config.yml` 用 `${GB_ADMIN_TOKEN}` 引用）；
+2. 在 `resource/config/.env` 中设置 `GB_ADMIN_TOKEN`（至少 16 字符，`config.yml` 用 `${GB_ADMIN_TOKEN}` 引用）；
 3. 把同一个 token 写到 `deploy/prometheus/secrets/admin_token`，与 `prometheus.yml` 的
    `bearer_token_file: /etc/prometheus/secrets/admin_token` 对应。
 4. 需要看板时：`deploy/grafana/` 已带预置数据源与《gb_server 运行总览》，Grafana 本身不需要 token，
@@ -55,5 +55,5 @@ start_robot.bat -n 3        # Windows；Linux 用 ./start_robot.sh -n 3
 
 - [运维手册（启动前置、端口、发布回滚、排障）](../docs/operations/README.md)
 - [可观测模块（admin / trace / 指标全表）](../cpp_services/common/observability/README.md)
-- [配置说明](../res/config/README.md)
+- [配置说明](../resource/config/README.md)
 - [Go 服务使用手册（日志 / 指标 / etcd / 管理面）](../go_services/USAGE.md)、[Go 服务看板](grafana/dashboards/gb_go_services.json)

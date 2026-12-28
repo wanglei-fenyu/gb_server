@@ -7,6 +7,7 @@
 #include "misc/config_loader.h"
 #include "misc/nats_subject.h"
 #include "network/router/message_type.h"
+#include "player_picker.h"
 #include "worker/worker_manager.h"
 
 #include <iterator>
@@ -18,11 +19,12 @@ namespace gb::db
 namespace
 {
 
-/// 注册/登录只带 username：用 PlayerPicker 的同一套 hash 得到 player_id 作分片 key，
-/// 保证同一玩家的 register / login / load / route.* 都落到同一个分片。
+/// 注册/登录只带 username：按 username 的稳定 hash 选分片 Worker，同账号的
+/// register / login 落到同一片（认证服务各片共用、无分片状态）；load / route.*
+/// 按 player_id 分片，同一玩家的路由读写与内存 RouteTable 落在同一片。
 uint64_t UsernameKey(const std::string& username)
 {
-    return username.empty() ? 0 : MakePlayerId(username);
+    return username.empty() ? 0 : gb::PlayerPicker::Hash("player:" + username);
 }
 
 uint64_t RegisterReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
@@ -77,6 +79,24 @@ uint64_t RouteRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
     return meta.user_unique_id;
 }
 
+uint64_t SliceResolveReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    SliceResolveReq req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())) &&
+        req.slice_id() != 0)
+        return req.slice_id();
+    return meta.user_unique_id;
+}
+
+uint64_t ScenePresenceReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    ScenePresenceRequest req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())) &&
+        req.player_id() != 0)
+        return req.player_id();
+    return meta.user_unique_id;
+}
+
 /// gb.db.req 汇聚了 db 的全部请求编号：按 meta.type 选用对应的身份补全器，
 /// 保证未填 meta.user_unique_id 的老消息（如 Go login 的注册/登录）也能按同一玩家分片。
 uint64_t DbRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
@@ -90,8 +110,29 @@ uint64_t DbRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
     case gb::MT_Route_Get:
     case gb::MT_Route_Set:
     case gb::MT_Route_Del:     return RouteRequestKey(meta, data);
+    case gb::MT_Slice_Resolve: return SliceResolveReqKey(meta, data);
+    case gb::MT_Scene_Presence_Get:
+    case gb::MT_Scene_Presence_Bind:
+    case gb::MT_Scene_Presence_Unbind:
+        return ScenePresenceReqKey(meta, data);
     default:                   return meta.user_unique_id;
     }
+}
+
+ScenePresenceReply MakePresenceReply(int code, const std::string& message)
+{
+    ScenePresenceReply r;
+    r.set_code(code);
+    r.set_message(message);
+    return r;
+}
+
+void FillPresenceReply(ScenePresenceReply& r, const PlayerScene& scene)
+{
+    r.set_player_id(scene.player_id);
+    r.set_slice_id(scene.slice_id);
+    r.set_scene_instance(scene.scene_instance);
+    r.set_kcp_addr(scene.kcp_addr);
 }
 
 RouteReply MakeRouteReply(int code, const std::string& message)
@@ -143,6 +184,10 @@ void DbNatsHandlers::Register()
         {gb::MT_Route_Set,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); }},
         {gb::MT_Route_Del,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteDel(m, d, r); }},
         {gb::MT_Route_Pick,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRoutePick(m, d, r); }},
+        {gb::MT_Slice_Resolve, [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnSliceResolve(m, d, r); }},
+        {gb::MT_Scene_Presence_Get,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnScenePresenceGet(m, d, r); }},
+        {gb::MT_Scene_Presence_Bind,   [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnScenePresenceBind(m, d, r); }},
+        {gb::MT_Scene_Presence_Unbind, [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnScenePresenceUnbind(m, d, r); }},
     };
     for (const auto& h : handlers)
     {
@@ -280,9 +325,18 @@ void DbNatsHandlers::OnRouteDel(const gb::Meta& meta, const std::vector<uint8_t>
     RouteRequest req;
     if (!Parse(data, req))
         return;
-    deps_.table->Del(req.player_id());
-    deps_.routes->AsyncDel(req.player_id(),
-        [this, reply_to, req_meta = meta](int code) {
+    // gateway 下线通知带 epoch：仅当花名册仍是这次会话写下的记录才删（内存 + Redis
+    // 都做条件判断），避免旧连接延迟到达的删除误伤玩家重新登录后的新路由。
+    // epoch == 0 兼容旧调用（如 login 选中死实例后的清理），无条件删除。
+    const uint64_t epoch       = req.epoch();
+    const uint64_t player_id   = req.player_id();
+    const bool     table_removed =
+        deps_.table ? deps_.table->Del(player_id, epoch) : false;
+    deps_.routes->AsyncDel(player_id, epoch,
+        [this, reply_to, req_meta = meta, player_id, epoch, table_removed](int code) {
+            if (code == 0)
+                LOG_DEBUG("DbNatsHandlers: route del player={} epoch={} table_removed={}",
+                          player_id, epoch, table_removed);
             Reply(reply_to, req_meta, MakeRouteReply(code, code == 0 ? "ok" : "redis error"));
         });
 }
@@ -339,6 +393,136 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
             resp.set_subject(chosen.subject);
             resp.set_epoch(deps_.table->NextEpoch(req.player_id()));
             Reply(reply_to, req_meta, resp);
+        });
+}
+
+void DbNatsHandlers::OnSliceResolve(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                                    const std::string& reply_to)
+{
+    SliceResolveReq req;
+    if (!Parse(data, req))
+        return;
+    if (req.slice_id() == 0 || req.scene_instance() <= 0 || req.kcp_addr().empty())
+    {
+        SliceResolveResp resp;
+        resp.set_code(1);
+        resp.set_message("invalid request");
+        resp.set_slice_id(req.slice_id());
+        Reply(reply_to, meta, resp);
+        return;
+    }
+    if (!deps_.scenes)
+    {
+        SliceResolveResp resp;
+        resp.set_code(2);
+        resp.set_message("scene store unavailable");
+        resp.set_slice_id(req.slice_id());
+        Reply(reply_to, meta, resp);
+        return;
+    }
+    const SceneCandidate candidate{req.scene_instance(), req.kcp_addr()};
+    deps_.scenes->AsyncResolveSlice(
+        req.slice_id(), candidate, req.epoch(),
+        [this, reply_to, req_meta = meta](int code, const SliceRoute& route) {
+            SliceResolveResp resp;
+            resp.set_code(code == 0 ? 0 : 2);
+            resp.set_message(code == 0 ? "ok" : "resolve failed");
+            resp.set_slice_id(route.slice_id);
+            resp.set_scene_instance(route.scene_instance);
+            resp.set_kcp_addr(route.kcp_addr);
+            resp.set_epoch(route.epoch);
+            Reply(reply_to, req_meta, resp);
+        });
+}
+
+void DbNatsHandlers::OnScenePresenceGet(const gb::Meta& meta,
+                                        const std::vector<uint8_t>& data,
+                                        const std::string& reply_to)
+{
+    ScenePresenceRequest req;
+    if (!Parse(data, req))
+        return;
+    if (req.player_id() == 0)
+    {
+        Reply(reply_to, meta, MakePresenceReply(1, "player_id required"));
+        return;
+    }
+    if (!deps_.scenes)
+    {
+        Reply(reply_to, meta, MakePresenceReply(2, "scene store unavailable"));
+        return;
+    }
+    deps_.scenes->AsyncGetScene(
+        req.player_id(),
+        [this, reply_to, req_meta = meta](int code, const PlayerScene& scene) {
+            if (code == 0)
+            {
+                auto resp = MakePresenceReply(0, "ok");
+                FillPresenceReply(resp, scene);
+                Reply(reply_to, req_meta, resp);
+                return;
+            }
+            Reply(reply_to, req_meta,
+                  MakePresenceReply(code == -3 ? 1 : 2,
+                                    code == -3 ? "not found" : "redis error"));
+        });
+}
+
+void DbNatsHandlers::OnScenePresenceBind(const gb::Meta& meta,
+                                         const std::vector<uint8_t>& data,
+                                         const std::string& reply_to)
+{
+    ScenePresenceRequest req;
+    if (!Parse(data, req))
+        return;
+    if (req.player_id() == 0 || req.slice_id() == 0 || req.scene_instance() <= 0 ||
+        req.kcp_addr().empty())
+    {
+        Reply(reply_to, meta, MakePresenceReply(1, "invalid request"));
+        return;
+    }
+    if (!deps_.scenes)
+    {
+        Reply(reply_to, meta, MakePresenceReply(2, "scene store unavailable"));
+        return;
+    }
+    PlayerScene scene;
+    scene.player_id      = req.player_id();
+    scene.slice_id       = req.slice_id();
+    scene.scene_instance = req.scene_instance();
+    scene.kcp_addr       = req.kcp_addr();
+    deps_.scenes->AsyncBindScene(
+        scene, [this, reply_to, req_meta = meta, scene](int code) {
+            auto resp = MakePresenceReply(code == 0 ? 0 : 2,
+                                          code == 0 ? "ok" : "redis error");
+            if (code == 0)
+                FillPresenceReply(resp, scene);
+            Reply(reply_to, req_meta, resp);
+        });
+}
+
+void DbNatsHandlers::OnScenePresenceUnbind(const gb::Meta& meta,
+                                           const std::vector<uint8_t>& data,
+                                           const std::string& reply_to)
+{
+    ScenePresenceRequest req;
+    if (!Parse(data, req))
+        return;
+    if (req.player_id() == 0 || req.slice_id() == 0 || req.scene_instance() <= 0)
+    {
+        Reply(reply_to, meta, MakePresenceReply(1, "invalid request"));
+        return;
+    }
+    if (!deps_.scenes)
+    {
+        Reply(reply_to, meta, MakePresenceReply(2, "scene store unavailable"));
+        return;
+    }
+    deps_.scenes->AsyncUnbindScene(
+        req.player_id(), req.scene_instance(), req.slice_id(),
+        [this, reply_to, req_meta = meta](int code) {
+            Reply(reply_to, req_meta,
+                  MakePresenceReply(code == 0 ? 0 : 2, code == 0 ? "ok" : "redis error"));
         });
 }
 

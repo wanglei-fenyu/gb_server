@@ -1,9 +1,29 @@
 #include "route_store.h"
 
+#include <atomic>
+#include <chrono>
 #include <glaze/glaze.hpp>
 
 namespace gb::db
 {
+
+namespace
+{
+/// 条件删除：仅当 Redis 里路由 JSON 的 epoch 与请求一致才删（顶号/重登后旧下线不误删新路由）。
+/// 值损坏 / 非 JSON 时直接删掉，避免坏键残留；键不存在返回 0（幂等）。
+constexpr const char* kDelIfEpochScript = R"LUA(
+local v = redis.call('GET', KEYS[1])
+if not v then return 0 end
+local ok, obj = pcall(cjson.decode, v)
+if not ok or type(obj) ~= 'table' then
+  return redis.call('DEL', KEYS[1])
+end
+if tonumber(obj['epoch']) == tonumber(ARGV[1]) then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+)LUA";
+} // namespace
 
 bool EncodeRoute(const PlayerRoute& route, std::string& out)
 {
@@ -39,10 +59,16 @@ bool RouteTable::Set(const PlayerRoute& route, std::string& err)
     return true;
 }
 
-bool RouteTable::Del(uint64_t player_id)
+bool RouteTable::Del(uint64_t player_id, uint64_t epoch)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return routes_.erase(player_id) > 0;
+    const auto it = routes_.find(player_id);
+    if (it == routes_.end())
+        return false;
+    if (epoch != 0 && it->second.epoch != epoch)
+        return false;
+    routes_.erase(it);
+    return true;
 }
 
 const PlayerRoute* RouteTable::Get(uint64_t player_id) const
@@ -54,9 +80,33 @@ const PlayerRoute* RouteTable::Get(uint64_t player_id) const
 
 uint64_t RouteTable::NextEpoch(uint64_t player_id) const
 {
+    // 纪元/时钟回拨安全：全局取 max(当前毫秒, 上次签发+1)，保证任意两次签发严格递增；
+    // 路由被删或进程重启后也不会回到 1，旧会话延迟到达的下线通知因此无法误删新路由。
+    const uint64_t now_ms = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+    static std::atomic<uint64_t> last_issued{0};
+    uint64_t candidate = now_ms;
+    uint64_t prev      = last_issued.load(std::memory_order_relaxed);
+    for (;;)
+    {
+        if (candidate <= prev)
+            candidate = prev + 1;
+        if (last_issued.compare_exchange_weak(prev, candidate, std::memory_order_relaxed))
+            break;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = routes_.find(player_id);
-    return it == routes_.end() ? 1 : it->second.epoch + 1;
+    if (it != routes_.end() && candidate <= it->second.epoch)
+        candidate = it->second.epoch + 1;
+    uint64_t cur = last_issued.load(std::memory_order_relaxed);
+    while (candidate > cur &&
+           !last_issued.compare_exchange_weak(cur, candidate, std::memory_order_relaxed))
+    {
+    }
+    return candidate;
 }
 
 std::size_t RouteTable::Size() const
@@ -118,7 +168,7 @@ void RouteStore::AsyncSet(const PlayerRoute& route, SetCb cb)
                      [cb](RedisError err) { if (cb) cb(err ? -2 : 0); });
 }
 
-void RouteStore::AsyncDel(uint64_t player_id, SetCb cb)
+void RouteStore::AsyncDel(uint64_t player_id, uint64_t epoch, SetCb cb)
 {
     auto* conn = pool_ ? pool_->GetConnection() : nullptr;
     if (!conn)
@@ -126,9 +176,23 @@ void RouteStore::AsyncDel(uint64_t player_id, SetCb cb)
         if (cb) cb(-1);
         return;
     }
-    conn->AsyncDel(Key(player_id), [cb](RedisError /*err*/, int64_t /*removed*/) {
-        if (cb) cb(0); // 删除幂等：键不存在也视为成功
-    });
+    if (epoch == 0)
+    {
+        conn->AsyncDel(Key(player_id), [cb](RedisError /*err*/, int64_t /*removed*/) {
+            if (cb) cb(0); // 删除幂等：键不存在也视为成功
+        });
+        return;
+    }
+    conn->AsyncEval(kDelIfEpochScript, {Key(player_id)}, {std::to_string(epoch)},
+                    [cb](RedisError err, RedisValue v) {
+                        if (err || v.is_error())
+                        {
+                            if (cb) cb(-2);
+                            return;
+                        }
+                        // 0 = 键不存在或 epoch 不一致（已被新登录覆盖），都算幂等成功
+                        if (cb) cb(0);
+                    });
 }
 
 } // namespace gb::db

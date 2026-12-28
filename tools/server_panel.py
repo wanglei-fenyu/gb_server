@@ -246,7 +246,7 @@ class Panel:
         instances, groups = qs.parse_layout(text)
         cfg = qs.read_port_config(self.config_path)
         qs.validate(instances, groups, cfg)
-        rows = qs.expand(instances, groups, cfg, self.out / "res", self.build_type)
+        rows = qs.expand(instances, groups, cfg, self.out / "resource", self.build_type)
         return instances, groups, cfg, rows
 
     def _rows_or_raise(self) -> list[dict]:
@@ -740,7 +740,7 @@ class Panel:
 
             label = f"{service}{i}"
             qs.validate(new_instances, new_groups, cfg)
-            rows = qs.expand(new_instances, new_groups, cfg, self.out / "res", self.build_type)
+            rows = qs.expand(new_instances, new_groups, cfg, self.out / "resource", self.build_type)
             row = self._find(rows, label)
             qs.check_exes([row], self.build_type)
 
@@ -771,7 +771,7 @@ class Panel:
         with self.lock:
             label = (label or "").strip()
             instances, groups, cfg = self._layout_model()
-            rows = qs.expand(instances, groups, cfg, self.out / "res", self.build_type)
+            rows = qs.expand(instances, groups, cfg, self.out / "resource", self.build_type)
             row = self._find(rows, label)
             service, inst, gid = row["name"], row["instance"], row["group"]
 
@@ -811,7 +811,7 @@ class Panel:
                     stopped.append(lb)
             self._persist_layout(new_instances, new_groups)
             self.ensure_materialized()
-            rows_after = qs.expand(new_instances, new_groups, cfg, self.out / "res", self.build_type)
+            rows_after = qs.expand(new_instances, new_groups, cfg, self.out / "resource", self.build_type)
             restarted = self._restart_running(
                 rows_after, self._group_affected(groups, new_groups, rows_after))
             msg = f"已从布局移除 {', '.join(removed)}"
@@ -832,7 +832,7 @@ class Panel:
         normalized_new = self._norm_groups(new_groups)
         if normalized_old == normalized_new:
             return {"ok": True, "message": "分组没有变化", "changed": False, "restarted": []}
-        rows_after = qs.expand(instances, normalized_new, cfg, self.out / "res", self.build_type)
+        rows_after = qs.expand(instances, normalized_new, cfg, self.out / "resource", self.build_type)
         self._persist_layout(instances, normalized_new)
         self.ensure_materialized()
         restarted = self._restart_running(
@@ -847,7 +847,7 @@ class Panel:
         with self.lock:
             label = (label or "").strip()
             instances, groups, cfg = self._layout_model()
-            rows = qs.expand(instances, groups, cfg, self.out / "res", self.build_type)
+            rows = qs.expand(instances, groups, cfg, self.out / "resource", self.build_type)
             row = self._find(rows, label)
             service, inst, old_gid = row["name"], row["instance"], row["group"]
             if not qs.SERVICES[service]["grouped"]:
@@ -1136,8 +1136,8 @@ def main() -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("-t", "--build-type", default="Debug", choices=["Debug", "Release"])
     ap.add_argument("-o", "--out", default="tools/quickstart")
-    ap.add_argument("-c", "--config", default="res/config/config.yml")
-    ap.add_argument("-e", "--env", default="res/config/.env")
+    ap.add_argument("-c", "--config", default="resource/config/config.yml")
+    ap.add_argument("-e", "--env", default="resource/config/.env")
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()

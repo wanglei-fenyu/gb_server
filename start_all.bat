@@ -68,7 +68,7 @@ for %%V in (GROUP_ID WEIGHT) do (
     )
 )
 
-set "RES_PATH=%PROJECT_ROOT%res"
+set "RES_PATH=%PROJECT_ROOT%resource"
 set "ENV_FILE=%RES_PATH%\config\.env"
 set "CFG_FILE=%RES_PATH%\config\config.yml"
 set "BIN_DIR=%PROJECT_ROOT%build\%BUILD_TYPE%\%BUILD_TYPE%\bin"
@@ -76,7 +76,7 @@ set "GO_BIN_DIR=%PROJECT_ROOT%go_services\bin"
 
 if not exist "%ENV_FILE%" (
     echo ERROR: %ENV_FILE% not found.
-    echo        Copy res\config\.env.example to res\config\.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
+    echo        Copy resource\config\.env.example to resource\config\.env and fill GB_ADMIN_TOKEN / GB_PG_PASSWORD / etc.
     exit /b 1
 )
 if not exist "%CFG_FILE%" (

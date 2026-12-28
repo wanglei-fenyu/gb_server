@@ -85,6 +85,28 @@ void PostReplyToWorker(size_t worker_index,
         LOG_WARN("SceneHandlers: reply post failed worker={}", worker_index);
 }
 
+/// 通知 db 覆盖写 / 条件删除玩家场景位置（Redis player_scene:<player_id>）。
+/// 发布不等回包：位置写入失败有长 TTL 与下次进入覆盖兜底，不阻塞场景回包路径。
+void PublishScenePresence(uint32_t msg_type, uint64_t player_id, uint64_t slice_id,
+                          int scene_instance, const std::string& kcp_addr)
+{
+    auto* nats = gb::NatsManager::Instance();
+    if (!nats || !nats->IsConnected() || player_id == 0 || slice_id == 0 ||
+        scene_instance <= 0)
+        return;
+    ScenePresenceRequest req;
+    req.set_player_id(player_id);
+    req.set_slice_id(slice_id);
+    req.set_scene_instance(scene_instance);
+    if (msg_type == static_cast<uint32_t>(gb::MT_Scene_Presence_Bind))
+        req.set_kcp_addr(kcp_addr);
+    gb::Meta meta;
+    meta.mode           = gb::MsgMode::Msg;
+    meta.user_unique_id = player_id;
+    meta.type           = msg_type;
+    nats->Publish(gb::nats::Any("db", "req"), meta, req);
+}
+
 /// 在场景片 Owner Worker 上执行：加入片（搬家）→ 注册玩家实体路由 → 生效后回 ack。
 /// 片的 Owner Worker 一律查 SliceWorkerTable 全局映射表，不再按 scene_id 隐式取模。
 void PerformEnter(const gb::metrics::SceneMetrics& metrics,
@@ -92,7 +114,9 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
                   uint64_t player_id,
                   uint64_t scene_id,
                   const gb::SessionPtr& session,
-                  uint64_t sequence)
+                  uint64_t sequence,
+                  int scene_instance,
+                  const std::string& kcp_addr)
 {
     if (!shard)
         return;
@@ -113,7 +137,11 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
     // 之后再回 ack，避免后续消息在绑定生效前被 Router 按「未绑定」丢弃。
     gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
         player_id, owner_worker,
-        [owner_worker, player_id, scene_id, session, sequence]() {
+        [owner_worker, player_id, scene_id, session, sequence, scene_instance,
+         kcp_addr = kcp_addr]() {
+            // 进入成功：覆盖写玩家场景位置（player_scene:<player_id>）
+            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
+                                 player_id, scene_id, scene_instance, kcp_addr);
             PostReplyToWorker(owner_worker, session, 0, "entered", player_id, scene_id,
                               kSceneOpEnter, "", sequence);
         });
@@ -130,7 +158,9 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
                   uint64_t player_id,
                   uint64_t scene_id,
                   const gb::SessionPtr& session,
-                  uint64_t sequence)
+                  uint64_t sequence,
+                  int scene_instance,
+                  const std::string& kcp_addr)
 {
     if (!shard)
         return;
@@ -157,7 +187,11 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
     const uint32_t owner_worker = static_cast<uint32_t>(shard->ShardIndex() + 1);
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
         player_id,
-        [owner_worker, player_id, left_scene, session, sequence]() {
+        [owner_worker, player_id, left_scene, session, sequence, scene_instance,
+         kcp_addr = kcp_addr]() {
+            // 条件删除玩家场景位置：仅当记录的 scene_instance + slice_id 与本次一致才删
+            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
+                                 player_id, left_scene, scene_instance, kcp_addr);
             PostReplyToWorker(owner_worker, session, 0, "left", player_id, left_scene,
                               kSceneOpLeave, "", sequence);
         });
@@ -205,7 +239,8 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
 /// 在持有该玩家的分片 Worker 上执行：移出场景 + 回收空场景 + 提交解绑。
 void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
                        const std::shared_ptr<SceneShard>& shard, uint64_t player_id,
-                       const std::string& reason)
+                       const std::string& reason, int scene_instance,
+                       const std::string& kcp_addr)
 {
     if (!shard)
         return;
@@ -219,7 +254,12 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
     }
     // 玩家离线：删除实体路由表项（player_id -> worker）。片归属是长期业务状态，
     // 保留在 SliceWorkerTable 里，避免后续玩家进同一片时片在 Worker 间漂移。
-    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(player_id);
+    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
+        player_id,
+        [player_id, left_scene, scene_instance, kcp_addr]() {
+            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
+                                 player_id, left_scene, scene_instance, kcp_addr);
+        });
     metrics.OnOfflineRemoved();
     LOG_INFO("SceneHandlers: player={} offline removed slice={} shard={} reason={} "
              "entity_route=removed",
@@ -272,7 +312,8 @@ void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
                         const std::shared_ptr<SceneShard>& shard,
                         uint64_t player_id, uint64_t scene_id,
                         const gb::Meta& req, const std::string& reply_to,
-                        uint64_t sequence)
+                        uint64_t sequence, int scene_instance,
+                        const std::string& kcp_addr)
 {
     if (!shard)
         return;
@@ -294,7 +335,10 @@ void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
 
     gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
         player_id, owner_worker,
-        [req, reply_to, player_id, scene_id, sequence]() {
+        [req, reply_to, player_id, scene_id, sequence, scene_instance,
+         kcp_addr = kcp_addr]() {
+            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
+                                 player_id, scene_id, scene_instance, kcp_addr);
             ReplyScene(reply_to, req, 0, "switched", player_id, scene_id,
                        kSceneOpEnter, sequence);
         });
@@ -309,7 +353,8 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
                         const std::shared_ptr<SceneShard>& shard,
                         uint64_t player_id, uint64_t scene_id,
                         const gb::Meta& req, const std::string& reply_to,
-                        uint64_t sequence)
+                        uint64_t sequence, int scene_instance,
+                        const std::string& kcp_addr)
 {
     if (!shard)
         return;
@@ -335,7 +380,10 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
 
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
         player_id,
-        [req, reply_to, player_id, left_scene, sequence]() {
+        [req, reply_to, player_id, left_scene, sequence, scene_instance,
+         kcp_addr = kcp_addr]() {
+            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
+                                 player_id, left_scene, scene_instance, kcp_addr);
             ReplyScene(reply_to, req, 0, "left", player_id, left_scene,
                        kSceneOpLeave, sequence);
         });
@@ -351,12 +399,16 @@ SceneHandlers::SceneHandlers(std::shared_ptr<SceneShard> shard,
                              const gb::ShardSet<SceneShard>* shards,
                              size_t shard_index,
                              size_t shard_count,
-                             int group)
+                             int group,
+                             int scene_instance,
+                             std::string kcp_addr)
     : shard_(std::move(shard)),
       shards_(shards),
       shard_index_(shard_index),
       shard_count_(shard_count == 0 ? 1 : shard_count),
-      group_(group)
+      group_(group),
+      scene_instance_(scene_instance),
+      kcp_addr_(std::move(kcp_addr))
 {
 }
 
@@ -437,7 +489,8 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     // 未绑定实体的玩家消息在入口就被丢弃，这里不再做二次转发。
     if (shard_->HasPlayer(player_id))
     {
-        EvictOfflineLocal(metrics_, shard_, player_id, notify.reason());
+        EvictOfflineLocal(metrics_, shard_, player_id, notify.reason(), scene_instance_,
+                          kcp_addr_);
         return;
     }
     // 玩家不在这张场景：忽略。
@@ -497,9 +550,11 @@ void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_
     if (target_worker == current_worker)
     {
         if (op == kSceneOpEnter)
-            PerformSwitchEnter(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence);
+            PerformSwitchEnter(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence,
+                               scene_instance_, kcp_addr_);
         else
-            PerformSwitchLeave(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence);
+            PerformSwitchLeave(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence,
+                               scene_instance_, kcp_addr_);
         return;
     }
 
@@ -513,13 +568,13 @@ void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_
     }
     const bool posted = target_worker_ptr->Post(
         [metrics = metrics_, target_shard, player_id, scene_id, op, req = meta,
-         reply_to, sequence]() {
+         reply_to, sequence, scene_instance = scene_instance_, kcp_addr = kcp_addr_]() {
             if (op == kSceneOpEnter)
                 PerformSwitchEnter(metrics, target_shard, player_id, scene_id, req, reply_to,
-                                   sequence);
+                                   sequence, scene_instance, kcp_addr);
             else
                 PerformSwitchLeave(metrics, target_shard, player_id, scene_id, req, reply_to,
-                                   sequence);
+                                   sequence, scene_instance, kcp_addr);
         });
     if (!posted)
         IncDropped(metrics_, "switch_post_failed");
@@ -582,7 +637,8 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     if (current_worker == owner_worker)
     {
-        PerformEnter(metrics_, shard_, player_id, scene_id, session, msg.sequence());
+        PerformEnter(metrics_, shard_, player_id, scene_id, session, msg.sequence(),
+                     scene_instance_, kcp_addr_);
         return;
     }
 
@@ -609,8 +665,10 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     const bool posted = target_worker->Post(
         [metrics = metrics_, target_shard, player_id, scene_id, session,
-         sequence = msg.sequence()]() {
-            PerformEnter(metrics, target_shard, player_id, scene_id, session, sequence);
+         sequence = msg.sequence(), scene_instance = scene_instance_,
+         kcp_addr = kcp_addr_]() {
+            PerformEnter(metrics, target_shard, player_id, scene_id, session, sequence,
+                         scene_instance, kcp_addr);
         });
     if (!posted)
         IncDropped(metrics_, "post_failed");
@@ -626,7 +684,8 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     if (shard_->HasPlayer(player_id))
     {
-        PerformLeave(metrics_, shard_, shard_count_, player_id, scene_id, session, msg.sequence());
+        PerformLeave(metrics_, shard_, shard_count_, player_id, scene_id, session,
+                     msg.sequence(), scene_instance_, kcp_addr_);
         return;
     }
 
@@ -641,8 +700,10 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
         {
             const bool posted = target_worker->Post(
                 [metrics = metrics_, target_shard, count = shard_count_, player_id, scene_id, session,
-                 sequence = msg.sequence()]() {
-                    PerformLeave(metrics, target_shard, count, player_id, scene_id, session, sequence);
+                 sequence = msg.sequence(), scene_instance = scene_instance_,
+                 kcp_addr = kcp_addr_]() {
+                    PerformLeave(metrics, target_shard, count, player_id, scene_id, session,
+                                 sequence, scene_instance, kcp_addr);
                 });
             if (posted)
                 return;

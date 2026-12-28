@@ -9,7 +9,7 @@ import (
 )
 
 // TestProtobufBodyOverMeta 验证 go_services/protobuf 的生成物可以作为 Meta 之后的
-// 消息体使用：与 C++ 侧按同一份 res/proto/*.proto 契约互通。
+// 消息体使用：与 C++ 侧按同一份 resource/proto/*.proto 契约互通。
 func TestProtobufBodyOverMeta(t *testing.T) {
 	want := &msgpb.TestMsg{
 		Msg:    "hello from C++/Lua",

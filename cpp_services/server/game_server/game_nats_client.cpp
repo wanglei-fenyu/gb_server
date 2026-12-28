@@ -110,6 +110,52 @@ void NatsRouteReporter::Report(const GamePlayer& player, Done done)
         });
 }
 
+void NatsSliceResolver::Resolve(uint64_t slice_id, const SceneCandidate& target,
+                                uint64_t epoch, Done done)
+{
+    if (!done)
+        return;
+    SliceResolveReq req;
+    req.set_slice_id(slice_id);
+    req.set_scene_instance(target.instance);
+    req.set_kcp_addr(target.kcp_addr);
+    req.set_epoch(epoch);
+    auto data = Serialize(req);
+    if (data.empty())
+    {
+        done(-1, {}, "serialize failed");
+        return;
+    }
+    NatsManager::Instance()->AsyncRequest(
+        nats::Any("db", "req"), MakeRequestMeta(0, gb::MT_Slice_Resolve), data,
+        [done = std::move(done)](int err, std::vector<uint8_t> body) {
+            if (err != NatsError::OK)
+            {
+                done(-1, {}, "db request failed");
+                return;
+            }
+            SliceResolveResp resp;
+            if (!resp.ParseFromArray(body.data(), static_cast<int>(body.size())))
+            {
+                done(-1, {}, "bad response");
+                return;
+            }
+            SliceRoute route;
+            route.slice_id       = resp.slice_id();
+            route.scene_instance = resp.scene_instance();
+            route.kcp_addr       = resp.kcp_addr();
+            route.epoch          = resp.epoch();
+            if (resp.code() != 0 || route.slice_id == 0 || route.scene_instance <= 0 ||
+                route.kcp_addr.empty())
+            {
+                const int code = resp.code() != 0 ? resp.code() : -1;
+                done(code, {}, resp.message().empty() ? "resolve failed" : resp.message());
+                return;
+            }
+            done(0, route, resp.message());
+        });
+}
+
 bool EtcdLoadReporter::Report(std::string& err)
 {
     if (!registry_ || !registry_->Started() || !load_)

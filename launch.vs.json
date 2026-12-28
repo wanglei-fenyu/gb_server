@@ -7,28 +7,28 @@
       "project": "CMakeLists.txt",
       "projectTarget": "db_server.exe (Debug\\bin\\db_server.exe)",
       "name": "db_server -t 1 (db:1)",
-      "args": ["-t", "1", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+      "args": ["-t", "1", "-i", "1", "-r", "D:/work_space/gb_server/resource", "-e", "D:/work_space/gb_server/resource/config/.env"]
     },
     {
       "type": "default",
       "project": "CMakeLists.txt",
       "projectTarget": "game_server.exe (Debug\\bin\\game_server.exe)",
       "name": "game_server -t 2 (game:1)",
-      "args": ["-t", "2", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+      "args": ["-t", "2", "-i", "1", "-r", "D:/work_space/gb_server/resource", "-e", "D:/work_space/gb_server/resource/config/.env"]
     },
     {
       "type": "default",
       "project": "CMakeLists.txt",
       "projectTarget": "scene_server.exe (Debug\\bin\\scene_server.exe)",
       "name": "scene_server -t 3 (scene:1)",
-      "args": ["-t", "3", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+      "args": ["-t", "3", "-i", "1", "-r", "D:/work_space/gb_server/resource", "-e", "D:/work_space/gb_server/resource/config/.env"]
     },
     {
       "type": "default",
       "project": "CMakeLists.txt",
       "projectTarget": "gateway_server.exe (Debug\\bin\\gateway_server.exe)",
       "name": "gateway_server -t 4 (gateway:1)",
-      "args": ["-t", "4", "-i", "1", "-r", "D:/work_space/gb_server/res", "-e", "D:/work_space/gb_server/res/config/.env"]
+      "args": ["-t", "4", "-i", "1", "-r", "D:/work_space/gb_server/resource", "-e", "D:/work_space/gb_server/resource/config/.env"]
     },
     {
       "type": "default",

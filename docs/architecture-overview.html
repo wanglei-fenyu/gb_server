@@ -215,7 +215,7 @@
       <text x="734" y="842" font-size="9.5" fill="#15803d">多实例时一条请求只处理一次</text>
 
       <text x="318" y="880" font-size="9.8" fill="#166534">· 登录选址：从 etcd 聚合在线组权重 → 一致性 hash 选组 → 组内挑最闲 game</text>
-      <text x="318" y="902" font-size="9.8" fill="#166534">· 玩家花名册：Redis player_route:&lt;player_id&gt; → group / game / gate（TTL 24h）</text>
+      <text x="318" y="902" font-size="9.8" fill="#166534">· 玩家花名册：Redis player_route:&lt;player_id&gt; → group / game / gate（下线条件删除 + TTL 7 天兜底）</text>
       <text x="318" y="924" font-size="9.8" fill="#166534">· 数据请求：login / game / scene / chat / mail 经 NATS gb.db.req 统一进入</text>
       <text x="318" y="946" font-size="9.8" fill="#166534">· 持久化：PostgreSQL 存账号与业务数据，Redis 存路由缓存，全部由 db 读写</text>
 

@@ -1,11 +1,11 @@
 @echo off
 setlocal enabledelayedexpansion
-rem Generate self-signed dev/test certificates into res\ssl (CA + server + client).
+rem Generate self-signed dev/test certificates into resource\ssl (CA + server + client).
 rem Output (*.key/*.crt/*.csr/*.srl) is gitignored and must never be committed;
 rem For production use certificates signed by a real CA, injected by the deploy system.
 
 set "ROOT_DIR=%~dp0.."
-set "SSL_DIR=%ROOT_DIR%\res\ssl"
+set "SSL_DIR=%ROOT_DIR%\resource\ssl"
 if "%CERT_DAYS%"=="" set "CERT_DAYS=825"
 
 where openssl >nul 2>nul
