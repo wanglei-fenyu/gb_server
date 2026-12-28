@@ -9,6 +9,7 @@
 #include "game_nats_client.h"
 #include "game_shard.h"
 #include "middleware/etcd/service_directory.h"
+#include "middleware/etcd/slice_catalog.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 
@@ -26,6 +27,9 @@ public:
         const std::shared_ptr<gb::game::EtcdLoadReporter>* load{nullptr};
         /// App 成员 gate_directory_ 的地址；仅 shard 0 在 OnStartup 启动发现。
         const std::shared_ptr<gb::ServiceDirectory>*      discovery{nullptr};
+        /// 在线 scene 实例目录与片归属目录（shard 0 启动 watch，跨分片只读快照）。
+        const std::shared_ptr<gb::ServiceDirectory>*      scenes{nullptr};
+        const std::shared_ptr<gb::SliceCatalog>*           slices{nullptr};
         int                                                report_interval_sec{5};
     };
 

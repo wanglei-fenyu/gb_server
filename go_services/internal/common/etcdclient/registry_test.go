@@ -37,7 +37,7 @@ func TestInstanceKeys(t *testing.T) {
 }
 
 // TestServiceInstanceJSONMatchesCppContract 锁住 C++ glaze 与 Go encoding/json
-// 的字段集合与顺序：两侧都写出全部 10 个字段，不省略空值。
+// 的字段集合与顺序：两侧都写出全部 11 个字段，不省略空值。
 func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 	in := ServiceInstance{
 		Service:   "login",
@@ -47,7 +47,7 @@ func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 		HTTPAddr:  "192.168.31.124:18500",
 		AdminAddr: "192.168.31.124:18500", // Go 管理端点挂在 go_http 上
 	}
-	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0,"weight":0}`
+	const want = `{"service":"login","app_type":5,"instance":1,"group":-1,"tcp_addr":"","kcp_addr":"","http_addr":"192.168.31.124:18500","admin_addr":"192.168.31.124:18500","load":0,"capacity":0,"weight":0}`
 	got, err := EncodeServiceInstance(in)
 	if err != nil {
 		t.Fatalf("EncodeServiceInstance: %v", err)
@@ -64,7 +64,7 @@ func TestServiceInstanceJSONMatchesCppContract(t *testing.T) {
 	}
 
 	// C++ ServiceRegistry 写出的真实形态（tcp/admin/load/capacity/weight 有值）。
-	const cpp = `{"service":"game","app_type":2,"instance":1,"group":1,"tcp_addr":"192.168.31.124:11200","http_addr":"","admin_addr":"192.168.31.124:30200","load":4,"capacity":1000,"weight":2}`
+	const cpp = `{"service":"game","app_type":2,"instance":1,"group":1,"tcp_addr":"192.168.31.124:11200","kcp_addr":"","http_addr":"","admin_addr":"192.168.31.124:30200","load":4,"capacity":1000,"weight":2}`
 	fromCpp, err := DecodeServiceInstance(cpp)
 	if err != nil {
 		t.Fatalf("解码 C++ 注册值失败: %v", err)

@@ -2,10 +2,15 @@
 // ============================================================================
 // server/scene_server/scene_shard.h — scene 单个逻辑 Worker 的分片状态（纯逻辑）
 //
-// 场景是聚合根：一张场景固定归属一个 Worker（owner = scene_id % N），
-// 同场景的所有玩家都在同一个 Worker 线程里，视野/广播/交互不需要加锁。
+// 场景片是聚合根：一张片固定归属一个 Worker，归属由 SliceWorkerTable
+// （slice_id -> worker 的进程内全局映射表）决定，首次进入时确定性登记、之后查表。
+// 同片的所有玩家都在同一个 Worker 线程里，视野/广播/交互不需要加锁。
 //
-// 玩家归属不走 uid 取模，而是进入场景后绑定到「场景 Owner Worker」：
+// 本类不含任何选址公式：片的 Owner Worker 一律由 SliceWorkerTable 查得后传入，
+// 运行期只用 OwnsWorker(worker_index) 校验线程归属。选址策略（含首次登记）
+// 的唯一入口是 SliceWorkerTable::Pick，替换策略只改那一处。
+//
+// 玩家归属不走 uid 取模，而是搬完家后绑定到「片 Owner Worker」：
 //   Router(Stateful) 的 entity_route_table_ 记录 player_id -> owner worker。
 // 本文件只做状态变更与归属计算，不碰网络/路由表，方便单测。
 // ============================================================================
@@ -47,12 +52,8 @@ public:
     size_t ShardIndex() const { return shard_index_; }
     size_t ShardCount() const { return shard_count_; }
 
-    /// 场景归属计算：分片 = scene_id % N；Worker 下标 = 分片 + 1（0 为主线程）。
-    static size_t   OwnerShardOf(uint64_t scene_id, size_t shard_count);
-    static uint32_t OwnerWorkerOf(uint64_t scene_id, size_t shard_count);
-
-    /// 当前分片是否拥有该场景（仅归属判断，不要求已创建）。
-    bool OwnsScene(uint64_t scene_id) const;
+    /// 运行期归属判断：传入 SliceWorkerTable 查出的 Worker 下标。
+    bool OwnsWorker(uint32_t worker_index) const;
 
     /// 以下方法只允许在所属 Worker 线程调用。
     /// 进入/切换场景：同片内先从旧场景移除再加入新场景；

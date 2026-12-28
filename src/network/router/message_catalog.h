@@ -25,7 +25,7 @@ struct MessageEntry
     int         index{0};
     std::string name;
     std::string proto;
-    std::string transport; ///< internal / tcp / nats
+    std::string transport; ///< internal / tcp / nats / direct
     std::string app;       ///< 目标服务名（internal 时为空）
     std::string subject;   ///< NATS 订阅名（transport=nats 时有效）
     bool        group_scoped{false};
@@ -51,7 +51,8 @@ public:
 
     /// 清单自校验（替代原来「清单 vs message_routes 两边比对」）：
     ///   ① segment >= internal_segment_max 的跨进程条目（跳过 deprecated 墓碑）
-    ///      transport 必须为 tcp/nats、app 非空、nats 必须有 subject；
+    ///      transport 必须为 tcp/nats/direct、app 非空、nats 必须有 subject；
+    ///      direct 表示客户端直连目标服务（gate 不转发），subject 必须为空；
     ///   ② 同一段位内所有条目的 transport/app/subject/group_scoped 必须一致
     ///      （段位级路由规则才能唯一，网关按 type 查表才不会自相矛盾）；
     ///   ③ known_apps 非空时，app 必须在 config.yml 的 service_types 登记。

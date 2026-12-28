@@ -10,7 +10,7 @@
 | `redis/` | Redis 连接池与重连 | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`register_redis*` |
 | `postgres/` | PostgreSQL 连接池与重连 | `pg_connection.*`、`db_pool.*`、`db_result.h`、`db_value.h`、`register_postgresql.*` |
 | `nats/` | NATS 发布/订阅/请求应答 | `nats_manager*`、`register_nats.cpp` |
-| `etcd/` | 服务注册与 KV | `etcd_manager*`、`service_registry.*`、`register_etcd.cpp` |
+| `etcd/` | 服务注册与 KV、目录快照 | `etcd_manager*`、`service_registry.*`、`service_directory.*`、`slice_catalog.*`、`slice_directory.*`、`register_etcd.cpp` |
 
 大文件按职责拆成多个 `.cpp`（同一类/同一注册入口的实现分文件），跨编译单元共享的
 内部定义放在 `*_internal.h`，接口头文件与调用方不变；CMake 用 `GLOB_RECURSE CONFIGURE_DEPENDS`
@@ -64,6 +64,12 @@ Lua 的 `redis.Connect` / `pg.AsyncConnect` 同样先校验再连，非法配置
 - 地址一律 `<advertise_ip>:<port>`，不带 scheme；`service_types.kinds` 没声明的端点写空串。
 - Go 没有独立 admin 端口，`admin_addr` 与 `http_addr` 相同。
 - 如果 etcd 里还看到旧的 `http://...` 字符串值，说明跑的是旧 Go 编译产物，重新 `go build` 即可。
+
+`/gb/slices/<slice_id>` 是另一份 etcd 数据，同一族契约放在同目录：`slice_directory.*` 定义键、
+`SliceRoute` JSON 值和无锁快照的纯逻辑（不碰网络、可单测），`slice_catalog.*` 负责 watch / 拉全量 /
+put 的接入流程（与 `service_directory.*` 同一套做法）。归属是持久业务状态，不挂 lease；
+客户端拿 game 下发的 `kcp_addr` 直连 scene 后，**scene 进程内**「片 ID → Worker」的映射是业务专属状态，
+放 `server/scene_server/slice_worker_table.*`，不属于公共层。
 
 ## 5. 和 Go 服务怎么互通
 

@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"gbserver/go_services/internal/modules/robot"
-	_ "gbserver/go_services/internal/modules/robot/cases" // 注册 1..6 号用例
+	_ "gbserver/go_services/internal/modules/robot/cases" // 注册 1..11 号用例
 )
 
 func main() {

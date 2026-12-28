@@ -212,7 +212,7 @@ def read_port_config(path: Path) -> dict:
             if line and not line[0].isspace():
                 in_bases = False
             else:
-                bm = re.match(r"\s+(tcp|http|admin|go_http):\s*(\d+)\s*$", line)
+                bm = re.match(r"\s+(tcp|kcp|http|admin|go_http):\s*(\d+)\s*$", line)
                 if bm:
                     bases[bm.group(1)] = int(bm.group(2))
     if not bases:
@@ -641,14 +641,14 @@ def save_pids(out: Path, data: dict) -> None:
 
 def print_plan(rows: list[dict], out: Path, build_type: str) -> None:
     print(f"\n展开结果  [build={build_type}, out={out}]")
-    print(f"{'实例':<12}{'组':<6}{'tcp':<9}{'admin':<9}{'http':<9}{'go_http':<9}exe")
+    print(f"{'实例':<12}{'组':<6}{'tcp':<9}{'kcp':<9}{'admin':<9}{'http':<9}{'go_http':<9}exe")
     print("-" * 100)
     for r in rows:
         p = r["ports"]
         cell = lambda k: str(p[k]) if k in p else "-"
         grp = str(r["group"]) if r["group"] >= 0 else "-"
-        print(f"{r['label']:<12}{grp:<6}{cell('tcp'):<9}{cell('admin'):<9}"
-              f"{cell('http'):<9}{cell('go_http'):<9}{Path(r['exe']).name}")
+        print(f"{r['label']:<12}{grp:<6}{cell('tcp'):<9}{cell('kcp'):<9}"
+              f"{cell('admin'):<9}{cell('http'):<9}{cell('go_http'):<9}{Path(r['exe']).name}")
     print("-" * 100)
     print(f"共 {len(rows)} 个进程；分组通过启动参数 -g（game/gateway）/ -w（game）声明，"
           "db 从 etcd 在线 game 实时汇总组权重\n")

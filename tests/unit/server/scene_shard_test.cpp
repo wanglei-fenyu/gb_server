@@ -1,8 +1,10 @@
 // ============================================================================
 // tests/unit/server/scene_shard_test.cpp — scene 分片状态纯逻辑单测
 //
-// 覆盖：场景 Owner 计算（scene_id % N，Worker 下标 +1）、进入/切换/离开、
-//       同场景多玩家遍历（广播）、空场景回收、统计计数。
+// 覆盖：运行期线程归属判断（OwnsWorker）、进入/切换/离开、同场景多玩家遍历
+//       （广播）、空场景回收、统计计数。
+// 片选址公式不在这里测：唯一入口是 SliceWorkerTable::Pick（见
+// slice_worker_table_test.cpp），本文件只测 scene 分片的状态机。
 // 不启动网络 / Worker 线程。
 // ============================================================================
 #include "common/test_common.h"
@@ -14,34 +16,20 @@
 
 using gb::scene::SceneShard;
 
-TEST_CASE("scene_shard: 场景 Owner 按 scene_id % N 计算且 Worker 下标从 1 开始",
-          "[unit][scene][sharding]")
-{
-    CHECK(SceneShard::OwnerShardOf(100, 2) == 0);
-    CHECK(SceneShard::OwnerShardOf(101, 2) == 1);
-    CHECK(SceneShard::OwnerWorkerOf(100, 2) == 1);
-    CHECK(SceneShard::OwnerWorkerOf(101, 2) == 2);
-    CHECK(SceneShard::OwnerShardOf(7, 0) == 0);
-    CHECK(SceneShard::OwnerWorkerOf(7, 0) == 0);
-
-    for (uint64_t scene = 1; scene <= 64; ++scene)
-    {
-        const size_t shard = SceneShard::OwnerShardOf(scene, 4);
-        CHECK(shard < 4);
-        CHECK(SceneShard::OwnerWorkerOf(scene, 4) == shard + 1);
-    }
-}
-
-TEST_CASE("scene_shard: 归属判断一进程多 Worker 各管自己的场景", "[unit][scene][sharding]")
+TEST_CASE("scene_shard: 运行期按查表得到的 Worker 下标判断线程归属", "[unit][scene][sharding]")
 {
     SceneShard shard0(0, 2);
     SceneShard shard1(1, 2);
-    CHECK(shard0.OwnsScene(100));
-    CHECK_FALSE(shard0.OwnsScene(101));
-    CHECK(shard1.OwnsScene(101));
-    CHECK_FALSE(shard1.OwnsScene(100));
     CHECK(shard0.SceneCount() == 0);
     CHECK(shard1.SceneCount() == 0);
+
+    // 运行期走全局映射表查出的 Worker 下标，而不是按 scene_id 隐式取模
+    CHECK(shard0.OwnsWorker(1));
+    CHECK_FALSE(shard0.OwnsWorker(2));
+    CHECK(shard1.OwnsWorker(2));
+    CHECK_FALSE(shard1.OwnsWorker(1));
+    CHECK_FALSE(shard0.OwnsWorker(0));
+    CHECK_FALSE(shard1.OwnsWorker(3));
 }
 
 TEST_CASE("scene_shard: 同场景多玩家进入、遍历、切换与离开", "[unit][scene]")

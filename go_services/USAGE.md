@@ -355,6 +355,30 @@ go_services/bin/robot -login http://127.0.0.1:18500 -config res/config/robot.yml
 | 4 | `heartbeat` | 3 | 协议层 ping / pong 校验时间戳 |
 | 5 | `client_echo` | 3 | `ClientMessage(40001)` → `EchoMessage(40002)`，条数/包体可配 |
 | 6 | `disconnect` | 3 | 主动断连，触发 game/scene 离线通知 |
+| 7 | `enter_scene` | 3 | `EnterSceneReq(40003)` 经 gate 转 game → `EnterSceneResp(40004)`，校验 `kcp_addr`；`cases_params[7].slice_id` 不配时按 VU 号取片 |
+| 8 | `connect_scene` | 7 | 用下发的 `kcp_addr` 建裸 KCP 连接直连 scene（不经 gate） |
+| 9 | `scene_enter` | 8 | 直连首包 `SceneClientMessage(op=0, scene_id=slice_id)` → `SceneReply(entered)` |
+| 10 | `scene_action` | 9 | 片内动作广播，校验 `payload` 原样回包 |
+| 11 | `scene_leave` | 9 | `op=1` 离开片并关闭 KCP，scene 删除玩家实体路由 |
+
+### 场景片 KCP 直连用例（7..11）
+
+链路：客户端 `--TCP-->` gate `--TCP-->` game 请求进入片（game 查 `/gb/slices/` 归属目录后回
+scene 的 KCP 地址），客户端 `--KCP-->` scene 直连；**gate 与 scene 之间只有 NATS**，不转发这些消息。
+KCP 连接上跑的帧与 TCP 同构（24B 头 + 30B Meta + protobuf），因此复用 `common/tcpframe`；
+`internal/modules/robot/kcp.go` 用 `kcp-go/v5` 的裸模式（无加密/FEC，MTU 1400、nodelay(1,10,2,1)、
+窗口 128/128）与 C++ `ikcp` 对齐。直连后的第一帧必须带片 ID，scene 据此查「片 ID → Worker」
+全局映射表完成搬家并注册玩家实体路由。
+
+```bash
+# 本地一键实跑（需先启动整套服务；-keep-alive=false 关掉配置里的常驻模式）
+go_services/bin/robot.exe -keep-alive=false -cases 1,2,3,7,8,9,10,11 \
+        -iterations 2 -concurrency 5 -run-id scene_5vu
+```
+
+`cases_params[7]` 的 `slice_id` 缺省时按 VU 号分配片（VU1→片1 …），用于验证「一台 scene 托管多片」；
+显式指定则所有 VU 进同一片，验证同片多玩家。`DialKCP` 可注入，单测用 `net.Pipe` 覆盖
+请求/回包编解码、错误分类与依赖关系，不需要真实 UDP。
 
 新增用例只需在 `internal/modules/robot/cases/` 新建文件，实现 `robot.Case`（`ID/Name/Requires/Run`）
 并在 `init()` 调用 `robot.Register`；编号登记在 `cases/ids.go`，配置层、调度器与报告无需改动。

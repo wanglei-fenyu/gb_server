@@ -9,6 +9,7 @@
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
 #include "network/router/router.h"
+#include "slice_worker_table.h"
 
 #include <utility>
 
@@ -23,8 +24,8 @@ int SceneApp::OnInit()
     auto& router = gb::NetworkManager::Instance()->GetRouter();
     router.SetPolicy(gb::Router::Policy::Stateful);
     router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg)});
-    LOG_INFO("SceneApp: router policy=Stateful (player_id -> scene owner worker), "
-             "unbound fallback type={}",
+    LOG_INFO("SceneApp: router policy=Stateful (player_id -> slice owner worker via entity route), "
+             "first-enter fallback type={}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg));
     return ServerApp::OnInit();
 }
@@ -48,7 +49,9 @@ int SceneApp::OnServerInit()
     shards_.Build(shard_count, [](size_t shard, size_t count) {
         return std::make_shared<gb::scene::SceneShard>(shard, count);
     });
-    LOG_INFO("SceneApp: shards={} scene_owner=scene_id%{} (one worker may host multiple scenes)",
-             shard_count, shard_count);
+    // 片 → Worker 的进程内全局映射表：首次进入按 slice_id 确定性登记，之后一律查表。
+    gb::SliceWorkerTable::Instance().Init(shard_count);
+    LOG_INFO("SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices)",
+             shard_count);
     return 0;
 }

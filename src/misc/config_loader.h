@@ -34,7 +34,11 @@ enum class EndpointKind
     Http,
     Admin,
     GoHttp,
+    Kcp, ///< 可靠 UDP 端点（scene 的客户端直连入口）
 };
+
+/// 端点类别总数；新增类别时同步改这里与 config.yml 的 port_bases。
+constexpr int kEndpointKindCount = 5;
 
 const char* EndpointKindName(EndpointKind kind);
 

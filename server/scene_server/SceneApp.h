@@ -13,7 +13,8 @@ public:
 
 protected:
     /// 在 ServerApp 创建/注册 Worker 之前把 Router 切到 Stateful，
-    /// 并允许未绑定的进场景消息按 hash 兜底落片（处理器再按 scene_id 转给场景 Owner）。
+    /// 并允许首次进入（携带 slice_id、玩家未绑定）的消息按 hash 兜底落片，
+    /// 处理器再查 SliceWorkerTable 全局映射表转到片的 Owner Worker。
     int OnInit() override;
     int OnServerInit() override;
     std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,

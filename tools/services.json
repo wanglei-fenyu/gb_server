@@ -28,7 +28,7 @@
       "app_type": 3,
       "kind": "cpp",
       "exe": "scene_server",
-      "kinds": ["tcp", "admin"]
+      "kinds": ["tcp", "kcp", "admin"]
     },
     {
       "name": "gateway",

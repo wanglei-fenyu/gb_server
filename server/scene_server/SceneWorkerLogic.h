@@ -3,7 +3,7 @@
 // server/scene_server/SceneWorkerLogic.h — scene 的逻辑 Worker（生命周期编排）
 //
 // 每个 shard 对应一个 Worker，持有自己那片的 SceneShard 与 SceneHandlers；
-// 场景按 scene_id % N 固定归属 Worker，同场景玩家通过实体路由表绑到该 Worker。
+// 场景片由 SliceWorkerTable 全局映射表绑定到 Worker，同片玩家通过实体路由表绑到该 Worker。
 // ============================================================================
 #include "scene_handlers.h"
 #include "scene_shard.h"

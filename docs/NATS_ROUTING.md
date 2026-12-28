@@ -119,11 +119,14 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 **有状态服务（scene）不按 uid 取模，按实体路由表找 Worker：**
 
-- scene 的 Router 是 `Stateful`，`entity_route_table_` 存 `player_id -> 场景 Owner Worker`。
-- 场景归属固定：`OwnerShard = scene_id % N`，`OwnerWorker = OwnerShard + 1`。一个 Worker 可托管多张场景，
-  同场景所有玩家都在同一线程里，场景内交互不用加锁。
+- scene 的 Router 是 `Stateful`，`entity_route_table_` 存 `player_id -> 片 Owner Worker`。
+- 片归属由 `SliceWorkerTable`（`slice_id -> worker_index`，scene 进程级全局映射表）决定：
+  首次进入按 `Pick` 的选址策略确定性登记，之后一律查表，不按 `scene_id % N` 隐式取模。
+  一个 Worker 可托管多张片，同片所有玩家都在同一线程里，片内交互不用加锁。
+  替换选址策略只改 `SliceWorkerTable::Pick`，`SceneShard` 不含选址公式。
 - 进场景时玩家还没绑定：入口消息 `scene_client_msg` 通过 `AllowUnboundTypes({MT_Scene_ClientMsg})`
-  先按 `uid % N` 兜底落到某个 Worker；处理器算出场景 Owner，不是自己就 `Post` 过去。
+  先按 `uid % N` 兜底落到某个 Worker；处理器查 `SliceWorkerTable` 得到片 Owner，
+  不是自己就 `Post` 过去（跨 Worker 转发由 `gb_scene_enter_forward_total` 计数）。
   Owner 加入场景后在 `FreezeEntityRoutes()` 发布快照**之后**才回调 ack，避免绑定还没生效后续消息被丢。
 - 绑定生效后，该玩家的场景动作/离开消息直接打到 Owner Worker；离开时 `SubmitUnbind` 生效后才回 ack；
   换场景是旧 Owner 先摘掉玩家，再让新 Owner 发起进场景并重绑。切图跨实例按约定走 NATS，不需要 scene 间建 TCP。

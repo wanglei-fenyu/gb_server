@@ -19,6 +19,7 @@ advertise_ip: "${GB_ADVERTISE_IP}"
 port_stride: 100
 port_bases:
   tcp: 11000
+  kcp: 12000
   http: 20000
   admin: 30000
   go_http: 18000
@@ -27,7 +28,7 @@ port_bases:
 service_types:
   1: { name: db,      kind: cpp, kinds: [tcp, http, admin] }
   2: { name: game,    kind: cpp, kinds: [tcp, admin] }
-  3: { name: scene,   kind: cpp, kinds: [tcp, admin] }
+  3: { name: scene,   kind: cpp, kinds: [tcp, kcp, admin] }
   4: { name: gateway, kind: cpp, kinds: [tcp, admin] }
   5: { name: login,   kind: go,  kinds: [go_http] }
   6: { name: mail,    kind: go,  kinds: [go_http] }

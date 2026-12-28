@@ -589,6 +589,74 @@ struct LoginReqDefaultTypeInternal {
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
     PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 LoginReqDefaultTypeInternal _LoginReq_default_instance_;
 
+inline constexpr EnterSceneResp::Impl_::Impl_(
+    ::_pbi::ConstantInitialized) noexcept
+      : _cached_size_{0},
+        message_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        kcp_addr_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        token_(
+            &::google::protobuf::internal::fixed_address_empty_string,
+            ::_pbi::ConstantInitialized()),
+        player_id_{::uint64_t{0u}},
+        code_{0},
+        conv_{0u},
+        slice_id_{::uint64_t{0u}},
+        epoch_{::uint64_t{0u}},
+        sequence_{::uint64_t{0u}},
+        scene_instance_{0} {}
+
+template <typename>
+PROTOBUF_CONSTEXPR EnterSceneResp::EnterSceneResp(::_pbi::ConstantInitialized)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(EnterSceneResp_class_data_.base()),
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(),
+#endif  // PROTOBUF_CUSTOM_VTABLE
+      _impl_(::_pbi::ConstantInitialized()) {
+}
+struct EnterSceneRespDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR EnterSceneRespDefaultTypeInternal() : _instance(::_pbi::ConstantInitialized{}) {}
+  ~EnterSceneRespDefaultTypeInternal() {}
+  union {
+    EnterSceneResp _instance;
+  };
+};
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 EnterSceneRespDefaultTypeInternal _EnterSceneResp_default_instance_;
+
+inline constexpr EnterSceneReq::Impl_::Impl_(
+    ::_pbi::ConstantInitialized) noexcept
+      : _cached_size_{0},
+        player_id_{::uint64_t{0u}},
+        slice_id_{::uint64_t{0u}},
+        sequence_{::uint64_t{0u}},
+        slice_type_{0u} {}
+
+template <typename>
+PROTOBUF_CONSTEXPR EnterSceneReq::EnterSceneReq(::_pbi::ConstantInitialized)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(EnterSceneReq_class_data_.base()),
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(),
+#endif  // PROTOBUF_CUSTOM_VTABLE
+      _impl_(::_pbi::ConstantInitialized()) {
+}
+struct EnterSceneReqDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR EnterSceneReqDefaultTypeInternal() : _instance(::_pbi::ConstantInitialized{}) {}
+  ~EnterSceneReqDefaultTypeInternal() {}
+  union {
+    EnterSceneReq _instance;
+  };
+};
+
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT
+    PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 EnterSceneReqDefaultTypeInternal _EnterSceneReq_default_instance_;
+
 inline constexpr EchoMessage::Impl_::Impl_(
     ::_pbi::ConstantInitialized) noexcept
       : _cached_size_{0},
@@ -887,6 +955,40 @@ const ::uint32_t
         0,
         2,
         0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::EnterSceneReq, _impl_._has_bits_),
+        7, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::EnterSceneReq, _impl_.player_id_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneReq, _impl_.slice_id_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneReq, _impl_.slice_type_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneReq, _impl_.sequence_),
+        0,
+        1,
+        3,
+        2,
+        0x081, // bitmap
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_._has_bits_),
+        13, // hasbit index offset
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.code_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.message_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.player_id_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.slice_id_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.kcp_addr_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.conv_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.token_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.epoch_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.sequence_),
+        PROTOBUF_FIELD_OFFSET(::EnterSceneResp, _impl_.scene_instance_),
+        4,
+        0,
+        3,
+        6,
+        1,
+        5,
+        2,
+        7,
+        8,
+        9,
+        0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::SceneClientMessage, _impl_._has_bits_),
         8, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::SceneClientMessage, _impl_.player_id_),
@@ -970,12 +1072,14 @@ static const ::_pbi::MigrationSchema
         {139, sizeof(::PlayerOfflineNotify)},
         {154, sizeof(::ClientMessage)},
         {163, sizeof(::EchoMessage)},
-        {172, sizeof(::SceneClientMessage)},
-        {185, sizeof(::SceneReply)},
-        {202, sizeof(::MailSend)},
-        {213, sizeof(::MailSendResp)},
-        {220, sizeof(::ChatMessage)},
-        {229, sizeof(::ChatMessageResp)},
+        {172, sizeof(::EnterSceneReq)},
+        {183, sizeof(::EnterSceneResp)},
+        {206, sizeof(::SceneClientMessage)},
+        {219, sizeof(::SceneReply)},
+        {236, sizeof(::MailSend)},
+        {247, sizeof(::MailSendResp)},
+        {254, sizeof(::ChatMessage)},
+        {263, sizeof(::ChatMessageResp)},
 };
 static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
     &::_TestMsg_default_instance_._instance,
@@ -994,6 +1098,8 @@ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
     &::_PlayerOfflineNotify_default_instance_._instance,
     &::_ClientMessage_default_instance_._instance,
     &::_EchoMessage_default_instance_._instance,
+    &::_EnterSceneReq_default_instance_._instance,
+    &::_EnterSceneResp_default_instance_._instance,
     &::_SceneClientMessage_default_instance_._instance,
     &::_SceneReply_default_instance_._instance,
     &::_MailSend_default_instance_._instance,
@@ -1036,32 +1142,39 @@ const char descriptor_table_protodef_msg_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIAB
     "ason\030\006 \001(\t\"E\n\rClientMessage\022\021\n\tplayer_id"
     "\030\001 \001(\004\022\017\n\007payload\030\002 \001(\t\022\020\n\010sequence\030\003 \001("
     "\004\"C\n\013EchoMessage\022\021\n\tplayer_id\030\001 \001(\004\022\017\n\007p"
-    "ayload\030\002 \001(\t\022\020\n\010sequence\030\003 \001(\004\"h\n\022SceneC"
-    "lientMessage\022\021\n\tplayer_id\030\001 \001(\004\022\020\n\010scene"
-    "_id\030\002 \001(\004\022\n\n\002op\030\003 \001(\r\022\017\n\007payload\030\004 \001(\t\022\020"
-    "\n\010sequence\030\005 \001(\004\"\177\n\nSceneReply\022\014\n\004code\030\001"
-    " \001(\005\022\017\n\007message\030\002 \001(\t\022\021\n\tplayer_id\030\003 \001(\004"
-    "\022\020\n\010scene_id\030\004 \001(\004\022\n\n\002op\030\005 \001(\r\022\017\n\007payloa"
-    "d\030\006 \001(\t\022\020\n\010sequence\030\007 \001(\004\"C\n\010MailSend\022\014\n"
-    "\004from\030\001 \001(\t\022\n\n\002to\030\002 \001(\t\022\017\n\007subject\030\003 \001(\t"
-    "\022\014\n\004body\030\004 \001(\t\"-\n\014MailSendResp\022\014\n\004code\030\001"
-    " \001(\005\022\017\n\007message\030\002 \001(\t\":\n\013ChatMessage\022\014\n\004"
-    "from\030\001 \001(\t\022\017\n\007channel\030\002 \001(\t\022\014\n\004text\030\003 \001("
-    "\t\"0\n\017ChatMessageResp\022\014\n\004code\030\001 \001(\005\022\017\n\007me"
-    "ssage\030\002 \001(\tB%Z#gbserver/go_services/prot"
-    "obuf;msgpbb\006proto3"
+    "ayload\030\002 \001(\t\022\020\n\010sequence\030\003 \001(\004\"Z\n\rEnterS"
+    "ceneReq\022\021\n\tplayer_id\030\001 \001(\004\022\020\n\010slice_id\030\002"
+    " \001(\004\022\022\n\nslice_type\030\003 \001(\r\022\020\n\010sequence\030\004 \001"
+    "(\004\"\274\001\n\016EnterSceneResp\022\014\n\004code\030\001 \001(\005\022\017\n\007m"
+    "essage\030\002 \001(\t\022\021\n\tplayer_id\030\003 \001(\004\022\020\n\010slice"
+    "_id\030\004 \001(\004\022\020\n\010kcp_addr\030\005 \001(\t\022\014\n\004conv\030\006 \001("
+    "\r\022\r\n\005token\030\007 \001(\t\022\r\n\005epoch\030\010 \001(\004\022\020\n\010seque"
+    "nce\030\t \001(\004\022\026\n\016scene_instance\030\n \001(\005\"h\n\022Sce"
+    "neClientMessage\022\021\n\tplayer_id\030\001 \001(\004\022\020\n\010sc"
+    "ene_id\030\002 \001(\004\022\n\n\002op\030\003 \001(\r\022\017\n\007payload\030\004 \001("
+    "\t\022\020\n\010sequence\030\005 \001(\004\"\177\n\nSceneReply\022\014\n\004cod"
+    "e\030\001 \001(\005\022\017\n\007message\030\002 \001(\t\022\021\n\tplayer_id\030\003 "
+    "\001(\004\022\020\n\010scene_id\030\004 \001(\004\022\n\n\002op\030\005 \001(\r\022\017\n\007pay"
+    "load\030\006 \001(\t\022\020\n\010sequence\030\007 \001(\004\"C\n\010MailSend"
+    "\022\014\n\004from\030\001 \001(\t\022\n\n\002to\030\002 \001(\t\022\017\n\007subject\030\003 "
+    "\001(\t\022\014\n\004body\030\004 \001(\t\"-\n\014MailSendResp\022\014\n\004cod"
+    "e\030\001 \001(\005\022\017\n\007message\030\002 \001(\t\":\n\013ChatMessage\022"
+    "\014\n\004from\030\001 \001(\t\022\017\n\007channel\030\002 \001(\t\022\014\n\004text\030\003"
+    " \001(\t\"0\n\017ChatMessageResp\022\014\n\004code\030\001 \001(\005\022\017\n"
+    "\007message\030\002 \001(\tB%Z#gbserver/go_services/p"
+    "rotobuf;msgpbb\006proto3"
 };
 static ::absl::once_flag descriptor_table_msg_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_msg_2eproto = {
     false,
     false,
-    1858,
+    2141,
     descriptor_table_protodef_msg_2eproto,
     "msg.proto",
     &descriptor_table_msg_2eproto_once,
     nullptr,
     0,
-    22,
+    24,
     schemas,
     file_default_instances,
     TableStruct_msg_2eproto::offsets,
@@ -7110,6 +7223,941 @@ void EchoMessage::InternalSwap(EchoMessage* PROTOBUF_RESTRICT PROTOBUF_NONNULL o
 }
 
 ::google::protobuf::Metadata EchoMessage::GetMetadata() const {
+  return ::google::protobuf::Message::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
+class EnterSceneReq::_Internal {
+ public:
+  using HasBits =
+      decltype(::std::declval<EnterSceneReq>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_._has_bits_);
+};
+
+EnterSceneReq::EnterSceneReq(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, EnterSceneReq_class_data_.base()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:EnterSceneReq)
+}
+EnterSceneReq::EnterSceneReq(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const EnterSceneReq& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, EnterSceneReq_class_data_.base()),
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena),
+#endif  // PROTOBUF_CUSTOM_VTABLE
+      _impl_(from._impl_) {
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+PROTOBUF_NDEBUG_INLINE EnterSceneReq::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+      : _cached_size_{0} {}
+
+inline void EnterSceneReq::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+  ::memset(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, player_id_),
+           0,
+           offsetof(Impl_, slice_type_) -
+               offsetof(Impl_, player_id_) +
+               sizeof(Impl_::slice_type_));
+}
+EnterSceneReq::~EnterSceneReq() {
+  // @@protoc_insertion_point(destructor:EnterSceneReq)
+  SharedDtor(*this);
+}
+inline void EnterSceneReq::SharedDtor(MessageLite& self) {
+  EnterSceneReq& this_ = static_cast<EnterSceneReq&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.~Impl_();
+}
+
+inline void* PROTOBUF_NONNULL EnterSceneReq::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) EnterSceneReq(arena);
+}
+constexpr auto EnterSceneReq::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::ZeroInit(sizeof(EnterSceneReq),
+                                            alignof(EnterSceneReq));
+}
+constexpr auto EnterSceneReq::InternalGenerateClassData_() {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &_EnterSceneReq_default_instance_._instance,
+          &_table_.header,
+          nullptr,  // OnDemandRegisterArenaDtor
+          nullptr,  // IsInitialized
+          &EnterSceneReq::MergeImpl,
+          ::google::protobuf::Message::GetNewImpl<EnterSceneReq>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &EnterSceneReq::SharedDtor,
+          ::google::protobuf::Message::GetClearImpl<EnterSceneReq>(), &EnterSceneReq::ByteSizeLong,
+              &EnterSceneReq::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_._cached_size_),
+          false,
+      },
+      &EnterSceneReq::kDescriptorMethods,
+      &descriptor_table_msg_2eproto,
+      nullptr,  // tracker
+  };
+}
+
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull EnterSceneReq_class_data_ =
+        EnterSceneReq::InternalGenerateClassData_();
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+EnterSceneReq::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&EnterSceneReq_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(EnterSceneReq_class_data_.tc_table);
+  return EnterSceneReq_class_data_.base();
+}
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
+const ::_pbi::TcParseTable<2, 4, 0, 0, 2>
+EnterSceneReq::_table_ = {
+  {
+    PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_._has_bits_),
+    0, // no _extensions_
+    4, 24,  // max_field_number, fast_idx_mask
+    offsetof(decltype(_table_), field_lookup_table),
+    4294967280,  // skipmap
+    offsetof(decltype(_table_), field_entries),
+    4,  // num_field_entries
+    0,  // num_aux_entries
+    offsetof(decltype(_table_), field_names),  // no aux_entries
+    EnterSceneReq_class_data_.base(),
+    nullptr,  // post_loop_handler
+    ::_pbi::TcParser::GenericFallback,  // fallback
+    #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+    ::_pbi::TcParser::GetTable<::EnterSceneReq>(),  // to_prefetch
+    #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+  }, {{
+    // uint64 sequence = 4;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneReq, _impl_.sequence_), 2>(),
+     {32, 2, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.sequence_)}},
+    // uint64 player_id = 1;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneReq, _impl_.player_id_), 0>(),
+     {8, 0, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.player_id_)}},
+    // uint64 slice_id = 2;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneReq, _impl_.slice_id_), 1>(),
+     {16, 1, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.slice_id_)}},
+    // uint32 slice_type = 3;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnterSceneReq, _impl_.slice_type_), 3>(),
+     {24, 3, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.slice_type_)}},
+  }}, {{
+    65535, 65535
+  }}, {{
+    // uint64 player_id = 1;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.player_id_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // uint64 slice_id = 2;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.slice_id_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // uint32 slice_type = 3;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.slice_type_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt32)},
+    // uint64 sequence = 4;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.sequence_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+  }},
+  // no aux_entries
+  {{
+  }},
+};
+PROTOBUF_NOINLINE void EnterSceneReq::Clear() {
+// @@protoc_insertion_point(message_clear_start:EnterSceneReq)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    ::memset(&_impl_.player_id_, 0, static_cast<::size_t>(
+        reinterpret_cast<char*>(&_impl_.slice_type_) -
+        reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.slice_type_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL EnterSceneReq::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const EnterSceneReq& this_ = static_cast<const EnterSceneReq&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL EnterSceneReq::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const EnterSceneReq& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:EnterSceneReq)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // uint64 player_id = 1;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (this_._internal_player_id() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          1, this_._internal_player_id(), target);
+    }
+  }
+
+  // uint64 slice_id = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (this_._internal_slice_id() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          2, this_._internal_slice_id(), target);
+    }
+  }
+
+  // uint32 slice_type = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (this_._internal_slice_type() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt32ToArray(
+          3, this_._internal_slice_type(), target);
+    }
+  }
+
+  // uint64 sequence = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (this_._internal_sequence() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          4, this_._internal_sequence(), target);
+    }
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:EnterSceneReq)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t EnterSceneReq::ByteSizeLong(const MessageLite& base) {
+  const EnterSceneReq& this_ = static_cast<const EnterSceneReq&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t EnterSceneReq::ByteSizeLong() const {
+  const EnterSceneReq& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:EnterSceneReq)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void)cached_has_bits;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    // uint64 player_id = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (this_._internal_player_id() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_player_id());
+      }
+    }
+    // uint64 slice_id = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (this_._internal_slice_id() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_slice_id());
+      }
+    }
+    // uint64 sequence = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (this_._internal_sequence() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_sequence());
+      }
+    }
+    // uint32 slice_type = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (this_._internal_slice_type() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(
+            this_._internal_slice_type());
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void EnterSceneReq::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                            const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this =
+      static_cast<EnterSceneReq*>(&to_msg);
+  auto& from = static_cast<const EnterSceneReq&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(class_specific_merge_from_start:EnterSceneReq)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (from._internal_player_id() != 0) {
+        _this->_impl_.player_id_ = from._impl_.player_id_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (from._internal_slice_id() != 0) {
+        _this->_impl_.slice_id_ = from._impl_.slice_id_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (from._internal_sequence() != 0) {
+        _this->_impl_.sequence_ = from._impl_.sequence_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (from._internal_slice_type() != 0) {
+        _this->_impl_.slice_type_ = from._impl_.slice_type_;
+      }
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void EnterSceneReq::CopyFrom(const EnterSceneReq& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:EnterSceneReq)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void EnterSceneReq::InternalSwap(EnterSceneReq* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::google::protobuf::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.slice_type_)
+      + sizeof(EnterSceneReq::_impl_.slice_type_)
+      - PROTOBUF_FIELD_OFFSET(EnterSceneReq, _impl_.player_id_)>(
+          reinterpret_cast<char*>(&_impl_.player_id_),
+          reinterpret_cast<char*>(&other->_impl_.player_id_));
+}
+
+::google::protobuf::Metadata EnterSceneReq::GetMetadata() const {
+  return ::google::protobuf::Message::GetMetadataImpl(GetClassData()->full());
+}
+// ===================================================================
+
+class EnterSceneResp::_Internal {
+ public:
+  using HasBits =
+      decltype(::std::declval<EnterSceneResp>()._impl_._has_bits_);
+  static constexpr ::int32_t kHasBitsOffset =
+      8 * PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_._has_bits_);
+};
+
+EnterSceneResp::EnterSceneResp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, EnterSceneResp_class_data_.base()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  SharedCtor(arena);
+  // @@protoc_insertion_point(arena_constructor:EnterSceneResp)
+}
+PROTOBUF_NDEBUG_INLINE EnterSceneResp::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+    [[maybe_unused]] const ::EnterSceneResp& from_msg)
+      : _has_bits_{from._has_bits_},
+        _cached_size_{0},
+        message_(arena, from.message_),
+        kcp_addr_(arena, from.kcp_addr_),
+        token_(arena, from.token_) {}
+
+EnterSceneResp::EnterSceneResp(
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena,
+    const EnterSceneResp& from)
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+    : ::google::protobuf::Message(arena, EnterSceneResp_class_data_.base()) {
+#else   // PROTOBUF_CUSTOM_VTABLE
+    : ::google::protobuf::Message(arena) {
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  EnterSceneResp* const _this = this;
+  (void)_this;
+  _internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+  new (&_impl_) Impl_(internal_visibility(), arena, from._impl_, from);
+  ::memcpy(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, player_id_),
+           reinterpret_cast<const char*>(&from._impl_) +
+               offsetof(Impl_, player_id_),
+           offsetof(Impl_, scene_instance_) -
+               offsetof(Impl_, player_id_) +
+               sizeof(Impl_::scene_instance_));
+
+  // @@protoc_insertion_point(copy_constructor:EnterSceneResp)
+}
+PROTOBUF_NDEBUG_INLINE EnterSceneResp::Impl_::Impl_(
+    [[maybe_unused]] ::google::protobuf::internal::InternalVisibility visibility,
+    [[maybe_unused]] ::google::protobuf::Arena* PROTOBUF_NULLABLE arena)
+      : _cached_size_{0},
+        message_(arena),
+        kcp_addr_(arena),
+        token_(arena) {}
+
+inline void EnterSceneResp::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
+  new (&_impl_) Impl_(internal_visibility(), arena);
+  ::memset(reinterpret_cast<char*>(&_impl_) +
+               offsetof(Impl_, player_id_),
+           0,
+           offsetof(Impl_, scene_instance_) -
+               offsetof(Impl_, player_id_) +
+               sizeof(Impl_::scene_instance_));
+}
+EnterSceneResp::~EnterSceneResp() {
+  // @@protoc_insertion_point(destructor:EnterSceneResp)
+  SharedDtor(*this);
+}
+inline void EnterSceneResp::SharedDtor(MessageLite& self) {
+  EnterSceneResp& this_ = static_cast<EnterSceneResp&>(self);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  this_._internal_metadata_.Delete<::google::protobuf::UnknownFieldSet>();
+  ABSL_DCHECK(this_.GetArena() == nullptr);
+  this_._impl_.message_.Destroy();
+  this_._impl_.kcp_addr_.Destroy();
+  this_._impl_.token_.Destroy();
+  this_._impl_.~Impl_();
+}
+
+inline void* PROTOBUF_NONNULL EnterSceneResp::PlacementNew_(
+    const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+    ::google::protobuf::Arena* PROTOBUF_NULLABLE arena) {
+  return ::new (mem) EnterSceneResp(arena);
+}
+constexpr auto EnterSceneResp::InternalNewImpl_() {
+  return ::google::protobuf::internal::MessageCreator::CopyInit(sizeof(EnterSceneResp),
+                                            alignof(EnterSceneResp));
+}
+constexpr auto EnterSceneResp::InternalGenerateClassData_() {
+  return ::google::protobuf::internal::ClassDataFull{
+      ::google::protobuf::internal::ClassData{
+          &_EnterSceneResp_default_instance_._instance,
+          &_table_.header,
+          nullptr,  // OnDemandRegisterArenaDtor
+          nullptr,  // IsInitialized
+          &EnterSceneResp::MergeImpl,
+          ::google::protobuf::Message::GetNewImpl<EnterSceneResp>(),
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+          &EnterSceneResp::SharedDtor,
+          ::google::protobuf::Message::GetClearImpl<EnterSceneResp>(), &EnterSceneResp::ByteSizeLong,
+              &EnterSceneResp::_InternalSerialize,
+#endif  // PROTOBUF_CUSTOM_VTABLE
+          PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_._cached_size_),
+          false,
+      },
+      &EnterSceneResp::kDescriptorMethods,
+      &descriptor_table_msg_2eproto,
+      nullptr,  // tracker
+  };
+}
+
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 const
+    ::google::protobuf::internal::ClassDataFull EnterSceneResp_class_data_ =
+        EnterSceneResp::InternalGenerateClassData_();
+
+PROTOBUF_ATTRIBUTE_WEAK const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL
+EnterSceneResp::GetClassData() const {
+  ::google::protobuf::internal::PrefetchToLocalCache(&EnterSceneResp_class_data_);
+  ::google::protobuf::internal::PrefetchToLocalCache(EnterSceneResp_class_data_.tc_table);
+  return EnterSceneResp_class_data_.base();
+}
+PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
+const ::_pbi::TcParseTable<4, 10, 0, 51, 2>
+EnterSceneResp::_table_ = {
+  {
+    PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_._has_bits_),
+    0, // no _extensions_
+    10, 120,  // max_field_number, fast_idx_mask
+    offsetof(decltype(_table_), field_lookup_table),
+    4294966272,  // skipmap
+    offsetof(decltype(_table_), field_entries),
+    10,  // num_field_entries
+    0,  // num_aux_entries
+    offsetof(decltype(_table_), field_names),  // no aux_entries
+    EnterSceneResp_class_data_.base(),
+    nullptr,  // post_loop_handler
+    ::_pbi::TcParser::GenericFallback,  // fallback
+    #ifdef PROTOBUF_PREFETCH_PARSE_TABLE
+    ::_pbi::TcParser::GetTable<::EnterSceneResp>(),  // to_prefetch
+    #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
+  }, {{
+    {::_pbi::TcParser::MiniParse, {}},
+    // int32 code = 1;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnterSceneResp, _impl_.code_), 4>(),
+     {8, 4, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.code_)}},
+    // string message = 2;
+    {::_pbi::TcParser::FastUS1,
+     {18, 0, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.message_)}},
+    // uint64 player_id = 3;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneResp, _impl_.player_id_), 3>(),
+     {24, 3, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.player_id_)}},
+    // uint64 slice_id = 4;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneResp, _impl_.slice_id_), 6>(),
+     {32, 6, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.slice_id_)}},
+    // string kcp_addr = 5;
+    {::_pbi::TcParser::FastUS1,
+     {42, 1, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.kcp_addr_)}},
+    // uint32 conv = 6;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnterSceneResp, _impl_.conv_), 5>(),
+     {48, 5, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.conv_)}},
+    // string token = 7;
+    {::_pbi::TcParser::FastUS1,
+     {58, 2, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.token_)}},
+    // uint64 epoch = 8;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneResp, _impl_.epoch_), 7>(),
+     {64, 7, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.epoch_)}},
+    // uint64 sequence = 9;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(EnterSceneResp, _impl_.sequence_), 8>(),
+     {72, 8, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.sequence_)}},
+    // int32 scene_instance = 10;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(EnterSceneResp, _impl_.scene_instance_), 9>(),
+     {80, 9, 0,
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.scene_instance_)}},
+    {::_pbi::TcParser::MiniParse, {}},
+    {::_pbi::TcParser::MiniParse, {}},
+    {::_pbi::TcParser::MiniParse, {}},
+    {::_pbi::TcParser::MiniParse, {}},
+    {::_pbi::TcParser::MiniParse, {}},
+  }}, {{
+    65535, 65535
+  }}, {{
+    // int32 code = 1;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.code_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+    // string message = 2;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.message_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    // uint64 player_id = 3;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.player_id_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // uint64 slice_id = 4;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.slice_id_), _Internal::kHasBitsOffset + 6, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // string kcp_addr = 5;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.kcp_addr_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    // uint32 conv = 6;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.conv_), _Internal::kHasBitsOffset + 5, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt32)},
+    // string token = 7;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.token_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    // uint64 epoch = 8;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.epoch_), _Internal::kHasBitsOffset + 7, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // uint64 sequence = 9;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.sequence_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
+    // int32 scene_instance = 10;
+    {PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.scene_instance_), _Internal::kHasBitsOffset + 9, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+  }},
+  // no aux_entries
+  {{
+    "\16\0\7\0\0\10\0\5\0\0\0\0\0\0\0\0"
+    "EnterSceneResp"
+    "message"
+    "kcp_addr"
+    "token"
+  }},
+};
+PROTOBUF_NOINLINE void EnterSceneResp::Clear() {
+// @@protoc_insertion_point(message_clear_start:EnterSceneResp)
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  cached_has_bits = _impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x00000007U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      _impl_.message_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      _impl_.kcp_addr_.ClearNonDefaultToEmpty();
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      _impl_.token_.ClearNonDefaultToEmpty();
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x000000f8U)) {
+    ::memset(&_impl_.player_id_, 0, static_cast<::size_t>(
+        reinterpret_cast<char*>(&_impl_.epoch_) -
+        reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.epoch_));
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00000300U)) {
+    ::memset(&_impl_.sequence_, 0, static_cast<::size_t>(
+        reinterpret_cast<char*>(&_impl_.scene_instance_) -
+        reinterpret_cast<char*>(&_impl_.sequence_)) + sizeof(_impl_.scene_instance_));
+  }
+  _impl_._has_bits_.Clear();
+  _internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::uint8_t* PROTOBUF_NONNULL EnterSceneResp::_InternalSerialize(
+    const ::google::protobuf::MessageLite& base, ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) {
+  const EnterSceneResp& this_ = static_cast<const EnterSceneResp&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::uint8_t* PROTOBUF_NONNULL EnterSceneResp::_InternalSerialize(
+    ::uint8_t* PROTOBUF_NONNULL target,
+    ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+  const EnterSceneResp& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    this_.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(serialize_to_array_start:EnterSceneResp)
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = this_._impl_._has_bits_[0];
+  // int32 code = 1;
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+    if (this_._internal_code() != 0) {
+      target =
+          ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<1>(
+              stream, this_._internal_code(), target);
+    }
+  }
+
+  // string message = 2;
+  if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+    if (!this_._internal_message().empty()) {
+      const ::std::string& _s = this_._internal_message();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "EnterSceneResp.message");
+      target = stream->WriteStringMaybeAliased(2, _s, target);
+    }
+  }
+
+  // uint64 player_id = 3;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (this_._internal_player_id() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          3, this_._internal_player_id(), target);
+    }
+  }
+
+  // uint64 slice_id = 4;
+  if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+    if (this_._internal_slice_id() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          4, this_._internal_slice_id(), target);
+    }
+  }
+
+  // string kcp_addr = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+    if (!this_._internal_kcp_addr().empty()) {
+      const ::std::string& _s = this_._internal_kcp_addr();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "EnterSceneResp.kcp_addr");
+      target = stream->WriteStringMaybeAliased(5, _s, target);
+    }
+  }
+
+  // uint32 conv = 6;
+  if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+    if (this_._internal_conv() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt32ToArray(
+          6, this_._internal_conv(), target);
+    }
+  }
+
+  // string token = 7;
+  if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+    if (!this_._internal_token().empty()) {
+      const ::std::string& _s = this_._internal_token();
+      ::google::protobuf::internal::WireFormatLite::VerifyUtf8String(
+          _s.data(), static_cast<int>(_s.length()), ::google::protobuf::internal::WireFormatLite::SERIALIZE, "EnterSceneResp.token");
+      target = stream->WriteStringMaybeAliased(7, _s, target);
+    }
+  }
+
+  // uint64 epoch = 8;
+  if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+    if (this_._internal_epoch() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          8, this_._internal_epoch(), target);
+    }
+  }
+
+  // uint64 sequence = 9;
+  if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+    if (this_._internal_sequence() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          9, this_._internal_sequence(), target);
+    }
+  }
+
+  // int32 scene_instance = 10;
+  if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+    if (this_._internal_scene_instance() != 0) {
+      target =
+          ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<10>(
+              stream, this_._internal_scene_instance(), target);
+    }
+  }
+
+  if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
+    target =
+        ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+            this_._internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:EnterSceneResp)
+  return target;
+}
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+::size_t EnterSceneResp::ByteSizeLong(const MessageLite& base) {
+  const EnterSceneResp& this_ = static_cast<const EnterSceneResp&>(base);
+#else   // PROTOBUF_CUSTOM_VTABLE
+::size_t EnterSceneResp::ByteSizeLong() const {
+  const EnterSceneResp& this_ = *this;
+#endif  // PROTOBUF_CUSTOM_VTABLE
+  // @@protoc_insertion_point(message_byte_size_start:EnterSceneResp)
+  ::size_t total_size = 0;
+
+  ::uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void)cached_has_bits;
+
+  ::_pbi::Prefetch5LinesFrom7Lines(&this_);
+  cached_has_bits = this_._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    // string message = 2;
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!this_._internal_message().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_message());
+      }
+    }
+    // string kcp_addr = 5;
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!this_._internal_kcp_addr().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_kcp_addr());
+      }
+    }
+    // string token = 7;
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!this_._internal_token().empty()) {
+        total_size += 1 + ::google::protobuf::internal::WireFormatLite::StringSize(
+                                        this_._internal_token());
+      }
+    }
+    // uint64 player_id = 3;
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (this_._internal_player_id() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_player_id());
+      }
+    }
+    // int32 code = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      if (this_._internal_code() != 0) {
+        total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
+            this_._internal_code());
+      }
+    }
+    // uint32 conv = 6;
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      if (this_._internal_conv() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt32SizePlusOne(
+            this_._internal_conv());
+      }
+    }
+    // uint64 slice_id = 4;
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (this_._internal_slice_id() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_slice_id());
+      }
+    }
+    // uint64 epoch = 8;
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (this_._internal_epoch() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_epoch());
+      }
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00000300U)) {
+    // uint64 sequence = 9;
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      if (this_._internal_sequence() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_sequence());
+      }
+    }
+    // int32 scene_instance = 10;
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (this_._internal_scene_instance() != 0) {
+        total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
+            this_._internal_scene_instance());
+      }
+    }
+  }
+  return this_.MaybeComputeUnknownFieldsSize(total_size,
+                                             &this_._impl_._cached_size_);
+}
+
+void EnterSceneResp::MergeImpl(::google::protobuf::MessageLite& to_msg,
+                            const ::google::protobuf::MessageLite& from_msg) {
+   auto* const _this =
+      static_cast<EnterSceneResp*>(&to_msg);
+  auto& from = static_cast<const EnterSceneResp&>(from_msg);
+  if constexpr (::_pbi::DebugHardenCheckHasBitConsistency()) {
+    from.CheckHasBitConsistency();
+  }
+  // @@protoc_insertion_point(class_specific_merge_from_start:EnterSceneResp)
+  ABSL_DCHECK_NE(&from, _this);
+  ::uint32_t cached_has_bits = 0;
+  (void)cached_has_bits;
+
+  cached_has_bits = from._impl_._has_bits_[0];
+  if (BatchCheckHasBit(cached_has_bits, 0x000000ffU)) {
+    if (CheckHasBit(cached_has_bits, 0x00000001U)) {
+      if (!from._internal_message().empty()) {
+        _this->_internal_set_message(from._internal_message());
+      } else {
+        if (_this->_impl_.message_.IsDefault()) {
+          _this->_internal_set_message("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000002U)) {
+      if (!from._internal_kcp_addr().empty()) {
+        _this->_internal_set_kcp_addr(from._internal_kcp_addr());
+      } else {
+        if (_this->_impl_.kcp_addr_.IsDefault()) {
+          _this->_internal_set_kcp_addr("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000004U)) {
+      if (!from._internal_token().empty()) {
+        _this->_internal_set_token(from._internal_token());
+      } else {
+        if (_this->_impl_.token_.IsDefault()) {
+          _this->_internal_set_token("");
+        }
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (from._internal_player_id() != 0) {
+        _this->_impl_.player_id_ = from._impl_.player_id_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
+      if (from._internal_code() != 0) {
+        _this->_impl_.code_ = from._impl_.code_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000020U)) {
+      if (from._internal_conv() != 0) {
+        _this->_impl_.conv_ = from._impl_.conv_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000040U)) {
+      if (from._internal_slice_id() != 0) {
+        _this->_impl_.slice_id_ = from._impl_.slice_id_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000080U)) {
+      if (from._internal_epoch() != 0) {
+        _this->_impl_.epoch_ = from._impl_.epoch_;
+      }
+    }
+  }
+  if (BatchCheckHasBit(cached_has_bits, 0x00000300U)) {
+    if (CheckHasBit(cached_has_bits, 0x00000100U)) {
+      if (from._internal_sequence() != 0) {
+        _this->_impl_.sequence_ = from._impl_.sequence_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000200U)) {
+      if (from._internal_scene_instance() != 0) {
+        _this->_impl_.scene_instance_ = from._impl_.scene_instance_;
+      }
+    }
+  }
+  _this->_impl_._has_bits_[0] |= cached_has_bits;
+  _this->_internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
+      from._internal_metadata_);
+}
+
+void EnterSceneResp::CopyFrom(const EnterSceneResp& from) {
+  // @@protoc_insertion_point(class_specific_copy_from_start:EnterSceneResp)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+
+void EnterSceneResp::InternalSwap(EnterSceneResp* PROTOBUF_RESTRICT PROTOBUF_NONNULL other) {
+  using ::std::swap;
+  auto* arena = GetArena();
+  ABSL_DCHECK_EQ(arena, other->GetArena());
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.message_, &other->_impl_.message_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.kcp_addr_, &other->_impl_.kcp_addr_, arena);
+  ::_pbi::ArenaStringPtr::InternalSwap(&_impl_.token_, &other->_impl_.token_, arena);
+  ::google::protobuf::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.scene_instance_)
+      + sizeof(EnterSceneResp::_impl_.scene_instance_)
+      - PROTOBUF_FIELD_OFFSET(EnterSceneResp, _impl_.player_id_)>(
+          reinterpret_cast<char*>(&_impl_.player_id_),
+          reinterpret_cast<char*>(&other->_impl_.player_id_));
+}
+
+::google::protobuf::Metadata EnterSceneResp::GetMetadata() const {
   return ::google::protobuf::Message::GetMetadataImpl(GetClassData()->full());
 }
 // ===================================================================

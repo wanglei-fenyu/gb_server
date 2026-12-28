@@ -23,7 +23,9 @@ const (
 	maxInstanceID  = 100 // 实例号 1..100
 )
 
-var knownKinds = map[string]bool{"tcp": true, "http": true, "admin": true, "go_http": true}
+// kcp 是 scene 的客户端直连端点（可靠 UDP），与 C++ config_loader 的 EndpointKind 一致。
+// Go 服务不监听 KCP，但仍需认识这个类别，否则加载 config.yml 时会因未知 port_bases 直接拒绝。
+var knownKinds = map[string]bool{"tcp": true, "kcp": true, "http": true, "admin": true, "go_http": true}
 
 // Endpoint 是端口表展开后的一条监听端点。
 type Endpoint struct {

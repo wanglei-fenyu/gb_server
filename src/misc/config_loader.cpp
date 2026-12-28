@@ -26,6 +26,7 @@ const char* ToString(EndpointKind kind)
         case EndpointKind::Http:   return "http";
         case EndpointKind::Admin:  return "admin";
         case EndpointKind::GoHttp: return "go_http";
+        case EndpointKind::Kcp:    return "kcp";
     }
     return "unknown";
 }
@@ -36,6 +37,7 @@ bool KindFromName(const std::string& name, EndpointKind& out)
     if (name == "http")           { out = EndpointKind::Http;   return true; }
     if (name == "admin")          { out = EndpointKind::Admin;  return true; }
     if (name == "go_http")        { out = EndpointKind::GoHttp; return true; }
+    if (name == "kcp")            { out = EndpointKind::Kcp;    return true; }
     return false;
 }
 
@@ -144,7 +146,7 @@ struct ServiceType
     int         app_type = 0;
     std::string name;
     std::string kind;
-    bool        kinds[4] = {false, false, false, false};
+    bool        kinds[kEndpointKindCount] = {};
 };
 
 /// 连续 APP_TYPE 直接作为端口分块槽位：1..kMaxAppType（0=APP_None 非法）。
@@ -372,7 +374,8 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
     if (!GetInt("port_stride", stride, 1, 1000, err))
         return false;
 
-    int bases[4] = {-1, -1, -1, -1};
+    int bases[kEndpointKindCount];
+    for (int& b : bases) b = -1;
     for (const auto& [path, value] : flat_)
     {
         if (!StartsWith(path, "port_bases."))
@@ -392,7 +395,9 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         }
         bases[static_cast<int>(kind)] = base;
     }
-    if (bases[0] < 0 && bases[1] < 0 && bases[2] < 0 && bases[3] < 0)
+    bool any_base = false;
+    for (int b : bases) any_base = any_base || b >= 0;
+    if (!any_base)
     {
         err = "config.yml 缺少 port_bases 端口基准表";
         return false;
@@ -518,7 +523,7 @@ bool ConfigLoader::BuildEndpoints(std::string& err)
         TypeSlot(st.app_type, slot);
         for (int id : ids)
         {
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < kEndpointKindCount; ++k)
             {
                 if (!st.kinds[k])
                     continue;

@@ -48,4 +48,8 @@ private:
     std::shared_ptr<gb::game::EtcdLoadReporter> load_reporter_;
     /// 同组 gateway 的 etcd 发现目录（shard 0 Worker 启动 watch，登录时实时读取）
     std::shared_ptr<gb::ServiceDirectory>      gate_directory_;
+    /// 在线 scene 实例目录 /gb/services/scene/（读 kcp_addr 选片归属）
+    std::shared_ptr<gb::ServiceDirectory>      scene_directory_;
+    /// 片归属目录 /gb/slices/（按片 ID 查 scene 实例，首次进入时登记）
+    std::shared_ptr<gb::SliceCatalog>          slice_catalog_;
 };

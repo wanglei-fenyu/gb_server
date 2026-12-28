@@ -16,6 +16,7 @@ public:
         Help("gb_game_client_msg_total", "Total client messages accepted and echoed by game_server.");
         Help("gb_game_client_msg_dropped_total", "Total client messages dropped by game_server.");
         Help("gb_game_player_offline_total", "Total player offline notifications by result.");
+        Help("gb_game_enter_scene_total", "Total enter-scene requests by result.");
     }
 
     void OnClientMessageAccepted() const { reg_.Inc("gb_game_client_msg_total"); }
@@ -26,6 +27,10 @@ public:
     void OnPlayerOffline(std::string_view result) const
     {
         reg_.Inc("gb_game_player_offline_total", {{"result", result}});
+    }
+    void OnEnterScene(std::string_view result) const
+    {
+        reg_.Inc("gb_game_enter_scene_total", {{"result", result}});
     }
 };
 

@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 
 CATALOG_PATH = Path(__file__).resolve().with_name("services.json")
-ALLOWED_KINDS = ("tcp", "http", "admin", "go_http")
+ALLOWED_KINDS = ("tcp", "kcp", "http", "admin", "go_http")
 MAX_APP_TYPE = 64
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 EXE_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -81,7 +81,7 @@ def load_catalog(path: Path | None = None) -> dict:
 
         kinds = item.get("kinds")
         if not isinstance(kinds, list) or not kinds:
-            raise CatalogError(f"{where}: kinds 必须是非空数组（tcp / http / admin / go_http）")
+            raise CatalogError(f"{where}: kinds 必须是非空数组（tcp / kcp / http / admin / go_http）")
         clean_kinds: list[str] = []
         for k in kinds:
             if k not in ALLOWED_KINDS:

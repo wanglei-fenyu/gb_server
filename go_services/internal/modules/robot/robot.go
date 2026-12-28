@@ -8,6 +8,14 @@
 //	POST /api/login    → login → db(gb.auth.login) → db(route.pick)
 //	                  → game(gb.game.<g>.<i>.player.login) → 返回同组 gate 地址
 //	TCP 连 gate → 协议层 ping/pong → ClientMessage → gate 转发同组 game → EchoMessage 回包
+//
+// 场景片直连链路（用例 7..11）：
+//
+//	client --TCP--> gate --TCP--> game：EnterSceneReq(slice_id) → EnterSceneResp(kcp_addr)
+//	client --KCP--> scene：首包 SceneClientMessage(op=enter, scene_id=slice_id)
+//	                     → SceneReply(entered)，之后可 action / leave
+//
+// gate 与 scene 之间只有 NATS；KCP 帧与 TCP 帧同构（24B 头 + 30B Meta + protobuf）。
 package robot
 
 import (
@@ -42,6 +50,8 @@ type Options struct {
 	HTTPDo func(*http.Request) (*http.Response, error)
 	// Dial 可注入以脱离真实 TCP 做单测；nil 时使用 net.DialTimeout。
 	Dial func(network, address string, timeout time.Duration) (net.Conn, error)
+	// DialKCP 可注入以脱离真实 UDP 做单测；nil 时使用默认 DialKCP。
+	DialKCP func(addr string, timeout time.Duration) (net.Conn, error)
 }
 
 // LoginData 是 login 服务 /api/login 返回的 data 段。

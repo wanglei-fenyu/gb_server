@@ -14,7 +14,6 @@ const char* ForwardKindName(ForwardKind kind)
         case ForwardKind::Drop:     return "drop";
         case ForwardKind::Local:   return "local";
         case ForwardKind::TcpGame: return "tcp_game";
-        case ForwardKind::TcpScene:return "tcp_scene";
         case ForwardKind::Nats:   return "nats";
         default:                   return "unknown";
     }
@@ -66,7 +65,15 @@ ForwardDecision ForwardRouter::Decide(uint32_t type, bool bound) const
     d.app_type     = AppTypeOf(entry->app);
     d.group_scoped = entry->group_scoped;
 
-    // ③ TCP 专线段：必须已绑定，且同组校验由 GameLinkManager 的链路表保证
+    // ③ 客户端直连段（scene KCP）：gate 不维护到 scene 的 TCP 链路，
+    //    gate 与 scene 之间只有 NATS（玩家离线组广播）；这类消息由客户端直连送达。
+    if (entry->transport == "direct")
+    {
+        d.reason = "direct " + entry->app + " (gate does not forward)";
+        return d; // kind 保持 Drop
+    }
+
+    // ④ TCP 专线段：只有同组 game，必须已绑定；同组校验由 GameLinkManager 链路表保证
     if (entry->transport == "tcp")
     {
         if (d.group_scoped && !bound)
@@ -74,15 +81,12 @@ ForwardDecision ForwardRouter::Decide(uint32_t type, bool bound) const
             d.reason = "session not bound";
             return d;
         }
-        if (d.app_type == static_cast<int>(APP_GAME))
-            d.kind = ForwardKind::TcpGame;
-        else if (d.app_type == static_cast<int>(APP_SCENE))
-            d.kind = ForwardKind::TcpScene;
-        else
+        if (d.app_type != static_cast<int>(APP_GAME))
         {
             d.reason = "tcp target not supported";
             return d;
         }
+        d.kind  = ForwardKind::TcpGame;
         d.reason = "tcp " + entry->app;
         return d;
     }

@@ -138,6 +138,7 @@ void ServerApp::BootstrapServices()
             out = ep.first + ":" + ep.second;
     };
     fill_addr(gb::config::EndpointKind::Tcp, inst.tcp_addr);
+    fill_addr(gb::config::EndpointKind::Kcp, inst.kcp_addr);
     fill_addr(gb::config::EndpointKind::Http, inst.http_addr);
     fill_addr(gb::config::EndpointKind::Admin, inst.admin_addr);
     // capacity 只对 game 有意义（玩家容量选址），其它服务保持 0，避免把
@@ -150,9 +151,9 @@ void ServerApp::BootstrapServices()
     if (!registry_.Register(inst, err))
         LOG_WARN("ServerApp: {}", err);
     else
-        LOG_INFO("ServerApp: etcd registered {}[{}] group={} weight={} tcp={} http={} admin={}",
+        LOG_INFO("ServerApp: etcd registered {}[{}] group={} weight={} tcp={} kcp={} http={} admin={}",
                  inst.service, inst.instance, inst.group, inst.weight,
-                 inst.tcp_addr, inst.http_addr, inst.admin_addr);
+                 inst.tcp_addr, inst.kcp_addr, inst.http_addr, inst.admin_addr);
 }
 
 // ---------------------------------------------------------------------------
@@ -384,6 +385,42 @@ int ServerApp::OnInit()
     // 注册进程级共享 IO 池（Redis/PG 中间件每次轮询获取其中的 io_context）
     gb::ProcessIoContext::Set(server_->GetIoServicePool());
 
+    // --- 声明了 kcp 端点的服务（当前只有 scene）：额外起一个 KCP 监听 ---
+    // KCP 会话与 TCP 会话共用 NetworkManager 的 Listen/Dispatch/Send，
+    // 因此这里只需要再 Init 一次（把接收回调设到同一个 NetworkManager）。
+    if (gb::config::ConfigLoader::Instance()->HasEndpointKind(
+            appType_, gb::config::EndpointKind::Kcp))
+    {
+        std::pair<std::string, std::string> kcp_ep;
+        std::string                        kcp_err;
+        if (!AppTypeMgr::Instance()->TryGetServerIpPort(
+                appType_, gb::config::EndpointKind::Kcp, kcp_ep, kcp_err))
+        {
+            LOG_ERROR("ServerApp: {}", kcp_err);
+            StopAdminAndServer();
+            return -1;
+        }
+        const std::string kcp_uri = ip + ":" + kcp_ep.second;
+        gb::ServerOptions kopts;
+        kopts.keep_alive_time      = -1;
+        kopts.io_service_pool_size = 2;
+        kopts.transport_type       = gb::TRANSPORT_TYPE::KCP;
+        kcp_server_ = std::make_unique<gb::Server>(kopts);
+        kcp_server_->SetCloseCallBack([this](const gb::SessionPtr& session) {
+            LOG_DEBUG("Kcp Close:{}", session->remote_endpoint().address().to_string());
+            OnSessionClosed(session);
+        });
+        gb::NetworkManager::Instance()->Init(kcp_server_.get());
+        if (!kcp_server_->Start(kcp_uri))
+        {
+            LOG_ERROR("ServerApp::OnInit kcp server start failed: {}", kcp_uri);
+            StopAdminAndServer();
+            return -1;
+        }
+        LOG_INFO("ServerApp: kcp endpoint listening on {} (advertise {})", kcp_uri,
+                 kcp_ep.first + ":" + kcp_ep.second);
+    }
+
     // --- 运维管理面（admin HTTP，仅本机监听，Bearer token 鉴权）---
     gb::ops::AdminEndpointConfig admin_cfg;
     std::string                   admin_err;
@@ -465,6 +502,8 @@ void ServerApp::StopAdminAndServer()
     }
     if (server_)
         server_->Stop();
+    if (kcp_server_)
+        kcp_server_->Stop();
 }
 
 void ServerApp::StopRuntimeEndpoints()
@@ -485,6 +524,8 @@ void ServerApp::StopRuntimeEndpoints()
     // 阶段 2：停止监听/会话/网络 IO 线程
     if (server_)
         server_->Stop();
+    if (kcp_server_)
+        kcp_server_->Stop();
 }
 
 void ServerApp::ReleaseRuntimeResources()

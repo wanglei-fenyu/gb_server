@@ -42,6 +42,8 @@ enum MessageType : uint32_t
 	// 具体跨进程协议（type = segment * stride + index）
 	MT_Game_ClientMsg		= 40001,
 	MT_Game_ClientEcho		= 40002,
+	MT_Game_EnterScene		= 40003, // 客户端请求进入场景片（gate -> game）
+	MT_Game_EnterSceneResp	= 40004, // game 回包：scene KCP 直连地址
 	MT_Scene_ClientMsg		= 50001,
 	MT_Scene_Reply			= 50002,
 	MT_Mail_Send			= 60001,

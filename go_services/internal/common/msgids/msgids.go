@@ -51,6 +51,8 @@ const (
 	TypeScenePlayerOffline = 30
 	TypeGameClientMsg      = 40001
 	TypeGameClientEcho     = 40002
+	TypeGameEnterScene     = 40003
+	TypeGameEnterSceneResp = 40004
 	TypeSceneClientMsg     = 50001
 	TypeSceneReply         = 50002
 	TypeMailSend           = 60001
@@ -215,14 +217,18 @@ func (c *Catalog) ValidateRoutes(internalSegmentMax int) error {
 		if e.Segment < internalSegmentMax || e.Deprecated {
 			continue
 		}
-		if e.Transport != "tcp" && e.Transport != "nats" {
-			return fmt.Errorf("条目 %s 的 transport %q 非法（跨进程段位需为 tcp/nats）", e.Name, e.Transport)
+		if e.Transport != "tcp" && e.Transport != "nats" && e.Transport != "direct" {
+			return fmt.Errorf("条目 %s 的 transport %q 非法（跨进程段位需为 tcp/nats/direct）", e.Name, e.Transport)
 		}
 		if e.App == "" {
 			return fmt.Errorf("条目 %s 缺 app", e.Name)
 		}
 		if e.Transport == "nats" && e.Subject == "" {
 			return fmt.Errorf("条目 %s 走 nats 必须配 subject", e.Name)
+		}
+		// direct = 客户端直连目标服务（scene KCP），gate 不转发，不能配 subject。
+		if e.Transport == "direct" && e.Subject != "" {
+			return fmt.Errorf("条目 %s 走 direct 时 gate 不转发，不能配 subject", e.Name)
 		}
 		if a, ok := first[e.Segment]; ok {
 			if a.Transport != e.Transport || a.App != e.App ||

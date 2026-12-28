@@ -9,6 +9,8 @@
 # 本清单是编号与段位路由的唯一事实源：每条消息的
 #       transport / app / subject / group_scoped 就是网关的转发规则。
 #       app 是服务名，由 config.yml 的 service_types 反查成 APP_TYPE 数字。
+# transport 三种跨进程取值：tcp = gate 同组 TCP 专线，nats = gate NATS 旁路，
+#       direct = 客户端直连目标服务（gate 不转发，只登记编号）。
 # 启动时校验：编号不重复、index < stride、protected 中的编号必须存在、
 #       跨进程段位（segment >= 4）字段完整且同段位内路由规则一致、
 #       app 已在 service_types 登记；配歪直接启动失败。
@@ -43,10 +45,15 @@ messages:
   # ---- 段 4：game（TCP 专线，同组） ----
   - { segment: 4, index: 1,  name: game_client_msg,   proto: ClientMessage, transport: tcp, app: game,  group_scoped: true }
   - { segment: 4, index: 2,  name: game_client_echo,  proto: EchoMessage,   transport: tcp, app: game,  group_scoped: true }
+  # 进入场景片：客户端经 gate 转发到 game，game 查片归属表后回 scene KCP 直连地址
+  - { segment: 4, index: 3,  name: game_enter_scene,      proto: EnterSceneReq,  transport: tcp, app: game,  group_scoped: true }
+  - { segment: 4, index: 4,  name: game_enter_scene_resp, proto: EnterSceneResp, transport: tcp, app: game,  group_scoped: true }
 
-  # ---- 段 5：scene（TCP 专线，同组） ----
-  - { segment: 5, index: 1,  name: scene_client_msg,  proto: SceneClientMessage, transport: tcp, app: scene, group_scoped: true }
-  - { segment: 5, index: 2,  name: scene_reply,       proto: SceneReply,         transport: tcp, app: scene, group_scoped: true }
+  # ---- 段 5：scene（客户端 KCP 直连，gate 不转发） ----
+  # gate 与 scene 之间只有 NATS（玩家离线组广播，见段 0 的 scene_player_offline）。
+  # 这里只登记编号与协议名，供 scene 进程内 Listen / 客户端帧使用。
+  - { segment: 5, index: 1,  name: scene_client_msg,  proto: SceneClientMessage, transport: direct, app: scene }
+  - { segment: 5, index: 2,  name: scene_reply,       proto: SceneReply,         transport: direct, app: scene }
 
   # ---- 段 6/7：Go 服务（NATS 队列组，不限组） ----
   - { segment: 6, index: 1,  name: mail_send,         proto: MailSend,      transport: nats, app: mail, subject: gb.mail.cmd.send }

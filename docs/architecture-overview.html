@@ -29,12 +29,15 @@
 <div class="page">
   <div class="card">
     <h1>gb_server 服务架构总览</h1>
-    <p class="sub">6 gateway · 4 game（2 组）· 3 scene · 2 db · 4 login · 2 chat · 2 mail · NATS 消息总线 · etcd / PostgreSQL / Redis</p>
-    <svg viewBox="0 0 1160 900" xmlns="http://www.w3.org/2000/svg"
+    <p class="sub">客户端 · login ×4 · gateway ×6（2 组）· game ×4（2 组）· scene ×3（KCP 接入）· db ×2（数据核心）· chat ×2 · mail ×2 · NATS 消息总线 · etcd / PostgreSQL / Redis</p>
+    <svg viewBox="0 0 1200 1060" xmlns="http://www.w3.org/2000/svg"
          font-family="'PingFang SC','Microsoft YaHei','Noto Sans SC',system-ui,sans-serif">
       <defs>
         <marker id="arrBlue" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
           <path d="M0 0 L9 4.5 L0 9 z" fill="#3b82f6"/>
+        </marker>
+        <marker id="arrTeal" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+          <path d="M0 0 L10 5 L0 10 z" fill="#0d9488"/>
         </marker>
         <marker id="arrOrange" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
           <path d="M0 0 L9 4.5 L0 9 z" fill="#f97316"/>
@@ -42,179 +45,225 @@
         <marker id="arrPurple" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
           <path d="M0 0 L9 4.5 L0 9 z" fill="#8b5cf6"/>
         </marker>
+        <marker id="arrGreen" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto">
+          <path d="M0 0 L9 4.5 L0 9 z" fill="#16a34a"/>
+        </marker>
       </defs>
 
-      <rect x="0" y="0" width="1160" height="900" fill="#ffffff"/>
+      <rect x="0" y="0" width="1200" height="1060" fill="#ffffff"/>
 
       <!-- ═══════════ 客户端 ═══════════ -->
-      <rect x="340" y="20" width="480" height="60" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
-      <text x="580" y="46" text-anchor="middle" font-size="15" font-weight="700" fill="#1e3a8a">玩家客户端 / 压测机器人</text>
-      <text x="580" y="66" text-anchor="middle" font-size="11" fill="#3b82f6">HTTP 注册 · 登录 + TCP 长连接（可水平扩展）</text>
+      <rect x="330" y="20" width="540" height="64" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+      <text x="600" y="46" text-anchor="middle" font-size="15" font-weight="700" fill="#1e3a8a">玩家客户端 / 压测机器人</text>
+      <text x="600" y="66" text-anchor="middle" font-size="10.5" fill="#3b82f6">HTTP 注册 / 登录 · TCP 长连接 gateway · KCP（可靠 UDP）直连 scene</text>
 
-      <!-- 路由规则提示卡 -->
-      <rect x="850" y="20" width="280" height="78" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2"/>
-      <text x="864" y="40" font-size="11.5" font-weight="700" fill="#92400e">路由与分组规则</text>
-      <text x="864" y="56" font-size="10.5" fill="#92400e">· 首次登录：一致性 hash 选组（1 / 2）</text>
-      <text x="864" y="71" font-size="10.5" fill="#92400e">· 选组后固定同组 gateway + game</text>
-      <text x="864" y="86" font-size="10.5" fill="#92400e">· game 经 etcd 向同组 gateway 暴露地址</text>
+      <!-- 分组规则提示卡 -->
+      <rect x="882" y="18" width="288" height="68" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.2"/>
+      <text x="894" y="34" font-size="10.5" font-weight="700" fill="#92400e">分组与路由规则</text>
+      <text x="894" y="48" font-size="9.2" fill="#92400e">· gateway 组 1/2 ↔ game 组 1/2 一一对应</text>
+      <text x="894" y="61" font-size="9.2" fill="#92400e">· 同组 gateway 只与同组 game 建 TCP 专线</text>
+      <text x="894" y="74" font-size="9.2" fill="#92400e">· login 一致性 hash 选组，返回同组 gate 地址</text>
 
       <!-- 客户端接入箭头 -->
-      <path d="M 440 80 L 440 104 L 165 104 L 165 116" fill="none" stroke="#3b82f6" stroke-width="1.8"
+      <path d="M 420 84 V 112 H 155 V 144" fill="none" stroke="#3b82f6" stroke-width="1.8"
             stroke-linejoin="round" marker-end="url(#arrBlue)"/>
-      <text x="230" y="98" font-size="10.5" font-weight="600" fill="#1d4ed8">HTTP /api/register · login</text>
+      <text x="205" y="105" font-size="10" font-weight="600" fill="#1d4ed8">HTTP /api/register · /api/login</text>
 
-      <path d="M 690 80 L 690 104 L 900 104 L 900 116" fill="none" stroke="#3b82f6" stroke-width="1.8"
+      <path d="M 720 84 V 144" fill="none" stroke="#3b82f6" stroke-width="1.8"
             stroke-linejoin="round" marker-end="url(#arrBlue)"/>
-      <text x="790" y="98" font-size="10.5" font-weight="600" fill="#1d4ed8">TCP 长连接</text>
+      <text x="730" y="104" font-size="10" font-weight="600" fill="#1d4ed8">TCP 长连接</text>
+
+      <!-- 客户端 KCP/UDP 直连 scene -->
+      <path d="M 330 64 H 14 V 428 H 26" fill="none" stroke="#0d9488" stroke-width="2.4"
+            stroke-linejoin="round" marker-end="url(#arrTeal)"/>
+      <text x="38" y="124" font-size="10" font-weight="700" fill="#0f766e">KCP / UDP</text>
+      <text x="38" y="137" font-size="9.5" fill="#0d9488">实时场景直连</text>
 
       <!-- ═══════════ 接入层：login ×4 ═══════════ -->
-      <rect x="30" y="118" width="270" height="130" rx="14" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
-      <text x="46" y="142" font-size="14" font-weight="700" fill="#0f172a">login 集群 · Go ×4</text>
-      <text x="46" y="159" font-size="10.5" fill="#64748b">注册 / 登录 / 选址，返回 gate 地址</text>
+      <rect x="30" y="148" width="270" height="150" rx="14" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+      <text x="46" y="172" font-size="14" font-weight="700" fill="#0f172a">login 集群 · Go ×4</text>
+      <text x="46" y="190" font-size="10.5" fill="#64748b">注册 / 登录 / 选址，返回 gate 地址</text>
 
-      <rect x="42" y="170" width="122" height="26" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
-      <text x="103" y="187" text-anchor="middle" font-size="10.5" fill="#1d4ed8">login1 :18500</text>
-      <rect x="170" y="170" width="122" height="26" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
-      <text x="231" y="187" text-anchor="middle" font-size="10.5" fill="#1d4ed8">login2 :18501</text>
-      <rect x="42" y="202" width="122" height="26" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
-      <text x="103" y="219" text-anchor="middle" font-size="10.5" fill="#1d4ed8">login3 :18502</text>
-      <rect x="170" y="202" width="122" height="26" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
-      <text x="231" y="219" text-anchor="middle" font-size="10.5" fill="#1d4ed8">login4 :18503</text>
+      <rect x="42" y="204" width="122" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+      <text x="103" y="222" text-anchor="middle" font-size="10.2" fill="#1d4ed8">login1 :18500</text>
+      <rect x="170" y="204" width="122" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+      <text x="231" y="222" text-anchor="middle" font-size="10.2" fill="#1d4ed8">login2 :18501</text>
+      <rect x="42" y="236" width="122" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+      <text x="103" y="254" text-anchor="middle" font-size="10.2" fill="#1d4ed8">login3 :18502</text>
+      <rect x="170" y="236" width="122" height="28" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+      <text x="231" y="254" text-anchor="middle" font-size="10.2" fill="#1d4ed8">login4 :18503</text>
 
       <!-- ═══════════ 接入层：gateway ×6（2 组） ═══════════ -->
-      <rect x="316" y="118" width="814" height="130" rx="14" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
-      <text x="332" y="142" font-size="14" font-weight="700" fill="#0f172a">gateway 集群 · C++ ×6</text>
-      <text x="332" y="159" font-size="10.5" fill="#64748b">TCP 长连接 · 会话表 · 按 msg_id 路由转发 · 校验回包来源 game</text>
+      <rect x="340" y="148" width="830" height="150" rx="14" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+      <text x="356" y="172" font-size="14" font-weight="700" fill="#0f172a">gateway 集群 · C++ ×6（分 2 组）</text>
+      <text x="356" y="190" font-size="10.5" fill="#64748b">TCP 长连接 · 会话表 · 按 msg_id 路由转发 · 校验回包来源 game</text>
 
-      <rect x="332" y="168" width="384" height="66" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-dasharray="5 4"/>
-      <text x="344" y="186" font-size="11" font-weight="700" fill="#c2410c">组 1　group=1</text>
-      <rect x="344" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="400" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate1 :11400</text>
-      <rect x="464" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="520" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate2 :11401</text>
-      <rect x="584" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="640" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate3 :11402</text>
+      <rect x="354" y="200" width="396" height="86" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-dasharray="5 4"/>
+      <text x="366" y="216" font-size="10.5" font-weight="700" fill="#c2410c">组 1　group=1</text>
+      <rect x="366" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="422" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate1 :11400</text>
+      <rect x="486" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="542" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate2 :11401</text>
+      <rect x="606" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="662" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate3 :11402</text>
 
-      <rect x="732" y="168" width="384" height="66" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-dasharray="5 4"/>
-      <text x="744" y="186" font-size="11" font-weight="700" fill="#c2410c">组 2　group=2</text>
-      <rect x="744" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="800" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate4 :11403</text>
-      <rect x="864" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="920" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate5 :11404</text>
-      <rect x="984" y="194" width="112" height="28" rx="8" fill="#ffffff" stroke="#fdba74"/>
-      <text x="1040" y="212" text-anchor="middle" font-size="10.5" fill="#9a3412">gate6 :11405</text>
+      <rect x="760" y="200" width="396" height="86" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-dasharray="5 4"/>
+      <text x="772" y="216" font-size="10.5" font-weight="700" fill="#c2410c">组 2　group=2</text>
+      <rect x="772" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="828" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate4 :11403</text>
+      <rect x="892" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="948" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate5 :11404</text>
+      <rect x="1012" y="226" width="112" height="32" rx="8" fill="#ffffff" stroke="#fdba74"/>
+      <text x="1068" y="246" text-anchor="middle" font-size="10.2" fill="#9a3412">gate6 :11405</text>
 
-      <!-- ═══════════ gateway ↔ game 同组专线 ═══════════ -->
-      <path d="M 524 248 L 524 300" fill="none" stroke="#f97316" stroke-width="2.4"
+      <!-- gateway ↔ game 同组专线 -->
+      <path d="M 552 298 V 344" fill="none" stroke="#f97316" stroke-width="2.4"
             stroke-linejoin="round" marker-end="url(#arrOrange)"/>
-      <text x="535" y="270" font-size="10.5" font-weight="600" fill="#c2410c">同组 TCP 专线</text>
-      <text x="535" y="284" font-size="10" fill="#ea580c">业务转发 / 回包校验</text>
+      <text x="562" y="317" font-size="10" font-weight="600" fill="#c2410c">同组 TCP 专线</text>
+      <text x="562" y="330" font-size="9.2" fill="#ea580c">业务转发 / 回包校验</text>
 
-      <path d="M 924 248 L 924 300" fill="none" stroke="#f97316" stroke-width="2.4"
+      <path d="M 958 298 V 344" fill="none" stroke="#f97316" stroke-width="2.4"
             stroke-linejoin="round" marker-end="url(#arrOrange)"/>
-      <text x="935" y="270" font-size="10.5" font-weight="600" fill="#c2410c">同组 TCP 专线</text>
-      <text x="935" y="284" font-size="10" fill="#ea580c">业务转发 / 回包校验</text>
+      <text x="968" y="317" font-size="10" font-weight="600" fill="#c2410c">同组 TCP 专线</text>
+      <text x="968" y="330" font-size="9.2" fill="#ea580c">业务转发 / 回包校验</text>
+
+      <!-- ═══════════ 实时 / 逻辑层：scene ×3 ═══════════ -->
+      <rect x="30" y="348" width="270" height="160" rx="14" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.6"/>
+      <text x="46" y="372" font-size="14" font-weight="700" fill="#115e59">scene 集群 · C++ ×3</text>
+      <text x="46" y="390" font-size="10.2" fill="#0f766e">实时场景 / 实体逻辑 · KCP 接入</text>
+      <rect x="42" y="400" width="122" height="28" rx="8" fill="#ffffff" stroke="#99f6e4"/>
+      <text x="103" y="418" text-anchor="middle" font-size="10.2" fill="#0f766e">scene1 :11300</text>
+      <rect x="170" y="400" width="122" height="28" rx="8" fill="#ffffff" stroke="#99f6e4"/>
+      <text x="231" y="418" text-anchor="middle" font-size="10.2" fill="#0f766e">scene2 :11301</text>
+      <rect x="42" y="432" width="122" height="28" rx="8" fill="#ffffff" stroke="#99f6e4"/>
+      <text x="103" y="450" text-anchor="middle" font-size="10.2" fill="#0f766e">scene3 :11302</text>
+      <text x="170" y="446" font-size="9.2" fill="#0f766e">KCP 接入客户端</text>
+      <text x="170" y="458" font-size="9.2" fill="#0f766e">scene_id 分片</text>
+      <text x="46" y="486" font-size="9.2" fill="#0f766e">离线通知走 NATS 广播，不参与分组</text>
 
       <!-- ═══════════ 逻辑层：game ×4（2 组） ═══════════ -->
-      <rect x="332" y="304" width="384" height="110" rx="14" fill="#fff7ed" stroke="#fb923c" stroke-width="1.6"/>
-      <text x="348" y="328" font-size="14" font-weight="700" fill="#9a3412">game 组 1 · C++ ×2</text>
-      <text x="348" y="345" font-size="10" fill="#b45309">组内玩法逻辑 · 仅接受同组 gateway 专线</text>
-      <rect x="348" y="356" width="164" height="32" rx="9" fill="#ffffff" stroke="#fdba74"/>
-      <text x="430" y="376" text-anchor="middle" font-size="11" fill="#9a3412">game1 :11200</text>
-      <rect x="540" y="356" width="164" height="32" rx="9" fill="#ffffff" stroke="#fdba74"/>
-      <text x="622" y="376" text-anchor="middle" font-size="11" fill="#9a3412">game2 :11201</text>
+      <rect x="340" y="348" width="410" height="160" rx="14" fill="#fff7ed" stroke="#fb923c" stroke-width="1.6"/>
+      <text x="356" y="372" font-size="14" font-weight="700" fill="#9a3412">game 组 1 · C++ ×2</text>
+      <text x="356" y="390" font-size="10" fill="#b45309">组内玩法逻辑 · 只接受同组 gateway 专线</text>
+      <rect x="356" y="402" width="176" height="36" rx="9" fill="#ffffff" stroke="#fdba74"/>
+      <text x="444" y="425" text-anchor="middle" font-size="11" fill="#9a3412">game1 :11200</text>
+      <rect x="548" y="402" width="176" height="36" rx="9" fill="#ffffff" stroke="#fdba74"/>
+      <text x="636" y="425" text-anchor="middle" font-size="11" fill="#9a3412">game2 :11201</text>
+      <text x="356" y="462" font-size="9.5" fill="#b45309">登录由 login 经 NATS 触发 · 玩家数据统一走 db</text>
 
-      <rect x="732" y="304" width="384" height="110" rx="14" fill="#fff7ed" stroke="#fb923c" stroke-width="1.6"/>
-      <text x="748" y="328" font-size="14" font-weight="700" fill="#9a3412">game 组 2 · C++ ×2</text>
-      <text x="748" y="345" font-size="10" fill="#b45309">组内玩法逻辑 · 仅接受同组 gateway 专线</text>
-      <rect x="748" y="356" width="164" height="32" rx="9" fill="#ffffff" stroke="#fdba74"/>
-      <text x="830" y="376" text-anchor="middle" font-size="11" fill="#9a3412">game3 :11202</text>
-      <rect x="940" y="356" width="164" height="32" rx="9" fill="#ffffff" stroke="#fdba74"/>
-      <text x="1022" y="376" text-anchor="middle" font-size="11" fill="#9a3412">game4 :11203</text>
+      <rect x="760" y="348" width="410" height="160" rx="14" fill="#fff7ed" stroke="#fb923c" stroke-width="1.6"/>
+      <text x="776" y="372" font-size="14" font-weight="700" fill="#9a3412">game 组 2 · C++ ×2</text>
+      <text x="776" y="390" font-size="10" fill="#b45309">组内玩法逻辑 · 只接受同组 gateway 专线</text>
+      <rect x="776" y="402" width="176" height="36" rx="9" fill="#ffffff" stroke="#fdba74"/>
+      <text x="864" y="425" text-anchor="middle" font-size="11" fill="#9a3412">game3 :11202</text>
+      <rect x="968" y="402" width="176" height="36" rx="9" fill="#ffffff" stroke="#fdba74"/>
+      <text x="1056" y="425" text-anchor="middle" font-size="11" fill="#9a3412">game4 :11203</text>
+      <text x="776" y="462" font-size="9.5" fill="#b45309">登录由 login 经 NATS 触发 · 玩家数据统一走 db</text>
 
-      <!-- ═══════════ 公共 / 业务服务层 ═══════════ -->
-      <!-- scene ×3 -->
-      <rect x="30" y="452" width="250" height="112" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-      <text x="46" y="476" font-size="13.5" font-weight="700" fill="#0f172a">scene 集群 · C++ ×3</text>
-      <text x="46" y="492" font-size="10" fill="#64748b">场景 / 实体逻辑</text>
-      <rect x="42" y="502" width="112" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="98" y="518" text-anchor="middle" font-size="10" fill="#334155">scene1 :11300</text>
-      <rect x="160" y="502" width="112" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="216" y="518" text-anchor="middle" font-size="10" fill="#334155">scene2 :11301</text>
-      <rect x="42" y="532" width="112" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="98" y="548" text-anchor="middle" font-size="10" fill="#334155">scene3 :11302</text>
+      <!-- ═══════════ 旁路业务服务：chat ×2 / mail ×2 ═══════════ -->
+      <rect x="340" y="530" width="390" height="70" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+      <text x="354" y="557" font-size="13" font-weight="700" fill="#0f172a">chat 集群 · Go ×2</text>
+      <text x="354" y="575" font-size="9.8" fill="#64748b">聊天服 · NATS 队列组 chat-svc</text>
+      <rect x="558" y="548" width="78" height="30" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+      <text x="597" y="567" text-anchor="middle" font-size="9" fill="#334155">chat1 :18700</text>
+      <rect x="642" y="548" width="78" height="30" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+      <text x="681" y="567" text-anchor="middle" font-size="9" fill="#334155">chat2 :18701</text>
 
-      <!-- chat ×2 -->
-      <rect x="310" y="452" width="196" height="112" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-      <text x="326" y="476" font-size="13.5" font-weight="700" fill="#0f172a">chat 集群 · Go ×2</text>
-      <text x="326" y="492" font-size="10" fill="#64748b">聊天服 · 队列组 chat-svc</text>
-      <rect x="324" y="502" width="166" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="407" y="518" text-anchor="middle" font-size="10" fill="#334155">chat1 :18700</text>
-      <rect x="324" y="532" width="166" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="407" y="548" text-anchor="middle" font-size="10" fill="#334155">chat2 :18701</text>
+      <rect x="750" y="530" width="390" height="70" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+      <text x="764" y="557" font-size="13" font-weight="700" fill="#0f172a">mail 集群 · Go ×2</text>
+      <text x="764" y="575" font-size="9.8" fill="#64748b">邮件服 · NATS 队列组 mail-svc</text>
+      <rect x="968" y="548" width="78" height="30" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+      <text x="1007" y="567" text-anchor="middle" font-size="9" fill="#334155">mail1 :18600</text>
+      <rect x="1052" y="548" width="78" height="30" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
+      <text x="1091" y="567" text-anchor="middle" font-size="9" fill="#334155">mail2 :18601</text>
 
-      <!-- mail ×2 -->
-      <rect x="520" y="452" width="196" height="112" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-      <text x="536" y="476" font-size="13.5" font-weight="700" fill="#0f172a">mail 集群 · Go ×2</text>
-      <text x="536" y="492" font-size="10" fill="#64748b">邮件服 · 队列组 mail-svc</text>
-      <rect x="534" y="502" width="166" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="617" y="518" text-anchor="middle" font-size="10" fill="#334155">mail1 :18600</text>
-      <rect x="534" y="532" width="166" height="24" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="617" y="548" text-anchor="middle" font-size="10" fill="#334155">mail2 :18601</text>
-
-      <!-- db ×2 -->
-      <rect x="730" y="452" width="400" height="112" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
-      <text x="746" y="476" font-size="13.5" font-weight="700" fill="#0f172a">db 集群 · C++ ×2</text>
-      <text x="746" y="492" font-size="10" fill="#64748b">认证 / 注册 / 选址 route.pick · 读写 PG 与 Redis</text>
-      <rect x="746" y="502" width="170" height="26" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="831" y="519" text-anchor="middle" font-size="10.5" fill="#334155">db1 :11100</text>
-      <rect x="930" y="502" width="170" height="26" rx="8" fill="#f8fafc" stroke="#e2e8f0"/>
-      <text x="1015" y="519" text-anchor="middle" font-size="10.5" fill="#334155">db2 :11101</text>
-      <text x="746" y="550" font-size="9.5" fill="#64748b">统一走 NATS gb.db.req（队列组 db-svc）</text>
-
-      <!-- ═══════════ 服务接入 NATS 总线（紫色虚线） ═══════════ -->
-      <path d="M 155 564 L 155 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrPurple)"/>
-      <path d="M 408 564 L 408 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrPurple)"/>
-      <path d="M 618 564 L 618 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrPurple)"/>
-      <path d="M 930 564 L 930 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrPurple)"/>
-
-      <path d="M 268 248 L 295 262 L 295 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
+      <!-- ═══════════ 服务接入 NATS 总线 ═══════════ -->
+      <!-- 左侧总线脊：login / scene -->
+      <path d="M 300 250 H 320 M 300 428 H 320 M 320 250 V 637" fill="none"
+            stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
             stroke-linejoin="round" marker-end="url(#arrPurple)"/>
-      <path d="M 513 414 L 513 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrPurple)"/>
-      <path d="M 760 414 L 723 440 L 723 606" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
+      <!-- 右侧总线脊：gateway / game -->
+      <path d="M 1170 250 H 1186 M 1170 428 H 1186 M 1186 250 V 672 H 1173" fill="none"
+            stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
             stroke-linejoin="round" marker-end="url(#arrPurple)"/>
+      <!-- chat / mail -->
+      <path d="M 535 600 V 637" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
+            marker-end="url(#arrPurple)"/>
+      <path d="M 945 600 V 637" fill="none" stroke="#8b5cf6" stroke-width="1.6" stroke-dasharray="4 3"
+            marker-end="url(#arrPurple)"/>
 
       <!-- ═══════════ NATS 消息总线 ═══════════ -->
-      <rect x="30" y="612" width="1100" height="74" rx="16" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.8"/>
-      <text x="580" y="644" text-anchor="middle" font-size="17" font-weight="700" fill="#5b21b6">NATS 消息总线</text>
-      <text x="580" y="666" text-anchor="middle" font-size="11" fill="#6d28d9">Subject 路由 · 队列组 db-svc / mail-svc / chat-svc · 跨服广播 · 玩家上下线通知</text>
+      <rect x="30" y="640" width="1140" height="72" rx="16" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.8"/>
+      <text x="600" y="670" text-anchor="middle" font-size="17" font-weight="700" fill="#5b21b6">NATS 消息总线</text>
+      <text x="600" y="692" text-anchor="middle" font-size="10.8" fill="#6d28d9">Subject 路由 · 队列组 db-svc / chat-svc / mail-svc · 跨服广播 · 玩家上下线通知 · 全服服务互联</text>
 
-      <!-- ═══════════ 基础设施层 ═══════════ -->
-      <!-- etcd -->
-      <rect x="30" y="746" width="350" height="96" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
-      <text x="46" y="772" font-size="13" font-weight="700" fill="#0f172a">etcd · 服务发现与分组</text>
-      <text x="46" y="790" font-size="10.5" fill="#475569">所有实例注册 · game / gateway 按 -g 写组键</text>
-      <text x="46" y="806" font-size="10.5" fill="#475569">gateway 订阅 /gb/groups/&lt;g&gt;/game/* 发现同组 game</text>
+      <!-- ═══════════ 数据核心：db ×2 ═══════════ -->
+      <!-- NATS → db 主数据通道 -->
+      <path d="M 600 712 V 746" fill="none" stroke="#8b5cf6" stroke-width="3.6"
+            marker-end="url(#arrPurple)"/>
+      <text x="614" y="734" font-size="10.2" font-weight="700" fill="#5b21b6">gb.db.req · 队列组 db-svc · 全服统一数据入口</text>
+
+      <!-- 核心高亮底座 -->
+      <rect x="284" y="748" width="632" height="232" rx="22" fill="#dcfce7" opacity="0.55"/>
+      <rect x="296" y="754" width="608" height="220" rx="16" fill="#f0fdf4" stroke="#16a34a" stroke-width="2.4"/>
+      <text x="318" y="784" font-size="17" font-weight="700" fill="#14532d">db 集群 · C++ ×2　—　全局数据核心</text>
+      <text x="318" y="806" font-size="10.2" fill="#166534">全服唯一数据入口：账号认证 / 注册 / 登录选址 route.pick / 路由花名册 / 业务数据</text>
+      <rect x="318" y="820" width="190" height="34" rx="9" fill="#ffffff" stroke="#86efac"/>
+      <text x="413" y="842" text-anchor="middle" font-size="11" font-weight="600" fill="#14532d">db1 :11100</text>
+      <rect x="522" y="820" width="190" height="34" rx="9" fill="#ffffff" stroke="#86efac"/>
+      <text x="617" y="842" text-anchor="middle" font-size="11" font-weight="600" fill="#14532d">db2 :11101</text>
+      <text x="734" y="842" font-size="9.5" fill="#15803d">多实例时一条请求只处理一次</text>
+
+      <text x="318" y="880" font-size="9.8" fill="#166534">· 登录选址：从 etcd 聚合在线组权重 → 一致性 hash 选组 → 组内挑最闲 game</text>
+      <text x="318" y="902" font-size="9.8" fill="#166534">· 玩家花名册：Redis player_route:&lt;player_id&gt; → group / game / gate（TTL 24h）</text>
+      <text x="318" y="924" font-size="9.8" fill="#166534">· 数据请求：login / game / scene / chat / mail 经 NATS gb.db.req 统一进入</text>
+      <text x="318" y="946" font-size="9.8" fill="#166534">· 持久化：PostgreSQL 存账号与业务数据，Redis 存路由缓存，全部由 db 读写</text>
 
       <!-- PostgreSQL -->
-      <rect x="410" y="746" width="330" height="96" rx="14" fill="#f0fdf4" stroke="#86efac" stroke-width="1.4"/>
-      <text x="426" y="772" font-size="13" font-weight="700" fill="#14532d">PostgreSQL · 数据存储</text>
-      <text x="426" y="790" font-size="10.5" fill="#166534">账号 / 角色 / 业务数据</text>
-      <text x="426" y="806" font-size="10.5" fill="#166534">由 db 集群统一读写</text>
+      <rect x="30" y="754" width="240" height="104" rx="14" fill="#ffffff" stroke="#86efac" stroke-width="1.6"/>
+      <text x="44" y="780" font-size="13" font-weight="700" fill="#14532d">PostgreSQL</text>
+      <text x="44" y="800" font-size="9.8" fill="#166534">账号 / 角色 / 业务数据持久化</text>
+      <text x="44" y="818" font-size="9.8" fill="#166534">SQL 事务存储</text>
+      <text x="44" y="838" font-size="9.2" fill="#15803d">仅由 db 集群统一读写</text>
+
+      <!-- etcd -->
+      <rect x="30" y="874" width="240" height="104" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+      <text x="44" y="898" font-size="12.5" font-weight="700" fill="#0f172a">etcd · 服务注册 / 分组</text>
+      <text x="44" y="917" font-size="9.5" fill="#475569">所有实例注册 · game/gateway 写组键</text>
+      <text x="44" y="933" font-size="9.5" fill="#475569">gateway 订阅发现同组 game 地址</text>
+      <text x="44" y="949" font-size="9.5" fill="#475569">db 实时聚合在线组权重用于选组</text>
 
       <!-- Redis -->
-      <rect x="770" y="746" width="360" height="96" rx="14" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.4"/>
-      <text x="786" y="772" font-size="13" font-weight="700" fill="#7f1d1d">Redis · 玩家路由花名册</text>
-      <text x="786" y="790" font-size="10.5" fill="#991b1b">player_route:&lt;player_id&gt; → group / game / gate</text>
-      <text x="786" y="806" font-size="10.5" fill="#991b1b">由 db 统一读写，TTL 1 天</text>
+      <rect x="930" y="754" width="240" height="150" rx="14" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.6"/>
+      <text x="944" y="780" font-size="13" font-weight="700" fill="#7f1d1d">Redis · 玩家路由花名册</text>
+      <text x="944" y="801" font-size="9.6" fill="#991b1b">player_route:&lt;player_id&gt;</text>
+      <text x="944" y="818" font-size="9.6" fill="#991b1b">→ group / game / gate</text>
+      <text x="944" y="837" font-size="9.6" fill="#991b1b">TTL 24h · 登录后固定跟随同组</text>
+      <text x="944" y="854" font-size="9.6" fill="#991b1b">在线路由 / 会话热数据缓存</text>
+      <text x="944" y="880" font-size="9.2" fill="#b91c1c">由 db 集群统一读写</text>
+
+      <!-- db ↔ PostgreSQL -->
+      <path d="M 270 794 H 295" fill="none" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+      <path d="M 296 812 H 271" fill="none" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+      <!-- db ↔ Redis -->
+      <path d="M 905 794 H 930" fill="none" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+      <path d="M 930 812 H 905" fill="none" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
 
       <!-- ═══════════ 图例 ═══════════ -->
-      <line x1="285" y1="868" x2="325" y2="868" stroke="#3b82f6" stroke-width="2"/>
-      <text x="333" y="872" class="legend-text">HTTP / TCP 客户端接入</text>
-      <line x1="485" y1="868" x2="525" y2="868" stroke="#f97316" stroke-width="2"/>
-      <text x="533" y="872" class="legend-text">gate ↔ game 同组专线</text>
-      <line x1="705" y1="868" x2="745" y2="868" stroke="#8b5cf6" stroke-width="2" stroke-dasharray="4 3"/>
-      <text x="753" y="872" class="legend-text">NATS 消息总线接入</text>
+      <line x1="170" y1="1008" x2="206" y2="1008" stroke="#3b82f6" stroke-width="2"/>
+      <text x="214" y="1012" class="legend-text">HTTP / TCP 客户端接入</text>
+
+      <line x1="400" y1="1008" x2="436" y2="1008" stroke="#0d9488" stroke-width="2.6"/>
+      <text x="444" y="1012" class="legend-text">KCP / UDP 场景直连</text>
+
+      <line x1="620" y1="1008" x2="656" y2="1008" stroke="#f97316" stroke-width="2.4"/>
+      <text x="664" y="1012" class="legend-text">gateway ↔ game 同组专线</text>
+
+      <line x1="850" y1="1008" x2="886" y2="1008" stroke="#8b5cf6" stroke-width="1.8" stroke-dasharray="4 3"/>
+      <text x="894" y="1012" class="legend-text">NATS 消息总线接入</text>
+
+      <line x1="409" y1="1034" x2="445" y2="1034" stroke="#16a34a" stroke-width="2"/>
+      <text x="453" y="1038" class="legend-text">db ↔ PostgreSQL / Redis 数据读写（核心数据链路）</text>
     </svg>
   </div>
 </div>

@@ -96,7 +96,7 @@ def read_port_config(config_path: Path) -> dict:
             if line and not line[0].isspace():
                 in_bases = False
             else:
-                bm = re.match(r"\s+(tcp|http|admin|go_http):\s*(\d+)\s*$", line)
+                bm = re.match(r"\s+(tcp|kcp|http|admin|go_http):\s*(\d+)\s*$", line)
                 if bm:
                     bases[bm.group(1)] = int(bm.group(2))
     if not bases:

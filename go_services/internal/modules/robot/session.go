@@ -33,7 +33,9 @@ type Session struct {
 	Timeout      time.Duration
 	HTTPDo       func(*http.Request) (*http.Response, error)
 	Dial         func(network, address string, timeout time.Duration) (net.Conn, error)
-	Log          *slog.Logger
+	// DialKCP 可注入以脱离真实 UDP 做单测；nil 时使用默认 DialKCP。
+	DialKCP func(addr string, timeout time.Duration) (net.Conn, error)
+	Log     *slog.Logger
 
 	// 由用例填充的会话状态
 	Seq          uint64
@@ -46,6 +48,18 @@ type Session struct {
 	Conn         net.Conn
 	PongReceived bool
 	Echoes       []string
+
+	// 场景片直连状态：game 下发地址 → KCP 直连 scene → 首包携带片 ID 进入。
+	SliceID       uint64
+	SliceType     uint32
+	SceneAddr     string
+	SceneToken    string
+	SceneConv     uint32
+	SceneEpoch    uint64
+	SceneInstance int32
+	SceneConn     net.Conn
+	SceneEntered  bool
+	SceneActions  []string
 }
 
 // NextSeq 返回本会话内递增的业务序号（从 1 开始）。
@@ -67,15 +81,26 @@ func (s *Session) options() Options {
 		Log:          s.Log,
 		HTTPDo:       s.HTTPDo,
 		Dial:         s.Dial,
+		DialKCP:      s.DialKCP,
 	}
 }
 
-// Close 释放 TCP 连接（幂等）。
+// Close 释放 gate TCP 与 scene KCP 连接（幂等）。
 func (s *Session) Close() {
+	s.CloseScene()
 	if s.Conn != nil {
 		_ = s.Conn.Close()
 		s.Conn = nil
 	}
+}
+
+// CloseScene 只释放 scene KCP 直连（幂等），gate 连接保持在线。
+func (s *Session) CloseScene() {
+	if s.SceneConn != nil {
+		_ = s.SceneConn.Close()
+		s.SceneConn = nil
+	}
+	s.SceneEntered = false
 }
 
 // applyDeadline 按当前 step 的 ctx 与会话超时收紧 conn deadline，

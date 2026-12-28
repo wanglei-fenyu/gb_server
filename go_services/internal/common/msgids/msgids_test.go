@@ -74,6 +74,11 @@ func TestValidateRoutes(t *testing.T) {
 			"  - {segment: 4, index: 1, name: a, transport: tcp, app: game, group_scoped: true}\n" +
 			"  - {segment: 4, index: 2, name: b, transport: tcp, app: game, group_scoped: true}\n" +
 			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: gb.mail.cmd.send}\n", ""},
+		{"scene 直连段（gate 不转发）", header +
+			"  - {segment: 5, index: 1, name: a, transport: direct, app: scene}\n" +
+			"  - {segment: 5, index: 2, name: b, transport: direct, app: scene}\n", ""},
+		{"direct 不能配 subject", header +
+			"  - {segment: 5, index: 1, name: a, transport: direct, app: scene, subject: gb.scene.req}\n", "subject"},
 		{"跨进程段位 transport 非法", header +
 			"  - {segment: 4, index: 1, name: a, transport: grpc, app: game}\n", "transport"},
 		{"跨进程段位缺 app", header +
@@ -275,6 +280,8 @@ func TestTypeConstantsMatchCatalog(t *testing.T) {
 		{"scene_player_offline", TypeScenePlayerOffline},
 		{"game_client_msg", TypeGameClientMsg},
 		{"game_client_echo", TypeGameClientEcho},
+		{"game_enter_scene", TypeGameEnterScene},
+		{"game_enter_scene_resp", TypeGameEnterSceneResp},
 		{"scene_client_msg", TypeSceneClientMsg},
 		{"scene_reply", TypeSceneReply},
 		{"mail_send", TypeMailSend},

@@ -65,6 +65,16 @@ void GatewayHandlers::Register()
             OnGameEcho(meta, from_game, std::move(m));
         },
         "EchoMessage");
+    net->Listen(gb::MT_Game_EnterScene,
+        [this](const gb::Meta& meta, gb::SessionPtr s, EnterSceneReq m) {
+            OnEnterScene(meta, s, std::move(m));
+        },
+        "EnterSceneReq");
+    net->Listen(gb::MT_Game_EnterSceneResp,
+        [this](const gb::Meta& meta, gb::SessionPtr from_game, EnterSceneResp m) {
+            OnGameEnterSceneResp(meta, from_game, std::move(m));
+        },
+        "EnterSceneResp");
     net->Listen(gb::MT_Mail_Send,
         [this](gb::SessionPtr s, MailSend m) { OnMailSend(s, std::move(m)); },
         "MailSend");
@@ -72,7 +82,7 @@ void GatewayHandlers::Register()
         [this](gb::SessionPtr s, ChatMessage m) { OnChatMessage(s, std::move(m)); },
         "ChatMessage");
 
-    LOG_INFO("GatewayHandlers: 5 个监听已注册 (ping/client_msg/echo/mail/chat)");
+    LOG_INFO("GatewayHandlers: 7 个监听已注册 (ping/client_msg/echo/enter_scene/enter_scene_resp/mail/chat)");
 }
 
 void GatewayHandlers::Drop(const std::string& reason, uint64_t player_id)
@@ -135,6 +145,17 @@ void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
                                        const gb::SessionPtr& session,
                                        ClientMessage msg)
 {
+    QueryRouteAndBindFor(player_id, session, msg.sequence(),
+        [this, session, msg = std::move(msg)](const ClientSession& cs) {
+            Forward(session, msg, cs);
+        });
+}
+
+void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
+                                          const gb::SessionPtr& session,
+                                          uint64_t sequence,
+                                          std::function<void(const ClientSession&)> on_bound)
+{
     RouteRequest req;
     req.set_player_id(player_id);
     std::string body;
@@ -144,10 +165,10 @@ void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
         return;
     }
     const std::vector<uint8_t> data(body.begin(), body.end());
-    gb::Meta meta = ForwardMeta(gb::MT_Route_Get, player_id, msg.sequence());
+    gb::Meta meta = ForwardMeta(gb::MT_Route_Get, player_id, sequence);
 
     NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), meta, data,
-        [this, player_id, session, msg = std::move(msg)](int err, std::vector<uint8_t> reply) {
+        [this, player_id, session, on_bound = std::move(on_bound)](int err, std::vector<uint8_t> reply) {
             if (err != NatsError::OK)
             {
                 Drop("route lookup failed", player_id);
@@ -182,7 +203,7 @@ void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
                 deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
             LOG_INFO("GatewayHandlers: bound player={} group={} game={} epoch={}",
                      player_id, r.group(), r.game_instance(), r.epoch());
-            Forward(session, msg, cs);
+            on_bound(cs);
         });
 }
 
@@ -333,6 +354,96 @@ void GatewayHandlers::OnChatMessage(const gb::SessionPtr& /*session*/, ChatMessa
     }
     NatsManager::Instance()->Publish(d.subject, ForwardMeta(gb::MT_Chat_Message, 0, 0), msg);
     metrics_.OnForward(ForwardKindName(d.kind));
+}
+
+void GatewayHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session,
+                                   EnterSceneReq msg)
+{
+    if (!deps_.sessions || !deps_.router || !deps_.links || !deps_.pending)
+    {
+        Drop("handlers not ready", msg.player_id());
+        return;
+    }
+    const uint64_t pid = msg.player_id();
+    if (pid == 0 || meta.user_unique_id != pid)
+    {
+        Drop("player id mismatch", pid);
+        return;
+    }
+    if (const ClientSession* bound = deps_.sessions->Find(pid))
+    {
+        ForwardEnterScene(session, std::move(msg), *bound);
+        return;
+    }
+    // 与客户端消息共用首包绑定流程：确认落点在本组后才转发给同组 game。
+    QueryRouteAndBindFor(pid, session, msg.sequence(),
+        [this, session, msg = std::move(msg)](const ClientSession& cs) {
+            ForwardEnterScene(session, msg, cs);
+        });
+}
+
+void GatewayHandlers::ForwardEnterScene(const gb::SessionPtr& session, EnterSceneReq msg,
+                                        const ClientSession& bound)
+{
+    const ForwardDecision d = deps_.router->Decide(gb::MT_Game_EnterScene, true);
+    if (!d.Accepted() || d.kind != ForwardKind::TcpGame)
+    {
+        Drop(d.reason, msg.player_id());
+        return;
+    }
+    if (bound.group != deps_.group || !deps_.links->Has(bound.game_instance))
+    {
+        Drop("cross group session", msg.player_id());
+        return;
+    }
+    if (!deps_.pending->Add(msg.player_id(), msg.sequence(), session, msg.sequence(),
+                            bound.game_instance, NowMs()))
+    {
+        Drop("pending add failed", msg.player_id());
+        return;
+    }
+    const gb::Meta meta = ForwardMeta(gb::MT_Game_EnterScene, msg.player_id(),
+                                      msg.sequence());
+    if (!deps_.links->Send(bound.game_instance, meta, msg))
+    {
+        PendingReply discarded;
+        deps_.pending->Take(msg.player_id(), msg.sequence(), discarded);
+        Drop("game link unavailable", msg.player_id());
+        return;
+    }
+    deps_.sessions->Touch(msg.player_id(), NowMs());
+    metrics_.OnForward(ForwardKindName(d.kind));
+}
+
+void GatewayHandlers::OnGameEnterSceneResp(const gb::Meta& meta,
+                                           const gb::SessionPtr& from_game,
+                                           EnterSceneResp resp)
+{
+    if (meta.user_unique_id != resp.player_id())
+    {
+        IncDropped(metrics_, "player id mismatch");
+        return;
+    }
+    if (!deps_.pending || !deps_.links)
+        return;
+    PendingReply pr;
+    if (!deps_.pending->Take(resp.player_id(), resp.sequence(), pr))
+    {
+        IncDropped(metrics_, "no pending client");
+        return;
+    }
+    const int from_instance = deps_.links->InstanceOfSession(from_game);
+    if (from_instance != pr.game_instance)
+    {
+        LOG_WARN("GatewayHandlers: enter_scene game mismatch player={} expect_game={} from_game={}",
+                 resp.player_id(), pr.game_instance, from_instance);
+        IncDropped(metrics_, "game instance mismatch");
+        return;
+    }
+    const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_EnterSceneResp, resp.player_id(),
+                                             resp.sequence());
+    gb::NetworkManager::Instance()->Send(pr.client, reply_meta, resp);
+    metrics_.OnEcho();
 }
 
 } // namespace gb::gateway

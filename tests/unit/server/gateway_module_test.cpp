@@ -48,7 +48,7 @@ protected: [10]
 messages:
   - { segment: 0, index: 10, name: ping,      proto: Ping,          transport: internal }
   - { segment: 4, index: 1,  name: game_msg,  proto: ClientMessage, transport: tcp,  app: game, group_scoped: true }
-  - { segment: 5, index: 1,  name: scene_msg, proto: ClientMessage, transport: tcp,  app: scene, group_scoped: true }
+  - { segment: 5, index: 1,  name: scene_msg, proto: ClientMessage, transport: direct, app: scene }
   - { segment: 6, index: 1,  name: mail_send, proto: MailSend,      transport: nats, app: mail, subject: mail.cmd.send }
   - { segment: 7, index: 1,  name: chat_msg,  proto: ChatMessage,   transport: nats, app: chat, subject: chat.cmd.message }
 )";
@@ -227,10 +227,12 @@ TEST_CASE("gateway ForwardRouter internal / tcp / nats", "[unit][gateway]")
     CHECK(d.app_type == APP_GAME);
     CHECK(d.group_scoped);
 
-    // 段 5：scene 专线
+    // 段 5：scene 由客户端 KCP 直连，gate 不转发（gate 与 scene 只走 NATS）
     d = router.Decide(50001, true);
-    CHECK(d.kind == ForwardKind::TcpScene);
+    CHECK(d.kind == ForwardKind::Drop);
     CHECK(d.app_type == APP_SCENE);
+    CHECK(d.reason.find("direct scene") != std::string::npos);
+    CHECK(d.reason.find("gate does not forward") != std::string::npos);
     CHECK(router.Decide(50001, false).kind == ForwardKind::Drop);
 
     // 段 6/7：NATS 旁路，不限组
@@ -301,7 +303,6 @@ TEST_CASE("gateway ForwardKindName / IsInternalSegment", "[unit][gateway]")
     CHECK(std::string(ForwardKindName(ForwardKind::Drop)) == "drop");
     CHECK(std::string(ForwardKindName(ForwardKind::Local)) == "local");
     CHECK(std::string(ForwardKindName(ForwardKind::TcpGame)) == "tcp_game");
-    CHECK(std::string(ForwardKindName(ForwardKind::TcpScene)) == "tcp_scene");
     CHECK(std::string(ForwardKindName(ForwardKind::Nats)) == "nats");
     CHECK(ForwardRouter::IsInternalSegment(0));
     CHECK(ForwardRouter::IsInternalSegment(3));

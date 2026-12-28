@@ -63,6 +63,10 @@ int main(int argc, char* argv[]) {
   每次登录实时读取当前在线 gate 列表（gate 扩缩容/下线无需重启 game；由 shard 0 Worker 驱动）。
 - **scene_server**：场景与实体按 `scene_id` / 实体分片到 Worker；订阅 `gb.scene.*.broadcast.*` 事件，
   收到 `player.offline` 时只在本片处理，玩家不在本片则按实体路由表转给绑定的 Worker。
+  进程级单例 `slice_worker_table.*` 维护「片 ID → Worker」全局映射（首次确定性登记、之后查表、
+  迁移时显式 `Rebind`），是 scene 专属业务状态，所以放在本目录而不是 `src/`，
+  单测由 `tests/CMakeLists.txt` 显式链接。片 → scene 实例 + KCP 地址的跨进程归属目录在
+  `src/middleware/etcd/slice_catalog.*`，两层别混。
 
 > ⚠️ 现状：gateway 还没有在握手时校验会话 token（没有调用 db 的 `/api/session/verify`），
 > 绑定依据是客户端声明的 `player_id`。接鉴权时在 `GatewayHandlers` 首包绑定前加一次校验即可，这是待补项，不是 bug。

@@ -10,9 +10,14 @@
 | `io/` | 连接与收发：`server` / `listener` / `kcp_listener` / `session` / `io_service_pool` / `message_meta.h` |
 | `message_stream/` | 帧格式与流控：`message_header.h`（帧头与校验）、`message_stream`（分片重组/粘包）、`flow_controller`（读写配额）、`transport/` |
 | `manager/` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
-| `router/` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话 |
+| `router/` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话；另放跨进程消息号契约（`message_type.h`、`message_catalog.*`） |
 | `rpc/` | RPC 调用、pending 管理、超时与回包 |
 | `http/` | 同目录另一份手册：[http/README.md](http/README.md) |
+
+**边界**：本层只放通用的收发与路由机制。业务领域的数据契约按载体归位，
+例如 etcd 上的 `/gb/slices/` 片归属契约与快照在 [middleware/etcd](../middleware/README.md)，
+scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `server/scene_server/slice_worker_table.*`，
+都不放进 `network/router/`。
 
 ## 一条消息怎么走
 

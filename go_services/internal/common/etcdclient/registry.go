@@ -6,7 +6,7 @@ package etcdclient
 // 键：
 //   /gb/services/<name>/<instance>        → ServiceInstance JSON（必有）
 //   /gb/groups/<group>/<name>/<instance>  → 同上（group >= 0 时附加）
-// 值：C++ glaze 与 Go encoding/json 都写出全部 10 个字段（不省略空值），
+// 值：C++ glaze 与 Go encoding/json 都写出全部 11 个字段（不省略空值），
 // 字段名与顺序一致，任一侧都能解码另一侧写出的注册值。
 
 import (
@@ -31,6 +31,7 @@ type ServiceInstance struct {
 	Instance  int    `json:"instance"`
 	Group     int    `json:"group"`
 	TCPAddr   string `json:"tcp_addr"`
+	KCPAddr   string `json:"kcp_addr"`
 	HTTPAddr  string `json:"http_addr"`
 	AdminAddr string `json:"admin_addr"`
 	Load      int    `json:"load"`

@@ -267,6 +267,36 @@ func TestPortFormulaAndInstanceID(t *testing.T) {
 	}
 }
 
+// kcp 是 scene 的客户端直连端点：Go 服务自己不监听，但必须能加载含 kcp 的 config.yml，
+// 否则 port_bases.kcp 会让 login/mail/chat 启动时配置校验失败。
+func TestKCPEndpointKindAccepted(t *testing.T) {
+	clearEnv(t)
+	yml := strings.Replace(minimalYml, "  go_http: 18000", "  go_http: 18000\n  kcp: 12000", 1)
+	yml = strings.Replace(yml, "3: { name: scene,   kind: cpp, kinds: [tcp, admin] }",
+		"3: { name: scene,   kind: cpp, kinds: [tcp, kcp, admin] }", 1)
+	ymlPath, envPath := writeFiles(t, yml, minimalEnv)
+	if _, err := LoadFrom(ymlPath, envPath, appMail, "mail"); err != nil {
+		t.Fatalf("Go 服务应能加载含 kcp 端点的 config.yml: %v", err)
+	}
+
+	// 端口公式与 C++ 一致：port_bases.kcp + app_type * port_stride + (instance_id - 1)
+	flat := map[string]string{
+		"port_stride":             "100",
+		"bind_ip":                 "127.0.0.1",
+		"port_bases.kcp":          "12000",
+		"service_types.3.name":    "scene",
+		"service_types.3.kinds.0": "kcp",
+		"instances.scene.0":       "1",
+	}
+	eps, err := buildEndpoints(flat)
+	if err != nil {
+		t.Fatalf("buildEndpoints: %v", err)
+	}
+	if len(eps) != 1 || eps[0].Kind != "kcp" || eps[0].Port != 12300 {
+		t.Errorf("kcp 端点 = %+v, want scene[1].kcp:12300", eps)
+	}
+}
+
 func TestPortConflictAndUnknownService(t *testing.T) {
 	clearEnv(t)
 	cases := []struct {

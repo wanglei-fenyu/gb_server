@@ -23,8 +23,8 @@ int SceneWorkerLogic::OnStartup()
     metrics_.SetInstances(worker_label_, shard_->SceneCount());
     metrics_.SetPlayers(worker_label_, shard_->PlayerCount());
 
-    LOG_INFO("SceneWorkerLogic: shard {}/{} started (owns scene_id % {} == {})",
-             deps_.shard_index, deps_.shard_count, deps_.shard_count, deps_.shard_index);
+    LOG_INFO("SceneWorkerLogic: shard {}/{} started (owns worker={}, slices by SliceWorkerTable)",
+             deps_.shard_index, deps_.shard_count, deps_.shard_index + 1);
     return 0;
 }
 

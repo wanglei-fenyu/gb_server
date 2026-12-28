@@ -8,21 +8,9 @@ SceneShard::SceneShard(size_t shard_index, size_t shard_count)
 {
 }
 
-size_t SceneShard::OwnerShardOf(uint64_t scene_id, size_t shard_count)
+bool SceneShard::OwnsWorker(uint32_t worker_index) const
 {
-    return gb::ShardIndexOf(scene_id, shard_count);
-}
-
-uint32_t SceneShard::OwnerWorkerOf(uint64_t scene_id, size_t shard_count)
-{
-    return static_cast<uint32_t>(gb::ShardWorkerIndex(scene_id, shard_count));
-}
-
-bool SceneShard::OwnsScene(uint64_t scene_id) const
-{
-    if (shard_count_ == 0)
-        return false;
-    return OwnerShardOf(scene_id, shard_count_) == shard_index_;
+    return worker_index != 0 && worker_index == shard_index_ + 1;
 }
 
 bool SceneShard::RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_scene_id)

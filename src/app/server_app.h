@@ -99,6 +99,8 @@ protected:
 
 protected:
     std::unique_ptr<gb::Server> server_;
+    /// 声明了 kcp 端点的服务额外起的 KCP 监听（与 TCP 共用 NetworkManager 处理器表）。
+    std::unique_ptr<gb::Server> kcp_server_;
     /// 命令行参数解析/校验失败原因（非空时 OnInit 直接失败返回）
     std::string cli_error_;
     /// 日志配置解析失败原因（非空时 OnInit 失败返回）

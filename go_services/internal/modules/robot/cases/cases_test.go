@@ -12,6 +12,8 @@ func TestDefaultRegistryContainsAllCases(t *testing.T) {
 	want := map[int]string{
 		IDRegister: "register", IDLogin: "login", IDConnectGate: "connect_gate",
 		IDHeartbeat: "heartbeat", IDClientEcho: "client_echo", IDDisconnect: "disconnect",
+		IDEnterScene: "enter_scene", IDConnectScene: "connect_scene",
+		IDSceneEnter: "scene_enter", IDSceneAction: "scene_action", IDSceneLeave: "scene_leave",
 	}
 	if len(robot.DefaultRegistry.Sorted()) != len(want) {
 		t.Errorf("注册用例数 = %d, want %d", len(robot.DefaultRegistry.Sorted()), len(want))
@@ -56,6 +58,37 @@ func TestDefaultRegistryContainsAllCases(t *testing.T) {
 	}
 }
 
+func TestSceneCaseDependencies(t *testing.T) {
+	// 场景直连链路：gate 已连 → 请求进入 → KCP 直连 → 首包携片 ID 进入 → 动作/离开
+	for _, tc := range []struct {
+		case_ robot.Case
+		deps  []int
+	}{
+		{enterSceneCase{}, []int{IDConnectGate}},
+		{connectSceneCase{}, []int{IDEnterScene}},
+		{sceneEnterCase{}, []int{IDConnectScene}},
+		{sceneActionCase{}, []int{IDSceneEnter}},
+		{sceneLeaveCase{}, []int{IDSceneEnter}},
+	} {
+		got := tc.case_.Requires()
+		if len(got) != 1 || got[0] != tc.deps[0] {
+			t.Errorf("%s Requires = %v, want [%d]", tc.case_.Name(), got, tc.deps[0])
+		}
+	}
+}
+
+func TestSceneCasesRejectMissingSession(t *testing.T) {
+	// 未登录 / 未连 gate / 未拿到 kcp_addr 时，用例必须给出明确断言错误而不是 panic。
+	s := &robot.Session{}
+	for _, c := range []robot.Case{connectSceneCase{}, sceneEnterCase{}, sceneActionCase{}, sceneLeaveCase{}} {
+		err := c.Run(context.Background(), s, nil)
+		var se *robot.StepError
+		if !errors.As(err, &se) || se.Kind != robot.ErrKindAssert {
+			t.Errorf("%s 在无会话状态下 = %v, want assert StepError", c.Name(), err)
+		}
+	}
+}
+
 func TestDisconnectRequiresConnection(t *testing.T) {
 	err := disconnectCase{}.Run(context.Background(), &robot.Session{}, nil)
 	if err == nil {
@@ -80,5 +113,15 @@ func TestCaseParamsDecode(t *testing.T) {
 	var r RegisterParams
 	if err := robot.DecodeParams(map[string]any{"strict": true}, &r); err != nil || !r.Strict {
 		t.Errorf("RegisterParams = %+v, err = %v", r, err)
+	}
+	var es EnterSceneParams
+	if err := robot.DecodeParams(map[string]any{"slice_id": 987, "slice_type": 3}, &es); err != nil ||
+		es.SliceID != 987 || es.SliceType != 3 {
+		t.Errorf("EnterSceneParams = %+v, err = %v", es, err)
+	}
+	var sa SceneActionParams
+	if err := robot.DecodeParams(map[string]any{"messages": 4, "payload": "act"}, &sa); err != nil ||
+		sa.Messages != 4 || sa.Payload != "act" {
+		t.Errorf("SceneActionParams = %+v, err = %v", sa, err)
 	}
 }

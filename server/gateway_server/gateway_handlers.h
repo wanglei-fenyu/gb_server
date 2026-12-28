@@ -18,6 +18,7 @@
 #include "network/router/message_catalog.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 class Ping;
@@ -26,6 +27,8 @@ class ClientMessage;
 class EchoMessage;
 class MailSend;
 class ChatMessage;
+class EnterSceneReq;
+class EnterSceneResp;
 
 namespace gb::gateway
 {
@@ -67,15 +70,24 @@ private:
     void OnPing(const gb::SessionPtr& session, const gb::Meta& meta, const Ping& ping);
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session, ClientMessage msg);
     void OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game, EchoMessage echo);
+    void OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session, EnterSceneReq msg);
+    void OnGameEnterSceneResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
+                              EnterSceneResp resp);
     void OnMailSend(const gb::SessionPtr& session, MailSend msg);
     void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
 
     /// 首包未绑定：向 db 查花名册，确认玩家落在本组后才绑定并转发。
     void QueryRouteAndBind(uint64_t player_id, const gb::SessionPtr& session,
                            ClientMessage msg);
+    /// 与 QueryRouteAndBind 同一套首包绑定流程，绑定成功后回调交给具体消息的转发逻辑。
+    void QueryRouteAndBindFor(uint64_t player_id, const gb::SessionPtr& session,
+                              uint64_t sequence,
+                              std::function<void(const ClientSession&)> on_bound);
     /// 已绑定：路由决策 → 同组校验 → 登记等待表 → 走 TCP 专线。
     void Forward(const gb::SessionPtr& session, ClientMessage msg,
                  const ClientSession& bound);
+    void ForwardEnterScene(const gb::SessionPtr& session, EnterSceneReq msg,
+                           const ClientSession& bound);
     void Drop(const std::string& reason, uint64_t player_id);
 
     Deps deps_;

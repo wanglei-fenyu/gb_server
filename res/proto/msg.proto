@@ -102,9 +102,32 @@ message EchoMessage {
     uint64 sequence = 3;
 }
 
+// ---- 进入场景片（客户端 -> gate -> game，game 返回 scene KCP 直连地址）----
+// slice_id 是客户端带来的全局片 ID：大世界区域 / 副本 / 房间 / 对局共用同一 ID 空间，
+// slice_type 只用于语义标注与校验，不参与寻址；服务器按片归属表查「片 -> scene 实例」。
+message EnterSceneReq {
+    uint64 player_id  = 1;
+    uint64 slice_id   = 2;
+    uint32 slice_type = 3; // 1=大世界区域 2=副本 3=房间 4=对局
+    uint64 sequence   = 4;
+}
+message EnterSceneResp {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 player_id      = 3;
+    uint64 slice_id       = 4;
+    string kcp_addr       = 5; // scene 实例的 KCP 地址 host:port
+    uint32 conv           = 6; // 建议的 KCP conv（0 表示客户端自取）
+    string token          = 7; // 直连鉴权令牌
+    uint64 epoch          = 8;
+    uint64 sequence       = 9;
+    int32  scene_instance = 10;
+}
+
 // ---- scene 客户端消息与回包 ----
-// 场景固定归属一个逻辑 Worker（同场景玩家同线程）：
-//   scene_id 决定场景 Owner Worker（scene_id % N）；op 表示场景操作：
+// 场景片固定归属一个逻辑 Worker（同片玩家同线程）：
+//   scene_id 是片 ID，Owner Worker 由 SliceWorkerTable 查表得到（首次登记、之后查表），
+//   不按 scene_id 取模；op 表示场景操作：
 //     0 = enter（进入/切换场景，携带 scene_id 路由到目标场景）
 //     1 = leave（离开当前场景，解绑玩家路由）
 //     2 = action（场景内动作，广播给同场景所有玩家）

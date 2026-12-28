@@ -129,7 +129,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/msgpack/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
 | `unit/network/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
 | `unit/worker/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
-| `unit/server/scene_shard_test.cpp` | scene 分片纯逻辑：场景 Owner `scene_id % N` 与 Worker 下标、一进程多 Worker 各管场景、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
+| `unit/server/scene_shard_test.cpp` | scene 分片纯逻辑：运行期 `OwnsWorker` 线程归属判断（不含选址公式）、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
+| `unit/server/slice_worker_table_test.cpp` | 片 ID → Worker 全局映射表：首次登记确定性与查表不漂移、无/单 Worker 边界、显式 `Rebind`/`Release`（迁移/片销毁）、`Init` 重新拓扑清表与上限钳制、并发首次登记同一片结果一致；片选址公式的唯一测试点 |
 | `unit/server/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、`ForwardRouter` 按编号查清单转发（黑名单 / 内部段 / TCP 专线 / NATS / 未登记 / 清单写歪兜底）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
 | `unit/server/game_module_test.cpp` | game 模块：PlayerTable / GateSelector、协议转换、GameLoginService 登录编排（含实时读取可变的 gate 目录）、PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验 |
 | `unit/middleware/service_directory_test.cpp` | etcd 通用服务目录快照：按 group/service/instance 排序与过滤、增删改实时生效、非法值等同下线、未连接 etcd / 空前缀启动失败 |

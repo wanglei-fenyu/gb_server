@@ -11,6 +11,8 @@
 // 玩家状态规则在 game_state，协议转换在 game_protocol。
 // ============================================================================
 #include "game_state.h"
+#include "middleware/etcd/service_directory.h"
+#include "middleware/etcd/slice_catalog.h"
 #include "observability/metric_game.h"
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
@@ -21,6 +23,8 @@
 
 class ClientMessage;
 class PlayerOfflineNotify;
+class EnterSceneReq;
+class EnterSceneResp;
 
 namespace gb::game
 {
@@ -32,6 +36,9 @@ public:
     {
         std::shared_ptr<PlayerTable>            players;
         std::shared_ptr<gb::net::MessageCatalog> catalog;
+        /// 片归属目录（/gb/slices/）与在线 scene 实例目录（/gb/services/scene/）。
+        std::shared_ptr<gb::SliceCatalog>        slices;
+        std::shared_ptr<gb::ServiceDirectory>    scenes;
         int                                     group{0};
         int                                     instance{0};
     };
@@ -46,6 +53,9 @@ private:
                          const ClientMessage& msg);
     void OnPlayerOffline(const gb::Meta& meta, const gb::SessionPtr& session,
                          const PlayerOfflineNotify& msg);
+    /// 进入场景片：按客户端带来的片 ID 查归属，返回托管该片的 scene KCP 地址。
+    void OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session,
+                      const EnterSceneReq& msg);
 
     Deps deps_;
     gb::metrics::GameMetrics metrics_;

@@ -8,6 +8,7 @@
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
 #include "network/router/router.h"
+#include "slice_worker_table.h"
 #include "worker/worker_manager.h"
 
 #include <chrono>
@@ -83,10 +84,10 @@ void PostReplyToWorker(size_t worker_index,
         LOG_WARN("SceneHandlers: reply post failed worker={}", worker_index);
 }
 
-/// 在场景 Owner Worker 上执行：加入场景 → 提交实体绑定 → 生效后回 ack。
+/// 在场景片 Owner Worker 上执行：加入片（搬家）→ 注册玩家实体路由 → 生效后回 ack。
+/// 片的 Owner Worker 一律查 SliceWorkerTable 全局映射表，不再按 scene_id 隐式取模。
 void PerformEnter(const gb::metrics::SceneMetrics& metrics,
                   const std::shared_ptr<SceneShard>& shard,
-                  size_t shard_count,
                   uint64_t player_id,
                   uint64_t scene_id,
                   const gb::SessionPtr& session,
@@ -94,10 +95,11 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
 {
     if (!shard)
         return;
-    if (!shard->OwnsScene(scene_id))
+    const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
+    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
     {
-        LOG_ERROR("SceneHandlers: shard {} does not own scene {} (player={})",
-                  shard->ShardIndex(), scene_id, player_id);
+        LOG_ERROR("SceneHandlers: shard {} does not own slice {} (player={} owner_worker={})",
+                  shard->ShardIndex(), scene_id, player_id, owner_worker);
         IncDropped(metrics, "wrong_owner");
         return;
     }
@@ -106,7 +108,8 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
     if (old_scene != 0 && old_scene != scene_id)
         shard->DestroySceneIfEmpty(old_scene);
 
-    const uint32_t owner_worker = SceneShard::OwnerWorkerOf(scene_id, shard_count);
+    // 搬完家注册到对应的实体路由表（player_id -> worker）；绑定在快照发布后生效，
+    // 之后再回 ack，避免后续消息在绑定生效前被 Router 按「未绑定」丢弃。
     gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
         player_id, owner_worker,
         [owner_worker, player_id, scene_id, session, sequence]() {
@@ -114,7 +117,8 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
                               kSceneOpEnter, "", sequence);
         });
     metrics.OnEnter();
-    LOG_INFO("SceneHandlers: player={} enter scene={} owner_worker={} prev_scene={} shard={}",
+    LOG_INFO("SceneHandlers: player={} enter slice={} owner_worker={} prev_slice={} shard={} "
+             "entity_route=registered",
              player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
 }
 
@@ -212,9 +216,12 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
                   player_id, shard->ShardIndex());
         return;
     }
+    // 玩家离线：删除实体路由表项（player_id -> worker）。片归属是长期业务状态，
+    // 保留在 SliceWorkerTable 里，避免后续玩家进同一片时片在 Worker 间漂移。
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(player_id);
     metrics.OnOfflineRemoved();
-    LOG_INFO("SceneHandlers: player={} offline removed scene={} shard={} reason={}",
+    LOG_INFO("SceneHandlers: player={} offline removed slice={} shard={} reason={} "
+             "entity_route=removed",
              player_id, left_scene, shard->ShardIndex(), reason);
 }
 
@@ -342,14 +349,23 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
 void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& session,
                             const SceneClientMessage& msg)
 {
-    const uint64_t player_id      = msg.player_id();
-    const uint64_t scene_id       = msg.scene_id();
-    const uint32_t owner_worker   = SceneShard::OwnerWorkerOf(scene_id, shard_count_);
-    const size_t   current_worker = gb::WorkerManager::Instance()->CurrentWorkerIndex();
+    const uint64_t player_id = msg.player_id();
+    const uint64_t scene_id  = msg.scene_id();
+
+    // 客户端直连后第一次进入场景片会携带 slice_id：查（必要时登记）片 → Worker
+    // 全局映射表，得到该片托管的 Owner Worker；之后一律按表寻址，不再隐式取模。
+    const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
+    if (owner_worker == 0)
+    {
+        IncDropped(metrics_, "slice_worker_unavailable");
+        LOG_WARN("SceneHandlers: no worker for slice={} player={}", scene_id, player_id);
+        return;
+    }
+    const size_t current_worker = gb::WorkerManager::Instance()->CurrentWorkerIndex();
 
     if (current_worker == owner_worker)
     {
-        PerformEnter(metrics_, shard_, shard_count_, player_id, scene_id, session, msg.sequence());
+        PerformEnter(metrics_, shard_, player_id, scene_id, session, msg.sequence());
         return;
     }
 
@@ -363,7 +379,7 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
             shard_->DestroySceneIfEmpty(old_scene);
     }
 
-    const size_t owner_shard = SceneShard::OwnerShardOf(scene_id, shard_count_);
+    const size_t owner_shard = static_cast<size_t>(owner_worker - 1);
     auto target_shard = shards_ ? shards_->At(owner_shard) : nullptr;
     auto target_worker = gb::WorkerManager::Instance()->GetWorker(owner_worker);
     if (!target_shard || !target_worker)
@@ -375,9 +391,9 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
     }
 
     const bool posted = target_worker->Post(
-        [metrics = metrics_, target_shard, count = shard_count_, player_id, scene_id, session,
+        [metrics = metrics_, target_shard, player_id, scene_id, session,
          sequence = msg.sequence()]() {
-            PerformEnter(metrics, target_shard, count, player_id, scene_id, session, sequence);
+            PerformEnter(metrics, target_shard, player_id, scene_id, session, sequence);
         });
     if (!posted)
         IncDropped(metrics_, "post_failed");

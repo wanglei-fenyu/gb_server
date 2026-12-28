@@ -25,8 +25,7 @@ enum class ForwardKind
 {
     Drop,     ///< 拒绝（黑名单 / 未登记 / 未绑定 / 配置错误）
     Local,    ///< 进程内段（0..3），gate 自己处理，例如心跳
-    TcpGame,  ///< 同组 game 的 TCP 专线
-    TcpScene, ///< 同组 scene 的 TCP 专线
+    TcpGame,  ///< 同组 game 的 TCP 专线（gate 唯一的 TCP 出向链路）
     Nats,     ///< Go 服务的 NATS 旁路
 };
 

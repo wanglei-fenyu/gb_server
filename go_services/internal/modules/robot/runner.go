@@ -23,6 +23,7 @@ type RunOptions struct {
 	LoginBaseURL string
 	HTTPDo       func(*http.Request) (*http.Response, error)
 	Dial         func(network, address string, timeout time.Duration) (net.Conn, error)
+	DialKCP      func(addr string, timeout time.Duration) (net.Conn, error)
 	Log          *slog.Logger
 	RunID        string
 }
@@ -227,6 +228,9 @@ func RunSuite(ctx context.Context, cfg Config, reg *Registry, opts RunOptions) (
 	if opts.Dial == nil {
 		opts.Dial = net.DialTimeout
 	}
+	if opts.DialKCP == nil {
+		opts.DialKCP = DialKCP
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -337,7 +341,8 @@ func newSession(cfg Config, opts RunOptions, runID string, vu int, acc Account) 
 		// 每个 VU 独占一段 sequence 空间（vu+1 << 32），避免多虚拟用户并发时
 		// sequence 撞号导致服务端 pending 表互相覆盖、echo 回包串给别的客户端。
 		Seq: uint64(vu+1) << 32,
-		Timeout: cfg.Timeouts.Step, HTTPDo: opts.HTTPDo, Dial: opts.Dial, Log: opts.Log,
+		Timeout: cfg.Timeouts.Step, HTTPDo: opts.HTTPDo, Dial: opts.Dial,
+		DialKCP: opts.DialKCP, Log: opts.Log,
 	}
 }
 

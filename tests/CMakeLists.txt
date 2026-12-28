@@ -74,6 +74,7 @@ target_sources(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_state.cpp
     ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_route.cpp
     ${CMAKE_SOURCE_DIR}/server/scene_server/scene_shard.cpp
+    ${CMAKE_SOURCE_DIR}/server/scene_server/slice_worker_table.cpp
 )
 
 # ========== 包含目录 ==========

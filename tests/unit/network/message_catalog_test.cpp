@@ -115,6 +115,10 @@ messages:
 messages:
   - { segment: 6, index: 1, name: a, transport: nats, app: mail }
 )", "subject"},
+        {"direct 不能配 subject", R"(message_stride: 10000
+messages:
+  - { segment: 5, index: 1, name: a, transport: direct, app: scene, subject: gb.scene.req }
+)", "subject"},
         {"同段位规则不一致", R"(message_stride: 10000
 messages:
   - { segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send }
@@ -135,6 +139,25 @@ messages:
         CHECK_FALSE(cat.ValidateRoutes({"game", "mail", "chat"}, err));
         CHECK(err.find(c.want) != std::string::npos);
     }
+}
+
+TEST_CASE("message_catalog direct 客户端直连段只登记编号", "[unit]")
+{
+    TmpYml tmp(R"(message_stride: 10000
+messages:
+  - { segment: 5, index: 1, name: scene_client_msg, proto: SceneClientMessage, transport: direct, app: scene }
+  - { segment: 5, index: 2, name: scene_reply,       proto: SceneReply,         transport: direct, app: scene }
+)");
+    MessageCatalog cat;
+    std::string err;
+    REQUIRE(cat.Load(tmp.path.string(), err));
+    REQUIRE(cat.ValidateRoutes({"scene"}, err));
+
+    const gb::net::MessageEntry* e = cat.Find(50001);
+    REQUIRE(e != nullptr);
+    CHECK(e->transport == "direct");
+    CHECK(e->app == "scene");
+    CHECK(e->subject.empty());
 }
 
 TEST_CASE("message_catalog 进程内段与 deprecated 墓碑不参与路由校验", "[unit]")

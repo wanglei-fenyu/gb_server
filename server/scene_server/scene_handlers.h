@@ -2,17 +2,19 @@
 // ============================================================================
 // server/scene_server/scene_handlers.h — scene 消息适配层
 //
-// 路由规则：
-//   - 玩家进入/切换场景（SceneClientMessage.op = enter）时玩家可能尚未绑定，
-//     Router(Stateful) 对未绑定的 scene_client_msg 按 uid hash 兜底到某个 Worker；
-//     处理器按消息体 scene_id 算出场景 Owner Worker（scene_id % N），
-//     不是自己的就转到 Owner Worker 执行。
-//   - Owner Worker 把玩家加入本地场景后，向主线程提交
+// 路由规则（客户端 KCP 直连 scene，gate 与 scene 之间只有 NATS 离线广播）：
+//   - 客户端直连后第一次进入场景片会携带 slice_id；此时玩家尚未绑定，
+//     Router(Stateful) 通过 AllowUnboundTypes 让 scene_client_msg 按 uid hash
+//     兜底落到任意 Worker；处理器用 SliceWorkerTable 查「片 ID → Worker」全局映射表
+//     （首次由 SliceWorkerTable::Pick 确定性登记，之后一律查表），不是自己的就转到
+//     Owner Worker 执行。
+//   - Owner Worker 把玩家加入本地片（搬家）后，向主线程提交
 //       SubmitBindSingle(player_id, owner_worker, on_applied)
-//     绑定生效（快照发布）后再回 enter ack，避免 ack 先于绑定导致后续消息被丢。
-//   - 之后该玩家的所有消息都由实体路由表直接打到场景 Owner Worker；
-//     场景内动作只在本 Worker 内广播给同场景玩家，无锁、无跨进程。
-//   - 离开场景时提交 SubmitUnbind，生效后回 ack。
+//     注册到实体路由表；绑定生效（快照发布）后再回 enter ack，避免 ack 先于绑定
+//     导致后续消息被丢。
+//   - 之后该玩家的所有消息都由 Router 的实体路由表直接打到片的 Owner Worker；
+//     片内动作只在本 Worker 内广播给同片玩家，无锁、无跨进程。
+//   - 离开场景 / 玩家离线时提交 SubmitUnbind，删除实体路由表项后回 ack / 结束。
 //   - gate 检测到玩家断线后通过 NATS 组广播（gb.scene.<group>.broadcast.player.offline；
 //     scene 未分组时订阅通配 gb.scene.*.broadcast.player.offline）发来 PlayerOfflineNotify：
 //     分片订阅按 player_id 投到某个 Worker，再按实体路由表转发到玩家绑定的场景 Owner

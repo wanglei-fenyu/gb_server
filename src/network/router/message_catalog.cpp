@@ -188,10 +188,10 @@ bool MessageCatalog::ValidateRoutes(const std::set<std::string>& known_apps,
     {
         if (e.segment < internal_segment_max || e.deprecated)
             continue;
-        if (e.transport != "tcp" && e.transport != "nats")
+        if (e.transport != "tcp" && e.transport != "nats" && e.transport != "direct")
         {
             err = "message_ids.yml: " + Describe(e) +
-                  " 的 transport='" + e.transport + "' 非法（跨进程段位需为 tcp/nats）";
+                  " 的 transport='" + e.transport + "' 非法（跨进程段位需为 tcp/nats/direct）";
             return false;
         }
         if (e.app.empty() || (!known_apps.empty() && !known_apps.count(e.app)))
@@ -203,6 +203,11 @@ bool MessageCatalog::ValidateRoutes(const std::set<std::string>& known_apps,
         if (e.transport == "nats" && e.subject.empty())
         {
             err = "message_ids.yml: " + Describe(e) + " 走 nats 必须配 subject";
+            return false;
+        }
+        if (e.transport == "direct" && !e.subject.empty())
+        {
+            err = "message_ids.yml: " + Describe(e) + " 走 direct 时 gate 不转发，不能配 subject";
             return false;
         }
         auto [it, inserted] = first_of_segment.emplace(e.segment, &e);
