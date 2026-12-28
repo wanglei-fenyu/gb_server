@@ -35,7 +35,7 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 **禁止入库**。说明见 [res/ssl/README.md](../res/ssl/README.md)。
 
 > ⚠️ 旧证书与旧口令 `fengyu` 曾进入 Git 历史，需要人工轮换；生产证书应由部署系统在部署期注入，
-> 不要用这个脚本生成生产凭据。见 [安全模块](../src/security/README.md)。
+> 不要用这个脚本生成生产凭据。见 [安全模块](../common/security/README.md)。
 
 ## 重新生成 protobuf 代码
 
@@ -158,7 +158,7 @@ token 取值顺序：`--token` > `--token-file` > `GB_ADMIN_TOKEN` 环境变量 
 
 ## 模块依赖方向检查：`check_deps.py`
 
-所有可执行目标都用 CMake 的 `collectAllSrcFiles` 把 `src/` 下每个源文件全量 glob 进来，
+所有可执行目标都用 CMake 的 `collectAllSrcFiles` 把 `common/` 下每个源文件全量 glob 进来，
 **构建系统里没有模块边界**。这个脚本用静态扫描守住依赖方向：
 
 ```bash
@@ -184,14 +184,14 @@ python tools/check_deps.py --upward     # 列出所有"低层引用高层"的边
 
 > 现状（2026-12-25）：304 条项目内 include、211 条跨模块边、8 条向上边全部登记在案、
 > 0 对头文件双向 include、严格模式通过。它防的是"新增反向依赖"，**不等于**已经拆出静态库边界；
-> 真正让边界变成编译期约束，需要按 [构建脚本](../cmake/README.md) 把 `src/` 拆成
+> 真正让边界变成编译期约束，需要按 [构建脚本](../cmake/README.md) 把 `common/` 拆成
 > `core/net/middleware/script/obs` 几个静态库。
 
 ## 需要注意
 
 - `tools/luasocket/` 是第三方源码目录，里面自带 `README`，不要手动改。
 - `socket.core` 只在开发模式（`debug=true`）被 `Worker::SetupScript` 加载，用于 LuaPanda 调试器；
-  生产沙箱下不加载，见 [Lua 与热重载](../src/script/README.md)。
+  生产沙箱下不加载，见 [Lua 与热重载](../common/script/README.md)。
 
 ## 相关文档
 

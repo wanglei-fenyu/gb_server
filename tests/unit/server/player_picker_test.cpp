@@ -3,7 +3,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/player_picker.h"
+#include "player_picker.h"
 
 #include <map>
 #include <string>

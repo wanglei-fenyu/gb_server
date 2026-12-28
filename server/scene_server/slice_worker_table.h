@@ -3,7 +3,7 @@
 // server/scene_server/slice_worker_table.h — 场景片 ID → Worker 的全局映射表
 //
 // scene 进程专属业务状态：只编进 scene_server（tests 显式链接做单测），
-// 不属于 src 的公共通用层 / 中间件接入层。
+// 不属于 common 的公共通用层 / 中间件接入层。
 //
 // 两层归属，职责严格分开（与 worker/sharding.h 的「线程槽位 shard」也区分）：
 //   ① 实例层（跨进程全局）：/gb/slices/<slice_id> → scene 实例 + KCP 地址，

@@ -1,6 +1,6 @@
 #include "auth_logic.h"
 
-#include "misc/player_picker.h"
+#include "player_picker.h"
 #include "security/credentials.h"
 
 namespace gb::db

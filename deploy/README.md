@@ -33,7 +33,7 @@
 
 抓取目标与鉴权细节见 [Prometheus 部署说明](prometheus/README.md)，
 Grafana 看板接入见 [Prometheus 说明第 7 节](prometheus/README.md#7-grafana-看板接入) 与 [Grafana 资源](grafana/README.md)，
-端点与指标清单见 [可观测模块](../src/observability/README.md)。
+端点与指标清单见 [可观测模块](../common/observability/README.md)。
 
 ## 快速核对
 
@@ -54,6 +54,6 @@ start_robot.bat -n 3        # Windows；Linux 用 ./start_robot.sh -n 3
 ## 相关文档
 
 - [运维手册（启动前置、端口、发布回滚、排障）](../docs/operations/README.md)
-- [可观测模块（admin / trace / 指标全表）](../src/observability/README.md)
+- [可观测模块（admin / trace / 指标全表）](../common/observability/README.md)
 - [配置说明](../res/config/README.md)
 - [Go 服务使用手册（日志 / 指标 / etcd / 管理面）](../go_services/USAGE.md)、[Go 服务看板](grafana/dashboards/gb_go_services.json)

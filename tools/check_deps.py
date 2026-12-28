@@ -3,11 +3,11 @@
 
 背景
 ----
-所有可执行目标都通过 CMake 的 collectAllSrcFiles 全量 glob 引入 src/ 下每一个
+所有可执行目标都通过 CMake 的 collectAllSrcFiles 全量 glob 引入 common/ 下每一个
 源文件，因此"模块边界"在构建系统里并不存在，只能靠静态检查守住方向。
 
 本脚本做三件事：
-  1. 统计 src/ 内项目内 #include "..." 的跨模块边；
+  1. 统计 common/ 内项目内 #include "..." 的跨模块边；
   2. 检查禁止边（已修掉的反向依赖）是否复现；
   3. 检查头文件级双向 include 对（直接形成环）是否新增。
 
@@ -34,7 +34,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "src"
+SRC = ROOT / "common"
 
 LAYER = {
     0: {"define", "misc", "log", "buffer", "timer", "ctrl",
@@ -121,7 +121,7 @@ def scan():
                 exception_hits.append(f"{src_rel}:{line} -> {target}  ({ALLOWED_EXCEPTIONS[key]})")
 
     # 头文件级双向 include：A 引 B 且 B 引 A（按模块内相对路径无法直接判定，
-    # 因此用"目标路径 ⊆ src/ 且源文件也是头文件"来配对）
+    # 因此用"目标路径 ⊆ common/ 且源文件也是头文件"来配对）
     header_edges = {(s, t) for s, t, _ in edges
                     if Path(s).suffix in HEADER_EXT and Path(t).suffix in HEADER_EXT}
     cycles = set()
@@ -153,7 +153,7 @@ def main() -> int:
     cross = [(s, t, l) for s, t, l in edges
              if module_of(s) and module_of(t) and module_of(s) != module_of(t)]
 
-    print(f"扫描 src/：{len(list(SRC.rglob('*.cpp'))) + len(list(SRC.rglob('*.h')))}+ 文件，"
+    print(f"扫描 common/：{len(list(SRC.rglob('*.cpp'))) + len(list(SRC.rglob('*.h')))}+ 文件，"
           f"{len(edges)} 条项目内 include，{len(cross)} 条跨模块边")
     print("分层：L0=" + ",".join(sorted(LAYER[0])) + " | L1=" +
           ",".join(sorted(LAYER[1])) + " | L2=" + ",".join(sorted(LAYER[2])))

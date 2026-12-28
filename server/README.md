@@ -1,7 +1,7 @@
 # 服务器进程（server）
 
 一句话：**4 个 C++ 可执行程序，每个目录一个 `main.cpp` + 一个 `App` 子类 + `CMakeLists.txt`**。
-它们都继承 `src/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
+它们都继承 `common/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
 （登录/邮件/聊天已经是 Go 服务，在 `go_services/`，不在这里。）
 
 ## 四个进程
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
 
 ## 四个服务各自做什么
 
-- **db_server**：账号注册/登录/会话校验（[安全模块](../src/security/README.md)），并对外提供共享花名册——
+- **db_server**：账号注册/登录/会话校验（[安全模块](../common/security/README.md)），并对外提供共享花名册——
   `gb.player.route.get` 查玩家落在哪个组/哪个 game、`gb.auth.login` 校验密码、`gb.player.route.pick` 选组与最闲 game。
   `route.pick` 的 game 候选**不读静态实例列表**：`ServiceDirectory` 订阅 etcd 的 `/gb/services/` 全量主键并拉取存量，
   实例上下线与负载变化实时生效（由 shard 0 Worker 驱动，目录快照加锁供各分片与 HTTP 线程并发读）。
@@ -64,9 +64,9 @@ int main(int argc, char* argv[]) {
 - **scene_server**：场景与实体按 `scene_id` / 实体分片到 Worker；订阅 `gb.scene.*.broadcast.*` 事件，
   收到 `player.offline` 时只在本片处理，玩家不在本片则按实体路由表转给绑定的 Worker。
   进程级单例 `slice_worker_table.*` 维护「片 ID → Worker」全局映射（首次确定性登记、之后查表、
-  迁移时显式 `Rebind`），是 scene 专属业务状态，所以放在本目录而不是 `src/`，
+  迁移时显式 `Rebind`），是 scene 专属业务状态，所以放在本目录而不是 `common/`，
   单测由 `tests/CMakeLists.txt` 显式链接。片 → scene 实例 + KCP 地址的跨进程归属目录在
-  `src/middleware/etcd/slice_catalog.*`，两层别混。
+  `common/middleware/etcd/slice_catalog.*`，两层别混。
 
 > ⚠️ 现状：gateway 还没有在握手时校验会话 token（没有调用 db 的 `/api/session/verify`），
 > 绑定依据是客户端声明的 `player_id`。接鉴权时在 `GatewayHandlers` 首包绑定前加一次校验即可，这是待补项，不是 bug。
@@ -82,7 +82,7 @@ int main(int argc, char* argv[]) {
 | `POST /api/session/verify` | 校验会话 token |
 | `POST /api/logout` | 注销（幂等） |
 
-密码 Argon2id 存储、会话 token 只存 SHA-256 到 Redis、登录注册有限流，详见 [安全模块](../src/security/README.md)。
+密码 Argon2id 存储、会话 token 只存 SHA-256 到 Redis、登录注册有限流，详见 [安全模块](../common/security/README.md)。
 
 ## 每个进程都有管理面
 
@@ -96,9 +96,9 @@ curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
   http://127.0.0.1:30400/admin/lua/reload -d '{}'
 ```
 
-监听地址是 `GB_BIND_IP`（常见 `0.0.0.0`，内网访问，不要暴露公网）。端点全集见 [可观测模块](../src/observability/README.md)。
+监听地址是 `GB_BIND_IP`（常见 `0.0.0.0`，内网访问，不要暴露公网）。端点全集见 [可观测模块](../common/observability/README.md)。
 
 ## 构建约定
 
-所有可执行文件都会收集 `src/` 下**全部**源文件 + `protobuf/` 生成代码 + 自身目录源码，
+所有可执行文件都会收集 `common/` 下**全部**源文件 + `protobuf/` 生成代码 + 自身目录源码，
 新增 `.cpp` 后重跑一次 cmake 让 glob 生效即可，不存在"按文件选择编译"。见 [构建配置](../cmake/README.md)。

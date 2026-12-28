@@ -2,7 +2,7 @@
 // ============================================================================
 // server/db_server/pg_cluster.h — 一个 PG 实例上的多 database 集群
 //
-// 职责（业务专属，放 server/db_server/ 而非 src/）：
+// 职责（业务专属，放 server/db_server/ 而非 common/）：
 //   1. 用维护库连接查 pg_database，缺哪个 CREATE DATABASE 哪个（存在就跳过）
 //   2. 每个 database 一个 PgConnectionGroup（pool_size 条连接），共享
 //      host/port/user/password，只换 dbname；连接串带

@@ -1,6 +1,6 @@
 // Package tcpframe 实现与 C++ gb::MessageStream 互通的 TCP 帧编解码。
 //
-// 帧格式（小端，与 src/network/message_stream/message_header.h 一致）：
+// 帧格式（小端，与 common/network/message_stream/message_header.h 一致）：
 //
 //	MessageHeader (24B)
 //	  4B  magic         = MESSAGE_HEAD_MAGIC (322122)

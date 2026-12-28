@@ -18,7 +18,7 @@ tests/
 │   ├── echo_client.h          # 基于真实 MessageStream 的客户端
 │   ├── bench_util.h           # 微基准计时与输出工具
 │   └── test_main.cpp          # Catch2 入口：静默日志（GB_TEST_LOG_LEVEL 可开启）
-├── unit/                      # 单元测试（tag: [unit]），按 src 模块分目录
+├── unit/                      # 单元测试（tag: [unit]），按 common 模块分目录
 │   ├── app/ config/ ctrl/ log/ misc/ msgpack/ security/ timer/ worker/
 │   ├── buffer/ middleware/ observability/ server/
 │   └── network/http/ network/io/ network/router/ network/rpc/

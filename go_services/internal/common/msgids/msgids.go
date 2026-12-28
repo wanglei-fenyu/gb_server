@@ -1,6 +1,6 @@
 // Package msgids 是消息编号清单（res/config/message_ids.yml）的 Go 视图。
 //
-// 与 C++ 侧 src/network/router/message_catalog.* 语义一致：
+// 与 C++ 侧 common/network/router/message_catalog.* 语义一致：
 //
 //	type = segment * message_stride + index
 //

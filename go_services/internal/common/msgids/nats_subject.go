@@ -1,6 +1,6 @@
 package msgids
 
-// NATS subject 命名规范（Go 侧，与 C++ src/misc/nats_subject.* 同规则）。
+// NATS subject 命名规范（Go 侧，与 C++ common/misc/nats_subject.* 同规则）。
 //
 // 共享契约在 tests/fixtures/nats_subjects.yml，两端单测读同一份表：
 //

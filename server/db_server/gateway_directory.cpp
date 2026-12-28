@@ -3,7 +3,7 @@
 #include "group_ring.h"
 #include "log/log.h"
 #include "middleware/etcd/service_directory.h"
-#include "misc/player_picker.h"
+#include "player_picker.h"
 
 #include <utility>
 #include <vector>

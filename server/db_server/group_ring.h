@@ -12,7 +12,7 @@
 // 内部加锁并在权重表未变时直接返回，不会每次请求都重建环。
 // ============================================================================
 #include "middleware/etcd/service_directory.h"
-#include "misc/player_picker.h"
+#include "player_picker.h"
 
 #include <map>
 #include <memory>

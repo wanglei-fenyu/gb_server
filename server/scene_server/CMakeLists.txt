@@ -12,9 +12,9 @@ if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集公共源码（src 目录）==========
+# ========== 收集公共源码（common 目录）==========
 if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/src)
+    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/common)
 endif()
 set(ALL_FILE ${COMMON_CPP_DIR})
 collectHeadFiles(ALL_INC ALL_FILE)
@@ -48,7 +48,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
 # ========== 包含目录 ==========
 target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/common
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
 )

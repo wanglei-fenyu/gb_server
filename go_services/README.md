@@ -64,13 +64,13 @@ login=18000+5*100=18500、mail=18600、chat=18700；2 号实例就是 +1。
 
 | 能力 | Go 实现 | C++ 对应 |
 |---|---|---|
-| 配置与端口 | `internal/common/config`（`.env` + `config.yml`） | `src/app/types.h`、`src/misc/config_loader.*` |
-| 日志 | `logging`：zap + lumberjack，同上路径规则 | `src/log/` |
+| 配置与端口 | `internal/common/config`（`.env` + `config.yml`） | `common/app/types.h`、`common/misc/config_loader.*` |
+| 日志 | `logging`：zap + lumberjack，同上路径规则 | `common/log/` |
 | 改日志级别 | `GET/POST /admin/log/level` | admin 端口同名端点 |
-| 指标 | `metrics`：`gb_go_http_*` / `gb_go_nats_*` / `gb_go_etcd_*` / `gb_go_build_info`，挂在业务端口 `/metrics` | `src/observability/metrics.*`（`gb_*`，独立 admin 端口） |
+| 指标 | `metrics`：`gb_go_http_*` / `gb_go_nats_*` / `gb_go_etcd_*` / `gb_go_build_info`，挂在业务端口 `/metrics` | `common/observability/metrics.*`（`gb_*`，独立 admin 端口） |
 | 探针 | `/healthz` `/readyz` | `/healthz` `/livez` `/readyz` |
-| 服务发现 | `etcdclient`：lease + KeepAlive，9 字段 `ServiceInstance` JSON | `src/middleware/etcd/service_registry.*` |
-| 线协议 | `protocol` + `tcpframe` | `src/network/io/message_meta.h`、`message_stream` |
+| 服务发现 | `etcdclient`：lease + KeepAlive，9 字段 `ServiceInstance` JSON | `common/middleware/etcd/service_registry.*` |
+| 线协议 | `protocol` + `tcpframe` | `common/network/io/message_meta.h`、`message_stream` |
 
 `/metrics` 与 `/admin/log/level` 在 `admin.token`（`GB_ADMIN_TOKEN`）非空时要求 `Authorization: Bearer <token>`。
 `GB_ETCD_URL` 为空不启用 etcd；连不上只告警，不阻断启动。
@@ -100,7 +100,7 @@ C++ 做游戏玩法与转发，Go 做外部业务与渠道集成；两边只通�
 
 ## 新增一个 Go 服务（以 pay 为例）
 
-1. 登记类型：`src/app/types.h` 加 `APP_PAY = 8`（同步 `AppTypeMgr::_names` 和 `APP_MAX`），
+1. 登记类型：`common/app/types.h` 加 `APP_PAY = 8`（同步 `AppTypeMgr::_names` 和 `APP_MAX`），
    `internal/common/appconst/app_type.go` 加 `AppPay = 8`；
    `res/config/config.yml` 的 `service_types` / `instances` 增加 `8: { name: pay, kind: go, kinds: [go_http] }` 与 `pay: [1]`；
    部署生成器 `tools/gen_deploy.py` 的 `SERVICES` / `ORDER` / `START_ORDER` 加 `pay`（端口 18000+8*100=18800）。

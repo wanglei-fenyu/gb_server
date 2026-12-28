@@ -4,6 +4,7 @@
 # 账号与玩家路由的业务核心，HTTP 与 NATS 两套入口共用纯逻辑模块：
 #   auth_logic / auth_service  注册、登录、会话、玩家数据（PostgreSQL + Redis）
 #   pg_catalog / pg_cluster   SQL 目录契约与多 database 集群（预创建库 + schema + migration）
+#   player_picker           首次登录选址（一致性 hash 组环 + 组内负载/权重，纯逻辑）
 #   route_store                玩家路由花名册（Redis player_route:<id>）
 #   db_nats_handlers           7 个 subject 的薄适配层
 #   DbWorkerLogic             逻辑 Worker（OnStartup 注册订阅）
@@ -28,9 +29,9 @@ if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集公共源码（src 目录）==========
+# ========== 收集公共源码（common 目录）==========
 if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/src)
+    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/common)
 endif()
 set(ALL_FILE ${COMMON_CPP_DIR})
 collectHeadFiles(ALL_INC ALL_FILE)
@@ -63,7 +64,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
 # ========== 包含目录 ==========
 target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/common
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
 )

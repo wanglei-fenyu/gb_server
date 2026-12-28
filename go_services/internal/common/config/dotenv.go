@@ -1,6 +1,6 @@
 package config
 
-// dotenv.go — .env 解析，规则与 C++ 侧 src/misc/env_file.* 完全一致：
+// dotenv.go — .env 解析，规则与 C++ 侧 common/misc/env_file.* 完全一致：
 //   - 忽略空行与 # 注释行，容忍 CRLF，可选 "export " 前缀
 //   - KEY=VALUE，两侧去空白；VALUE 可成对单/双引号包裹
 //   - 未加引号时忽略 " #" 之后的行尾注释

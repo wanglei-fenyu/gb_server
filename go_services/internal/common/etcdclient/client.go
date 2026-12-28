@@ -1,4 +1,4 @@
-// Package etcdclient 提供 Go 侧的 etcd v3 公共模块，对齐 C++ src/middleware/etcd：
+// Package etcdclient 提供 Go 侧的 etcd v3 公共模块，对齐 C++ common/middleware/etcd：
 // KV 读写、前缀查询、Watch、Lease KeepAlive 服务注册、连接状态探测与优雅关闭。
 //
 // 与 C++ 一样，etcd 属于可选中间件：未配置 GB_ETCD_URL 时不创建客户端；

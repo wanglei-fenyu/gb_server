@@ -1,7 +1,7 @@
 package config
 
 // loader.go — 统一配置加载：.env → config.yml → ${KEY} 展开 → 端口表 → 校验。
-// 语义与 C++ 侧 src/misc/config_loader.* 保持一致；取值优先级：进程环境变量 > .env。
+// 语义与 C++ 侧 common/misc/config_loader.* 保持一致；取值优先级：进程环境变量 > .env。
 // 端口按连续 APP_TYPE 分块：port = port_bases[kind] + app_type * port_stride + (instance_id - 1)。
 
 import (

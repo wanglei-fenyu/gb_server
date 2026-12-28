@@ -225,7 +225,7 @@ curl -s -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 `GB_ETCD_URL` 非空时，`lifecycle` 用 `internal/common/etcdclient` 连接（失败只告警不阻断启动），
 以 lease + KeepAlive 注册本实例，优雅退出时注销。
 
-注册契约与 C++ `src/middleware/etcd/service_registry.*` 共用（`etcdclient/registry.go`）：
+注册契约与 C++ `common/middleware/etcd/service_registry.*` 共用（`etcdclient/registry.go`）：
 value 是 10 字段 `ServiceInstance` JSON —— `service / app_type / instance / group /
 tcp_addr / http_addr / admin_addr / load / capacity / weight`，两侧都写出全部字段（不省略空值），
 任一侧都能解码另一侧写出的值。键：主键 `/gb/services/<name>/<instance>` 必有；

@@ -3,7 +3,7 @@
 #
 # 目录结构：
 #   common/      公共测试辅助（main、回环服务器、客户端、断言/等待工具）
-#   unit/        单元测试（tag: [unit]），按 src 模块分子目录：
+#   unit/        单元测试（tag: [unit]），按 common 模块分子目录：
 #     app/ buffer/ config/ ctrl/ log/ middleware/ misc/ msgpack/
 #     observability/ security/ server/ timer/ worker/
 #     network/http/ network/io/ network/router/ network/rpc/
@@ -32,9 +32,9 @@ if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集公共源码（src 目录）==========
+# ========== 收集公共源码（common 目录）==========
 if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/src)
+    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/common)
 endif()
 set(ALL_FILE ${COMMON_CPP_DIR})
 collectHeadFiles(ALL_INC ALL_FILE)
@@ -66,6 +66,7 @@ target_sources(${TARGET_NAME} PRIVATE
     # 服务专属纯逻辑模块：单测直接链接（不含网络/HTTP 依赖）
     ${CMAKE_SOURCE_DIR}/server/db_server/auth_logic.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/pg_catalog.cpp
+    ${CMAKE_SOURCE_DIR}/server/db_server/player_picker.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/gateway_directory.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/group_ring.cpp
     ${CMAKE_SOURCE_DIR}/server/db_server/route_store.cpp
@@ -80,7 +81,7 @@ target_sources(${TARGET_NAME} PRIVATE
 
 # ========== 包含目录 ==========
 target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/common
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_SOURCE_DIR}/server/db_server

@@ -46,7 +46,7 @@ cmake --build --preset conan-debug --parallel
 ## 每个可执行目标的标准套路
 
 1. include `cmake/base.cmake` 与 `cmake/def.cmake`；
-2. `collectAllSrcFiles` 收集 `src/` 下**全部** `.h/.cpp`；
+2. `collectAllSrcFiles` 收集 `common/` 下**全部** `.h/.cpp`；
 3. `collectAllSrcFiles` 收集 `protobuf/` 生成代码；
 4. `collectSrcFiles` + `collectHeadFiles` 收集目标自身目录；
 5. `conan_link_libraries(target)`；
@@ -83,7 +83,7 @@ ASan 等 sanitizer 构建需要关闭覆盖：`conan install ... -o "mimalloc/*:
   **不要把生成的 preset 提交进仓库**；没跑 `conan install` 前 preset 不存在。
 - **C++23 必需**，无编译器扩展；MSVC 需要 `/EHa` 和 `/utf-8`。
 - **protobuf 在 Windows 用 DLL**：`PROTOBUF_USE_DLLS` 必须定义（各目标用 `add_definitions(-DPROTOBUF_USE_DLLS)`）。
-- 所有二进制都会 glob 收集 `src/` 全部源码，**新增源文件后要重新跑 `cmake --preset`** 才会被纳入。
+- 所有二进制都会 glob 收集 `common/` 全部源码，**新增源文件后要重新跑 `cmake --preset`** 才会被纳入。
 - Conan 依赖清单在 `conanfile.py`，profile 在 `profiles/`，见 [Conan profiles](../profiles/README.md)。
 
 ## 相关文档

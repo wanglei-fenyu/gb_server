@@ -11,7 +11,7 @@
 #include "group_ring.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
-#include "misc/player_picker.h"
+#include "player_picker.h"
 
 #include <cstdint>
 #include <map>

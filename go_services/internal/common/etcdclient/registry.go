@@ -1,6 +1,6 @@
 package etcdclient
 
-// registry.go — 跨语言服务注册契约，与 C++ src/middleware/etcd/service_registry.h
+// registry.go — 跨语言服务注册契约，与 C++ common/middleware/etcd/service_registry.h
 // 的 GbServiceInstance / ServiceKey / GroupKey / RegistrationKeys 一一对应。
 //
 // 键：

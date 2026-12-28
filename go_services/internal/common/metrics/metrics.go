@@ -4,7 +4,7 @@
 // gb_auth_*、gb_nats_* 等）区分但风格一致，便于同一套 Prometheus/Grafana 同时抓两边。
 // 端点 /metrics 与 C++ admin 面一样支持可选 Bearer token（config.yml 的 admin.token）。
 //
-// 分层（对齐 C++ src/observability/ 的指标分组模式）：
+// 分层（对齐 C++ common/observability/ 的指标分组模式）：
 //
 //	业务代码 ──► 分组小类（metric_*.go，每个类独占指标名与 HELP）
 //	                │

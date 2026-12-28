@@ -57,7 +57,7 @@ Stateless 走 `key % N`、Stateful 查实体路由表、`player_id == 0` 落主�
 带类型的 `Subscribe<Proto>` / `QueueSubscribe<Proto>` 只是多了一步自动解码，规则一样。
 subject 构造器在：
 
-- C++：`src/misc/nats_subject.h/.cpp`（命名空间 `gb::nats`）
+- C++：`common/misc/nats_subject.h/.cpp`（命名空间 `gb::nats`）
 - Go：`go_services/internal/common/msgids/nats_subject.go`
 
 ## 4. 两个容易踩的变化
@@ -153,8 +153,8 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 有状态服务再在 `OnInit()` 里把 Router 设为 `Stateful`、登记兜底入口类型，并用
 `SubmitBindSingle/SubmitUnbind` 维护归属。改 `worker.<服务>` 不会热生效，要重启对应实例。
 
-实现见 `src/middleware/nats/nats_shard_dispatch.h/.cpp`（分发骨架，可单测）与
-`src/middleware/nats/nats_manager*.cpp`（nats.c 接线）。单测：`tests/unit/middleware/nats_shard_dispatch_test.cpp`。
+实现见 `common/middleware/nats/nats_shard_dispatch.h/.cpp`（分发骨架，可单测）与
+`common/middleware/nats/nats_manager*.cpp`（nats.c 接线）。单测：`tests/unit/middleware/nats_shard_dispatch_test.cpp`。
 
 ## 6. 广播的边界和坑
 
@@ -198,7 +198,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
    - Go NATS：`Dispatcher.Register(type, handler)`（一个主题多个编号）；
    - Go HTTP：按路径注册 handler，调用 `Call` 时带上 `msgids.TypeXxx`，不要传 0。
 4. 对应的 C++ / Go 常量表若由清单生成则不用手改；当前仍需同步
-   `src/network/router/message_type.h` 与 `go_services/internal/common/msgids/msgids.go`。
+   `common/network/router/message_type.h` 与 `go_services/internal/common/msgids/msgids.go`。
 
 `message_ids.yml` 是编号与段位路由的唯一事实源：`message_stride` 只在它一份，
 `virtual_nodes` 只在 `config.yml` 一份（一致性 hash 的静态精度系数，不随 etcd 在线实例变化）。
@@ -206,11 +206,11 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ## 9. 相关文件与测试
 
-- `src/misc/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
+- `common/misc/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
 - 共享契约：`tests/fixtures/nats_subjects.yml`
-- 多 Worker：`src/worker/sharding.h`、`src/network/router/router.*`、`src/network/manager/network_manager.cpp`、
-  `src/middleware/nats/nats_manager*.cpp`、`src/middleware/nats/nats_shard_dispatch.*`、
+- 多 Worker：`common/worker/sharding.h`、`common/network/router/router.*`、`common/network/manager/network_manager.cpp`、
+  `common/middleware/nats/nats_manager*.cpp`、`common/middleware/nats/nats_shard_dispatch.*`、
   `go_services/internal/common/natsclient/dispatcher.go`、`server/*/*_shard.h`、
   `tests/unit/worker/sharding_test.cpp`、`tests/unit/middleware/nats_shard_dispatch_test.cpp`、
   `go_services/internal/common/natsclient/dispatcher_test.go`
