@@ -84,6 +84,14 @@ protected:
     gb::ServiceRegistry*                     Registry() { return &registry_; }
 
 protected:
+    /// ── 停止序列（均可重复调用，内部用阶段标志保证只执行一次）──
+    /// 启动失败路径用：只停管理面与 TCP Server，不触碰尚未建立的中间件。
+    void StopAdminAndServer();
+    /// 停止运行期端点：Lua watcher / admin / 中间件连接 / TCP Server，按依赖顺序执行。
+    void StopRuntimeEndpoints();
+    /// 释放运行期资源：admin 实例、etcd 注册器、NATS 订阅、共享 IO 池。
+    void ReleaseRuntimeResources();
+
     /// 从 config.yml / message_ids.yml 加载纯结构配置（失败直接启动失败）。
     bool BootstrapConfig();
     /// 尽力连接 NATS / etcd 并注册本实例；外部依赖不可达时只告警不阻断启动。
@@ -99,6 +107,9 @@ protected:
     std::unique_ptr<gb::AdminServer> admin_server_;
     /// Server 启动成功且 OnServerInit 通过后置 true；/readyz 依赖该状态
     std::atomic<bool> server_started_{false};
+    /// 停止序列阶段标志：保证 OnStopNetwork / OnCleanup 重复调用不产生副作用
+    std::atomic<bool> endpoints_stopped_{false};
+    std::atomic<bool> resources_released_{false};
     /// 结构配置（service_types 反查 / virtual_nodes / blacklist / heartbeat / player_route / worker）
     gb::config::RuntimeConfig runtime_;
     /// 消息编号清单（message_ids.yml，C++ / Go 共用）

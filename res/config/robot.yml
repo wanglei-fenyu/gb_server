@@ -3,7 +3,7 @@
 # 查看执行计划: start_robot.bat -dry-run
 
 target:
-  login_url: "http://192.168.31.186:18500"  # login 服务 HTTP 地址
+  login_url: "http://127.0.0.1:18500"  # login 服务 HTTP 地址
 
 run:
   name: gate_100_online_echo                 # 运行名称，写入报告

@@ -2,7 +2,8 @@
 #include "rpc_timer_pool.h"
 #include "misc/timer_help.h"
 #include "log/log.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
+#include "observability/trace.h"
 #include "worker/worker.h"
 
 namespace gb
@@ -51,6 +52,8 @@ void RpcCall::Call(Meta& meta, const ReadBufferPtr buffer /*= nullptr*/)
 {
     state_.store(RpcState::Pending, std::memory_order_release);
     start_time_ = std::chrono::steady_clock::now();
+    // 记录发起时的 trace：响应帧带回的优先，超时/取消等无响应帧的路径用这个值还原。
+    trace_id_ = gb::trace::HasCurrent() ? gb::trace::Current() : std::string{};
     StartTimer();
     if (session_)
     {
@@ -69,13 +72,14 @@ void RpcCall::Cancel()
     if (!state_.compare_exchange_strong(expected, RpcState::Cancelled, std::memory_order_acq_rel, std::memory_order_acquire))
         return;
 
-    gb::metrics::Registry::Instance().Inc("gb_rpc_cancelled_total");
+    gb::metrics::Metrics::Instance().Rpc().OnCancelled();
 
     // 从所属Worker的挂起映射中移除
     auto _worker = WorkerManager::Instance()->GetWorker(worker_index_);
     if (_worker) _worker->TakePendingRpc(local_seq_);
 
     StopTimer();
+    gb::trace::ScopedTraceOptional guard(trace_id_);
     Meta dummy_meta{};
     if (result_callback_)
         result_callback_(RpcErrorCode::Cancel, nullptr, nullptr, dummy_meta, 0, 0);
@@ -96,12 +100,12 @@ void RpcCall::Done(const SessionPtr& session, const ReadBufferPtr& buffer, Meta&
     if (!state_.compare_exchange_strong(expected, RpcState::Completed, std::memory_order_acq_rel, std::memory_order_acquire))
         return;
 
-    auto& reg = gb::metrics::Registry::Instance();
-    reg.Inc("gb_rpc_completed_total");
-    reg.Observe("gb_rpc_duration_seconds",
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count());
+    gb::metrics::Metrics::Instance().Rpc().OnCompleted(
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time_).count());
 
     StopTimer();
+    // 响应帧不带 trace，沿用发起时记录的上下文。
+    gb::trace::ScopedTraceOptional guard(trace_id_);
     if (result_callback_)
         result_callback_(RpcErrorCode::None, session, buffer, meta, meta_size, data_size);
 }
@@ -129,11 +133,12 @@ void RpcCall::StartTimer()
         RpcState expected = RpcState::Pending;
         if (!state_.compare_exchange_strong(expected, RpcState::InvalidRequest, std::memory_order_acq_rel, std::memory_order_acquire))
             return;
-        gb::metrics::Registry::Instance().Inc("gb_rpc_failed_total");
+        gb::metrics::Metrics::Instance().Rpc().OnFailed();
         // 清理：从所属Worker的挂起映射中移除
         auto _w = WorkerManager::Instance()->GetWorker(worker_index_);
         if (_w) _w->TakePendingRpc(local_seq_);
         StopTimer();
+        gb::trace::ScopedTraceOptional guard(trace_id_);
         Meta dummy_meta{};
         if (result_callback_)
             result_callback_(RpcErrorCode::InvalidRequest, nullptr, nullptr, dummy_meta, 0, 0);
@@ -157,11 +162,12 @@ void RpcCall::StartTimer()
             return;
 
         worker->Post([self]() {
+            gb::trace::ScopedTraceOptional guard(self->trace_id_);
             // 从所属Worker的挂起映射中移除
             auto w = WorkerManager::Instance()->GetWorker(self->worker_index_);
             if (w) w->TakePendingRpc(self->local_seq_);
 
-            gb::metrics::Registry::Instance().Inc("gb_rpc_timeout_total");
+            gb::metrics::Metrics::Instance().Rpc().OnTimeout();
             self->StopTimer();
             Meta dummy_meta{};
             if (self->result_callback_)

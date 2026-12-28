@@ -1,7 +1,7 @@
-#include "middleware/nats/nats_shard_dispatch.h"
+﻿#include "middleware/nats/nats_shard_dispatch.h"
 
 #include "log/log.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 
 NAMESPACE_BEGIN(gb)
 
@@ -89,8 +89,7 @@ bool NatsShardHandlerTable::Dispatch(size_t worker_index, const Meta& meta,
     // 回复属于请求-回复链路，由 inbox 直接唤醒发起方，不参与业务消息分发。
     if (meta.mode == MsgMode::Response)
     {
-        gb::metrics::Registry::Instance().Inc(
-            "gb_nats_shard_dispatch_skipped_total", {{"reason", "response"}});
+        gb::metrics::Metrics::Instance().Nats().OnShardDispatchSkipped("response");
         return false;
     }
     if (worker_index >= kMaxWorkerSlots)
@@ -120,8 +119,7 @@ bool NatsShardHandlerTable::Dispatch(size_t worker_index, const Meta& meta,
 
     if (!handler || !(*handler))
     {
-        gb::metrics::Registry::Instance().Inc(
-            "gb_nats_messages_dropped_total", {{"reason", "no_handler"}});
+        gb::metrics::Metrics::Instance().Nats().OnDropped("no_handler");
         LOG_DEBUG("[NatsManager] no sharded handler for type {} on worker {}",
                   meta.type, worker_index);
         return false;

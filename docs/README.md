@@ -85,5 +85,5 @@
 ## 已知边界（别踩坑）
 
 - 热重载不会保留 Lua 全局变量/闭包状态，需要保留的状态用 `OnHotLeave` / `OnHotEnter` 落到 C++ 或存储里。
-- trace_id 目前覆盖 HTTP、NATS、Redis/PG 回调和日志；自定义 KCP/TCP 帧、RPC、Worker 间普通消息还没串上。
+- trace_id 覆盖 HTTP、NATS、Redis/PG 回调、RPC 回调上下文还原和日志；自定义 KCP/TCP 帧内不传播 trace。
 - Lua 沙箱在 Release 下禁用 `io/debug/ffi/jit`，只有 Debug 模式开放调试器。

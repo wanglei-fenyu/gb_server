@@ -21,7 +21,7 @@ Lua 侧通过 `src/script/register_script.cpp` 暴露的 `msgpack` 绑定调用�
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/msgpack_test.cpp` | 标量/容器/多参数往返、截断数据返回错误码不崩溃、200 轮随机字节不崩溃 |
+| `tests/unit/msgpack/msgpack_test.cpp` | 标量/容器/多参数往返、截断数据返回错误码不崩溃、200 轮随机字节不崩溃 |
 | `tests/microbench/route_hash_msgpack_bench.cpp` | msgpack pack/unpack map 与 4KB 字符串吞吐 |
 | `tests/lua/integration/nats_test.lua` | NATS msgpack 模式 Pub/Sub |
 

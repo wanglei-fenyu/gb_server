@@ -391,7 +391,7 @@ int ServerApp::OnInit()
     if (!gb::ops::LoadAdminConfig(appType_, admin_cfg, admin_err))
     {
         LOG_ERROR("ServerApp: {}", admin_err);
-        server_->Stop();
+        StopAdminAndServer();
         return -1;
     }
     if (admin_cfg.enabled)
@@ -410,8 +410,7 @@ int ServerApp::OnInit()
         {
             LOG_ERROR("ServerApp: admin server start failed ({}:{}): {}",
                       admin_cfg.ip, admin_cfg.port, admin_err);
-            admin_server_.reset();
-            server_->Stop();
+            StopAdminAndServer();
             return -1;
         }
         LOG_INFO("ServerApp: admin endpoint listening on {}:{}", admin_cfg.ip, admin_server_->Port());
@@ -429,13 +428,7 @@ int ServerApp::OnInit()
     if (int ret = OnServerInit(); ret != 0)
     {
         LOG_ERROR("ServerApp::OnInit OnServerInit failed (code={})", ret);
-        if (admin_server_)
-        {
-            admin_server_->Stop();
-            admin_server_.reset();
-        }
-        if (server_)
-            server_->Stop();
+        StopAdminAndServer();
         return ret;
     }
 
@@ -463,8 +456,22 @@ int ServerApp::OnStartup()
     return 0;
 }
 
-void ServerApp::OnStopNetwork()
+void ServerApp::StopAdminAndServer()
 {
+    if (admin_server_)
+    {
+        admin_server_->Stop();
+        admin_server_.reset();
+    }
+    if (server_)
+        server_->Stop();
+}
+
+void ServerApp::StopRuntimeEndpoints()
+{
+    if (endpoints_stopped_.exchange(true, std::memory_order_acq_rel))
+        return; // 已停过：OnStopNetwork / OnCleanup 可任意顺序、任意次数调用
+
     // 先停 Lua watcher（避免关闭过程中还在派发重载任务），再关管理面与业务网络
     gb::lua_reload::LuaReloadManager::Instance().StopWatcher();
     server_started_.store(false);
@@ -475,29 +482,33 @@ void ServerApp::OnStopNetwork()
     // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
     ::CloseRedisPool();
     ::ClosePgConnection();
-    // 停止监听/会话/网络 IO 线程（幂等，后续清理阶段再次调用安全）
+    // 阶段 2：停止监听/会话/网络 IO 线程
     if (server_)
         server_->Stop();
 }
 
-int ServerApp::OnCleanup()
+void ServerApp::ReleaseRuntimeResources()
 {
-    gb::lua_reload::LuaReloadManager::Instance().StopWatcher();
-    if (admin_server_)
-    {
-        admin_server_->Stop();
-        admin_server_.reset();
-    }
-    if (server_)
-        server_->Stop();
+    if (resources_released_.exchange(true, std::memory_order_acq_rel))
+        return;
 
-    // 中间件与共享 IO 池清理（普通 worker 的 OnCleanup 已由各自线程退出前执行）
-    ::CloseRedisPool();
-    ::ClosePgConnection();
+    admin_server_.reset();
     registry_.Stop();
     // 释放 NATS 订阅/处理器引用（此时各 Worker 已退出、Lua 状态仍存活）
     gb::NatsManager::Instance()->Disconnect();
     gb::ProcessIoContext::Clear();
+}
+
+void ServerApp::OnStopNetwork()
+{
+    StopRuntimeEndpoints();
+}
+
+int ServerApp::OnCleanup()
+{
+    // 与 OnStopNetwork 共用同一套幂等停止序列，不再各自抄一遍
+    StopRuntimeEndpoints();
+    ReleaseRuntimeResources();
     return 0;
 }
 

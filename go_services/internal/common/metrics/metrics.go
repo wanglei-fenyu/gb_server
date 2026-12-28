@@ -3,101 +3,55 @@
 // 命名约定：Go 侧指标统一 gb_go_* 前缀，与 C++ 侧 gb_*（gb_connections_total、
 // gb_auth_*、gb_nats_* 等）区分但风格一致，便于同一套 Prometheus/Grafana 同时抓两边。
 // 端点 /metrics 与 C++ admin 面一样支持可选 Bearer token（config.yml 的 admin.token）。
+//
+// 分层（对齐 C++ src/observability/ 的指标分组模式）：
+//
+//	业务代码 ──► 分组小类（metric_*.go，每个类独占指标名与 HELP）
+//	                │
+//	                ▼
+//	          Registry 门面（本文件，聚合分组 + /metrics Handler）
+//
+// 基础设施分组通过门面单例使用（New 一次），也可以按需 NewXxxMetrics 单独构造实例。
 package metrics
 
 import (
 	"crypto/subtle"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Registry 持有独立 Registry（不混入 Go runtime / process 默认采集器，输出更可控）。
+// Registry 是 Go 服务指标门面：持有独立 Registry（不混入 Go runtime / process
+// 默认采集器，输出更可控），并按指标域聚合若干分组实例。
 type Registry struct {
-	reg                 *prometheus.Registry
-	httpRequests        *prometheus.CounterVec
-	httpDuration        *prometheus.HistogramVec
-	httpInFlight        prometheus.Gauge
-	natsPublished       prometheus.Counter
-	natsCalls           *prometheus.CounterVec
-	natsDuration        prometheus.Histogram
-	natsConnected       prometheus.Gauge
-	etcdConnected       prometheus.Gauge
-	etcdConnectFailures prometheus.Counter
-	etcdOperations      *prometheus.CounterVec
+	reg   *prometheus.Registry
+	http  *HTTPMetrics
+	nats  *NatsMetrics
+	etcd  *EtcdMetrics
+	build *BuildMetrics
 }
 
-// New 构造并注册 Go 服务全部内置指标。version 写入 gb_go_build_info。
+// New 构造门面并注册全部内置指标分组；version 写入 gb_go_build_info。
 func New(service string, appType, instanceID int, version string) *Registry {
 	start := time.Now()
-	r := &Registry{reg: prometheus.NewRegistry()}
-	if version == "" {
-		version = "dev"
+	reg := prometheus.NewRegistry()
+	return &Registry{
+		reg:   reg,
+		http:  NewHTTPMetrics(reg),
+		nats:  NewNatsMetrics(reg),
+		etcd:  NewEtcdMetrics(reg),
+		build: NewBuildMetrics(reg, service, appType, instanceID, version, start),
 	}
-
-	r.httpRequests = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "gb_go_http_requests_total",
-		Help: "Total HTTP requests handled by the Go service.",
-	}, []string{"method", "route", "code"})
-	r.httpDuration = prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Name:    "gb_go_http_request_duration_seconds",
-		Help:    "HTTP request handling latency in seconds.",
-		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5},
-	}, []string{"method", "route"})
-	r.httpInFlight = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "gb_go_http_requests_in_flight",
-		Help: "Current number of in-flight HTTP requests.",
-	})
-	r.natsPublished = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "gb_go_nats_messages_published_total",
-		Help: "Total NATS messages published by the Go service.",
-	})
-	r.natsCalls = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "gb_go_nats_calls_total",
-		Help: "Total NATS request/reply calls by result (ok/timeout/unavailable/no_responders/error).",
-	}, []string{"result"})
-	r.natsDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
-		Name:    "gb_go_nats_call_duration_seconds",
-		Help:    "NATS request/reply round-trip latency in seconds.",
-		Buckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5},
-	})
-	r.natsConnected = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "gb_go_nats_connected",
-		Help: "NATS connection state (1=connected).",
-	})
-	r.etcdConnected = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "gb_go_etcd_connected",
-		Help: "etcd connection state (1=connected).",
-	})
-	r.etcdConnectFailures = prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "gb_go_etcd_connect_failures_total",
-		Help: "Total etcd connect failures.",
-	})
-	r.etcdOperations = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "gb_go_etcd_operations_total",
-		Help: "Total etcd KV/watch/lease operations by op and result (ok/error).",
-	}, []string{"op", "result"})
-	buildInfo := prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "gb_go_build_info",
-		Help: "Build/process identity of the Go service (always 1).",
-	}, []string{"service", "app_type", "instance", "version"})
-	uptime := prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "gb_go_uptime_seconds",
-		Help: "Seconds since the Go service started.",
-	}, func() float64 { return time.Since(start).Seconds() })
-
-	r.reg.MustRegister(
-		r.httpRequests, r.httpDuration, r.httpInFlight,
-		r.natsPublished, r.natsCalls, r.natsDuration, r.natsConnected,
-		r.etcdConnected, r.etcdConnectFailures, r.etcdOperations,
-		buildInfo, uptime,
-	)
-	buildInfo.WithLabelValues(service, strconv.Itoa(appType), strconv.Itoa(instanceID), version).Set(1)
-	return r
 }
+
+// HTTP / Nats / Etcd / Build 暴露分组实例：只需要某一类指标时可单独传递对应实例，
+// 不必把整个门面注进去（与 C++ Metrics::Instance().Messages() 用法一致）。
+func (r *Registry) HTTP() *HTTPMetrics   { return r.http }
+func (r *Registry) Nats() *NatsMetrics   { return r.nats }
+func (r *Registry) Etcd() *EtcdMetrics   { return r.etcd }
+func (r *Registry) Build() *BuildMetrics { return r.build }
 
 // Handler 返回 /metrics 的 http.Handler；token 非空时要求 Bearer 鉴权（对齐 C++ admin 面）。
 func (r *Registry) Handler(token string) http.Handler {
@@ -117,28 +71,24 @@ func (r *Registry) Handler(token string) http.Handler {
 	})
 }
 
-// ── httpapi.HTTPRecorder 实现 ────────────────────────────────────────────
+// ── 接口兼容转发 ────────────────────────────────────────────────────────
+// 门面继续实现 httpapi.HTTPRecorder / natsclient.Metrics / etcdclient.Metrics，
+// 老调用方无需改动；新代码建议直接持有对应分组实例。
 
-func (r *Registry) IncInFlight() { r.httpInFlight.Inc() }
-func (r *Registry) DecInFlight() { r.httpInFlight.Dec() }
+func (r *Registry) IncInFlight() { r.http.IncInFlight() }
+func (r *Registry) DecInFlight() { r.http.DecInFlight() }
 func (r *Registry) ObserveHTTP(method, route string, code int, seconds float64) {
-	r.httpRequests.WithLabelValues(method, route, strconv.Itoa(code)).Inc()
-	r.httpDuration.WithLabelValues(method, route).Observe(seconds)
+	r.http.ObserveHTTP(method, route, code, seconds)
 }
 
-// ── natsclient.Metrics 实现 ──────────────────────────────────────────────
-
-func (r *Registry) IncNatsPublished() { r.natsPublished.Inc() }
+func (r *Registry) IncNatsPublished() { r.nats.IncNatsPublished() }
 func (r *Registry) ObserveNatsCall(seconds float64, result string) {
-	r.natsCalls.WithLabelValues(result).Inc()
-	r.natsDuration.Observe(seconds)
+	r.nats.ObserveNatsCall(seconds, result)
 }
-func (r *Registry) SetNatsConnected(v float64) { r.natsConnected.Set(v) }
+func (r *Registry) SetNatsConnected(v float64) { r.nats.SetNatsConnected(v) }
 
-// ── etcdclient.Metrics 实现 ──────────────────────────────────────────────
-
-func (r *Registry) SetEtcdConnected(v float64) { r.etcdConnected.Set(v) }
-func (r *Registry) IncEtcdConnectFailures()    { r.etcdConnectFailures.Inc() }
+func (r *Registry) SetEtcdConnected(v float64) { r.etcd.SetEtcdConnected(v) }
+func (r *Registry) IncEtcdConnectFailures()    { r.etcd.IncEtcdConnectFailures() }
 func (r *Registry) ObserveEtcdOperation(op, result string) {
-	r.etcdOperations.WithLabelValues(op, result).Inc()
+	r.etcd.ObserveEtcdOperation(op, result)
 }

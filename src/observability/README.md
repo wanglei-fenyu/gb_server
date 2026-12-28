@@ -2,7 +2,7 @@
 
 一句话：**每个进程都有一个小型管理面 HTTP（探针 / 指标 / 改日志级别 / Lua 热重载），加上统一的日志轮转和 trace_id 串联**。
 
-相关代码：`src/observability/`（`admin_server`、`admin_config`、`metrics`、`metric_help`、`trace`）、`src/log/`（`log`、`log_config`）。
+相关代码：`src/observability/`（`admin_server`、`admin_config`、`metrics` 底层注册表、`metrics_facade` 门面、`metric_*.h` 指标分组类、`trace`）、`src/log/`（`log`、`log_config`）。
 抓取与看板配置在 `deploy/prometheus/`、`deploy/grafana/`。
 
 ## 1. 管理面（admin HTTP）
@@ -15,6 +15,9 @@
 | `game_server`（APP_GAME=2） | 30200 | 30201 |
 | `scene_server`（APP_SCENE=3） | 30300 | 30301 |
 | `gateway_server`（APP_GATEWAY=4） | 30400 | 30401 |
+
+上表是端口公式展开结果；当前 `tools/quick_start.py` 的 LAYOUT 只起 scene1（没有 scene2），
+`db` 也只起 1 个实例，所以 `prometheus.yml` 中 C++ target 共 6 个。
 
 监听地址用 `GB_BIND_IP`（常配 `0.0.0.0`，内网访问；不要直接暴露公网）。
 Go 服务没有独立 admin 端口，这些端点挂在各自的业务 HTTP 端口上（18500/18600/18700）。
@@ -82,17 +85,70 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 | Lua HTTP 桥 | 投递 Worker 的 lambda 里还原请求的 trace |
 | NATS | 通过消息头 `X-Trace-Id` 传递（不改 30 字节 `Meta` 线协议）；订阅回调/请求应答在投递 Worker 时还原 |
 | Redis / PG 回调 | 提交处统一 `WrapCallback`，异步回调里 `tid=` 不丢 |
+| RPC 调用 | 响应/超时/取消回调由 `RpcCall` 用发起时记录的 `trace_id_` 还原（`ScopedTraceOptional`） |
+| Worker 间普通消息 | 投递 `Worker::Post` 时用 `WrapCallback` 或显式捕获 `Current()` 还原 |
 
 日志前缀：线程有 trace 上下文时，`LOG_*` 输出前自动加 `tid=<id>| `，例如
 `DbServer.cpp:403|tid=aabb...| DbServer: http request POST /api/login from 127.0.0.1`；无上下文保持原格式。
 
-> 目前没覆盖：自定义 KCP/TCP 帧、RPC 调用、Worker 间普通消息。要让这些也串起来，需要在对应头里加字段。
+> 兼容说明：`gb::Meta` 固定 30 字节，NATS 载荷与 TCP/KCP 帧前缀一致，Go 侧
+> `protocol.MetaSize` 与 `tcpframe` 的 `meta_size` 校验都是 30；自定义 TCP/KCP 帧不传播
+> 帧内 trace，跨服务排障依靠 HTTP/NATS 的 `X-Trace-Id` 与日志 `tid=` 前缀。
 
 ## 4. 指标
 
-`src/observability/metrics.*`：线程安全的全局 `Registry`，支持 Counter / Gauge / Histogram 和标签 `Label{key,value}`；
-标签值转义 `\` / `"` / 换行；Histogram 固定桶（1ms..10s + `+Inf`，输出 `_bucket` / `_sum` / `_count`）；
-`metric_help.cpp` 集中登记所有 `gb_*` 的 `# HELP`。
+### 分层结构
+
+```
+业务/框架代码  ──► 指标分组类（metric_*.h，每个类负责一类指标）
+                        │  指标名 + # HELP + 语义化方法，全部集中在一处
+                        ▼
+                  metrics::Registry（metrics.h/.cpp，只管计数/ gauge / 直方图与 Prometheus 渲染）
+                        │
+                        ▼
+                  AdminServer /metrics（只调 Metrics::Instance().Render()）
+```
+
+- `metrics.*`：**底层存储**，线程安全的 `Registry`（按指标名哈希分 16 片、每片独立锁，高频埋点不争全局锁），
+  支持 Counter / Gauge / Histogram 与标签 `Label{key,value}`；
+  标签值转义 `\` / `"` / 换行；Histogram 固定桶（1ms..10s + `+Inf`，输出 `_bucket` / `_sum` / `_count`）。
+  `Render()` 逐片取快照后按指标名排序输出，渲染期间不持锁。业务逻辑不直接调用它。
+- `metric_group.h`：`MetricGroup` 基类，持有 `Registry&`（默认全局单例，单测可注入独立实例），
+  提供 `Help()` 登记 `# HELP`。所有分组的记录方法都是 `const`（无状态视图）。
+- `metric_*.h`：按指标域拆分的**小类**，每个类独占自己的指标名与 `# HELP` 文本：
+
+| 类 | 使用方式 | 覆盖指标 |
+|---|---|---|
+| `ConnectionMetrics` | 门面单例 | `gb_connections_*` |
+| `MessageMetrics` | 门面单例 | `gb_messages_*` |
+| `RpcMetrics` | 门面单例 | `gb_rpc_*` |
+| `BackpressureMetrics` | 门面单例 | `gb_backpressure_*` |
+| `RedisMetrics` / `PgMetrics` / `NatsMetrics` / `EtcdMetrics` | 门面单例 | `gb_redis_*` / `gb_pg_*` / `gb_nats_*` / `gb_etcd_*` |
+| `LuaReloadMetrics` | 门面单例 | `gb_lua_*` |
+| `AuthMetrics` | `DbServer` 实例 → 注入 `AuthService` | `gb_auth_*` |
+| `GameMetrics` | `GameTcpHandlers` 实例成员 | `gb_game_*` |
+| `GatewayMetrics` | `GatewayHandlers` 实例成员 | `gb_gateway_*` |
+| `SceneMetrics` | `SceneWorkerLogic` / `SceneHandlers` 实例成员 | `gb_scene_*` |
+| `WorkerMetrics` | 每个 `Worker` 一个实例（`metric_worker.cpp`） | `gb_worker_*`（含 1s 窗口与平台 CPU 时间） |
+
+- `metrics_facade.h/.cpp`：`Metrics` 门面单例，聚合基础设施分组，负责 `gb_uptime_seconds` / `gb_build_info` 与统一 `Render()`；
+  `AdminServer::Start` 调 `SetBuildInfo()`，`HandleMetrics` 只调 `Render()`。
+- `metric_help.cpp`：`RegisterBuiltinHelp()` 保留为兼容入口，委托给门面。
+
+接入示例：
+
+```cpp
+// 基础设施：使用门面单例
+gb::metrics::Metrics::Instance().Messages().OnReceived(meta_size, data_size);
+
+// 业务处理器：对象内持有实例（构造时可注入隔离 Registry 做单测）
+class GameTcpHandlers {
+    gb::metrics::GameMetrics metrics_;
+};
+metrics_.OnClientMessageDropped("blacklisted");
+```
+
+新增指标只需在对应分组类里加一个 `static constexpr` 名称/HELP 与语义化方法，业务逻辑不出现裸指标字符串。
 
 | 分类 | 指标 |
 |---|---|
@@ -100,14 +156,16 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 | 认证 | `gb_auth_login_success_total`、`gb_auth_login_failed_total`、`gb_auth_register_total`、`gb_auth_session_issued_total`、`gb_auth_rate_limited_total` |
 | TCP 连接 | `gb_connections_total`、`gb_connections_current` |
 | 消息 | `gb_messages_received_total`、`gb_messages_bytes_received_total`、`gb_messages_sent_total`、`gb_messages_bytes_sent_total`、`gb_messages_send_failed_total` |
-| 丢弃 | `gb_messages_dropped_total{reason}`（`invalid_meta / no_handler / no_rpc_handler / unknown_worker`） |
+| 丢弃 | `gb_messages_dropped_total{reason}`（`invalid_meta / no_worker / no_handler / no_rpc_handler / unknown_worker`） |
 | RPC | `gb_rpc_calls_total`、`gb_rpc_completed_total`、`gb_rpc_timeout_total`、`gb_rpc_cancelled_total`、`gb_rpc_failed_total`、`gb_rpc_duration_seconds` |
 | Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`（**1=过载，0=正常**）、`gb_worker_pending_rpcs{worker}`、`gb_worker_cpu_percent{worker}`、`gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`（后四项每 1s 窗口汇总）、`gb_backpressure_paused_sessions` |
 | Redis / PG | `gb_redis_connected`、`gb_redis_reconnect_attempts_total`、`gb_redis_reconnect_success_total`；`gb_pg_connected`、`gb_pg_reconnect_attempts_total`、`gb_pg_reconnect_success_total` |
-| NATS | `gb_nats_connected`、`gb_nats_disconnects_total`、`gb_nats_reconnects_total`、`gb_nats_messages_published_total`、`gb_nats_messages_dropped_total` |
+| NATS | `gb_nats_connected`、`gb_nats_disconnects_total`、`gb_nats_reconnects_total`、`gb_nats_messages_published_total`、`gb_nats_messages_dropped_total{reason}`、`gb_nats_shard_dispatch_skipped_total{reason}` |
 | ETCD | `gb_etcd_connected`、`gb_etcd_connect_failures_total` |
-| Lua | `gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` |
-| 业务掉线通知 | `gb_gateway_offline_notify_total{target,result}`、`gb_game_player_offline_total{result}`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total` |
+| Lua | `gb_lua_reload_total{result}`（`ok` / `fail`）、`gb_lua_version_info{worker,version}` |
+| game 业务 | `gb_game_client_msg_total`、`gb_game_client_msg_dropped_total`、`gb_game_player_offline_total{result}` |
+| gateway 业务 | `gb_gateway_ping_total`、`gb_gateway_echo_total`、`gb_gateway_forward_total`、`gb_gateway_msg_dropped_total`、`gb_gateway_offline_notify_total{target,result}` |
+| scene 业务 | `gb_scene_instances`、`gb_scene_players`、`gb_scene_enter_total`、`gb_scene_leave_total`、`gb_scene_action_total`、`gb_scene_enter_forward_total`、`gb_scene_msg_dropped_total{reason}`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total` |
 
 指标按首次使用才出现：刚启动没流量时 `/metrics` 里只有内置指标，跑一次请求再看。
 直接核对：
@@ -119,11 +177,12 @@ curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/metric
 ## 5. Prometheus / Grafana
 
 - 抓取：`deploy/prometheus/prometheus.yml`，两个 job——
-  `gb_server`（C++，多实例共 7 个 target：db 30100；game 30200/30201；scene 30300/30301；gateway 30400/30401，带 `app` 和 `instance_name` 标签）
-  和 `gb_go`（Go，18500/18600/18700），合计 10 个 target。只跑单实例时删掉对应的 2 号 target，避免误报 `TargetDown`。
+  `gb_server`（C++，共 6 个 target：db 30100；game 30200/30201；scene 30300；gateway 30400/30401，带 `app` 和 `instance_name` 标签）
+  和 `gb_go`（Go，18500/18600/18700，共 3 个），合计 9 个 target，与 `tools/quick_start.py` 的 LAYOUT 一致（scene 只有 1 个实例）。
+  只跑单实例时删掉 game2/gateway2 的 target，避免误报 `TargetDown`。
 - 鉴权：Prometheus 用 `bearer_token_file: /etc/prometheus/secrets/admin_token`，文件内容必须等于 `GB_ADMIN_TOKEN`，
   权限 `644`（容器内 Prometheus 以 `nobody` 运行，`600` 会 `permission denied`）。
-- 告警：`deploy/prometheus/alert_rules.yml`（C++：`TargetDown`、`LoginFailedBurst`、`RateLimitBurst`；Go：`GbGoTargetDown` 等）。
+- 告警：`deploy/prometheus/alert_rules.yml`（20 条：C++ 侧覆盖 `TargetDown`、认证异常、依赖断连/重连风暴、Worker 过载/背压、消息丢弃与 RPC 错误；Go 侧 `GbGoTargetDown`、5xx、NATS/etcd 异常）。
 - Grafana：`deploy/grafana/docker-compose.yml` 一键起 Prometheus（9091，避开常被 Clash/mihomo 占用的 9090）+ Grafana（默认 3300，
   可用 `GB_GRAFANA_PORT` 覆盖），自动挂好数据源 `gb-prometheus` 和看板《gb_server 运行总览》《Go 服务运行总览》。
 - 上线步骤与验收命令：[监控栈上线清单](../../deploy/MONITORING_CHECKLIST.md)；
@@ -133,9 +192,10 @@ curl -s -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/metric
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/admin_server_test.cpp` | 真实回环 HTTP：探针 200/503、Bearer 401、`/metrics`、`/version`、`/admin/log/level`、404 |
-| `tests/unit/admin_config_test.cpp` | admin 配置加载、token 校验 |
-| `tests/unit/metrics_test.cpp` | Counter/Gauge/Histogram、标签与转义、HELP、类型冲突、并发 |
-| `tests/unit/metrics_instrumentation_test.cpp` | 回环 TCP 的连接/消息/字节计数、断链回落、RPC 失败、NATS 丢弃 |
-| `tests/unit/trace_test.cpp` | trace 生成/校验/归一化、`ScopedTrace` 嵌套、`WrapCallback`、`LOG_*` 前缀、HTTP 头透传 |
-| `tests/unit/log_config_test.cpp` | 日志级别解析、`log:` 段与非法配置、路径规则、运行时改级别 |
+| `tests/unit/observability/admin_server_test.cpp` | 真实回环 HTTP：探针 200/503、Bearer 401、`/metrics`、`/version`、`/admin/log/level`、404 |
+| `tests/unit/observability/admin_config_test.cpp` | admin 配置加载、token 校验 |
+| `tests/unit/observability/metrics_test.cpp` | Counter/Gauge/Histogram、标签与转义、HELP、类型冲突、并发 |
+| `tests/unit/observability/metric_groups_test.cpp` | 指标分组类的指标名、标签、`# HELP` 契约（注入独立 `Registry` 隔离）；分片注册表并发写入与渲染 |
+| `tests/unit/observability/metrics_instrumentation_test.cpp` | 回环 TCP 的连接/消息/字节计数、断链回落、RPC 失败、NATS 丢弃 |
+| `tests/unit/observability/trace_test.cpp` | trace 生成/校验/归一化、`ScopedTrace` 嵌套、`WrapCallback`、`LOG_*` 前缀、HTTP 头透传 |
+| `tests/unit/log/log_config_test.cpp` | 日志级别解析、`log:` 段与非法配置、路径规则、运行时改级别 |

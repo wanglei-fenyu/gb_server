@@ -20,8 +20,8 @@ void NatsAsyncRequestImpl(const std::string&          subject,
         return;
 
     Meta meta{};
-    if (meta_bytes.size() >= sizeof(meta))
-        std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+    if (meta_bytes.size() >= kMetaWireSize)
+        std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
 
     std::vector<uint8_t> data(data_str.begin(), data_str.end());
     auto cb_ptr = std::make_shared<sol::main_function>(std::move(callback));
@@ -155,8 +155,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
            const std::vector<uint8_t>& meta_bytes,
            const std::string&          data_str) {
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             std::vector<uint8_t> data(data_str.begin(), data_str.end());
             NatsManager::Instance()->Publish(subject, meta, data);
         },
@@ -171,8 +171,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 return;
             }
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             NatsManager::Instance()->Publish(subject, meta, *msg);
         },
         // msgpack 变参变体
@@ -180,8 +180,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
            const std::vector<uint8_t>& meta_bytes,
            sol::variadic_args           args) {
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             auto data = gb::msgpack::pack(args);
             NatsManager::Instance()->Publish(subject, meta, data);
         }
@@ -198,8 +198,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
            const std::vector<uint8_t>& meta_bytes,
            const std::string&          data_str) {
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             std::vector<uint8_t> data(data_str.begin(), data_str.end());
             NatsManager::Instance()->Reply(reply_to, meta, data);
         },
@@ -214,8 +214,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
                 return;
             }
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             NatsManager::Instance()->Reply(reply_to, meta, *msg);
         },
         // msgpack 变参变体
@@ -223,8 +223,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
            const std::vector<uint8_t>& meta_bytes,
            sol::variadic_args           args) {
             Meta meta{};
-            if (meta_bytes.size() >= sizeof(meta))
-                std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+            if (meta_bytes.size() >= kMetaWireSize)
+                std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
             auto data = gb::msgpack::pack(args);
             NatsManager::Instance()->Reply(reply_to, meta, data);
         }
@@ -456,8 +456,8 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         auto cb_ptr = std::make_shared<sol::main_function>(std::move(callback));
 
         Meta meta{};
-        if (meta_bytes.size() >= sizeof(meta))
-            std::memcpy(&meta, meta_bytes.data(), sizeof(meta));
+        if (meta_bytes.size() >= kMetaWireSize)
+            std::memcpy(&meta, meta_bytes.data(), kMetaWireSize);
 
         std::vector<uint8_t> req_data(req_payload.begin(), req_payload.end());
         sol::state_view lua(scriptPtr->lua_state());

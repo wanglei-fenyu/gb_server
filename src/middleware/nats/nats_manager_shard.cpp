@@ -1,0 +1,145 @@
+// 进程级分片订阅：槽位登记、编号登记与统一激活。
+#include "nats_manager_internal.h"
+
+NAMESPACE_BEGIN(gb)
+
+// ── 进程级分片订阅 ───────────────────────────────────────────────
+
+void NatsManager::RegisterShardSlot(const std::string& subject,
+                                    const std::string& queue,
+                                    size_t             worker_index,
+                                    NatsShardKeyFn     key_of,
+                                    NatsHandler        handler)
+{
+    if (worker_index >= kMaxWorkerSlots)
+    {
+        LOG_ERROR("[NatsManager] RegisterShardSlot '{}' worker_index {} out of range (max {})",
+                  subject, worker_index, kMaxWorkerSlots - 1);
+        return;
+    }
+    if (!handler)
+        return;
+
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        auto& entry = sharded_subs_[ShardSubMapKey(queue, subject)];
+        if (!entry)
+        {
+            entry            = std::make_shared<NatsShardSub>();
+            entry->subject   = subject;
+            entry->queue     = queue;
+        }
+        std::lock_guard<std::mutex> slot_lock(entry->mutex);
+        if (key_of && !entry->key_of)
+            entry->key_of = std::move(key_of);
+        entry->handlers.RegisterDefault(worker_index, std::move(handler));
+    }
+
+    // 单测/无 Normal Worker 环境：无需等待 App::OnStartup 批量激活，登记即建立订阅。
+    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+        ActivateSharded();
+}
+
+void NatsManager::RegisterShardTypeHandler(const std::string& subject,
+                                           const std::string& queue,
+                                           size_t             worker_index,
+                                           uint32_t           message_type,
+                                           NatsHandler        handler,
+                                           NatsShardKeyFn     key_of)
+{
+    if (worker_index >= kMaxWorkerSlots)
+    {
+        LOG_ERROR("[NatsManager] RegisterShardTypeHandler '{}' worker_index {} out of range (max {})",
+                  subject, worker_index, kMaxWorkerSlots - 1);
+        return;
+    }
+    if (!handler)
+        return;
+
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        auto& entry = sharded_subs_[ShardSubMapKey(queue, subject)];
+        if (!entry)
+        {
+            entry          = std::make_shared<NatsShardSub>();
+            entry->subject = subject;
+            entry->queue   = queue;
+        }
+        if (key_of && !entry->key_of)
+            entry->key_of = std::move(key_of);
+        entry->handlers.RegisterType(worker_index, message_type, std::move(handler));
+    }
+
+    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+        ActivateSharded();
+}
+
+void NatsManager::ActivateSharded()
+{
+    if (!connected_.load(std::memory_order_acquire))
+    {
+        bool pending = false;
+        {
+            std::lock_guard<std::mutex> lock(sharded_mutex_);
+            for (const auto& kv : sharded_subs_)
+            {
+                if (!kv.second->active.load(std::memory_order_acquire))
+                {
+                    pending = true;
+                    break;
+                }
+            }
+        }
+        if (pending)
+            LOG_WARN("[NatsManager] NATS 未连接，{} 个分片订阅待连接后激活", sharded_subs_.size());
+        return;
+    }
+
+    std::vector<std::shared_ptr<NatsShardSub>> pending;
+    {
+        std::lock_guard<std::mutex> lock(sharded_mutex_);
+        for (auto& kv : sharded_subs_)
+        {
+            if (kv.second && !kv.second->active.load(std::memory_order_acquire))
+                pending.push_back(kv.second);
+        }
+    }
+    if (pending.empty())
+        return;
+
+    for (auto& sub : pending)
+    {
+        auto ctx         = std::make_unique<NatsSubCtx>();
+        ctx->worker_index = 0;
+        ctx->sub_id      = 0;
+        ctx->shard_sub   = sub;
+
+        natsSubscription* nats_sub = nullptr;
+        natsStatus        s        = NATS_OK;
+        if (sub->queue.empty())
+            s = natsConnection_Subscribe(&nats_sub, conn_, sub->subject.c_str(),
+                                         &NatsManager::OnNatsSubMsg, ctx.get());
+        else
+            s = natsConnection_QueueSubscribe(&nats_sub, conn_, sub->subject.c_str(),
+                                              sub->queue.c_str(),
+                                              &NatsManager::OnNatsSubMsg, ctx.get());
+        if (s != NATS_OK)
+        {
+            LOG_ERROR("[NatsManager] sharded subscribe '{}'{} failed: {}",
+                      sub->subject, sub->queue.empty() ? "" : " (queue=" + sub->queue + ")",
+                      natsStatus_GetText(s));
+            continue;
+        }
+
+        const size_t slots = sub->handlers.EntryCount();
+        sub->active.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
+            sub_ctxs_.push_back(std::move(ctx));
+        }
+        LOG_INFO("[NatsManager] sharded-subscribed '{}'{} shards={}",
+                 sub->subject, sub->queue.empty() ? "" : " queue='" + sub->queue + "'", slots);
+    }
+}
+
+NAMESPACE_END

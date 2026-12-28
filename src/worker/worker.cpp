@@ -1,6 +1,5 @@
 #include "worker.h"
 #include "log/log.h"
-#include "observability/metrics.h"
 #include "script/register_script.h"
 #include "script/lua_sandbox.h"
 #include "script/lua_reload.h"
@@ -13,40 +12,8 @@
 #include "network/rpc/rpc_call.h"
 #include "worker/worker_manager.h"
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <time.h>
-#endif
-
 namespace gb
 {
-namespace
-{
-
-/// 当前线程的累计 CPU 时间（纳秒），用于计算线程 CPU 占用率。
-uint64_t CurrentThreadCpuTimeNs()
-{
-#if defined(_WIN32)
-    FILETIME creation{}, exit{}, kernel{}, user{};
-    if (!::GetThreadTimes(::GetCurrentThread(), &creation, &exit, &kernel, &user))
-        return 0;
-    ULARGE_INTEGER k{}, u{};
-    k.LowPart  = kernel.dwLowDateTime;
-    k.HighPart = kernel.dwHighDateTime;
-    u.LowPart  = user.dwLowDateTime;
-    u.HighPart = user.dwHighDateTime;
-    // FILETIME 单位为 100ns
-    return (k.QuadPart + u.QuadPart) * 100ULL;
-#else
-    timespec ts{};
-    if (::clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) != 0)
-        return 0;
-    return static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
-#endif
-}
-
-} // namespace
 
 Worker::Worker(WorkerType type)
 	: worker_type_(type)
@@ -66,6 +33,7 @@ void Worker::Init(uint32_t id, size_t index)
     thread_id_ = id;
     index_     = index;
     index_label_ = std::to_string(index);
+    metrics_ = std::make_unique<metrics::WorkerMetrics>(index_label_);
     executor_  = std::make_shared<WorkerExecutor>(weak_from_this(), false);
     async_executor_ = std::make_shared<GbAsyncExecutor>(executor_);
 }
@@ -161,61 +129,14 @@ void Worker::ProcessFrame(float elapsed)
     if (ticks >= kMaxTicksPerFrame)
         tick_accum_ms_ = 0.0f; // spiral 保护：丢弃积压，防死亡螺旋
 
-    // 队列/过载/RPC 挂起指标（每帧采样一次，开销可忽略）
-    if (!index_label_.empty())
+    // 指标采样封装在 WorkerMetrics（每帧队列/过载/RPC，1s 窗口 CPU/帧耗时）
+    if (metrics_)
     {
-        auto& reg = gb::metrics::Registry::Instance();
-        reg.SetGauge("gb_worker_queue_depth", {{"worker", index_label_}},
-                     static_cast<double>(events_.size_approx()));
-        reg.SetGauge("gb_worker_overloaded", {{"worker", index_label_}},
-                     overloaded_.load(std::memory_order_acquire) ? 1.0 : 0.0);
-        reg.SetGauge("gb_worker_pending_rpcs", {{"worker", index_label_}},
-                     static_cast<double>(pending_rpcs_.size()));
-
-        // 线程运行指标：窗口内只累加，满 1s 再一次性写入 Registry，避免每帧锁竞争
         const double frame_ms = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - frame_begin).count();
-        ++metrics_frames_in_window_;
-        metrics_frame_ms_sum_ += frame_ms;
-        metrics_frame_ms_max_ = std::max(metrics_frame_ms_max_, frame_ms);
-
-        const uint64_t cpu_ns = CurrentThreadCpuTimeNs();
-        if (metrics_window_start_ == std::chrono::steady_clock::time_point::min())
-        {
-            metrics_window_start_ = frame_begin;
-            metrics_last_cpu_ns_  = cpu_ns;
-        }
-        else
-        {
-            const auto window_elapsed = frame_begin - metrics_window_start_;
-            if (window_elapsed >= std::chrono::seconds(1))
-            {
-                const double wall_sec = std::chrono::duration<double>(window_elapsed).count();
-                const double cpu_delta_sec =
-                    cpu_ns > metrics_last_cpu_ns_
-                        ? static_cast<double>(cpu_ns - metrics_last_cpu_ns_) / 1e9
-                        : 0.0;
-                const double cpu_percent = wall_sec > 0.0
-                    ? std::clamp(cpu_delta_sec / wall_sec * 100.0, 0.0, 100.0)
-                    : 0.0;
-                reg.SetGauge("gb_worker_cpu_percent", {{"worker", index_label_}}, cpu_percent);
-                reg.SetGauge("gb_worker_tasks_per_second", {{"worker", index_label_}},
-                             metrics_tasks_in_window_ / wall_sec);
-                reg.SetGauge("gb_worker_frame_avg_ms", {{"worker", index_label_}},
-                             metrics_frames_in_window_ > 0
-                                 ? metrics_frame_ms_sum_ / static_cast<double>(metrics_frames_in_window_)
-                                 : 0.0);
-                reg.SetGauge("gb_worker_frame_max_ms", {{"worker", index_label_}},
-                             metrics_frame_ms_max_);
-
-                metrics_window_start_     = frame_begin;
-                metrics_last_cpu_ns_      = cpu_ns;
-                metrics_tasks_in_window_  = 0;
-                metrics_frames_in_window_ = 0;
-                metrics_frame_ms_sum_     = 0.0;
-                metrics_frame_ms_max_     = 0.0;
-            }
-        }
+        metrics_->SampleFrame(events_.size_approx(),
+                              overloaded_.load(std::memory_order_acquire),
+                              pending_rpcs_.size(), frame_ms);
     }
 }
 
@@ -286,7 +207,8 @@ int Worker::OnUpdate(float elapsed)
     {
         if (func)
             func();
-        ++metrics_tasks_in_window_;
+        if (metrics_)
+            metrics_->OnTaskExecuted();
     }
 
     // 背压恢复：过载后排干到低水位以下，标记健康并通知恢复回调

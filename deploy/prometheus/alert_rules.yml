@@ -35,6 +35,126 @@ groups:
           summary: "{{ $labels.app }} 限流频繁触发"
           description: "5 分钟内触发限流超过 20 次，请确认来源 IP 分布或调整限流阈值。"
 
+      # ── 依赖连通性：断连会直接导致请求失败或消息丢失 ──
+      - alert: GbServerNatsDisconnected
+        expr: gb_nats_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance_name }} NATS 断开"
+          description: "gb_nats_connected=0 已持续 2 分钟，发布消息会被丢弃、RPC 与分片转发受影响，检查 NATS 集群与 gb_nats_disconnects_total。"
+
+      - alert: GbServerRedisDisconnected
+        expr: gb_redis_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance_name }} Redis 连接全部断开"
+          description: "gb_redis_connected=0 已持续 2 分钟，会话/缓存读写失败，检查 Redis 与 gb_redis_reconnect_attempts_total。"
+
+      - alert: GbServerPgDisconnected
+        expr: gb_pg_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance_name }} PostgreSQL 连接全部断开"
+          description: "gb_pg_connected=0 已持续 2 分钟，DB 请求失败，检查数据库与 gb_pg_reconnect_attempts_total。"
+
+      - alert: GbServerEtcdDisconnected
+        expr: gb_etcd_connected == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} etcd 断开"
+          description: "gb_etcd_connected=0 已持续 2 分钟，服务发现/租约受影响，检查 etcd 集群与 gb_etcd_connect_failures_total。"
+
+      - alert: GbServerReconnectStorm
+        expr: increase(gb_nats_disconnects_total[5m]) + increase(gb_redis_reconnect_attempts_total[5m]) + increase(gb_pg_reconnect_attempts_total[5m]) > 10
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} 依赖连接反复重连"
+          description: "5 分钟内 NATS 断连 + Redis/PG 重连尝试合计超过 10 次，通常是依赖抖动或网络不稳。"
+
+      # ── 过载与背压 ──
+      - alert: GbServerWorkerOverloaded
+        expr: max by (app, instance_name) (gb_worker_overloaded) == 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance_name }} Worker 持续过载"
+          description: "gb_worker_overloaded=1 已持续 2 分钟，结合 gb_worker_queue_depth / gb_worker_frame_max_ms / gb_worker_cpu_percent 定位分片。"
+
+      - alert: GbServerBackpressurePaused
+        expr: gb_backpressure_paused_sessions > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} 会话背压暂停"
+          description: "有会话因下游积压被暂停读取达 2 分钟，检查 gb_worker_queue_depth 与下游处理速度。"
+
+      # ── 错误率与丢弃 ──
+      - alert: GbServerMessageDroppedBurst
+        expr: sum by (app, instance_name) (increase(gb_messages_dropped_total[5m])) > 50
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} 消息丢弃激增"
+          description: "5 分钟内 gb_messages_dropped_total 增长超过 50，按 reason 标签区分 invalid_meta / no_handler / no_rpc_handler / unknown_worker。"
+
+      - alert: GbServerRpcTimeoutRate
+        expr: increase(gb_rpc_timeout_total[5m]) / clamp_min(increase(gb_rpc_calls_total[5m]), 1) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} RPC 超时率偏高"
+          description: "5 分钟内 RPC 超时占调用数超过 5%，结合 gb_rpc_duration_seconds 与对端 Worker 状态排查。"
+
+      - alert: GbServerRpcFailureBurst
+        expr: increase(gb_rpc_failed_total[5m]) + increase(gb_rpc_cancelled_total[5m]) > 20
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} RPC 失败/取消激增"
+          description: "5 分钟内 gb_rpc_failed_total + gb_rpc_cancelled_total 增长超过 20，检查对端进程与网络。"
+
+      - alert: GbServerSendFailureBurst
+        expr: increase(gb_messages_send_failed_total[5m]) > 20
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} 消息发送失败激增"
+          description: "5 分钟内 gb_messages_send_failed_total 增长超过 20，通常是连接半开或对端关闭。"
+
+      - alert: GbServerNatsPublishDroppedBurst
+        expr: sum by (app, instance_name) (increase(gb_nats_messages_dropped_total[5m])) > 20
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} NATS 发布丢弃激增"
+          description: "5 分钟内 gb_nats_messages_dropped_total 增长超过 20，检查 NATS 连接状态与 reason 标签。"
+
+      - alert: GbServerLuaReloadFailed
+        expr: increase(gb_lua_reload_total{result="fail"}[15m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance_name }} Lua 热重载失败"
+          description: "15 分钟内出现 result=fail 的热重载，脚本仍停留在 last-good 版本，检查 /admin/lua/status 与日志。"
+
   - name: gb_go
     rules:
       - alert: GbGoTargetDown

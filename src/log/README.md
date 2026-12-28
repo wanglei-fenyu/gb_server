@@ -76,4 +76,4 @@ Go 服务在 `go_http` 端口提供同名 `GET/POST /admin/log/level`（同一 B
 - 登录成功日志只记录来源 IP，**不打印含密码的请求体**。
 - audit 类日志统一格式：`[Admin] op=<op> remote=<ip> result=ok|fail|bad_request`。
 
-相关测试：`tests/unit/log_config_test.cpp`、`tests/unit/trace_test.cpp`（`LOG_*` 前缀）。
+相关测试：`tests/unit/log/log_config_test.cpp`、`tests/unit/observability/trace_test.cpp`（`LOG_*` 前缀）。

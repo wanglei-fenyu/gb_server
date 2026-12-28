@@ -3,7 +3,10 @@
 #
 # 目录结构：
 #   common/      公共测试辅助（main、回环服务器、客户端、断言/等待工具）
-#   unit/        单元测试（tag: [unit]）
+#   unit/        单元测试（tag: [unit]），按 src 模块分子目录：
+#     app/ buffer/ config/ ctrl/ log/ middleware/ misc/ msgpack/
+#     observability/ security/ server/ timer/ worker/
+#     network/http/ network/io/ network/router/ network/rpc/
 #   microbench/  微基准    （tag: [microbench]）
 #   macrobench/  宏基准    （tag: [macrobench]）
 #   lua/         Lua 绑定测试（Catch2 入口 + 自研 Lua 框架）

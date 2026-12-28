@@ -111,10 +111,10 @@ curl -s -X POST http://127.0.0.1:20100/api/login \
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/password_hasher_test.cpp` | Argon2id 往返、PHC 前缀、旧 MD5 兼容与 `OkNeedsRehash`、`DummyHash`、用户名/密码规则 |
-| `tests/unit/session_token_test.cpp` | token 生成格式、SHA-256 哈希、格式校验、常量时间比较 |
-| `tests/unit/rate_limiter_test.cpp` | 固定窗口计数、过期重置、key 上限、非法参数 |
-| `tests/unit/config_value_test.cpp` | `env:` / `file:` / 字面量解析、空值拒绝、文件尾部换行 |
-| `tests/unit/admin_config_test.cpp` | token 缺失/过短、admin 开关、配置校验 |
-| `tests/unit/admin_server_test.cpp` | 探针、Bearer 401/200、`/version`、日志级别修改 |
+| `tests/unit/security/password_hasher_test.cpp` | Argon2id 往返、PHC 前缀、旧 MD5 兼容与 `OkNeedsRehash`、`DummyHash`、用户名/密码规则 |
+| `tests/unit/security/session_token_test.cpp` | token 生成格式、SHA-256 哈希、格式校验、常量时间比较 |
+| `tests/unit/security/rate_limiter_test.cpp` | 固定窗口计数、过期重置、key 上限、非法参数 |
+| `tests/unit/config/config_value_test.cpp` | `env:` / `file:` / 字面量解析、空值拒绝、文件尾部换行 |
+| `tests/unit/observability/admin_config_test.cpp` | token 缺失/过短、admin 开关、配置校验 |
+| `tests/unit/observability/admin_server_test.cpp` | 探针、Bearer 401/200、`/version`、日志级别修改 |
 | `tests/lua/unit/config_validation_test.lua` | Lua 侧 Redis/PG 配置校验 |

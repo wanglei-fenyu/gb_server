@@ -18,7 +18,7 @@
 
 ```
 TCP/KCP 收到字节
-  └─ MessageStream 读出帧（校验帧头）→ 解码 30 字节 Meta → ReadMeta 校验
+  └─ MessageStream 读出帧（校验帧头）→ 解码 Meta（固定 30 字节）→ ReadMeta 校验
        └─ NetworkManager::Dispatch 按 Meta::mode 分三路：
             Msg(0)      → Router::ResolveWorkerIndex → 对应 Worker 的 ListenMap → 业务回调
             Request(1)  → 同上，走 RpcInterfaceMap，处理完按原路回 Response
@@ -27,7 +27,7 @@ TCP/KCP 收到字节
 
 - **Worker 槽位**：`Meta` 里的目标工作线程由 `Router::ResolveWorkerIndex(type, uid)` 决定；`uid == 0` 是系统消息，落主线程（槽位 0）；未注册处理器时也回退槽位 0。
 - **玩家消息分片**：同一玩家（或同一场景实体）始终落到同一个 Worker，TCP 与 NATS 入站统一由 `Router::ResolveWorkerIndex(type, uid)` 决策（Stateless 等价 `key % N`，Stateful 查实体路由表），见 [NATS 路由规范・多 Worker 怎么分片](../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
-- **丢弃有原因**：`gb_messages_dropped_total{reason}`，取值 `invalid_meta / no_handler / no_rpc_handler / unknown_worker`。
+- **丢弃有原因**：`gb_messages_dropped_total{reason}`，取值 `invalid_meta / no_worker / no_handler / no_rpc_handler / unknown_worker`。
 
 ## 帧校验规则（`message_header.h` / `message_meta.h`）
 
@@ -40,8 +40,10 @@ inline constexpr int64_t MESSAGE_MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // meta + 
 `ValidateMessageHeader(header, &reason)` 依次检查：魔数 == 322122、`meta_size/data_size >= 0`、`message_size > 0`、
 `meta_size <= 1024`、`message_size <= 16MB`、`data_size <= 16MB - meta_size`、`meta_size + data_size == message_size`。
 
-`ReadMeta(input, meta, meta_size)` 要求 `meta_size == sizeof(Meta)`（30 字节，`#pragma pack(1)`：
-`MsgMode(1) + user_unique_id(8) + type(4) + compress_type(1) + method(8) + sequence(8)`）。
+`ReadMeta(input, meta, meta_size)` 只接受固定长度（`#pragma pack(1)`）：
+`kMetaWireSize = sizeof(Meta) = 30`（`MsgMode(1) + user_unique_id(8) + type(4) + compress_type(1) + method(8) + sequence(8)`）。
+TCP/KCP 帧与 NATS 载荷前缀都是这 30 字节，长度单一；trace 不走 Meta，NATS 侧走消息头
+`X-Trace-Id`，TCP/KCP 帧不传播帧内 trace（见 [可观测模块](../observability/README.md)）。
 
 **约定**：传输层允许 `meta_size = 0` 的纯数据帧，但这类帧进不了业务分发（`ReadMeta` 失败 → 断链）；
 任何校验失败都必须断开连接，不能继续解析后面的字节，避免畸形包拖死进程。
@@ -79,8 +81,8 @@ inline constexpr int64_t MESSAGE_MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // meta + 
 
 | 改动 | 用例 |
 |---|---|
-| 帧头 / Meta | `tests/unit/protocol_test.cpp`、`tests/unit/framing_test.cpp` |
-| 背压 / 流控 | `tests/unit/flow_controller_test.cpp`、`metrics_instrumentation_test.cpp` |
+| 帧头 / Meta | `tests/unit/network/protocol_test.cpp`、`tests/unit/network/framing_test.cpp` |
+| 背压 / 流控 | `tests/unit/network/flow_controller_test.cpp`、`metrics_instrumentation_test.cpp` |
 | 路由表 / 分片 | `route_table_test.cpp`、`route_test.cpp`、`sharding_test.cpp` |
 | 连接与收发指标 | `metrics_test.cpp`、`metrics_instrumentation_test.cpp` |
 | 吞吐性能 | `tests/microbench/`、`tests/macrobench/echo_bench.cpp` |

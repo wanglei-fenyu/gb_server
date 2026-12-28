@@ -161,8 +161,9 @@ docker compose -f deploy/grafana/docker-compose.yml ps
   （同样 host 网络，数据源预置指向 `http://127.0.0.1:9091`）。
 - 该 compose 只起**监控栈**，不包含 `gb_server` 进程与 Redis/PG/NATS/etcd。
 - `GB_GRAFANA_PASSWORD` / `GB_GRAFANA_PORT` 等 env 仅在重建容器时生效（`up -d` 会重建，`restart` 不会）。
-- 多实例：`prometheus.yml` 已列出 game/scene/gateway 的 1、2 号实例 admin 端口（30200/30201、30300/30301、30400/30401）；
-  只跑单实例时 2 号 target 会 down，删掉对应 target 即可。完整清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
+- 多实例：`prometheus.yml` 已列出 game/gateway 的 1、2 号实例 admin 端口（30200/30201、30400/30401）
+  以及 scene1（30300）；当前 LAYOUT 没有 scene2，所以 30301 不在 targets 里（共 6 个 C++ + 3 个 Go = 9 个）。
+  只跑单实例时 game2/gateway2 的 target 会 down，删掉对应 target 即可。完整清单见 [监控栈上线操作清单](../MONITORING_CHECKLIST.md)。
 
 验收：
 

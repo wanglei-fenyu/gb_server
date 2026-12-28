@@ -99,8 +99,9 @@ static void register_net(std::shared_ptr<Script>& scriptPtr)
         meta.method         = meta_tbl.get_or<uint64_t>("method", 0);
         meta.sequence       = meta_tbl.get_or<uint64_t>("sequence", 0);
         meta.compress_type  = static_cast<CompressType>(meta_tbl.get_or("compress_type", 0));
-        std::vector<uint8_t> out(sizeof(meta));
-        std::memcpy(out.data(), &meta, sizeof(meta));
+        // 与 NATS 载荷一致：固定输出 30 字节前缀，trace 走 NATS 消息头。
+        std::vector<uint8_t> out(kMetaWireSize);
+        std::memcpy(out.data(), &meta, kMetaWireSize);
         return out;
     };
 
@@ -108,8 +109,8 @@ static void register_net(std::shared_ptr<Script>& scriptPtr)
     // 二进制字节 -> Lua table
     network["ParseMeta"] = [scriptPtr](const std::vector<uint8_t>& data) -> sol::table {
         Meta meta{};
-        if (data.size() >= sizeof(meta))
-            std::memcpy(&meta, data.data(), sizeof(meta));
+        if (data.size() >= kMetaWireSize)
+            std::memcpy(&meta, data.data(), kMetaWireSize);
         sol::state_view lua(scriptPtr->lua_state());
         sol::table tbl = lua.create_table();
         tbl["mode"]            = static_cast<int>(meta.mode);

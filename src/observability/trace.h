@@ -6,6 +6,7 @@
 //   - 传播：
 //       HTTP  请求头/响应头 X-Trace-Id（服务端读取并回写，客户端自动附带当前值）；
 //       NATS  消息头 X-Trace-Id（发布时自动附带，订阅/收件箱回调时还原上下文）；
+//       RPC    响应/超时/取消回调由 RpcCall 还原（响应帧优先用 Meta 里的 trace）；
 //       异步  通过 WrapCallback 在提交时捕获、回调执行时还原（Redis/PG 中间件内置）。
 //   - 日志：LOG_* 宏在 trace 上下文非空时自动加 "tid=<id>| " 前缀；
 //           无上下文时不加前缀，保持历史日志格式不变。
@@ -59,6 +60,22 @@ public:
 
 private:
     std::string previous_;
+};
+
+/// 仅当 id 非空时建立 trace 作用域；为空则完全保持当前线程上下文不变。
+/// 用于跨线程还原「可选」trace_id（RPC 超时/取消无响应帧）。
+class ScopedTraceOptional
+{
+public:
+    explicit ScopedTraceOptional(std::string id);
+    ~ScopedTraceOptional();
+
+    ScopedTraceOptional(const ScopedTraceOptional&) = delete;
+    ScopedTraceOptional& operator=(const ScopedTraceOptional&) = delete;
+
+private:
+    std::string previous_;
+    bool        active_{false};
 };
 
 /// 把回调包装为“在提交线程捕获当前 trace_id、在执行线程还原”的版本。

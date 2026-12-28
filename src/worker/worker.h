@@ -1,6 +1,7 @@
 #pragma once
 #include "define/def.h"
 #include "define/define.h"
+#include "observability/metric_worker.h"
 #include <functional>
 #include "script/script.h"
 #include "misc/singleton.h"
@@ -204,14 +205,8 @@ private:
     /// 过载恢复回调（在 Worker 帧循环排干后调用）
     std::function<void()> recovered_callback_;
 
-    /// ── 线程运行指标（每 1s 窗口汇总一次写入 Registry，避免每帧加锁）──
-    std::chrono::steady_clock::time_point metrics_window_start_{
-        std::chrono::steady_clock::time_point::min()};
-    uint64_t metrics_last_cpu_ns_     = 0;
-    uint64_t metrics_tasks_in_window_ = 0;
-    uint64_t metrics_frames_in_window_ = 0;
-    double   metrics_frame_ms_sum_    = 0.0;
-    double   metrics_frame_ms_max_    = 0.0;
+    /// 本 Worker 专属的运行指标采集器（Init 时按 index_label_ 创建，仅所属线程访问）
+    std::unique_ptr<metrics::WorkerMetrics> metrics_;
 };
 
 using WorkerPtr = std::shared_ptr<Worker>;

@@ -9,6 +9,7 @@
 // 回 pong 只做一次 Send，不查库、不查花名册，走最轻量路径。
 // ============================================================================
 #include "game_link_manager.h"
+#include "observability/metric_gateway.h"
 #include "gateway_route.h"
 #include "gateway_state.h"
 
@@ -78,6 +79,7 @@ private:
     void Drop(const std::string& reason, uint64_t player_id);
 
     Deps deps_;
+    gb::metrics::GatewayMetrics metrics_;
 };
 
 } // namespace gb::gateway

@@ -2,7 +2,6 @@
 
 #include "middleware/postgres/db_result.h"
 #include "middleware/postgres/db_value.h"
-#include "observability/metrics.h"
 #include "security/password_hasher.h"
 #include "security/token.h"
 #include "log/log.h"
@@ -16,10 +15,12 @@ namespace gb::db
 AuthService::AuthService(std::shared_ptr<gb::PgConnection> db,
                          RedisConnectionPool* redis,
                          std::shared_ptr<IGatewayDirectory> gateways,
-                         int64_t session_ttl_sec)
+                         int64_t session_ttl_sec,
+                         gb::metrics::AuthMetrics metrics)
     : db_(std::move(db)), redis_(redis),
       gateways_(std::move(gateways)),
-      session_ttl_sec_(session_ttl_sec)
+      session_ttl_sec_(session_ttl_sec),
+      metrics_(std::move(metrics))
 {
 }
 
@@ -73,7 +74,7 @@ void AuthService::Register(const std::string& username, const std::string& passw
                         if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                         return;
                     }
-                    gb::metrics::Registry::Instance().Inc("gb_auth_register_total");
+                    metrics_.OnRegistered();
 
                     // players 初始记录：注册即分配玩家 ID，登录时 game 才能加载数据
                     std::vector<gb::DbValue> p{gb::DbValue(static_cast<int64_t>(player_id)),
@@ -138,7 +139,7 @@ void AuthService::Login(const std::string& username, const std::string& password
             {
                 gb::security::PasswordHasher::Verify(password,
                     gb::security::PasswordHasher::DummyHash());
-                gb::metrics::Registry::Instance().Inc("gb_auth_login_failed_total");
+                metrics_.OnLoginFailed();
                 if (cb) cb(LoginResult{AuthCode::InvalidCredentials, CodeName(AuthCode::InvalidCredentials)});
                 return;
             }
@@ -147,7 +148,7 @@ void AuthService::Login(const std::string& username, const std::string& password
             const auto  vr = gb::security::PasswordHasher::Verify(password, stored);
             if (vr == gb::security::PasswordVerifyResult::Failed)
             {
-                gb::metrics::Registry::Instance().Inc("gb_auth_login_failed_total");
+                metrics_.OnLoginFailed();
                 if (cb) cb(LoginResult{AuthCode::InvalidCredentials, CodeName(AuthCode::InvalidCredentials)});
                 return;
             }
@@ -220,14 +221,14 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
                         return;
                     }
                     c2->AsyncSetEx("session_user:" + username, token_hash, ttl,
-                        [cb, token, gateway, ttl, player_id](RedisError e2) {
+                        [this, cb, token, gateway, ttl, player_id](RedisError e2) {
                             if (e2)
                             {
                                 if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
                                 return;
                             }
-                            gb::metrics::Registry::Instance().Inc("gb_auth_login_success_total");
-                            gb::metrics::Registry::Instance().Inc("gb_auth_session_issued_total");
+                            metrics_.OnLoginSuccess();
+                            metrics_.OnSessionIssued();
                             LoginResult r;
                             r.code        = AuthCode::Ok;
                             r.message     = "ok";

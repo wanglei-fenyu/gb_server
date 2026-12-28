@@ -1,7 +1,9 @@
 #include "observability/metrics.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <utility>
+#include <vector>
 
 namespace gb::metrics
 {
@@ -88,6 +90,18 @@ const char* KindName(int kind)
     }
 }
 
+/// FNV-1a：同一指标名恒定落在同一分片。
+size_t HashName(std::string_view name)
+{
+    uint64_t h = 14695981039346656037ULL;
+    for (const unsigned char c : name)
+    {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    return static_cast<size_t>(h);
+}
+
 } // namespace
 
 Registry& Registry::Instance()
@@ -96,14 +110,25 @@ Registry& Registry::Instance()
     return instance;
 }
 
-Registry::Family* Registry::AcquireFamily(const std::string& name, Kind kind)
+Registry::Shard& Registry::ShardFor(std::string_view name)
 {
-    auto it = families_.find(name);
-    if (it == families_.end())
+    return shards_[HashName(name) & (kShardCount - 1)];
+}
+
+const Registry::Shard& Registry::ShardFor(std::string_view name) const
+{
+    return shards_[HashName(name) & (kShardCount - 1)];
+}
+
+Registry::Family* Registry::AcquireFamily(std::map<std::string, Family>& families,
+                                          const std::string& name, Kind kind)
+{
+    auto it = families.find(name);
+    if (it == families.end())
     {
         Family f;
         f.kind = kind;
-        it     = families_.emplace(name, std::move(f)).first;
+        it     = families.emplace(name, std::move(f)).first;
     }
     else if (it->second.kind != kind)
     {
@@ -122,8 +147,9 @@ void Registry::Inc(std::string_view name, std::initializer_list<Label> labels, d
     if (name.empty() || delta < 0.0)
         return;
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    Family* fam = AcquireFamily(std::string(name), Kind::Counter);
+    Shard&            shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    Family* fam = AcquireFamily(shard.families, std::string(name), Kind::Counter);
     if (!fam)
         return;
     fam->values[key] += delta;
@@ -139,8 +165,9 @@ void Registry::SetGauge(std::string_view name, std::initializer_list<Label> labe
     if (name.empty())
         return;
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    Family* fam = AcquireFamily(std::string(name), Kind::Gauge);
+    Shard&            shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    Family* fam = AcquireFamily(shard.families, std::string(name), Kind::Gauge);
     if (!fam)
         return;
     fam->values[key] = value;
@@ -156,8 +183,9 @@ void Registry::Observe(std::string_view name, std::initializer_list<Label> label
     if (name.empty() || !(seconds >= 0.0))
         return;
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    Family* fam = AcquireFamily(std::string(name), Kind::Histogram);
+    Shard&            shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    Family* fam = AcquireFamily(shard.families, std::string(name), Kind::Histogram);
     if (!fam)
         return;
     auto& h = fam->histograms[key];
@@ -179,8 +207,9 @@ void Registry::SetHelp(std::string_view name, std::string_view help)
 {
     if (name.empty())
         return;
-    std::lock_guard<std::mutex> lock(mutex_);
-    helps_[std::string(name)] = std::string(help);
+    Shard& shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    shard.helps[std::string(name)] = std::string(help);
 }
 
 double Registry::CounterValue(std::string_view name) const
@@ -191,9 +220,10 @@ double Registry::CounterValue(std::string_view name) const
 double Registry::CounterValue(std::string_view name, std::initializer_list<Label> labels) const
 {
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = families_.find(std::string(name));
-    if (it == families_.end() || it->second.kind != Kind::Counter)
+    const Shard&      shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    auto it = shard.families.find(std::string(name));
+    if (it == shard.families.end() || it->second.kind != Kind::Counter)
         return 0.0;
     auto v = it->second.values.find(key);
     return v == it->second.values.end() ? 0.0 : v->second;
@@ -207,9 +237,10 @@ double Registry::GaugeValue(std::string_view name) const
 double Registry::GaugeValue(std::string_view name, std::initializer_list<Label> labels) const
 {
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = families_.find(std::string(name));
-    if (it == families_.end() || it->second.kind != Kind::Gauge)
+    const Shard&      shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    auto it = shard.families.find(std::string(name));
+    if (it == shard.families.end() || it->second.kind != Kind::Gauge)
         return 0.0;
     auto v = it->second.values.find(key);
     return v == it->second.values.end() ? 0.0 : v->second;
@@ -223,9 +254,10 @@ double Registry::HistogramCount(std::string_view name) const
 double Registry::HistogramCount(std::string_view name, std::initializer_list<Label> labels) const
 {
     const std::string key = RenderLabels(labels);
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto it = families_.find(std::string(name));
-    if (it == families_.end() || it->second.kind != Kind::Histogram)
+    const Shard&      shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    auto it = shard.families.find(std::string(name));
+    if (it == shard.families.end() || it->second.kind != Kind::Histogram)
         return 0.0;
     auto v = it->second.histograms.find(key);
     return v == it->second.histograms.end() ? 0.0 : static_cast<double>(v->second.count);
@@ -233,22 +265,48 @@ double Registry::HistogramCount(std::string_view name, std::initializer_list<Lab
 
 void Registry::Reset()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    families_.clear();
+    for (auto& shard : shards_)
+    {
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        shard.families.clear();
+    }
 }
 
 std::string Registry::Render() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    std::string out;
-    for (const auto& [name, fam] : families_)
+    // 逐分片取快照后立即释放锁，避免渲染期间阻塞全部分片的写入。
+    std::vector<Snapshot> snapshot;
+    for (const auto& shard : shards_)
     {
-        if (auto hit = helps_.find(name); hit != helps_.end())
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        for (const auto& [name, fam] : shard.families)
+        {
+            Snapshot s;
+            s.name = name;
+            s.fam  = fam;
+            if (auto hit = shard.helps.find(name); hit != shard.helps.end())
+            {
+                s.has_help = true;
+                s.help     = hit->second;
+            }
+            snapshot.push_back(std::move(s));
+        }
+    }
+    // 旧版 families_ 是 std::map，按指标名排序输出；这里保持一致。
+    std::sort(snapshot.begin(), snapshot.end(),
+              [](const Snapshot& a, const Snapshot& b) { return a.name < b.name; });
+
+    std::string out;
+    for (const auto& s : snapshot)
+    {
+        const auto& name = s.name;
+        const auto& fam  = s.fam;
+        if (s.has_help)
         {
             out += "# HELP ";
             out += name;
             out += ' ';
-            out += hit->second;
+            out += s.help;
             out += '\n';
         }
         out += "# TYPE ";

@@ -28,7 +28,7 @@ cd go_services && make build && cd ..
 # 核对布局与端口 → 后台启动 → 查看状态
 ./quick_start.sh plan
 ./quick_start.sh start -b
-./quick_start.sh status       # 期望 10/10 RUNNING（2game/2gate/2scene/1db/login/mail/chat）
+./quick_start.sh status       # 期望 9/9 RUNNING（1db/2game/1scene/2gate/login/mail/chat）
 ```
 
 端口规律：`port = port_bases[kind] + app_type * port_stride + (instance_id - 1)`，`instance_id` 从 1 开始。
@@ -40,6 +40,10 @@ cd go_services && make build && cd ..
 | scene admin | 30300 | 30301 |
 | gateway admin | 30400 | 30401 |
 | login/mail/chat go_http | 18500 / 18600 / 18700 | 各 +1 |
+
+上表是端口公式可展开的所有实例号；当前 `tools/quick_start.py` 的 LAYOUT 只起
+`db1 / game1,2 / scene1 / gateway1,2 / login1 / mail1 / chat1`（9 个进程），
+所以 `scene admin 30301` 实际没有进程，`prometheus.yml` 也没有对应 target。
 
 快速确认端口监听：
 

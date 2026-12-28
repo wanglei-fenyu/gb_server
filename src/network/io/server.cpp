@@ -1,6 +1,6 @@
 #include "server.h"
 #include "misc/endpoint_help.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 
 namespace gb
 {
@@ -326,9 +326,7 @@ void ServerImpl::OnAccepted(const SessionPtr& session)
     {
         std::lock_guard<std::mutex> _lock(_session_set_mutex);
         _session_set.insert(session);
-        auto& reg = gb::metrics::Registry::Instance();
-        reg.Inc("gb_connections_total");
-        reg.SetGauge("gb_connections_current", static_cast<double>(_session_set.size()));
+        gb::metrics::Metrics::Instance().Connections().OnAccepted(_session_set.size());
     }
 
     if (_connected_callback)
@@ -338,7 +336,7 @@ void ServerImpl::OnAccepted(const SessionPtr& session)
 
 void ServerImpl::OnAcceptedFailed(NET_ErrorCode error_code, const std::string_view reason)
 {
-    //待办
+    NETWORK_LOG("OnAcceptedFailed(): code={}, reason={}", static_cast<int>(error_code), std::string(reason));
 }
 
 void ServerImpl::OnReceived(const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size)
@@ -346,10 +344,7 @@ void ServerImpl::OnReceived(const SessionPtr& session, const ReadBufferPtr& buff
     if (!_is_runing)
         return;
 
-    auto& reg = gb::metrics::Registry::Instance();
-    reg.Inc("gb_messages_received_total");
-    if (meta_size > 0 || data_size > 0)
-        reg.Inc("gb_messages_bytes_received_total", static_cast<double>(meta_size + data_size));
+    gb::metrics::Metrics::Instance().Messages().OnReceived(meta_size, data_size);
 
     if (_received_callback)
         _received_callback(session, buffer, meta_size, data_size);
@@ -365,8 +360,7 @@ void ServerImpl::OnClosed(const SessionPtr& session)
 
     std::lock_guard<std::mutex> _lock(_session_set_mutex);
     _session_set.erase(session);
-    gb::metrics::Registry::Instance().SetGauge(
-        "gb_connections_current", static_cast<double>(_session_set.size()));
+    gb::metrics::Metrics::Instance().Connections().OnClosed(_session_set.size());
 }
 
 void ServerImpl::StopSession()
@@ -382,7 +376,7 @@ void ServerImpl::ClearSession()
 {
     std::lock_guard<std::mutex> _lock(_session_set_mutex);
     _session_set.clear();
-    gb::metrics::Registry::Instance().SetGauge("gb_connections_current", 0);
+    gb::metrics::Metrics::Instance().Connections().OnCleared();
 }
 
 void ServerImpl::TimerMaintain(const time_point_t& now)

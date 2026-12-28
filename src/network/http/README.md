@@ -76,9 +76,9 @@ HTTP 是 trace_id 的主要入口和出口，逻辑在 `server_http.hpp` / `clie
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/json_response_test.cpp` | `ToJson` / `ApiResponse` / `DataResponse` 字段顺序；含引号、反斜杠、换行的字符串经 glaze 转义后可反解 |
-| `tests/unit/trace_test.cpp` | 真实回环 HTTP：请求头归一化继承、缺省自动生成、非法头忽略、响应头回写、Client 自动附带 |
-| `tests/unit/admin_server_test.cpp` | 探针、Bearer 401/200、`/metrics`、`/version`、运行时改日志级别 |
+| `tests/unit/network/json_response_test.cpp` | `ToJson` / `ApiResponse` / `DataResponse` 字段顺序；含引号、反斜杠、换行的字符串经 glaze 转义后可反解 |
+| `tests/unit/observability/trace_test.cpp` | 真实回环 HTTP：请求头归一化继承、缺省自动生成、非法头忽略、响应头回写、Client 自动附带 |
+| `tests/unit/observability/admin_server_test.cpp` | 探针、Bearer 401/200、`/metrics`、`/version`、运行时改日志级别 |
 
 ## 常见疑问
 

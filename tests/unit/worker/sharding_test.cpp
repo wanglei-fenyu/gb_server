@@ -1,0 +1,265 @@
+// ============================================================================
+// tests/unit/worker/sharding_test.cpp — 多逻辑 Worker 框架能力单测
+//   ShardIndexOf/ShardWorkerIndex/ShardSet、Router::ResolveWorkerIndex、
+//   NetworkManager 按 Worker 槽位查找（未注册回退槽位 0）
+// ============================================================================
+#include "common/test_common.h"
+
+#include "network/manager/network_manager.h"
+#include "network/router/message_type.h"
+#include "network/router/router.h"
+#include "misc/md5.hpp"
+#include "worker/sharding.h"
+#include "worker/worker.h"
+
+#include <memory>
+
+using gb::ShardIndexOf;
+using gb::ShardSet;
+using gb::ShardWorkerIndex;
+
+namespace
+{
+
+std::shared_ptr<gb::Worker> MakeTestWorker(size_t index)
+{
+    auto w = std::make_shared<gb::Worker>(gb::Worker::WorkerType::NORMAL);
+    w->Init(static_cast<uint32_t>(index), index);
+    return w;
+}
+
+struct ShardItem
+{
+    size_t shard{0};
+    size_t count{0};
+    int    value{0};
+};
+
+} // namespace
+
+TEST_CASE("sharding: key 按取模稳定落片且 Worker 下标从 1 开始", "[unit][sharding]")
+{
+    CHECK(ShardIndexOf(0, 0) == 0);
+    CHECK(ShardWorkerIndex(0, 0) == 0);
+
+    CHECK(ShardIndexOf(123, 4) == 3);
+    CHECK(ShardIndexOf(123, 1) == 0);
+    CHECK(ShardWorkerIndex(7, 4) == 4);
+    CHECK(ShardWorkerIndex(8, 4) == 1);
+
+    // 同一 key 多次计算结果一致；所有 key 都落在 [0, count) / [1, count] 范围内
+    for (uint64_t key = 0; key < 1024; ++key)
+    {
+        const size_t shard = ShardIndexOf(key, 4);
+        CHECK(shard == ShardIndexOf(key, 4));
+        CHECK(shard < 4);
+        CHECK(ShardWorkerIndex(key, 4) == shard + 1);
+        CHECK(ShardWorkerIndex(key, 4) >= 1);
+        CHECK(ShardWorkerIndex(key, 4) <= 4);
+    }
+}
+
+TEST_CASE("sharding: ShardSet 每片独立对象与按下标/Worker 访问", "[unit][sharding]")
+{
+    ShardSet<ShardItem> set;
+    REQUIRE(set.Empty());
+
+    set.Build(4, [](size_t shard, size_t count) {
+        return std::make_shared<ShardItem>(ShardItem{shard, count, 100 + static_cast<int>(shard)});
+    });
+    REQUIRE(set.Size() == 4);
+    CHECK_FALSE(set.Empty());
+
+    for (size_t i = 0; i < 4; ++i)
+    {
+        auto item = set.At(i);
+        REQUIRE(item != nullptr);
+        CHECK(item->shard == i);
+        CHECK(item->count == 4);
+        CHECK(item->value == 100 + static_cast<int>(i));
+        if (i > 0)
+            CHECK(item != set.At(i - 1)); // 每片一个独立对象
+    }
+    CHECK(set.At(4) == nullptr);
+
+    // Worker 下标 0 = 主线程（无分片），1..N 对应分片 0..N-1
+    CHECK(set.AtWorkerIndex(0) == nullptr);
+    CHECK(set.AtWorkerIndex(1) == set.At(0));
+    CHECK(set.AtWorkerIndex(4) == set.At(3));
+    CHECK(set.AtWorkerIndex(5) == nullptr);
+
+    size_t visited = 0;
+    int    sum     = 0;
+    set.ForEach([&](const std::shared_ptr<ShardItem>& item) {
+        ++visited;
+        sum += item->value;
+    });
+    CHECK(visited == 4);
+    CHECK(sum == 100 + 101 + 102 + 103);
+
+    // 空工厂构造出空片：遍历跳过空片
+    set.Build(2, nullptr);
+    CHECK(set.Size() == 2);
+    CHECK(set.At(0) == nullptr);
+    visited = 0;
+    set.ForEach([&](const std::shared_ptr<ShardItem>&) { ++visited; });
+    CHECK(visited == 0);
+
+    set.Clear();
+    CHECK(set.Empty());
+}
+
+TEST_CASE("router: ResolveWorkerIndex Stateful 按实体绑定解析", "[unit][router][sharding]")
+{
+    gb::Router router;
+    router.SetPolicy(gb::Router::Policy::Stateful);
+
+    // 系统消息（uid==0）固定主线程
+    CHECK(router.ResolveWorkerIndex(0, 0) == 0);
+    // 未绑定实体 → 丢弃
+    CHECK(router.ResolveWorkerIndex(0, 12345) == gb::Router::kInvalidWorkerIndex);
+
+    router.BindEntity(100, 200, 3);
+    router.FreezeEntityRoutes();
+    CHECK(router.ResolveWorkerIndex(0, 100) == 3);
+    CHECK(router.ResolveWorkerIndex(0, 199) == 3);
+    CHECK(router.ResolveWorkerIndex(0, 200) == gb::Router::kInvalidWorkerIndex);
+    CHECK(router.ResolveWorkerIndex(0, 99) == gb::Router::kInvalidWorkerIndex);
+}
+
+TEST_CASE("router: ResolveWorkerIndex Stateless 与 hash 选 Worker 一致", "[unit][router][sharding]")
+{
+    gb::Router router;
+    router.SetPolicy(gb::Router::Policy::Stateless);
+
+    auto w1 = MakeTestWorker(1);
+    auto w2 = MakeTestWorker(2);
+    auto w3 = MakeTestWorker(3);
+    router.RegisterWorker(gb::SWT_Normal, w1);
+    router.RegisterWorker(gb::SWT_Normal, w2);
+    router.RegisterWorker(gb::SWT_Normal, w3);
+    router.Freeze();
+
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 0) == 0);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == 2); // 7 % 3 = 1 → workers[1] 下标 2
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 8) == 3);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 9) == 1);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 10) == 2);
+    // 同一 key 重复解析结果稳定
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == router.ResolveWorkerIndex(gb::MT_Login, 7));
+    // 与 ShardWorkerIndex 同一取模规则
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 123456) ==
+          ShardWorkerIndex(123456, 3));
+}
+
+TEST_CASE("network_manager: 处理器按目标 Worker 槽位查找并回退槽位 0",
+          "[unit][network][sharding]")
+{
+    auto* net = gb::NetworkManager::Instance();
+    constexpr uint32_t kMainType  = 0x7E000001u;
+    constexpr uint32_t kOtherType = 0x7E000002u;
+    const std::string  kMethod    = "unit.sharding.rpc";
+
+    gb::net_listen_fun listen_fn =
+        [](const gb::SessionPtr&, const gb::ReadBufferPtr&, gb::Meta&, int, int64_t) {};
+    gb::rpc_listen_fun rpc_fn =
+        [](const gb::SessionPtr&, const gb::ReadBufferPtr&, gb::Meta&, int, int64_t) {};
+
+    // 主线程槽位（当前线程无归属 Worker → 槽位 0）
+    net->ListenOption(kMainType, listen_fn, "test");
+    net->RegisterOption(kMethod, rpc_fn);
+
+    // 槽位 0 注册的处理器对任意目标 Worker 都可查（先查目标槽位，未注册回退槽位 0）
+    CHECK(static_cast<bool>(net->FindListenFunction(kMainType)));
+    CHECK(static_cast<bool>(net->FindListenFunction(0, kMainType)));
+    CHECK(static_cast<bool>(net->FindListenFunction(1, kMainType)));
+    CHECK(static_cast<bool>(net->FindListenFunction(64, kMainType)));
+    // 越界 Worker 下标按槽位 0 处理
+    CHECK(static_cast<bool>(net->FindListenFunction(999, kMainType)));
+    CHECK(static_cast<bool>(net->FindRpcFunction(MD5::MD5Hash64(kMethod.c_str()))));
+    CHECK(static_cast<bool>(net->FindRpcFunction(3, MD5::MD5Hash64(kMethod.c_str()))));
+    // 未注册的类型/方法返回空
+    CHECK_FALSE(static_cast<bool>(net->FindListenFunction(2, kOtherType)));
+    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(2, MD5::MD5Hash64("no.such.method"))));
+
+    net->UnListen(kMainType, "test");
+    net->UnRegister(kMethod);
+    CHECK_FALSE(static_cast<bool>(net->FindListenFunction(kMainType)));
+    CHECK_FALSE(static_cast<bool>(net->FindListenFunction(2, kMainType)));
+    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(MD5::MD5Hash64(kMethod.c_str()))));
+}
+
+TEST_CASE("router: 运行期 SubmitBindSingle/Unbind 在冻结后生效并回调", "[unit][router][sharding]")
+{
+    gb::Router router;
+    router.SetPolicy(gb::Router::Policy::Stateful);
+    auto w1 = MakeTestWorker(1);
+    auto w2 = MakeTestWorker(2);
+    router.RegisterWorker(gb::SWT_Normal, w1);
+    router.RegisterWorker(gb::SWT_Normal, w2);
+    router.Freeze();
+
+    int  callbacks        = 0;
+    bool visible_in_cb    = false;
+    router.SubmitBindSingle(42, 2, [&]() {
+        ++callbacks;
+        // 回调执行时快照已发布，查路由一定命中新绑定
+        visible_in_cb = (router.ResolveWorkerIndex(0, 42) == 2);
+    });
+
+    // 提交后未冻结：不生效、不回调
+    CHECK(callbacks == 0);
+    CHECK(router.ResolveWorkerIndex(0, 42) == gb::Router::kInvalidWorkerIndex);
+
+    router.FreezeEntityRoutes();
+    CHECK(callbacks == 1);
+    CHECK(visible_in_cb);
+    CHECK(router.ResolveWorkerIndex(0, 42) == 2);
+
+    // 解绑同样在冻结后才生效
+    int unbind_cb = 0;
+    router.SubmitUnbind(42, [&]() {
+        ++unbind_cb;
+        CHECK(router.ResolveWorkerIndex(0, 42) == gb::Router::kInvalidWorkerIndex);
+    });
+    CHECK(router.ResolveWorkerIndex(0, 42) == 2);
+    CHECK(unbind_cb == 0);
+    router.FreezeEntityRoutes();
+    CHECK(unbind_cb == 1);
+    CHECK(router.ResolveWorkerIndex(0, 42) == gb::Router::kInvalidWorkerIndex);
+}
+
+TEST_CASE("router: Stateful 未绑定仅允许兜底类型按 hash 落片", "[unit][router][sharding]")
+{
+    gb::Router router;
+    router.SetPolicy(gb::Router::Policy::Stateful);
+    router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg)});
+
+    auto w1 = MakeTestWorker(1);
+    auto w2 = MakeTestWorker(2);
+    auto w3 = MakeTestWorker(3);
+    router.RegisterWorker(gb::SWT_Normal, w1);
+    router.RegisterWorker(gb::SWT_Normal, w2);
+    router.RegisterWorker(gb::SWT_Normal, w3);
+    router.Freeze();
+
+    // 未绑定的场景消息按 uid hash 兜底（7 % 3 = 1 → Worker 下标 2）
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 2);
+    // 未绑定的普通消息仍丢弃
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == gb::Router::kInvalidWorkerIndex);
+    // 兜底解析与 ShardWorkerIndex 一致
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 12345) ==
+          ShardWorkerIndex(12345, 3));
+
+    // 绑定后命中实体表（即使 hash 指向别的 Worker）
+    router.SubmitBindSingle(7, 3);
+    router.FreezeEntityRoutes();
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 3);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == 3);
+
+    // 解绑后回到兜底规则
+    router.SubmitUnbind(7);
+    router.FreezeEntityRoutes();
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 2);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == gb::Router::kInvalidWorkerIndex);
+}

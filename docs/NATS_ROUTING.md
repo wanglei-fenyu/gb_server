@@ -151,7 +151,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 `SubmitBindSingle/SubmitUnbind` 维护归属。改 `worker.<服务>` 不会热生效，要重启对应实例。
 
 实现见 `src/middleware/nats/nats_shard_dispatch.h/.cpp`（分发骨架，可单测）与
-`src/middleware/nats/nats_manager.cpp`（nats.c 接线）。单测：`tests/unit/nats_shard_dispatch_test.cpp`。
+`src/middleware/nats/nats_manager*.cpp`（nats.c 接线）。单测：`tests/unit/middleware/nats_shard_dispatch_test.cpp`。
 
 ## 6. 广播的边界和坑
 
@@ -203,15 +203,15 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ## 9. 相关文件与测试
 
-- `src/misc/nats_subject.h/.cpp`、`tests/unit/nats_subject_test.cpp`
+- `src/misc/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
 - 共享契约：`tests/fixtures/nats_subjects.yml`
 - 多 Worker：`src/worker/sharding.h`、`src/network/router/router.*`、`src/network/manager/network_manager.cpp`、
-  `src/middleware/nats/nats_manager.cpp`、`src/middleware/nats/nats_shard_dispatch.*`、
+  `src/middleware/nats/nats_manager*.cpp`、`src/middleware/nats/nats_shard_dispatch.*`、
   `go_services/internal/common/natsclient/dispatcher.go`、`server/*/*_shard.h`、
-  `tests/unit/sharding_test.cpp`、`tests/unit/nats_shard_dispatch_test.cpp`、
+  `tests/unit/worker/sharding_test.cpp`、`tests/unit/middleware/nats_shard_dispatch_test.cpp`、
   `go_services/internal/common/natsclient/dispatcher_test.go`
 - scene 实体路由：`server/scene_server/scene_shard.*`、`scene_handlers.*`、`SceneWorkerLogic.*`、
-  `tests/unit/scene_shard_test.cpp`
+  `tests/unit/server/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`
 - 路由兜底：`go_services/internal/modules/login/login.go`、`server/db_server/db_nats_handlers.cpp`、`res/proto/msg.proto`

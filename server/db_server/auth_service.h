@@ -9,6 +9,7 @@
 #include "gateway_directory.h"
 #include "middleware/postgres/pg_connection.h"
 #include "middleware/redis/redis_pool.h"
+#include "observability/metric_auth.h"
 
 #include <cstdint>
 #include <functional>
@@ -36,7 +37,8 @@ public:
     AuthService(std::shared_ptr<gb::PgConnection> db,
                 RedisConnectionPool* redis,
                 std::shared_ptr<IGatewayDirectory> gateways,
-                int64_t session_ttl_sec);
+                int64_t session_ttl_sec,
+                gb::metrics::AuthMetrics metrics = {});
 
     /// 注册：校验 → 查重 → Argon2id → 写 users + players 初始记录 → 记录当前在线网关提示。
     void Register(const std::string& username, const std::string& password, RegisterCb cb);
@@ -56,6 +58,7 @@ private:
     /// 在线 gateway 目录（etcd 服务发现快照）：探测 Redis 里的地址是否仍在线并实时重选。
     std::shared_ptr<IGatewayDirectory> gateways_;
     int64_t                           session_ttl_sec_{86400};
+    gb::metrics::AuthMetrics          metrics_;
 };
 
 } // namespace gb::db

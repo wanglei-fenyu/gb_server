@@ -158,8 +158,8 @@ curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/lua_sandbox_reload_test.cpp` | 沙箱开关、`require` 路径限制、指纹变化、预检定位、dry_run 与无 `last_good` 回滚拒绝、主线程入口默认与外部切换 |
-| `tests/unit/timer_test.cpp` | 定时器按 owner 批量取消 |
+| `tests/unit/script/lua_sandbox_reload_test.cpp` | 沙箱开关、`require` 路径限制、指纹变化、预检定位、dry_run 与无 `last_good` 回滚拒绝、主线程入口默认与外部切换 |
+| `tests/unit/timer/timer_test.cpp` | 定时器按 owner 批量取消 |
 | `tests/lua/unit/`、`tests/lua/integration/` | Lua 侧接口（msgpack、net、proto、timer、log、注册、Redis/PG/NATS/etcd） |
 
 完整跑法与基线见 [测试手册](../../tests/README.md)。

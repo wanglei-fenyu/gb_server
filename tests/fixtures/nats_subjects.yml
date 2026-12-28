@@ -1,7 +1,7 @@
 # ============================================================================
 # tests/fixtures/nats_subjects.yml — NATS subject 命名规范的共享契约
 #
-# C++（tests/unit/nats_subject_test.cpp）与 Go（msgids/nats_subject_test.go）
+# C++（tests/unit/middleware/nats_subject_test.cpp）与 Go（msgids/nats_subject_test.go）
 # 共同读取这份表。以后修改命名规则，两端构造器与测试必须同时通过这里，
 # 避免 C++ / Go / Lua 三方拼出来的 subject 对不上。
 # ============================================================================

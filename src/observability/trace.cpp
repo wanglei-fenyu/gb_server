@@ -94,4 +94,19 @@ ScopedTrace::~ScopedTrace()
     t_current = std::move(previous_);
 }
 
+ScopedTraceOptional::ScopedTraceOptional(std::string id) : active_(!id.empty())
+{
+    if (active_)
+    {
+        previous_ = std::move(t_current);
+        t_current = std::move(id);
+    }
+}
+
+ScopedTraceOptional::~ScopedTraceOptional()
+{
+    if (active_)
+        t_current = std::move(previous_);
+}
+
 } // namespace gb::trace

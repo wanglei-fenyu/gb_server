@@ -1,4 +1,4 @@
-#include "gateway_handlers.h"
+﻿#include "gateway_handlers.h"
 
 #include "protobuf/msg.pb.h"
 
@@ -7,7 +7,6 @@
 #include "misc/nats_subject.h"
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
-#include "observability/metrics.h"
 
 #include <utility>
 #include <vector>
@@ -19,10 +18,9 @@ namespace
 {
 constexpr int64_t kPendingTtlMs = 30000;
 
-void IncDropped(const std::string& reason)
+void IncDropped(gb::metrics::GatewayMetrics& metrics, const std::string& reason)
 {
-    gb::metrics::Registry::Instance().Inc("gb_gateway_msg_dropped_total",
-                                          {{"reason", reason}});
+    metrics.OnDropped(reason);
 }
 } // namespace
 
@@ -80,7 +78,7 @@ void GatewayHandlers::Register()
 void GatewayHandlers::Drop(const std::string& reason, uint64_t player_id)
 {
     LOG_WARN("GatewayHandlers: drop player={} reason={}", player_id, reason);
-    IncDropped(reason);
+    IncDropped(metrics_, reason);
 }
 
 void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta,
@@ -88,7 +86,7 @@ void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta
 {
     if (meta.user_unique_id == 0)
     {
-        IncDropped("player_id required");
+        IncDropped(metrics_, "player_id required");
         return;
     }
     // 协议层 ping/pong：不查库、不查花名册，只回一个包 + 刷新活性。
@@ -100,7 +98,7 @@ void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta
     gb::NetworkManager::Instance()->Send(session, reply, pong);
     if (deps_.sessions)
         deps_.sessions->Touch(meta.user_unique_id, NowMs());
-    gb::metrics::Registry::Instance().Inc("gb_gateway_ping_total");
+    metrics_.OnPing();
 }
 
 void GatewayHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
@@ -223,9 +221,7 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
         meta.type           = static_cast<uint32_t>(gb::MT_Game_PlayerOffline);
         game_sent = deps_.links->Send(cs.game_instance, meta, notify);
     }
-    gb::metrics::Registry::Instance().Inc(
-        "gb_gateway_offline_notify_total",
-        {{"target", "game"}, {"result", game_sent ? "sent" : "link_unavailable"}});
+    metrics_.OnOfflineNotify("game", game_sent ? "sent" : "link_unavailable");
 
     // ② scene：网关不维护玩家场景归属，发同组广播；同组 scene 实例只清理实际托管该玩家的分片。
     bool scene_published = false;
@@ -242,9 +238,7 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
             scene_published = true;
         }
     }
-    gb::metrics::Registry::Instance().Inc(
-        "gb_gateway_offline_notify_total",
-        {{"target", "scene"}, {"result", scene_published ? "published" : "skipped"}});
+    metrics_.OnOfflineNotify("scene", scene_published ? "published" : "skipped");
 
     LOG_INFO("GatewayHandlers: offline notify player={} group={} game={} epoch={} reason={} "
              "game_sent={} scene_published={}",
@@ -282,8 +276,7 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
         return;
     }
     deps_.sessions->Touch(msg.player_id(), NowMs());
-    gb::metrics::Registry::Instance().Inc("gb_gateway_forward_total",
-                                          {{"target", ForwardKindName(d.kind)}});
+    metrics_.OnForward(ForwardKindName(d.kind));
 }
 
 void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game,
@@ -291,7 +284,7 @@ void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& fro
 {
     if (meta.user_unique_id != echo.player_id())
     {
-        IncDropped("player id mismatch");
+        IncDropped(metrics_, "player id mismatch");
         return;
     }
     if (!deps_.pending || !deps_.links)
@@ -299,7 +292,7 @@ void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& fro
     PendingReply pr;
     if (!deps_.pending->Take(echo.player_id(), echo.sequence(), pr))
     {
-        IncDropped("no pending client");
+        IncDropped(metrics_, "no pending client");
         return;
     }
     // 回包必须来自该玩家绑定的那条 game 专线：地址横跳/旧连接迟到回包一律丢弃，
@@ -309,13 +302,13 @@ void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& fro
     {
         LOG_WARN("GatewayHandlers: echo game mismatch player={} expect_game={} from_game={}",
                  echo.player_id(), pr.game_instance, from_instance);
-        IncDropped("game instance mismatch");
+        IncDropped(metrics_, "game instance mismatch");
         return;
     }
     const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_ClientEcho, echo.player_id(),
                                              echo.sequence());
     gb::NetworkManager::Instance()->Send(pr.client, reply_meta, echo);
-    gb::metrics::Registry::Instance().Inc("gb_gateway_echo_total");
+    metrics_.OnEcho();
 }
 
 void GatewayHandlers::OnMailSend(const gb::SessionPtr& /*session*/, MailSend msg)
@@ -327,8 +320,7 @@ void GatewayHandlers::OnMailSend(const gb::SessionPtr& /*session*/, MailSend msg
         return;
     }
     NatsManager::Instance()->Publish(d.subject, ForwardMeta(gb::MT_Mail_Send, 0, 0), msg);
-    gb::metrics::Registry::Instance().Inc("gb_gateway_forward_total",
-                                          {{"target", ForwardKindName(d.kind)}});
+    metrics_.OnForward(ForwardKindName(d.kind));
 }
 
 void GatewayHandlers::OnChatMessage(const gb::SessionPtr& /*session*/, ChatMessage msg)
@@ -340,8 +332,7 @@ void GatewayHandlers::OnChatMessage(const gb::SessionPtr& /*session*/, ChatMessa
         return;
     }
     NatsManager::Instance()->Publish(d.subject, ForwardMeta(gb::MT_Chat_Message, 0, 0), msg);
-    gb::metrics::Registry::Instance().Inc("gb_gateway_forward_total",
-                                          {{"target", ForwardKindName(d.kind)}});
+    metrics_.OnForward(ForwardKindName(d.kind));
 }
 
 } // namespace gb::gateway

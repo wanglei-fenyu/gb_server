@@ -680,9 +680,15 @@ curl -s http://127.0.0.1:9091/api/v1/targets | head -c 500   # 全部 target 均
 | `GbGoNatsDisconnected` | `gb_go_nats_connected == 0` | warning |
 | `GbGoEtcdConnectFailures` | `increase(gb_go_etcd_connect_failures_total[5m]) > 5` | warning |
 
+上表是主要告警示例；完整规则共 20 条，见 `deploy/prometheus/alert_rules.yml`。C++ 侧另有
+`GbServerNatsDisconnected` / `GbServerRedisDisconnected` / `GbServerPgDisconnected`（critical）、
+`GbServerWorkerOverloaded`（critical）、`GbServerReconnectStorm`、`GbServerBackpressurePaused`、
+`GbServerMessageDroppedBurst`、`GbServerRpcTimeoutRate`、`GbServerSendFailureBurst`、
+`GbServerLuaReloadFailed` 等，覆盖依赖断连、过载背压、消息丢弃与 RPC 错误率。
+
 通知需自行接 **Alertmanager**（项目不带）；主机资源指标建议另配 `node_exporter`。
 多实例时端口变多，记得同步扩展 `prometheus.yml` 的 `static_configs.targets` 并给 `app` 标签加实例区分。
-仓库自带的 `deploy/prometheus/prometheus.yml` 已经列了 game/scene/gateway 的 1、2 号实例（30200/30201、30300/30301、30400/30401，带 `instance_name` 标签）；只跑单实例时删掉 2 号 target 即可。完整上线/验收/排障步骤见 [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)。
+仓库自带的 `deploy/prometheus/prometheus.yml` 已经列了 game/gateway 的 1、2 号实例（30200/30201、30400/30401）和 scene1（30300），带 `instance_name` 标签，共 6 个 C++ + 3 个 Go = 9 个 target；当前 LAYOUT 没有 scene2，所以 30301 未列入。只跑单实例时删掉 game2/gateway2 的 target 即可。完整上线/验收/排障步骤见 [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)。
 
 > 想直接看图：下一节 7.6.1 用仓库自带的 `deploy/grafana/` 把 Grafana 看板接上
 > （Linux 下与 Prometheus 一起用一条 compose 命令启动）。

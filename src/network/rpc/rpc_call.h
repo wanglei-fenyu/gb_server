@@ -10,6 +10,7 @@
 #include <type_traits>
 #include <memory>
 #include <functional>
+#include <string>
 
 
 namespace gb
@@ -103,6 +104,8 @@ private:
     std::chrono::steady_clock::time_point start_time_{};
     std::shared_ptr<Session>  session_;
     rpc_result_callback       result_callback_;
+    /// 发起调用时的 trace_id：响应/超时/取消回调还原上下文用。
+    std::string               trace_id_;
 };
 
 template <class F>

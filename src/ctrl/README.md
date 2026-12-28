@@ -36,5 +36,5 @@
 
 ## 相关测试
 
-`tests/unit/shutdown_test.cpp`：初始状态、四阶段顺序与重入推进、手动 `NextPhase`、
+`tests/unit/ctrl/shutdown_test.cpp`：初始状态、四阶段顺序与重入推进、手动 `NextPhase`、
 `ForceShutdown`、幂等与带超时等待。见 [应用生命周期](../app/README.md) 与 [网络模块](../network/README.md)。

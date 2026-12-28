@@ -1,4 +1,4 @@
-#include "scene_handlers.h"
+﻿#include "scene_handlers.h"
 
 #include "protobuf/msg.pb.h"
 
@@ -8,7 +8,6 @@
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
 #include "network/router/router.h"
-#include "observability/metrics.h"
 #include "worker/worker_manager.h"
 
 #include <chrono>
@@ -28,9 +27,9 @@ int64_t NowMs()
         .count();
 }
 
-void IncDropped(const char* reason)
+void IncDropped(const gb::metrics::SceneMetrics& metrics, const char* reason)
 {
-    gb::metrics::Registry::Instance().Inc("gb_scene_msg_dropped_total", {{"reason", reason}});
+    metrics.OnDropped(reason);
 }
 
 void SendSceneReply(const gb::SessionPtr& session,
@@ -85,7 +84,8 @@ void PostReplyToWorker(size_t worker_index,
 }
 
 /// 在场景 Owner Worker 上执行：加入场景 → 提交实体绑定 → 生效后回 ack。
-void PerformEnter(const std::shared_ptr<SceneShard>& shard,
+void PerformEnter(const gb::metrics::SceneMetrics& metrics,
+                  const std::shared_ptr<SceneShard>& shard,
                   size_t shard_count,
                   uint64_t player_id,
                   uint64_t scene_id,
@@ -98,7 +98,7 @@ void PerformEnter(const std::shared_ptr<SceneShard>& shard,
     {
         LOG_ERROR("SceneHandlers: shard {} does not own scene {} (player={})",
                   shard->ShardIndex(), scene_id, player_id);
-        IncDropped("wrong_owner");
+        IncDropped(metrics, "wrong_owner");
         return;
     }
 
@@ -113,13 +113,14 @@ void PerformEnter(const std::shared_ptr<SceneShard>& shard,
             PostReplyToWorker(owner_worker, session, 0, "entered", player_id, scene_id,
                               kSceneOpEnter, "", sequence);
         });
-    gb::metrics::Registry::Instance().Inc("gb_scene_enter_total");
+    metrics.OnEnter();
     LOG_INFO("SceneHandlers: player={} enter scene={} owner_worker={} prev_scene={} shard={}",
              player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
 }
 
 /// 在场景 Owner Worker 上执行：移出场景 → 提交解绑 → 生效后回 ack。
-void PerformLeave(const std::shared_ptr<SceneShard>& shard,
+void PerformLeave(const gb::metrics::SceneMetrics& metrics,
+                  const std::shared_ptr<SceneShard>& shard,
                   size_t shard_count,
                   uint64_t player_id,
                   uint64_t scene_id,
@@ -139,7 +140,7 @@ void PerformLeave(const std::shared_ptr<SceneShard>& shard,
     {
         SendSceneReply(session, 2, "scene_mismatch", player_id, scene_id, kSceneOpLeave,
                        "", sequence);
-        IncDropped("leave_scene_mismatch");
+        IncDropped(metrics, "leave_scene_mismatch");
         return;
     }
 
@@ -155,14 +156,15 @@ void PerformLeave(const std::shared_ptr<SceneShard>& shard,
             PostReplyToWorker(owner_worker, session, 0, "left", player_id, left_scene,
                               kSceneOpLeave, "", sequence);
         });
-    gb::metrics::Registry::Instance().Inc("gb_scene_leave_total");
+    metrics.OnLeave();
     LOG_INFO("SceneHandlers: player={} leave scene={} shard={}", player_id, left_scene,
              shard->ShardIndex());
     (void)shard_count;
 }
 
 /// 在场景 Owner Worker 上执行：场景内动作广播给同场景全部玩家（含自己）。
-void PerformAction(const std::shared_ptr<SceneShard>& shard,
+void PerformAction(const gb::metrics::SceneMetrics& metrics,
+                   const std::shared_ptr<SceneShard>& shard,
                    uint64_t player_id,
                    uint64_t scene_id,
                    const std::string& payload,
@@ -173,7 +175,7 @@ void PerformAction(const std::shared_ptr<SceneShard>& shard,
         return;
     if (!shard->InScene(player_id, scene_id))
     {
-        IncDropped("scene_mismatch");
+        IncDropped(metrics, "scene_mismatch");
         SendSceneReply(session, 2, "not_in_scene", player_id, scene_id, kSceneOpAction,
                        "", sequence);
         return;
@@ -190,13 +192,14 @@ void PerformAction(const std::shared_ptr<SceneShard>& shard,
             ++targets;
         });
     (void)targets;
-    gb::metrics::Registry::Instance().Inc("gb_scene_action_total");
+    metrics.OnAction();
     LOG_DEBUG("SceneHandlers: action scene={} from={} targets={}", scene_id, player_id,
               targets);
 }
 
 /// 在持有该玩家的分片 Worker 上执行：移出场景 + 回收空场景 + 提交解绑。
-void EvictOfflineLocal(const std::shared_ptr<SceneShard>& shard, uint64_t player_id,
+void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
+                       const std::shared_ptr<SceneShard>& shard, uint64_t player_id,
                        const std::string& reason)
 {
     if (!shard)
@@ -204,13 +207,13 @@ void EvictOfflineLocal(const std::shared_ptr<SceneShard>& shard, uint64_t player
     uint64_t left_scene = 0;
     if (!shard->EvictPlayer(player_id, &left_scene))
     {
-        gb::metrics::Registry::Instance().Inc("gb_scene_offline_ignored_total");
+        metrics.OnOfflineIgnored();
         LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
                   player_id, shard->ShardIndex());
         return;
     }
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(player_id);
-    gb::metrics::Registry::Instance().Inc("gb_scene_offline_removed_total");
+    metrics.OnOfflineRemoved();
     LOG_INFO("SceneHandlers: player={} offline removed scene={} shard={} reason={}",
              player_id, left_scene, shard->ShardIndex(), reason);
 }
@@ -268,19 +271,19 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     PlayerOfflineNotify notify;
     if (!notify.ParseFromArray(data.data(), static_cast<int>(data.size())))
     {
-        IncDropped("bad_offline_notify");
+        IncDropped(metrics_, "bad_offline_notify");
         LOG_WARN("SceneHandlers: bad PlayerOfflineNotify shard={}", shard_index_);
         return;
     }
     const uint64_t player_id = notify.player_id();
     if (player_id == 0 || meta.user_unique_id != player_id)
     {
-        IncDropped("offline_id_mismatch");
+        IncDropped(metrics_, "offline_id_mismatch");
         return;
     }
     if (group_ > 0 && notify.group() != 0 && notify.group() != group_)
     {
-        IncDropped("offline_group_mismatch");
+        IncDropped(metrics_, "offline_group_mismatch");
         return;
     }
     if (!shard_)
@@ -290,11 +293,11 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     // 未绑定实体的玩家消息在入口就被丢弃，这里不再做二次转发。
     if (shard_->HasPlayer(player_id))
     {
-        EvictOfflineLocal(shard_, player_id, notify.reason());
+        EvictOfflineLocal(metrics_, shard_, player_id, notify.reason());
         return;
     }
     // 玩家不在这张场景：忽略。
-    gb::metrics::Registry::Instance().Inc("gb_scene_offline_ignored_total");
+    metrics_.OnOfflineIgnored();
     LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
               player_id, shard_index_);
 }
@@ -307,14 +310,14 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
     const uint64_t player_id = msg.player_id();
     if (player_id == 0 || meta.user_unique_id != player_id)
     {
-        IncDropped("player_id_mismatch");
+        IncDropped(metrics_, "player_id_mismatch");
         LOG_WARN("SceneHandlers: player id mismatch meta={} body={}",
                  meta.user_unique_id, player_id);
         return;
     }
     if (msg.scene_id() == 0)
     {
-        IncDropped("scene_id_required");
+        IncDropped(metrics_, "scene_id_required");
         return;
     }
 
@@ -330,7 +333,7 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
             OnAction(meta, session, msg);
             break;
         default:
-            IncDropped("unknown_op");
+            IncDropped(metrics_, "unknown_op");
             LOG_WARN("SceneHandlers: unknown op={} player={}", msg.op(), player_id);
             break;
     }
@@ -346,7 +349,7 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     if (current_worker == owner_worker)
     {
-        PerformEnter(shard_, shard_count_, player_id, scene_id, session, msg.sequence());
+        PerformEnter(metrics_, shard_, shard_count_, player_id, scene_id, session, msg.sequence());
         return;
     }
 
@@ -365,20 +368,20 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
     auto target_worker = gb::WorkerManager::Instance()->GetWorker(owner_worker);
     if (!target_shard || !target_worker)
     {
-        IncDropped("owner_unavailable");
+        IncDropped(metrics_, "owner_unavailable");
         LOG_ERROR("SceneHandlers: owner unavailable scene={} worker={} shard={} player={}",
                   scene_id, owner_worker, owner_shard, player_id);
         return;
     }
 
     const bool posted = target_worker->Post(
-        [target_shard, count = shard_count_, player_id, scene_id, session,
+        [metrics = metrics_, target_shard, count = shard_count_, player_id, scene_id, session,
          sequence = msg.sequence()]() {
-            PerformEnter(target_shard, count, player_id, scene_id, session, sequence);
+            PerformEnter(metrics, target_shard, count, player_id, scene_id, session, sequence);
         });
     if (!posted)
-        IncDropped("post_failed");
-    gb::metrics::Registry::Instance().Inc("gb_scene_enter_forward_total");
+        IncDropped(metrics_, "post_failed");
+    metrics_.OnEnterForward();
 }
 
 void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& session,
@@ -390,7 +393,7 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     if (shard_->HasPlayer(player_id))
     {
-        PerformLeave(shard_, shard_count_, player_id, scene_id, session, msg.sequence());
+        PerformLeave(metrics_, shard_, shard_count_, player_id, scene_id, session, msg.sequence());
         return;
     }
 
@@ -404,9 +407,9 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
         if (target_shard && target_worker)
         {
             const bool posted = target_worker->Post(
-                [target_shard, count = shard_count_, player_id, scene_id, session,
+                [metrics = metrics_, target_shard, count = shard_count_, player_id, scene_id, session,
                  sequence = msg.sequence()]() {
-                    PerformLeave(target_shard, count, player_id, scene_id, session, sequence);
+                    PerformLeave(metrics, target_shard, count, player_id, scene_id, session, sequence);
                 });
             if (posted)
                 return;
@@ -425,7 +428,7 @@ void SceneHandlers::OnAction(const gb::Meta& /*meta*/, const gb::SessionPtr& ses
 
     if (shard_->InScene(player_id, scene_id))
     {
-        PerformAction(shard_, player_id, scene_id, msg.payload(), session, msg.sequence());
+        PerformAction(metrics_, shard_, player_id, scene_id, msg.payload(), session, msg.sequence());
         return;
     }
 
@@ -439,15 +442,15 @@ void SceneHandlers::OnAction(const gb::Meta& /*meta*/, const gb::SessionPtr& ses
         if (target_shard && target_worker)
         {
             const bool posted = target_worker->Post(
-                [target_shard, player_id, scene_id, payload = msg.payload(), session,
+                [metrics = metrics_, target_shard, player_id, scene_id, payload = msg.payload(), session,
                  sequence = msg.sequence()]() {
-                    PerformAction(target_shard, player_id, scene_id, payload, session, sequence);
+                    PerformAction(metrics, target_shard, player_id, scene_id, payload, session, sequence);
                 });
             if (posted)
                 return;
         }
     }
-    IncDropped("scene_mismatch");
+    IncDropped(metrics_, "scene_mismatch");
     SendSceneReply(session, 2, "not_in_scene", player_id, scene_id, kSceneOpAction, "",
                    msg.sequence());
 }

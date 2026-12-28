@@ -57,9 +57,9 @@ NetworkManager::Instance()->Dispatch(...);
 
 - `strutil::format` 结果短于 SSO capacity 时返回空串的问题已修复，有涉及格式化路径时可加用例兜底。
 - `AppTypeMgr::TryGetServerIpPort` 对缺失节点、非法字段、语法错误、文件缺失都给出明确报错
-  （`tests/unit/config_validate_test.cpp` 覆盖）。
+  （`tests/unit/config/config_validate_test.cpp` 覆盖）。
 
 ## 相关测试
 
-`tests/unit/config_value_test.cpp`、`tests/unit/misc_test.cpp`（MD5 已知向量、端点格式化、`strutil`、`ResPath`）、
-`tests/unit/admin_config_test.cpp`。见 [测试手册](../../tests/README.md)。
+`tests/unit/config/config_value_test.cpp`、`tests/unit/misc/misc_test.cpp`（MD5 已知向量、端点格式化、`strutil`、`ResPath`）、
+`tests/unit/observability/admin_config_test.cpp`。见 [测试手册](../../tests/README.md)。

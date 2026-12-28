@@ -1,9 +1,9 @@
-
+﻿
 #include "session.h"
 #include "network/io/buffer_pack.hpp"
 #include "misc/timer_help.h"
 #include "buffer/compressed_stream.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 namespace gb
 {
 
@@ -21,23 +21,20 @@ namespace gb
 
 bool Session::on_sending(const ReadBufferPtr& message)
 {
-    //寰呭姙
+    //待办
     return true;
 }
 
 void Session::on_sent(const ReadBufferPtr& message)
 {
-    auto& reg = gb::metrics::Registry::Instance();
-    reg.Inc("gb_messages_sent_total");
-    if (message)
-        reg.Inc("gb_messages_bytes_sent_total", static_cast<double>(message->TotalCount()));
+    gb::metrics::Metrics::Instance().Messages().OnSent(message ? message->TotalCount() : 0);
     if (_sent_callbcak)
         _sent_callbcak(std::dynamic_pointer_cast<Session>(shared_from_this()), message);
 }
 
 void Session::on_send_failed(std::string_view peason, const ReadBufferPtr& message)
 {
-    gb::metrics::Registry::Instance().Inc("gb_messages_send_failed_total");
+    gb::metrics::Metrics::Instance().Messages().OnSendFailed();
 }
 
 void Session::on_received(const ReadBufferPtr& message, int meta_size, int64_t data_size)
@@ -83,7 +80,7 @@ void Session::Send(const Meta* meta)
 	   
 			NETWORK_LOG("reserve message header failed");
 		}
-        write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta));
+        write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(Meta));
 		header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 		header.message_size = header.meta_size + header.data_size;
 		write_buffer.SetData(header_pos, reinterpret_cast<const char*>(&header), header_size);
@@ -109,7 +106,8 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
     {
         NETWORK_LOG("reserve message header failed");
     }
-    if (!write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta)))
+    const Meta traced = *meta;
+    if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
 		NETWORK_LOG("serialize meta failed");
 	}
@@ -117,7 +115,7 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
     
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
-    if (meta->compress_type == CompressType::CompressTypeNone)
+    if (traced.compress_type == CompressType::CompressTypeNone)
     {
         if (!message->SerializeToZeroCopyStream(&write_buffer))
         {
@@ -127,7 +125,7 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
     }
     else
     {
-        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&write_buffer, meta->compress_type));
+        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&write_buffer, traced.compress_type));
         if (!message->SerializeToZeroCopyStream(os.get()))
         {
 			NETWORK_LOG("serialize data failed");
@@ -158,13 +156,15 @@ void Session::Send(const Meta* meta, const std::vector<uint8_t>& data)
         NETWORK_LOG("reserve message header failed");
     }
    
-    if (!write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta)))
+    const Meta traced = *meta;
+
+    if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
 		NETWORK_LOG("serialize meta failed");
 	}
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
-    if (meta->compress_type == CompressType::CompressTypeNone)
+    if (traced.compress_type == CompressType::CompressTypeNone)
     {
         write_buffer.Append((char*)data.data(), data.size());
     }
@@ -172,7 +172,7 @@ void Session::Send(const Meta* meta, const std::vector<uint8_t>& data)
     {
         std::string  compressed;
         google::protobuf::io::StringOutputStream o(&compressed);
-        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, meta->compress_type));
+        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, traced.compress_type));
         {
 			google::protobuf::io::CodedOutputStream c(os.get());
             c.WriteVarint32(data.size());
@@ -203,13 +203,15 @@ void Session::Send(const Meta* meta, std::string_view data)
         NETWORK_LOG("reserve message header failed");
     }
    
-    if (!write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta)))
+    const Meta traced = *meta;
+
+    if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
 		NETWORK_LOG("serialize meta failed");
 	}
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
-    if (meta->compress_type == CompressType::CompressTypeNone)
+    if (traced.compress_type == CompressType::CompressTypeNone)
     {
         write_buffer.Append((char*)data.data(), data.size());
     }
@@ -217,7 +219,7 @@ void Session::Send(const Meta* meta, std::string_view data)
     {
         std::string                                     compressed;
         google::protobuf::io::StringOutputStream        o(&compressed);
-        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, meta->compress_type));
+        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, traced.compress_type));
         {
             google::protobuf::io::CodedOutputStream c(os.get());
             c.WriteVarint32(data.size());
@@ -247,7 +249,9 @@ void Session::Send(const Meta* meta, const char* data, std::size_t size)
         NETWORK_LOG("reserve message header failed");
     }
    
-    if (!write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta)))
+    const Meta traced = *meta;
+
+    if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
 		NETWORK_LOG("serialize meta failed");
 	}
@@ -255,7 +259,7 @@ void Session::Send(const Meta* meta, const char* data, std::size_t size)
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
 
-    if (meta->compress_type == CompressType::CompressTypeNone)
+    if (traced.compress_type == CompressType::CompressTypeNone)
     {
         write_buffer.Append(data,size);
     }
@@ -263,7 +267,7 @@ void Session::Send(const Meta* meta, const char* data, std::size_t size)
     {
         std::string                                     compressed;
         google::protobuf::io::StringOutputStream        o(&compressed);
-        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, meta->compress_type));
+        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, traced.compress_type));
         {
             google::protobuf::io::CodedOutputStream c(os.get());
             c.WriteVarint32(size);
@@ -292,14 +296,16 @@ void Session::Send(const Meta* meta, const ReadBufferPtr& data_buffer)
         NETWORK_LOG("reserve message header failed");
     }
 
-    if (!write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(*meta)))
+    const Meta traced = *meta;
+
+    if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
     {
         NETWORK_LOG("serialize meta failed");
     }
 
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
-    if (meta->compress_type == CompressType::CompressTypeNone)
+    if (traced.compress_type == CompressType::CompressTypeNone)
     {
         std::string data = data_buffer->ToString();
         write_buffer.Append(data.data(), static_cast<int>(data.size()));
@@ -308,7 +314,7 @@ void Session::Send(const Meta* meta, const ReadBufferPtr& data_buffer)
     {
         std::string                                     compressed;
         google::protobuf::io::StringOutputStream        o(&compressed);
-        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, meta->compress_type));
+        std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&o, traced.compress_type));
         {
             std::string data = data_buffer->ToString();
             google::protobuf::io::CodedOutputStream c(os.get());

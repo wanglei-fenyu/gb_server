@@ -1,9 +1,9 @@
-#include "lua_reload.h"
+﻿#include "lua_reload.h"
 
 #include "define/def.h"
 #include "log/log.h"
 #include "misc/res_path.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 #include "script/lua_sandbox.h"
 #include "security/crypto_util.h"
 #include "worker/worker.h"
@@ -408,8 +408,8 @@ ReloadResult LuaReloadManager::ApplySnapshot(const SnapshotPtr& snap,
         }
     }
 
-    auto& reg = gb::metrics::Registry::Instance();
-    reg.Inc("gb_lua_reload_total", {{"result", result.ok ? "ok" : "fail"}});
+    auto& reg = gb::metrics::Metrics::Instance().LuaReload();
+    reg.OnReload(result.ok ? "ok" : "fail");
 
     {
         std::lock_guard<std::mutex> slock(st.status_mutex);
@@ -432,12 +432,10 @@ ReloadResult LuaReloadManager::ApplySnapshot(const SnapshotPtr& snap,
                 auto old_it = st.worker_version_labels.find(o.worker);
                 if (old_it != st.worker_version_labels.end() && old_it->second != snap->ShortVersion())
                 {
-                    reg.SetGauge("gb_lua_version_info",
-                                 {{"worker", idx_label}, {"version", old_it->second}}, 0.0);
+                    reg.SetVersion(idx_label, old_it->second, false);
                 }
                 st.worker_version_labels[o.worker] = snap->ShortVersion();
-                reg.SetGauge("gb_lua_version_info",
-                             {{"worker", idx_label}, {"version", snap->ShortVersion()}}, 1.0);
+                reg.SetVersion(idx_label, snap->ShortVersion(), true);
             }
         }
     }
@@ -485,7 +483,7 @@ ReloadResult LuaReloadManager::Reload(bool dry_run, const std::vector<uint32_t>&
             GetState().last_result = "fail: " + result.error;
             GetState().last_time   = NowText();
         }
-        gb::metrics::Registry::Instance().Inc("gb_lua_reload_total", {{"result", "fail"}});
+        gb::metrics::Metrics::Instance().LuaReload().OnReload("fail");
         LOG_ERROR("[LuaReload] action=reload to={} precheck failed: {}", result.to, result.error);
         return result;
     }

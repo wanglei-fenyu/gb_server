@@ -5,18 +5,17 @@
 #include "misc/util_string.h"
 #include "network/http/json_response.h"
 #include "network/http/server_http.hpp"
-#include "observability/metric_help.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 #include "script/lua_reload.h"
 
 #include <glaze/glaze.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
-#include <cstdio>
 #include <map>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -130,30 +129,39 @@ bool ConstantTimeEquals(std::string_view a, std::string_view b)
     return diff == 0;
 }
 
-std::string EscapeLabel(std::string_view v)
+/// 查询串百分号解码：%XX -> 字节，'+' -> 空格；非法 %XX 原样保留。
+std::string UrlDecode(std::string_view in)
 {
-    std::string out;
-    out.reserve(v.size() + 8);
-    for (const char c : v)
+    auto hex = [](char c) -> int
     {
-        if (c == '\\' || c == '"')
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+
+    std::string out;
+    out.reserve(in.size());
+    for (std::size_t i = 0; i < in.size(); ++i)
+    {
+        if (in[i] == '+')
         {
-            out.push_back('\\');
-            out.push_back(c);
+            out += ' ';
         }
-        else if (c == '\n')
+        else if (in[i] == '%' && i + 2 < in.size() && hex(in[i + 1]) >= 0 && hex(in[i + 2]) >= 0)
         {
-            out += "\\n";
+            out += static_cast<char>((hex(in[i + 1]) << 4) | hex(in[i + 2]));
+            i += 2;
         }
         else
         {
-            out.push_back(c);
+            out += in[i];
         }
     }
     return out;
 }
 
-/// 从查询串提取 level=xxx（解码 %XX 的简单实现）。
+/// 从查询串提取 level=xxx（值做 %XX 解码并 trim；空值跳过继续找下一项）。
 bool ParseLevelFromQuery(std::string_view query, std::string& level)
 {
     std::size_t pos = 0;
@@ -164,12 +172,9 @@ bool ParseLevelFromQuery(std::string_view query, std::string& level)
         const std::size_t eq   = part.find('=');
         if (eq != std::string_view::npos && part.substr(0, eq) == "level")
         {
-            const auto value = part.substr(eq + 1);
-            if (!value.empty())
-            {
-                level.assign(value.begin(), value.end());
+            level = strutil::trim(UrlDecode(part.substr(eq + 1)));
+            if (!level.empty())
                 return true;
-            }
         }
         if (amp == std::string_view::npos)
             break;
@@ -233,8 +238,6 @@ struct AdminServer::Impl
     std::string version;
     std::string build_time;
     std::string token;
-
-    std::chrono::steady_clock::time_point started_at{std::chrono::steady_clock::now()};
 
     mutable std::mutex                checks_mutex;
     std::map<std::string, ReadyCheck> checks;
@@ -328,23 +331,7 @@ struct AdminServer::Impl
         if (!Authorize(req, "metrics", res))
             return;
 
-        const double uptime =
-            std::chrono::duration<double>(std::chrono::steady_clock::now() - started_at).count();
-
-        std::string out;
-        out += "# HELP gb_uptime_seconds Process uptime in seconds.\n";
-        out += "# TYPE gb_uptime_seconds gauge\n";
-        char buf[80];
-        std::snprintf(buf, sizeof(buf), "gb_uptime_seconds %.3f\n", uptime);
-        out += buf;
-        out += "# HELP gb_build_info Build information.\n";
-        out += "# TYPE gb_build_info gauge\n";
-        out += "gb_build_info{app=\"" + EscapeLabel(app_name) + "\",version=\"" + EscapeLabel(version) +
-               "\"} 1\n";
-        gb::metrics::RegisterBuiltinHelp();
-        out += gb::metrics::Registry::Instance().Render();
-
-        res->write(StatusCode::success_ok, out,
+        res->write(StatusCode::success_ok, gb::metrics::Metrics::Instance().Render(),
                    {{"Content-Type", "text/plain; version=0.0.4; charset=utf-8"}});
         res->send();
     }
@@ -546,12 +533,12 @@ bool AdminServer::Start(const ops::AdminEndpointConfig& cfg,
     if (!impl_)
         impl_ = std::make_unique<Impl>();
 
+    gb::metrics::Metrics::Instance().SetBuildInfo(app_name, version);
     impl_->app_name   = std::move(app_name);
     impl_->app_type   = app_type;
     impl_->version    = std::move(version);
     impl_->build_time = std::move(build_time);
     impl_->token      = cfg.token;
-    impl_->started_at = std::chrono::steady_clock::now();
     impl_->RegisterRoutes();
 
     impl_->http.config.address          = cfg.ip;

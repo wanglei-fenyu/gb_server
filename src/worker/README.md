@@ -67,7 +67,7 @@ Worker 的清理必须在**所属线程**执行且幂等；`App` 的第 3 阶段
 
 ## 相关测试
 
-`tests/unit/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务）、
-`tests/unit/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
-`tests/unit/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
+`tests/unit/worker/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务）、
+`tests/unit/worker/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
+`tests/unit/observability/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
 测试体系见 [测试手册](../../tests/README.md)。

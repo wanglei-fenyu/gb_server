@@ -1,8 +1,11 @@
 #pragma once
 #include "buffer/compressed_def.h"
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
+#include <string_view>
 #include <google/protobuf/io/zero_copy_stream_impl.h>
 #include "log/log.h"
 
@@ -22,8 +25,13 @@ enum MsgMode : uint8_t
 /// user_unique_id 是用户/玩家标识（玩家 ID / NPC ID），完整 64 位。
 /// 玩家当前所在场景 ID 通过 PlayerSceneMap 在服务端内存中映射。
 ///
+/// 线协议固定 30 字节（kMetaWireSize），TCP/KCP 帧与 NATS 消息体前缀一致。
+/// trace 不走 Meta：NATS 用消息头 X-Trace-Id，TCP/KCP 帧不传播帧内 trace。
+///
 /// 使用 #pragma pack(1) 确保紧凑布局（1字节对齐）
 /// ═══════════════════════════════════════════════════════════════════════
+inline constexpr size_t kMetaWireSize = 1 + 8 + 4 + 1 + 8 + 8; // 30，固定头
+
 #pragma pack(push, 1)
 struct Meta
 {
@@ -36,20 +44,19 @@ struct Meta
 };
 #pragma pack(pop)
 
-
-
+static_assert(sizeof(Meta) == kMetaWireSize, "Meta 必须固定 30 字节，与线协议一致");
 
 inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& meta, size_t meta_size) {
-    // meta 必须是完整且精确的 Meta 结构，禁止按报文声明长度越界拷贝
-    if (input == nullptr || meta_size != sizeof(Meta))
+    // 只接受固定 30 字节 Meta；其余长度一律拒绝，禁止按报文声明长度越界拷贝
+    if (input == nullptr || meta_size != kMetaWireSize)
     {
-        LOG_ERROR("ReadMeta: invalid meta_size={} (expected {})", meta_size, sizeof(Meta));
+        LOG_ERROR("ReadMeta: invalid meta_size={} (expected {})", meta_size, kMetaWireSize);
         return false;
     }
 
-    // ReadBuffer 是按 TCP 读边界分块的，30 字节 Meta 可能跨多块；
+    // ReadBuffer 是按 TCP 读边界分块的，Meta 可能跨多块；
     // 逐块拼接，最后退回当前块中属于消息体的多余字节。
-    char   buf[sizeof(Meta)];
+    char   buf[sizeof(Meta)]{};
     size_t got = 0;
     while (got < meta_size)
     {
@@ -69,7 +76,7 @@ inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& met
             break;
         }
     }
-    std::memcpy(&meta, buf, sizeof(Meta));
+    std::memcpy(&meta, buf, meta_size);
     return true;
 }
 

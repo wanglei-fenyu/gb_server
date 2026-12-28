@@ -25,7 +25,7 @@ in.BackUp(n);                // 退回多余字节（ReadMeta 就靠这个）
 ```
 
 `ReadMeta` 在 `src/network/io/message_meta.h` 里要求 `Next()` 返回的数据长度 ≥ `meta_size`，
-`memcpy` 只拷贝 30 字节 `Meta`，多余字节用 `BackUp` 退回。详见 [网络模块](../network/README.md)。
+`memcpy` 只拷贝 `meta_size` 字节（固定 30 字节的 `Meta`），多余字节用 `BackUp` 退回。详见 [网络模块](../network/README.md)。
 
 ## 压缩
 
@@ -36,7 +36,7 @@ in.BackUp(n);                // 退回多余字节（ReadMeta 就靠这个）
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/buffer_test.cpp` | 往返、空缓冲、跨多块扩展、Reserve/SetData、Next/BackUp/Skip/ByteCount、Append |
-| `tests/unit/compression_test.cpp` | LZ4/Gzip/Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型 |
-| `tests/unit/framing_test.cpp` | 真实 TCP 栈分片重组、粘包顺序 |
+| `tests/unit/buffer/buffer_test.cpp` | 往返、空缓冲、跨多块扩展、Reserve/SetData、Next/BackUp/Skip/ByteCount、Append |
+| `tests/unit/buffer/compression_test.cpp` | LZ4/Gzip/Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型 |
+| `tests/unit/network/framing_test.cpp` | 真实 TCP 栈分片重组、粘包顺序 |
 | `tests/microbench/buffer_bench.cpp` | 64B/4KB/1MB 写入、ToString/Next 吞吐、压缩解压 MB/s |

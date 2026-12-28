@@ -26,6 +26,7 @@
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
 #include "scene_shard.h"
+#include "observability/metric_scene.h"
 #include "worker/sharding.h"
 
 class SceneClientMessage;
@@ -61,6 +62,7 @@ private:
     size_t                         shard_index_{0};
     size_t                         shard_count_{1};
     int                            group_{0};
+    gb::metrics::SceneMetrics      metrics_;
 };
 
 } // namespace gb::scene

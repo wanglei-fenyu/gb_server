@@ -5,7 +5,6 @@
 #include "misc/util_string.h"
 #include "network/http/json_response.h"
 #include "network/http/status_code.hpp"
-#include "observability/metrics.h"
 #include "security/credentials.h"
 #include "security/crypto_util.h"
 #include "security/password_hasher.h"
@@ -317,7 +316,7 @@ int DbServer::OnServerInit()
     gateway_directory_ =
         std::make_shared<gb::db::EtcdGatewayDirectory>(service_directory_, group_ring_);
     auth_service_ = std::make_shared<gb::db::AuthService>(
-        auth_db_, redis_pool_.get(), gateway_directory_, session_ttl_sec_);
+        auth_db_, redis_pool_.get(), gateway_directory_, session_ttl_sec_, auth_metrics_);
     gb::db::RouteOptions ropts;
     ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
@@ -382,7 +381,7 @@ int DbServer::OnServerInit()
             body.username.size() > kMaxLoginUsernameLen ||
             body.password.size() > gb::security::kPasswordMaxLen)
         {
-            gb::metrics::Registry::Instance().Inc("gb_auth_login_failed_total");
+            auth_metrics_.OnLoginFailed();
             SendJson(res, gb::http::StatusCode::client_error_unauthorized,
                      ApiResponse{1, "invalid credentials"});
             return;
@@ -392,7 +391,7 @@ int DbServer::OnServerInit()
         if (!rate_limiter_.Allow("login:ip:" + ip, now, kLoginPerIpPerMin, kRateWindowMs) ||
             !rate_limiter_.Allow("login:user:" + body.username, now, kLoginPerUserPerMin, kRateWindowMs))
         {
-            gb::metrics::Registry::Instance().Inc("gb_auth_rate_limited_total");
+            auth_metrics_.OnRateLimited();
             SendJson(res, gb::http::StatusCode::client_error_too_many_requests,
                      ApiResponse{1, "too many requests"});
             return;
@@ -408,7 +407,7 @@ int DbServer::OnServerInit()
         LOG_INFO("DbServer: http request POST /api/register from {}", ip);
         if (!rate_limiter_.Allow("register:ip:" + ip, NowMs(), kRegisterPerIpPerMin, kRateWindowMs))
         {
-            gb::metrics::Registry::Instance().Inc("gb_auth_rate_limited_total");
+            auth_metrics_.OnRateLimited();
             SendJson(res, gb::http::StatusCode::client_error_too_many_requests,
                      ApiResponse{1, "too many requests"});
             return;

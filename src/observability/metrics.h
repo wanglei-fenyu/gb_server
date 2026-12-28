@@ -4,6 +4,7 @@
 //   - Gauge  ：当前值（连接数、队列长度等）
 //   - Histogram：固定桶直方图（RPC 时延等，单位秒）
 // 支持可选的 key="value" 标签与 # HELP 说明文本；线程安全；
+// 按指标名分片加锁，高频埋点不会全表争一把锁；
 // 导出 Prometheus 文本格式（text/plain; version=0.0.4）。
 //
 // 用法：
@@ -39,6 +40,9 @@ class Registry
 public:
     static Registry& Instance();
 
+    /// 默认构造独立注册表（单测注入用）；生产代码请使用 Instance() 单例。
+    Registry() = default;
+
     // ── 写入 ────────────────────────────────────────────────────────────
 
     /// Counter 增加 delta（默认 1；delta 为负时忽略）。
@@ -72,8 +76,6 @@ public:
     void Reset();
 
 private:
-    Registry() = default;
-
     enum class Kind
     {
         Counter,
@@ -96,12 +98,33 @@ private:
         std::map<std::string, HistogramState> histograms;
     };
 
-    /// 取指标族；不存在则按 kind 创建；同名类型冲突返回 nullptr。
-    Family* AcquireFamily(const std::string& name, Kind kind);
+    /// 一个分片：独立锁 + 自己的指标族与 HELP，按指标名哈希归属。
+    struct Shard
+    {
+        mutable std::mutex                 mutex;
+        std::map<std::string, Family>      families;
+        std::map<std::string, std::string> helps;
+    };
 
-    mutable std::mutex                 mutex_;
-    std::map<std::string, Family>      families_;
-    std::map<std::string, std::string> helps_;
+    /// Render 用的快照：在分片锁内拷贝出来，渲染阶段不持锁。
+    struct Snapshot
+    {
+        std::string name;
+        Family      fam;
+        std::string help;
+        bool        has_help = false;
+    };
+
+    static constexpr size_t kShardCount = 16; // 必须为 2 的幂
+
+    Shard&       ShardFor(std::string_view name);
+    const Shard& ShardFor(std::string_view name) const;
+
+    /// 取指标族；不存在则按 kind 创建；同名类型冲突返回 nullptr。
+    static Family* AcquireFamily(std::map<std::string, Family>& families,
+                                 const std::string& name, Kind kind);
+
+    std::array<Shard, kShardCount> shards_;
 };
 
 } // namespace gb::metrics

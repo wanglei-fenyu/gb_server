@@ -1,0 +1,518 @@
+// ============================================================================
+// tests/unit/server/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
+//
+// 覆盖：SessionTable（会话绑定/心跳超时）、PendingReplyTable（等待表）、
+//       ForwardRouter（黑名单 → 按编号查清单 → 会话绑定/同组校验）、
+//       GameLink 差异计算（game 发现结果 → 链路表增删改）。
+// 时间全部由调用方传入，不启动网络 / NATS / etcd。
+// ============================================================================
+#include "common/test_common.h"
+
+#include "game_link_table.h"
+#include "gateway_route.h"
+#include "gateway_state.h"
+
+#include "middleware/etcd/service_registry.h"
+
+#include "network/router/message_catalog.h"
+#include "misc/runtime_config.h"
+#include "app/types.h"
+
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+
+using namespace gb::gateway;
+
+namespace
+{
+
+struct TmpYml
+{
+    std::filesystem::path path;
+    explicit TmpYml(const std::string& content)
+    {
+        path = std::filesystem::temp_directory_path() /
+               ("gb_gw_catalog_" + std::to_string(reinterpret_cast<uintptr_t>(this)) + ".yml");
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << content;
+    }
+    ~TmpYml() { std::error_code ec; std::filesystem::remove(path, ec); }
+};
+
+const char* kCatalogYml = R"(message_stride: 10000
+protected: [10]
+messages:
+  - { segment: 0, index: 10, name: ping,      proto: Ping,          transport: internal }
+  - { segment: 4, index: 1,  name: game_msg,  proto: ClientMessage, transport: tcp,  app: game, group_scoped: true }
+  - { segment: 5, index: 1,  name: scene_msg, proto: ClientMessage, transport: tcp,  app: scene, group_scoped: true }
+  - { segment: 6, index: 1,  name: mail_send, proto: MailSend,      transport: nats, app: mail, subject: mail.cmd.send }
+  - { segment: 7, index: 1,  name: chat_msg,  proto: ChatMessage,   transport: nats, app: chat, subject: chat.cmd.message }
+)";
+
+std::shared_ptr<gb::net::MessageCatalog> MakeCatalog(const TmpYml& tmp)
+{
+    auto cat = std::make_shared<gb::net::MessageCatalog>();
+    std::string err;
+    if (!cat->Load(tmp.path.string(), err))
+        return nullptr;
+    return cat;
+}
+
+/// service_types 的 name → APP_TYPE 反查表（清单里的 app 名换成数字用）。
+std::map<std::string, int> MakeAppTypes()
+{
+    return {{"game", APP_GAME}, {"scene", APP_SCENE},
+            {"mail", APP_MAIL}, {"chat", APP_CHAT}};
+}
+
+/// 单测用轻量会话句柄：只构造 asio 对象，不启动 IO、不连接。
+gb::SessionPtr FakeSession()
+{
+    static gb::IoService ios;
+    static gb::Endpoint  ep;
+    return std::make_shared<gb::Session>(gb::NET_TYPE::NT_SERVER, ios, ep);
+}
+
+ClientSession MakeSession(uint64_t pid, int group = 1, int inst = 1, int64_t now = 1000)
+{
+    ClientSession s;
+    s.player_id      = pid;
+    s.group          = group;
+    s.game_instance  = inst;
+    s.epoch          = 7;
+    s.session        = FakeSession();
+    s.last_active_ms  = now;
+    return s;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// SessionTable
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway SessionTable bind/find/unbind", "[unit][gateway]")
+{
+    SessionTable t;
+    std::string err;
+    CHECK(t.Size() == 0);
+    CHECK_FALSE(t.IsBound(1001));
+    CHECK_FALSE(t.Unbind(1001));
+    CHECK_FALSE(t.Touch(1001, 2000));
+
+    ClientSession bad = MakeSession(0);
+    CHECK_FALSE(t.Bind(bad, err));
+    bad = MakeSession(1001);
+    bad.session.reset();
+    CHECK_FALSE(t.Bind(bad, err));
+
+    CHECK(t.Bind(MakeSession(1001), err));
+    REQUIRE(t.Find(1001) != nullptr);
+    CHECK(t.Find(1001)->group == 1);
+    CHECK(t.Find(1001)->game_instance == 1);
+    CHECK(t.Find(1001)->epoch == 7);
+    CHECK(t.Find(1001)->last_active_ms == 1000);
+    CHECK(t.IsBound(1001));
+
+    // 顶号：同 player_id 覆盖
+    auto newer = MakeSession(1001, 2, 3, 5000);
+    newer.epoch = 9;
+    CHECK(t.Bind(newer, err));
+    CHECK(t.Size() == 1);
+    CHECK(t.Find(1001)->group == 2);
+    CHECK(t.Find(1001)->epoch == 9);
+
+    CHECK(t.UnbindBySession(t.Find(1001)->session));
+    CHECK_FALSE(t.IsBound(1001));
+    CHECK_FALSE(t.UnbindBySession(FakeSession()));
+}
+
+TEST_CASE("gateway SessionTable heartbeat touch / miss / idle", "[unit][gateway]")
+{
+    SessionTable t;
+    HeartbeatPolicy p;
+    p.interval_sec = 10;      // 10000ms
+    p.miss = 3;
+    p.idle_timeout_sec = 45;   // 45000ms
+    std::string err;
+    REQUIRE(t.Bind(MakeSession(1001, 1, 1, 0), err));
+
+    CHECK(t.Touch(1001, 5000));
+    CHECK(t.Find(1001)->last_active_ms == 5000);
+
+    CHECK(t.TickMiss(6000, p).empty());       // 1s 内
+    CHECK(t.Find(1001)->miss_count == 0);
+    CHECK(t.TickMiss(16000, p).empty());     // 11s → 1 次漏报
+    CHECK(t.Find(1001)->miss_count == 1);
+    CHECK(t.TickMiss(16001, p).empty());     // 仍 >10s → 2 次
+    CHECK(t.Find(1001)->miss_count == 2);
+    const auto kicked = t.TickMiss(16002, p);
+    REQUIRE(kicked.size() == 1);
+    CHECK(kicked[0] == 1001);
+    CHECK(t.Size() == 0);
+
+    // idle 超时独立路径
+    REQUIRE(t.Bind(MakeSession(1002, 1, 1, 0), err));
+    CHECK(t.Expire(44000, p).empty());
+    const auto expired = t.Expire(46000, p);
+    REQUIRE(expired.size() == 1);
+    CHECK(expired[0] == 1002);
+}
+
+// ---------------------------------------------------------------------------
+// PendingReplyTable
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway PendingReplyTable add/take/expire", "[unit][gateway]")
+{
+    PendingReplyTable t;
+    auto s = FakeSession();
+    auto s2 = FakeSession();
+    PendingReply out;
+
+    CHECK_FALSE(t.Add(1001, 1, nullptr, 1, 1, 0));
+    CHECK_FALSE(t.Add(0, 1, s, 1, 1, 0));
+    CHECK_FALSE(t.Add(1001, 1, s, 1, 0, 0));  // 无有效 game_instance 拒绝
+    CHECK(t.Add(1001, 1, s, 11, 2, 1000));
+    CHECK(t.Size() == 1);
+    // 不同玩家同 sequence 互不覆盖（客户端 sequence 空间各自独立）
+    CHECK(t.Add(1002, 1, s2, 12, 1, 1000));
+    CHECK(t.Size() == 2);
+    CHECK_FALSE(t.Take(1002, 11, out));
+    CHECK(t.Add(1001, 1, s2, 12, 1, 1000));   // 同玩家同 sequence 覆盖，game 也更新
+
+    REQUIRE(t.Take(1001, 1, out));
+    CHECK(out.player_id == 1001);
+    CHECK(out.client == s2);
+    CHECK(out.client_sequence == 12);
+    CHECK(out.game_instance == 1);
+    CHECK(out.created_ms == 1000);
+    CHECK_FALSE(t.Take(1001, 1, out));
+    REQUIRE(t.Take(1002, 1, out));
+    CHECK(out.player_id == 1002);
+    CHECK(out.game_instance == 1);
+    CHECK(t.Size() == 0);
+
+    CHECK(t.Add(1001, 2, s, 2, 1, 0));
+    CHECK(t.Add(1001, 3, s, 3, 1, 29999));
+    CHECK(t.Expire(30000, 30000) == 1);       // seq=2 过期，seq=3 还在
+    CHECK(t.Size() == 1);
+    CHECK(t.Take(1001, 3, out));
+}
+
+// ---------------------------------------------------------------------------
+// ForwardRouter
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway ForwardRouter internal / tcp / nats", "[unit][gateway]")
+{
+    TmpYml tmp(kCatalogYml);
+    auto cat = MakeCatalog(tmp);
+    REQUIRE(cat);
+    ForwardRouter router(cat, MakeAppTypes());
+
+    // 段 0：进程内
+    auto d = router.Decide(10, false);
+    CHECK(d.kind == ForwardKind::Local);
+    CHECK(d.segment == 0);
+    CHECK(d.reason == "internal segment");
+
+    // 段 4：TCP 专线段必须绑定
+    d = router.Decide(40001, false);
+    CHECK(d.kind == ForwardKind::Drop);
+    CHECK(d.reason == "session not bound");
+    d = router.Decide(40001, true);
+    CHECK(d.kind == ForwardKind::TcpGame);
+    CHECK(d.app_type == APP_GAME);
+    CHECK(d.group_scoped);
+
+    // 段 5：scene 专线
+    d = router.Decide(50001, true);
+    CHECK(d.kind == ForwardKind::TcpScene);
+    CHECK(d.app_type == APP_SCENE);
+    CHECK(router.Decide(50001, false).kind == ForwardKind::Drop);
+
+    // 段 6/7：NATS 旁路，不限组
+    d = router.Decide(60001, false);
+    CHECK(d.kind == ForwardKind::Nats);
+    CHECK(d.subject == "gb.mail.cmd.send");
+    CHECK_FALSE(d.group_scoped);
+    d = router.Decide(70001, false);
+    CHECK(d.kind == ForwardKind::Nats);
+    CHECK(d.subject == "gb.chat.cmd.message");
+
+    // 未登记编号（清单是唯一事实源，没登记就不转发）
+    d = router.Decide(80001, true);
+    CHECK(d.kind == ForwardKind::Drop);
+    CHECK(d.reason == "message not registered");
+}
+
+TEST_CASE("gateway ForwardRouter blacklist has highest priority", "[unit][gateway]")
+{
+    TmpYml tmp(kCatalogYml);
+    auto cat = MakeCatalog(tmp);
+    REQUIRE(cat);
+    ForwardRouter router(cat, MakeAppTypes());
+
+    std::string err;
+    REQUIRE(cat->ApplyBlacklist({40001}, {6}, err));
+    auto d = router.Decide(40001, true);
+    CHECK(d.kind == ForwardKind::Drop);
+    CHECK(d.reason == "blacklisted");
+    d = router.Decide(60001, false);
+    CHECK(d.kind == ForwardKind::Drop);
+    CHECK(d.reason == "blacklisted");
+
+    // protected 的心跳不受影响
+    d = router.Decide(10, false);
+    CHECK(d.kind == ForwardKind::Local);
+    REQUIRE_FALSE(cat->ApplyBlacklist({10}, {}, err));   // protected 禁止拉黑
+    CHECK(err.find("protected") != std::string::npos);
+}
+
+TEST_CASE("gateway ForwardRouter 清单写歪时的运行期防御", "[unit][gateway]")
+{
+    // 启动期 MessageCatalog::ValidateRoutes 会拦下这些配置，这里验证 Decide 仍有兜底。
+    TmpYml tmp(R"(message_stride: 10000
+protected: [10]
+messages:
+  - { segment: 0, index: 10, name: ping,      proto: Ping,          transport: internal }
+  - { segment: 4, index: 1,  name: game_msg,  proto: ClientMessage, transport: tcp,  app: ghost, group_scoped: true }
+  - { segment: 6, index: 1,  name: mail_send, proto: MailSend,      transport: nats, app: mail }
+  - { segment: 7, index: 1,  name: chat_msg,  proto: ChatMessage,   transport: grpc, app: chat, subject: chat.cmd.message }
+)");
+    auto cat = MakeCatalog(tmp);
+    REQUIRE(cat);
+    ForwardRouter router(cat, MakeAppTypes());
+
+    CHECK(router.Decide(60001, false).reason == "nats subject missing");
+    CHECK(router.Decide(70001, false).reason == "unsupported transport: grpc");
+    auto d = router.Decide(40001, true);
+    CHECK(d.kind == ForwardKind::Drop);
+    CHECK(d.reason == "tcp target not supported");
+
+    ForwardRouter no_catalog(nullptr, MakeAppTypes());
+    CHECK(no_catalog.Decide(40001, true).reason == "catalog not loaded");
+}
+
+TEST_CASE("gateway ForwardKindName / IsInternalSegment", "[unit][gateway]")
+{
+    CHECK(std::string(ForwardKindName(ForwardKind::Drop)) == "drop");
+    CHECK(std::string(ForwardKindName(ForwardKind::Local)) == "local");
+    CHECK(std::string(ForwardKindName(ForwardKind::TcpGame)) == "tcp_game");
+    CHECK(std::string(ForwardKindName(ForwardKind::TcpScene)) == "tcp_scene");
+    CHECK(std::string(ForwardKindName(ForwardKind::Nats)) == "nats");
+    CHECK(ForwardRouter::IsInternalSegment(0));
+    CHECK(ForwardRouter::IsInternalSegment(3));
+    CHECK_FALSE(ForwardRouter::IsInternalSegment(4));
+    CHECK_FALSE(ForwardRouter::IsInternalSegment(-1));
+}
+
+// ---------------------------------------------------------------------------
+// 会话索引与离线取出（gate 检测断线后按会话找到所属分片 Worker）
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway SessionDirectory bind/take/unbind and rebind", "[unit][gateway]")
+{
+    SessionDirectory dir;
+    auto s1 = FakeSession();
+    auto s2 = FakeSession();
+    auto s3 = FakeSession();
+
+    // 非法入参忽略
+    dir.Bind(0, s1.get(), 1);
+    dir.Bind(1001, nullptr, 1);
+    CHECK(dir.Size() == 0);
+
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1002, s2.get(), 2);
+    CHECK(dir.Size() == 2);
+
+    // 按会话取出路由信息并移除
+    uint64_t pid = 0;
+    size_t   wi  = 0;
+    REQUIRE(dir.TakeBySession(s1.get(), pid, wi));
+    CHECK(pid == 1001);
+    CHECK(wi == 1);
+    CHECK(dir.Size() == 1);
+    CHECK_FALSE(dir.TakeBySession(s1.get(), pid, wi)); // 已移除
+    CHECK_FALSE(dir.TakeBySession(nullptr, pid, wi));
+
+    // 玩家重绑（顶号）：旧会话条目被替换，旧连接关闭时不会误报离线
+    dir.Bind(1002, s3.get(), 3);
+    CHECK(dir.Size() == 1);
+    CHECK_FALSE(dir.TakeBySession(s2.get(), pid, wi));
+    REQUIRE(dir.TakeBySession(s3.get(), pid, wi));
+    CHECK(pid == 1002);
+    CHECK(wi == 3);
+
+    // 按玩家解绑：不影响新会话（先绑定再解绑旧玩家语义）
+    dir.Bind(1001, s1.get(), 1);
+    dir.Unbind(1001);
+    CHECK_FALSE(dir.TakeBySession(s1.get(), pid, wi));
+    dir.Unbind(1001); // 幂等
+    CHECK(dir.Size() == 0);
+
+    // 同一会话重新绑定到新玩家：旧玩家映射同步清理，旧玩家解绑不会误删新绑定
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1002, s1.get(), 2);
+    dir.Unbind(1001);
+    REQUIRE(dir.TakeBySession(s1.get(), pid, wi));
+    CHECK(pid == 1002);
+    CHECK(wi == 2);
+    CHECK(dir.Size() == 0);
+
+    // UnbindBySession 只移除与该会话匹配的绑定：旧会话不能解绑顶号后的新会话
+    dir.Bind(1001, s1.get(), 1);
+    dir.Bind(1001, s2.get(), 2);       // 顶号：s2 覆盖 s1
+    dir.UnbindBySession(s1.get());     // 旧连接关闭晚到的解绑
+    REQUIRE(dir.Size() == 1);
+    REQUIRE(dir.TakeBySession(s2.get(), pid, wi));
+    CHECK(pid == 1001);
+    CHECK(wi == 2);
+    dir.UnbindBySession(nullptr);
+    dir.UnbindBySession(s1.get());
+    CHECK(dir.Size() == 0);
+}
+
+TEST_CASE("gateway SessionTable Take/TakeMissed/TakeExpired carry session info", "[unit][gateway]")
+{
+    SessionTable t;
+    std::string err;
+    auto s = FakeSession();
+    ClientSession cs = MakeSession(1001);
+    cs.session = s;
+    REQUIRE(t.Bind(cs, err));
+
+    ClientSession out;
+    CHECK_FALSE(t.Take(9999, out));
+    REQUIRE(t.Take(1001, out));
+    CHECK(out.player_id == 1001);
+    CHECK(out.session == s);
+    CHECK(t.Size() == 0);
+
+    // 心跳超时取出完整会话（离线通知需要 game_instance/epoch/session）
+    HeartbeatPolicy p;
+    p.interval_sec = 10;
+    p.miss = 2;
+    p.idle_timeout_sec = 45;
+    ClientSession a = MakeSession(2001, 1, 3, 0);
+    a.epoch = 11;
+    REQUIRE(t.Bind(a, err));
+    CHECK(t.TakeMissed(10001, p).empty());
+    const auto missed = t.TakeMissed(10002, p);
+    REQUIRE(missed.size() == 1);
+    CHECK(missed[0].player_id == 2001);
+    CHECK(missed[0].game_instance == 3);
+    CHECK(missed[0].epoch == 11);
+    CHECK(missed[0].session != nullptr);
+    CHECK(t.Size() == 0);
+
+    ClientSession b = MakeSession(2002, 1, 2, 0);
+    REQUIRE(t.Bind(b, err));
+    CHECK(t.TakeExpired(45000, p).empty());
+    const auto expired = t.TakeExpired(45001, p);
+    REQUIRE(expired.size() == 1);
+    CHECK(expired[0].player_id == 2002);
+    CHECK(expired[0].game_instance == 2);
+    CHECK(t.Size() == 0);
+}
+
+TEST_CASE("gateway game_link_table 增删改差异", "[unit][gateway]")
+{
+    auto make = [](int instance, const std::string& addr) {
+        return GameLink{instance, addr, (uint64_t{1} << 32) | static_cast<uint32_t>(instance)};
+    };
+
+    // 空表 → 发现两台 game：全部新增
+    const std::vector<GameLink> empty;
+    auto changes = DiffGameLinks(
+        empty, {make(1, "192.168.31.186:11200"), make(2, "192.168.31.186:11201")});
+    REQUIRE(changes.added.size() == 2);
+    CHECK(changes.added[0].instance == 1);
+    CHECK(changes.added[0].addr == "192.168.31.186:11200");
+    CHECK(changes.changed.empty());
+    CHECK(changes.removed.empty());
+
+    // 相同期望表再同步：无变化
+    const std::vector<GameLink> current = {make(1, "192.168.31.186:11200"),
+                                           make(2, "192.168.31.186:11201")};
+    changes = DiffGameLinks(current, current);
+    CHECK(changes.added.empty());
+    CHECK(changes.changed.empty());
+    CHECK(changes.removed.empty());
+
+    // game2 地址变化 + game3 新增 + game1 下线
+    changes = DiffGameLinks(
+        current, {make(2, "192.168.31.186:11301"), make(3, "192.168.31.186:11202")});
+    REQUIRE(changes.added.size() == 1);
+    CHECK(changes.added[0].instance == 3);
+    REQUIRE(changes.changed.size() == 1);
+    CHECK(changes.changed[0].instance == 2);
+    CHECK(changes.changed[0].addr == "192.168.31.186:11301");
+    REQUIRE(changes.removed.size() == 1);
+    CHECK(changes.removed[0].instance == 1);
+
+    // 非法期望项（实例号非法 / 空地址）被忽略；同实例重复项以最后一个为准
+    changes = DiffGameLinks(empty, {GameLink{0, "x:1", 0}, GameLink{4, "", 4},
+                                    make(5, "a:1"), make(5, "a:2")});
+    REQUIRE(changes.added.size() == 1);
+    CHECK(changes.added[0].instance == 5);
+    CHECK(changes.added[0].addr == "a:2");
+}
+
+TEST_CASE("gateway etcd 组键事件驱动 game 链路同步", "[unit][gateway]")
+{
+    gb::RegistryCache cache;
+    auto make_json = [](int instance, int group, const std::string& tcp) {
+        gb::ServiceInstance in;
+        in.service  = "game";
+        in.app_type = 2;
+        in.instance = instance;
+        in.group    = group;
+        in.tcp_addr = tcp;
+        std::string out;
+        REQUIRE(gb::EncodeServiceInstance(in, out));
+        return out;
+    };
+    auto desired = [&]() {
+        std::vector<GameLink> out;
+        for (const auto& g : cache.HealthyGames(1))
+            out.push_back(GameLink{g.instance, g.tcp_addr,
+                                   (uint64_t{1} << 32) | static_cast<uint32_t>(g.instance)});
+        return out;
+    };
+
+    std::vector<GameLink> links;
+    // 组 1 注册 game1，组 2 的 game1 不混入
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    cache.ApplyPut(gb::GroupKey(2, "game", 1), make_json(1, 2, "10.0.0.9:11200"));
+    auto c = DiffGameLinks(links, desired());
+    REQUIRE(c.added.size() == 1);
+    CHECK(c.added[0].addr == "10.0.0.1:11200");
+    links = desired();
+
+    // game2 加入
+    cache.ApplyPut(gb::GroupKey(1, "game", 2), make_json(2, 1, "10.0.0.1:11201"));
+    c = DiffGameLinks(links, desired());
+    REQUIRE(c.added.size() == 1);
+    CHECK(c.added[0].instance == 2);
+    links = desired();
+
+    // 负载更新导致同 key 重写（地址不变）：不产生变化
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    c = DiffGameLinks(links, desired());
+    CHECK(c.added.empty());
+    CHECK(c.changed.empty());
+    CHECK(c.removed.empty());
+
+    // 地址变化 → changed；game2 键删除 → removed
+    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11210"));
+    cache.ApplyDelete(gb::GroupKey(1, "game", 2));
+    c = DiffGameLinks(links, desired());
+    REQUIRE(c.changed.size() == 1);
+    CHECK(c.changed[0].instance == 1);
+    CHECK(c.changed[0].addr == "10.0.0.1:11210");
+    REQUIRE(c.removed.size() == 1);
+    CHECK(c.removed[0].instance == 2);
+}

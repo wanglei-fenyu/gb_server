@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 // ============================================================================
 // server/game_server/game_tcp_handlers.h — gate↔game 专线 TCP 适配层（薄）
 //
@@ -11,6 +11,7 @@
 // 玩家状态规则在 game_state，协议转换在 game_protocol。
 // ============================================================================
 #include "game_state.h"
+#include "observability/metric_game.h"
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
 #include "network/router/message_catalog.h"
@@ -47,6 +48,7 @@ private:
                          const PlayerOfflineNotify& msg);
 
     Deps deps_;
+    gb::metrics::GameMetrics metrics_;
 };
 
 } // namespace gb::game

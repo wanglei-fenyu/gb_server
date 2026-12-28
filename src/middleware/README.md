@@ -7,10 +7,14 @@
 
 | 子目录 | 做什么 | 主要文件 |
 |---|---|---|
-| `redis/` | Redis 连接池与重连 | `redis_connection.*`、`redis_pool.*`、`redis_value.*`、`register_redis.cpp` |
+| `redis/` | Redis 连接池与重连 | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`register_redis*` |
 | `postgres/` | PostgreSQL 连接池与重连 | `pg_connection.*`、`db_pool.*`、`db_result.h`、`db_value.h`、`register_postgresql.*` |
-| `nats/` | NATS 发布/订阅/请求应答 | `nats_manager.*`、`register_nats.cpp` |
-| `etcd/` | 服务注册与 KV | `etcd_manager.*`、`service_registry.*`、`register_etcd.cpp` |
+| `nats/` | NATS 发布/订阅/请求应答 | `nats_manager*`、`register_nats.cpp` |
+| `etcd/` | 服务注册与 KV | `etcd_manager*`、`service_registry.*`、`register_etcd.cpp` |
+
+大文件按职责拆成多个 `.cpp`（同一类/同一注册入口的实现分文件），跨编译单元共享的
+内部定义放在 `*_internal.h`，接口头文件与调用方不变；CMake 用 `GLOB_RECURSE CONFIGURE_DEPENDS`
+自动收集新增实现文件。
 
 Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/AsyncQuery`、
 `nats.Connect/Publish/Subscribe`、`etcd.Connect/Put`，完整列表看各 `register_*.cpp`。

@@ -261,7 +261,14 @@ private:
     bool SetConnectedState(bool value);
 
     // ── 连接握手链（AUTH → SELECT → HELLO 3 → PING）──
-    struct ConnectChain;
+    // 实现分布在多个 .cpp（生命周期 / reactor），故在此给出完整定义。
+    struct ConnectChain
+    {
+        std::promise<bool>        promise;
+        std::atomic<bool>         done{false};
+        int                       step{0};
+        std::function<void(bool)> on_done;
+    };
     struct LifeToken
     {
         std::atomic<bool> alive{true};

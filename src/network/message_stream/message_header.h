@@ -52,7 +52,7 @@ inline bool ValidateMessageHeader(const MessageHeader& header, const char** reas
     const int64_t message_size = header.message_size;
 
     // meta_size 允许为 0（纯数据帧，传输层通用能力）；进入业务分发时
-    // ReadMeta 仍会校验 meta_size == sizeof(Meta)，非法帧会被断链
+    // ReadMeta 仍会校验 meta_size == sizeof(Meta)=30，非法帧会被断链
     if (meta_size < 0 || data_size < 0 || message_size <= 0)
         return fail("negative or zero size");
     if (meta_size > MESSAGE_MAX_META_SIZE)

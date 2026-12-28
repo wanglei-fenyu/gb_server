@@ -6,6 +6,7 @@
 #include "middleware/postgres/pg_connection.h"
 #include "security/rate_limiter.h"
 #include "auth_service.h"
+#include "observability/metric_auth.h"
 #include "gateway_directory.h"
 #include "group_ring.h"
 #include "route_store.h"
@@ -88,4 +89,6 @@ private:
     std::shared_ptr<gb::db::IGatewayDirectory>  gateway_directory_;
     /// 每个逻辑 Worker 一片的 RouteTable + NATS 处理器
     gb::ShardSet<gb::db::DbShard>          shards_;
+    /// 认证指标实例（HTTP 入口与 AuthService 共用同一份）
+    gb::metrics::AuthMetrics               auth_metrics_;
 };

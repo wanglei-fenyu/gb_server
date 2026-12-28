@@ -1,6 +1,6 @@
 ﻿#include "network_manager.h"
 #include "network/io/server.h"
-#include "observability/metrics.h"
+#include "observability/metrics_facade.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 
@@ -177,7 +177,7 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 	// 响应（或超时）将通过Worker::TakePendingRpc(local_seq)移除它
 	// 在同一个Worker线程中
 	worker->StorePendingRpc(local_seq, call);
-	gb::metrics::Registry::Instance().Inc("gb_rpc_calls_total");
+	gb::metrics::Metrics::Instance().Rpc().OnCallStarted();
 
 	call->BindCurrentExecutor();
 
@@ -266,16 +266,14 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
             if (target_worker == Router::kInvalidWorkerIndex)
             {
-                gb::metrics::Registry::Instance().Inc(
-                    "gb_messages_dropped_total", {{"reason", "no_worker"}});
+                gb::metrics::Metrics::Instance().Messages().OnDropped("no_worker");
                 return;
             }
             auto           executor    = router_.GetExecutor(meta.type, meta.user_unique_id);
             net_listen_fun listen_func = FindListenFunction(target_worker, meta.type);
             if (!listen_func)
             {
-                gb::metrics::Registry::Instance().Inc(
-                    "gb_messages_dropped_total", {{"reason", "no_handler"}});
+                gb::metrics::Metrics::Instance().Messages().OnDropped("no_handler");
                 return;
             }
             // 背压：目标 Worker 过载时投递失败，暂停来源连接并保留消息，待恢复后按顺序重投
@@ -293,16 +291,14 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
             if (target_worker == Router::kInvalidWorkerIndex)
             {
-                gb::metrics::Registry::Instance().Inc(
-                    "gb_messages_dropped_total", {{"reason", "no_worker"}});
+                gb::metrics::Metrics::Instance().Messages().OnDropped("no_worker");
                 return;
             }
             auto           executor  = router_.GetExecutor(meta.type, meta.user_unique_id);
             rpc_listen_fun rpc_func  = FindRpcFunction(target_worker, meta.method);
             if (!rpc_func)
             {
-                gb::metrics::Registry::Instance().Inc(
-                    "gb_messages_dropped_total", {{"reason", "no_rpc_handler"}});
+                gb::metrics::Metrics::Instance().Messages().OnDropped("no_rpc_handler");
                 return;
             }
             // 背压：目标 Worker 过载时投递失败，暂停来源连接并保留消息，待恢复后按顺序重投
@@ -327,8 +323,7 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             auto worker     = worker_mgr->GetWorker(worker_index);
             if (!worker)
             {
-                gb::metrics::Registry::Instance().Inc(
-                    "gb_messages_dropped_total", {{"reason", "unknown_worker"}});
+                gb::metrics::Metrics::Instance().Messages().OnDropped("unknown_worker");
                 LOG_WARN("Response for unknown worker index: {}", worker_index);
                 return;
             }
@@ -370,8 +365,7 @@ void NetworkManager::SubmitOrBackpressure(const SessionPtr& session, RetryFn att
         auto& pending = paused_sessions_[session];
         first = pending.empty();
         pending.push_back(std::move(attempt));
-        gb::metrics::Registry::Instance().SetGauge(
-            "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+        gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
         if (first)
             LOG_WARN("Backpressure: session paused with pending message, paused count: {}", paused_sessions_.size());
     }
@@ -386,8 +380,7 @@ void NetworkManager::PauseSession(const SessionPtr& session)
     {
         std::lock_guard<std::mutex> lock(bp_mutex_);
         auto [it, inserted] = paused_sessions_.try_emplace(session);
-        gb::metrics::Registry::Instance().SetGauge(
-            "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+        gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
         if (inserted)
             LOG_WARN("Backpressure: session paused, paused count: {}", paused_sessions_.size());
     }
@@ -400,7 +393,7 @@ void NetworkManager::ResumeBackpressuredSessions()
     std::lock_guard<std::mutex> lock(bp_mutex_);
     if (paused_sessions_.empty())
     {
-        gb::metrics::Registry::Instance().SetGauge("gb_backpressure_paused_sessions", 0);
+        gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(0);
         return;
     }
 
@@ -427,8 +420,7 @@ void NetworkManager::ResumeBackpressuredSessions()
             ++it;
         }
     }
-    gb::metrics::Registry::Instance().SetGauge(
-        "gb_backpressure_paused_sessions", static_cast<double>(paused_sessions_.size()));
+    gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
     if (resumed > 0)
         LOG_INFO("Backpressure released: {} session(s) resumed, {} still pending", resumed, paused_sessions_.size());
 }
@@ -476,8 +468,7 @@ void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPt
     gb::Meta meta;
     if (!ReadMeta(buffer.get(), meta, meta_size))
     {
-        gb::metrics::Registry::Instance().Inc(
-            "gb_messages_dropped_total", {{"reason", "invalid_meta"}});
+        gb::metrics::Metrics::Instance().Messages().OnDropped("invalid_meta");
         LOG_ERROR("read meta failed! meta_size={}", meta_size);
         if (session)
             session->ShutDown();

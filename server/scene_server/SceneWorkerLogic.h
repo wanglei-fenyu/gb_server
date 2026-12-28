@@ -7,6 +7,7 @@
 // ============================================================================
 #include "scene_handlers.h"
 #include "scene_shard.h"
+#include "observability/metric_scene.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 
@@ -38,4 +39,5 @@ private:
     std::shared_ptr<gb::scene::SceneShard>      shard_;
     std::shared_ptr<gb::scene::SceneHandlers>   handlers_;
     std::string                                 worker_label_;
+    gb::metrics::SceneMetrics                   metrics_;
 };
