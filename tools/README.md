@@ -35,7 +35,7 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 **禁止入库**。说明见 [res/ssl/README.md](../res/ssl/README.md)。
 
 > ⚠️ 旧证书与旧口令 `fengyu` 曾进入 Git 历史，需要人工轮换；生产证书应由部署系统在部署期注入，
-> 不要用这个脚本生成生产凭据。见 [安全模块](../common/security/README.md)。
+> 不要用这个脚本生成生产凭据。见 [安全模块](../cpp_services/common/security/README.md)。
 
 ## 重新生成 protobuf 代码
 
@@ -191,7 +191,7 @@ python tools/check_deps.py --upward     # 列出所有"低层引用高层"的边
 
 - `tools/luasocket/` 是第三方源码目录，里面自带 `README`，不要手动改。
 - `socket.core` 只在开发模式（`debug=true`）被 `Worker::SetupScript` 加载，用于 LuaPanda 调试器；
-  生产沙箱下不加载，见 [Lua 与热重载](../common/script/README.md)。
+  生产沙箱下不加载，见 [Lua 与热重载](../cpp_services/common/script/README.md)。
 
 ## 相关文档
 

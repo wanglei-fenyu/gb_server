@@ -1,0 +1,73 @@
+# Worker 与线程模型（worker）
+
+一句话：**业务逻辑跑在 Worker 线程上，IO 线程只负责收发数据**。消息通过无锁队列投递给 Worker，
+每个 Worker 有自己的 Lua 状态和定时器管理器，互不干扰。
+
+## 目录里有什么
+
+| 文件 | 作用 |
+|---|---|
+| `worker.h` / `worker.cpp` | 单个 Worker：任务队列、帧循环、Lua 状态（`Script`）、定时器管理器、背压水位 |
+| `worker_manager.h` / `worker_manager.cpp` | 管理所有 Worker：创建 N 个普通 Worker + 1 个主 Worker，提供 `Post`/`GetCurWorker` |
+| `sharding.h` | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
+| `worker_logic_interface.h` | `IWorkerLogic` 接口：`OnStartup` / `OnUpdate` / `OnTick` / `OnCleanup` |
+| `thread_pool.h` / `thread_pool_scheduler.h` | 线程池与调度器（配合 async_simple 的异步执行器） |
+
+## 数据怎么流动
+
+```
+IO 线程收到消息
+   └─ NetworkManager::Dispatch → Router::ResolveWorkerIndex(type, uid)
+        │   uid == 0 → 主线程（Worker 0）
+        │   其它 → 实体路由表查绑定；未绑定且是入口类消息则按 uid hash 兜底选 Normal Worker
+        └─ Worker::Post(任务)  → concurrentqueue 无锁队列
+             └─ Worker 线程帧循环取出执行（可能调 Lua 函数、发 RPC、起定时器）
+```
+
+`ServiceWorkerType`：`Normal=0`、`AI=1`、`Navigation=2`，由各服务注册的 resolver 按消息类型决定；没有默认的 `% 10000` 映射，未显式设置 resolver 的消息统一走 Normal Worker。
+用 `WorkerManager::Instance()->GetCurWorker()` 可以拿到当前线程所属的 Worker。
+
+## 多逻辑 Worker（分片）
+
+每个 C++ 服务进程按 `res/config/config.yml` 的 `worker.<service>` 起 N 个 Normal Worker（1..64，缺省 1），主线程 Worker 下标 0 只处理 `user_unique_id == 0` 的系统消息。`worker` 配置只在进程启动时读，改了要重启服务。
+
+- 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
+- 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
+- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/common/middleware/nats/nats_shard_dispatch.h`。
+- 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
+
+## Lua 状态与热重载
+
+每个 Worker 持有独立的 `Script`（`sol::state`）。因此热重载必须**逐 Worker** 在自己的线程、帧边界切换，
+不能跨线程替换状态。本模块为此提供：
+
+| 能力 | 说明 |
+|---|---|
+| `GetLuaGeneration()` | 当前脚本代（初始 1，每次成功热重载 +1），用于给脚本创建的定时器打归属标签 |
+| `ReloadLua(fingerprint, files, err)` | 执行切换：`OnHotLeave` → 新 `sol::state` + 沙箱 + 绑定 + 入口脚本（`cfg.entry`，默认 `server/<service>/main.lua`）→ `OnHotEnter` → 取消旧代定时器 → 切换 |
+| `retired_scripts_` | 退役旧状态保留最近 8 个，避免在途异步回调访问已销毁的 `lua_State` |
+| `SetupScript()` | 统一初始化路径：沙箱/完整库两套 + C++ 绑定 + 执行入口脚本内容；调试器按 `debug/start_debug.lua` 加载 |
+
+完整热重载机制见 [Lua 与热重载](../script/README.md)。
+
+## 背压（队列满了怎么办）
+
+- 阈值：`high_watermark_ = 4096`、`low_watermark_ = 2048`（可用 `SetBackpressureThresholds` 调整）。
+- 队列 ≥ 高水位 → `overloaded_ = true`；排干到 < 低水位 → 恢复。
+- 投递失败时**不丢消息**：`NetworkManager` 会暂停该连接读、按序暂存消息，Worker 排干后重投。
+- 指标：`gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、`gb_worker_pending_rpcs{worker}`、
+  `gb_backpressure_paused_sessions`；另有每 1s 窗口汇总的线程运行指标 `gb_worker_cpu_percent{worker}`（0~100）、
+  `gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`。
+  详见 [网络模块](../network/README.md) 与 [可观测模块](../observability/README.md)。
+
+## 关闭时的规矩
+
+Worker 的清理必须在**所属线程**执行且幂等；`App` 的第 3 阶段会等所有 Worker 任务排空。
+不要在 IO 线程直接销毁 Worker 的 Lua 状态。
+
+## 相关测试
+
+`tests/unit/worker/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务）、
+`tests/unit/worker/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
+`tests/unit/observability/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
+测试体系见 [测试手册](../../../tests/README.md)。

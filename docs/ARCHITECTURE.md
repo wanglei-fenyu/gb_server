@@ -54,18 +54,18 @@
 | 目标 | 入口 | 基类 | 用途 |
 |---|---|---|---|---|
 | `gb_tests` | `tests/common/test_main.cpp` | 无（Catch2） | 统一测试与基准（五套件） |
-| `db_server` | `server/db_server/main.cpp` | `ServerApp` | 数据库/认证服务器（含 HttpServer） |
-| `game_server` | `server/game_server/main.cpp` | `ServerApp` | 游戏服务器（`APP_GAME=2`） |
-| `scene_server` | `server/scene_server/main.cpp` | `ServerApp` | 场景服务器（`APP_SCENE=3`） |
-| `gateway_server` | `server/gateway_server/main.cpp` | `ServerApp` | 网关服务器（`APP_GATEWAY=4`） |
+| `db_server` | `cpp_services/server/db_server/main.cpp` | `ServerApp` | 数据库/认证服务器（含 HttpServer） |
+| `game_server` | `cpp_services/server/game_server/main.cpp` | `ServerApp` | 游戏服务器（`APP_GAME=2`） |
+| `scene_server` | `cpp_services/server/scene_server/main.cpp` | `ServerApp` | 场景服务器（`APP_SCENE=3`） |
+| `gateway_server` | `cpp_services/server/gateway_server/main.cpp` | `ServerApp` | 网关服务器（`APP_GATEWAY=4`） |
 
-所有 C++ 二进制都通过 glob 包含 `common/` 下**所有源文件**，不存在按需选择。登录服务已迁移到 Go（`go_services/cmd/login`）。
+所有 C++ 二进制都通过 glob 包含 `cpp_services/common/` 下**所有源文件**，不存在按需选择。登录服务已迁移到 Go（`go_services/cmd/login`）。
 
 ## App 类型体系
 
 ```
-App (common/app/app.h)                     — 帧循环、生命周期、优雅关闭
- └─ ServerApp (common/app/server_app.h)    — CLI 解析、Worker/Network 自动初始化
+App (cpp_services/common/app/app.h)                     — 帧循环、生命周期、优雅关闭
+ └─ ServerApp (cpp_services/common/app/server_app.h)    — CLI 解析、Worker/Network 自动初始化
       ├─ DbServer                       — 数据库/认证服务器（带 HttpServer）
       ├─ GameApp                        — 游戏服务器
       ├─ SceneApp                       — 场景服务器
@@ -233,7 +233,7 @@ void Worker::ProcessFrame(float elapsed) {
 
 # 模块二：线程模型 & 调度系统
 
-## Worker（common/worker/worker.h）
+## Worker（cpp_services/common/worker/worker.h）
 
 每个 Normal Worker 拥有：独立线程 + 帧循环、自己的 `TimerManager`、自己的 Lua 状态（sol::state）、消息队列（moodycamel concurrentqueue）、RPC 序列号分配与待处理映射。
 
@@ -246,7 +246,7 @@ void Worker::ProcessFrame(float elapsed) {
 | `GetPendingTaskCount()` | 队列中待处理任务数 |
 | `CleanupInWorkerThread(timeout)` | 关闭时在 Worker 线程内执行清理（超时强制 Stop） |
 
-## WorkerManager（common/worker/worker_manager.h）
+## WorkerManager（cpp_services/common/worker/worker_manager.h）
 
 | API | 说明 |
 |---|---|
@@ -271,7 +271,7 @@ worker:
   gateway: 4
 ```
 
-- 编号与取模：分片 = `key % N`，对应 Worker 下标 = 分片 + 1（`ShardIndexOf` / `ShardWorkerIndex`，在 `common/worker/sharding.h`）。Router 的 Stateless 选 Worker 规则和 NATS 分片订阅用的是同一个取模，同一个玩家从 TCP 或 NATS 进来都会落到同一个 Worker。
+- 编号与取模：分片 = `key % N`，对应 Worker 下标 = 分片 + 1（`ShardIndexOf` / `ShardWorkerIndex`，在 `cpp_services/common/worker/sharding.h`）。Router 的 Stateless 选 Worker 规则和 NATS 分片订阅用的是同一个取模，同一个玩家从 TCP 或 NATS 进来都会落到同一个 Worker。
 - 状态按片放：`ShardSet<T>` 每片建一个独立对象（比如 gateway 的 `SessionTable`、game 的 `PlayerTable`、db 的 `RouteTable`），只有所属 Worker 线程访问，热路径不用加锁。跨片只读汇总（如 game 总玩家数）用原子计数。
 - 接入方式：`ServerApp` 调 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；子类在 `OnServerInit()` 里 `shards_.Build(WorkerShardCount(), ...)`，在 `OnStartup()` 里取 `shards_->At(shard_index)` 注册处理器或 NATS 分片槽位。
 - 处理器与订阅：`NetworkManager` 的 Listen/RPC 表按 Worker 槽位分开，注册时按当前线程归位，查找时目标槽位没有再回退槽位 0；NATS 用 `NatsManager::RegisterShardSlot(...)`（一个主题一个回调）或 `RegisterShardTypeHandler(...)`（一个主题多个编号，Lua 用 `nats.SubscribeSharded(...)`）每个 `(queue, subject)` 进程内只建一条订阅。选线程统一走 `Router::ResolveWorkerIndex(type, uid)`，投到目标 Worker 后再按 `meta.type` 查该槽位回调表；Go 侧用 `natsclient.Dispatcher` 做同类二次分发。详细规则见 [NATS 路由规范](NATS_ROUTING.md#5-多-worker-怎么分片)。
@@ -280,7 +280,7 @@ worker:
 
 改 `worker` 配置后需要重启对应服务实例；运行日志里能看到 `ServerApp: N logic worker(s) created for <service>`、每个片的 `shard i/N started` 和 `sharded-subscribed ... shards=N`。
 
-## ThreadPoolScheduler（common/worker/thread_pool_scheduler.h）
+## ThreadPoolScheduler（cpp_services/common/worker/thread_pool_scheduler.h）
 
 **重度计算任务专用的固定线程池**，单例 + `async_simple::Executor` 接口。
 
@@ -325,10 +325,10 @@ w->Post([]() {
 
 # 模块三：传输层（TCP / SSL / KCP）
 
-`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`common/network/message_stream/byte_stream.cpp`）：
+`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`cpp_services/common/network/message_stream/byte_stream.cpp`）：
 
 ```cpp
-// common/define/define.h
+// cpp_services/common/define/define.h
 enum class TRANSPORT_TYPE : int8_t
 {
     TCP = 0,   // 明文 TCP
@@ -359,7 +359,7 @@ enum class TRANSPORT_TYPE : int8_t
 
 ## KCP（可靠 UDP）
 
-基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`common/network/message_stream/transport/kcp_transport.h`）：
+基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`cpp_services/common/network/message_stream/transport/kcp_transport.h`）：
 
 - **无连接语义**：客户端连接时生成唯一 `conv`（`GenerateKcpConv`，碰撞概率 ~1/2³²），服务端按 conv 区分连接。
 - **服务端模型**：`KcpListener` 只 bind 一个 UDP socket（`reuse_address`），收包后按 `ikcp_getconv` 路由到对应会话的 io_context（每连接独立 io_service，多连接复用同一端口）；首包到达时创建 Session。
@@ -391,7 +391,7 @@ gb::Client client(options);
 
 ## 消息头（MessageHeader）
 
-每个 TCP 消息以 **24 字节**消息头开始（`common/network/message_stream/message_header.h`）：
+每个 TCP 消息以 **24 字节**消息头开始（`cpp_services/common/network/message_stream/message_header.h`）：
 
 ```cpp
 #define MESSAGE_HEAD_MAGIC 322122u
@@ -411,7 +411,7 @@ struct MessageHeader {          // 24 字节（未打包，按 8 对齐）
 
 ## 消息元信息（Meta）
 
-消息体由 **Meta + protobuf 数据** 组成。Meta 定义在 `common/network/io/message_meta.h`，`#pragma pack(1)` 紧凑布局：
+消息体由 **Meta + protobuf 数据** 组成。Meta 定义在 `cpp_services/common/network/io/message_meta.h`，`#pragma pack(1)` 紧凑布局：
 
 ```cpp
 enum class MsgMode : uint8_t {
@@ -437,7 +437,7 @@ struct Meta {
 };
 ```
 
-## 传输缓冲（common/buffer/）
+## 传输缓冲（cpp_services/common/buffer/）
 
 序列化产物通过**块式零拷贝缓冲**在 IO 线程与 Worker 之间传递，避免大数据拷贝：
 
@@ -458,7 +458,7 @@ write_buffer.SwapOut(read_buffer.get());
 
 ## 压缩（gzip / zlib / LZ4）
 
-`common/buffer/` 下提供三种压缩流实现：
+`cpp_services/common/buffer/` 下提供三种压缩流实现：
 
 | 文件 | 压缩 | 依赖 |
 |---|---|---|
@@ -468,7 +468,7 @@ write_buffer.SwapOut(read_buffer.get());
 
 **流程：** 发送时按 `meta.compress_type` 压缩消息体；接收时 `identify_message_header` 读出头后，按压缩类型解压还原。压缩类型通过 `Meta.compress_type` 逐消息指定。
 
-## 流量控制（common/network/message_stream/flow_controller.h）
+## 流量控制（cpp_services/common/network/message_stream/flow_controller.h）
 
 ```cpp
 class FlowController {
@@ -486,7 +486,7 @@ class FlowController {
 - 配额不足时 `acquire_*` 返回负序列号，调用方按"越接近零越早触发"排队等待充值；
 - 防止单个连接突发数据压垮接收缓冲 / 发送缓冲无界增长。
 
-## MessageStream（连接级消息流，common/network/message_stream/）
+## MessageStream（连接级消息流，cpp_services/common/network/message_stream/）
 
 一个连接上的**消息读写编排器**，继承自 `ByteStream`（`USER_SSL_SOCKET` 宏开启时继承 `SSLByteStream`）：
 
@@ -592,7 +592,7 @@ IoWorker 收到完整消息
 | Worker 选择 | `Router::GetExecutor` | 同左 | IO 线程直接执行 |
 | 序列化 | protobuf | msgpack / protobuf | JSON/文本 |
 
-## Router（common/network/router/）
+## Router（cpp_services/common/network/router/）
 
 Router 是消息 → Worker 的**统一入口**，带路由策略与双缓冲冻结机制：
 
@@ -676,7 +676,7 @@ RPC 基于 **Meta(MsgMode::Request/Response) + MD5 方法路由 + msgpack 序列
 
 ## 方法路由
 
-- 方法名 → `MD5::MD5Hash64(method)`（`common/misc/md5.hpp`）作为 `Meta.method`，注册与调用两侧计算一致即命中；
+- 方法名 → `MD5::MD5Hash64(method)`（`cpp_services/common/misc/md5.hpp`）作为 `Meta.method`，注册与调用两侧计算一致即命中；
 - 注册表 `RpcInterfaceMap`（method_hash → 处理函数）；
 - 参数序列化：多参数用 msgpack pack；单 protobuf 消息参数直接序列化。
 
@@ -896,7 +896,7 @@ lua:
 
 ## protobuf ↔ Lua
 
-- `common/script/lua_pb_parse.h/.cpp` — protobuf 消息与 Lua table 互转；
+- `cpp_services/common/script/lua_pb_parse.h/.cpp` — protobuf 消息与 Lua table 互转；
 - `register_proto_msg.cpp` — 由 `res/proto/proto_to_sol.py` 生成的 sol2 绑定（`create_msg` 取 `_G[proto_name]`）；
 - 协议代码生成：`res/proto/proto.sh`（protoc 生成 descriptors.pb + `protobuf/*.pb.h/.pb.cc`）→ `proto_to_sol.py` 生成 Lua 绑定 → `register_proto_msg.cpp`。
 
@@ -906,7 +906,7 @@ lua:
 
 基于 **standalone Asio** 的 HTTP/HTTPS 服务器与客户端，独立于 TCP 消息系统。
 
-## HttpServer（common/network/http/http_server.h）
+## HttpServer（cpp_services/common/network/http/http_server.h）
 
 ```cpp
 // 启动 HTTP 服务（ip:port，默认 2 个 IO 线程）
@@ -931,7 +931,7 @@ void HttpServer::Stop();
 
 **会话：** `HttpSession`（明文）/ `HttpsSession`（SSL），两者共用同一套 Dispatch 逻辑（`http_server_internal.h`）。
 
-**DbServer 认证接口（server/db_server/DbServer.cpp）：**
+**DbServer 认证接口（cpp_services/server/db_server/DbServer.cpp）：**
 
 `db_server` 在 `config.yml` 的 `service_types[APP_DB].http`（实例 1 为 `20100`）上提供
 `POST /api/login`、`/api/register`、`/api/session/verify`、`/api/logout`。`POST /api/login`
@@ -946,7 +946,7 @@ void HttpServer::Stop();
 `gb.player.route.get/set/del` 由 gateway 首包绑会话与 game 写花名册共用。
 旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
-## HttpClient（common/network/http/client_http.hpp）
+## HttpClient（cpp_services/common/network/http/client_http.hpp）
 
 基于 standalone Asio 的 HTTP/HTTPS 客户端，支持回调、同步和协程三种 API。
 
@@ -1031,10 +1031,10 @@ timer.UnRegister(id)                                     -- 反注册
 
 # 模块十：错误处理与日志
 
-## 日志（common/log/log.h）
+## 日志（cpp_services/common/log/log.h）
 
 spdlog 封装 `GbLog`：支持异步模式、控制台/文件输出、按大小轮转，落盘规则为
-`logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`（详见 [common/log/README.md](../common/log/README.md)）。
+`logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`（详见 [cpp_services/common/log/README.md](../cpp_services/common/log/README.md)）。
 
 | 宏 | 级别 |
 |---|---|
@@ -1055,12 +1055,12 @@ Lua 侧 `log.Info/Error/Warning` 自动携带 `文件:行号`（通过 `debug.ge
 ## 错误码
 
 - C++ 业务接口：返回 `0` 成功、`-1` 失败；
-- 网络错误：`NET_ErrorCode`（`common/define/define.h`），覆盖连接失败、发送缓冲满、服务器关闭中、RPC 超时等；
+- 网络错误：`NET_ErrorCode`（`cpp_services/common/define/define.h`），覆盖连接失败、发送缓冲满、服务器关闭中、RPC 超时等；
 - 数据库/NATS/ETCD：各自的 `*ErrorCode` 枚举，Lua 回调首参返回错误码，`0` 表示成功。
 
 ---
 
-# 模块十一：Redis Lua 接口（common/middleware/redis/）
+# 模块十一：Redis Lua 接口（cpp_services/common/middleware/redis/）
 
 **连接池 + hiredis**，Lua 侧支持**回调**与 **Await 协程**两种用法。
 
@@ -1091,7 +1091,7 @@ local err, value = redis.Await("Get", "key")
 
 ---
 
-# 模块十二：PostgreSQL Lua 接口（common/middleware/postgres/）
+# 模块十二：PostgreSQL Lua 接口（cpp_services/common/middleware/postgres/）
 
 **libpq**，异步连接与查询，支持事务与 Await 协程。
 
@@ -1117,7 +1117,7 @@ local err, rows = pg.Await("Query", "SELECT * FROM player WHERE id = $1", 1001)
 
 ---
 
-# 模块十三：NATS 消息系统（common/middleware/nats/）
+# 模块十三：NATS 消息系统（cpp_services/common/middleware/nats/）
 
 基于 **cnats（NATS C 客户端）** 的异步消息系统，支持**普通消息 + 请求/响应**，与 `Meta` 无缝对接。
 
@@ -1170,7 +1170,7 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 ---
 
-# 模块十四：ETCD 服务发现（common/middleware/etcd/）
+# 模块十四：ETCD 服务发现（cpp_services/common/middleware/etcd/）
 
 基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，用于服务注册与发现。所有操作通过 **ThreadPool** 执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。
 
@@ -1226,8 +1226,8 @@ local err       = etcd.Await("LeaseRevoke", lease_id)
 
 **现有调用方：** `ServerApp::BootstrapServices` 把所有服务注册到 `/gb/services/<name>/<instance>`（`group >= 0` 时同时写 `/gb/groups/<group>/<name>/<instance>`）。运行时发现目前有三处，均由 shard 0 的 Worker 拉起 watch + `AsyncLs` 拉存量，等价的键集合用 `RegistryCache` 汇总，实例下线 / 租约过期由 DELETE 事件移除：
 
-- **gateway → game**：`GameDiscovery`（`server/gateway_server/`）订阅 `/gb/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
-- **game → gateway**：`ServiceDirectory`（`common/middleware/etcd/`）订阅 `/gb/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
+- **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway_server/`）订阅 `/gb/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
+- **game → gateway**：`ServiceDirectory`（`cpp_services/common/middleware/etcd/`）订阅 `/gb/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
 - **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/gb/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。
 
 `ServiceDirectory` 与另外两处不同：消费方分布在多个逻辑 Worker，因此快照读写加锁（`Instances()` 返回拷贝），任意 Worker 线程可并发读取。

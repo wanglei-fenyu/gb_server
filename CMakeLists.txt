@@ -97,8 +97,8 @@ add_subdirectory(tools/luasocket)
 # 独立测试与基准目录（单元测试 / 微基准 / 宏基准 / Lua 绑定测试）
 add_subdirectory(tests)
 
-# Game server processes
-add_subdirectory(server/db_server)
-add_subdirectory(server/game_server)
-add_subdirectory(server/gateway_server)
-add_subdirectory(server/scene_server)
+# C++ game server processes (cpp_services/server/)
+add_subdirectory(cpp_services/server/db_server)
+add_subdirectory(cpp_services/server/game_server)
+add_subdirectory(cpp_services/server/gateway_server)
+add_subdirectory(cpp_services/server/scene_server)

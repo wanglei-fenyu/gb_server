@@ -43,7 +43,7 @@
 - 填错了服务**直接启动失败**，不会静默出错，这是好事；
 - 规矩只有一条：**编号只增不改、不复用**。废弃的消息别删掉，标 `deprecated: true` 留着当墓碑，不然老客户端发来的旧编号会被新代码错解。
 
-> 顺带一提：`common/network/router/message_type.h` 里还能看到 `10000 / 20000 / 30000` 这些老编号（AI、寻路、HTTP），那是早期预留，现在新加消息**别往那几个数字上填**，按总账本的段位公式来。
+> 顺带一提：`cpp_services/common/network/router/message_type.h` 里还能看到 `10000 / 20000 / 30000` 这些老编号（AI、寻路、HTTP），那是早期预留，现在新加消息**别往那几个数字上填**，按总账本的段位公式来。
 
 ---
 
@@ -70,7 +70,7 @@
 
 **第 2 步：C++ 枚举同步加一行**
 
-打开 `common/network/router/message_type.h`：
+打开 `cpp_services/common/network/router/message_type.h`：
 
 ```cpp
 MT_Player_Bag_Get = 31,
@@ -111,7 +111,7 @@ bash res/proto/proto.sh
 
 **第 5 步：接收方注册处理函数**
 
-- **C++（db）**：打开 `server/db_server/db_nats_handlers.cpp`，在 `Register()` 里多调一次 `RegisterShardTypeHandler(...)`，把 `MT_Player_Bag_Get` 和你的处理函数挂上；如果这条消息需要按玩家 ID 分片，顺手在 `DbRequestKey` 里补上提取 key 的逻辑。
+- **C++（db）**：打开 `cpp_services/server/db_server/db_nats_handlers.cpp`，在 `Register()` 里多调一次 `RegisterShardTypeHandler(...)`，把 `MT_Player_Bag_Get` 和你的处理函数挂上；如果这条消息需要按玩家 ID 分片，顺手在 `DbRequestKey` 里补上提取 key 的逻辑。
 - **Go**：在模块的 `Init()` 里，用 `d := deps.Nats.NewDispatcher()` 建分发器，`d.Register(msgids.TypePlayerBagGet, m.handleXxx)`，再 `deps.Nats.HandleDispatcher(msgids.SubjectDbReq, deps.Config.NatsQueueGroup, d)` 挂到同一个主题上。
 
 **第 6 步：发送方调用**
@@ -121,7 +121,7 @@ bash res/proto/proto.sh
 
 **第 7 步：如果是客户端直接发的消息**
 
-还要去 `server/gateway_server/gateway_handlers.cpp` 加一句 `net->Listen(MT_..., ...)` 让网关认这个编号。转发目标不用手写，网关按 `message_ids.yml` 自己查。
+还要去 `cpp_services/server/gateway_server/gateway_handlers.cpp` 加一句 `net->Listen(MT_..., ...)` 让网关认这个编号。转发目标不用手写，网关按 `message_ids.yml` 自己查。
 
 ---
 
@@ -141,13 +141,13 @@ bash res/proto/proto.sh
 | 文件 | 改什么 | 什么时候必须改 |
 |---|---|---|
 | `res/config/message_ids.yml` | 加一行编号 + 路由规则 | **每次都要** |
-| `common/network/router/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
+| `cpp_services/common/network/router/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
 | `go_services/internal/common/msgids/msgids.go` | 加 `TypeXxx = 编号` | Go 用到就要 |
 | `go_services/internal/common/msgids/msgids_test.go` | 清单对照表补一条 | 加了 Go 常量时 |
 | `res/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
 | 接收方业务代码 | 注册编号 → 处理函数 | **每次都要** |
 | 发送方业务代码 | 调用时带上编号 | **每次都要** |
-| `server/gateway_server/gateway_handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |
+| `cpp_services/server/gateway_server/gateway_handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |
 | `tests/fixtures/nats_subjects.yml` | 新增 subject 命名形态时补契约 | 只有新建主题形态时 |
 
 > 关于 NATS 主题怎么起名、多 Worker 怎么分片、广播有哪些坑，另看 `docs/NATS_ROUTING.md`。
@@ -180,8 +180,8 @@ bash res/proto/proto.sh
 
 **第 1 步：登记 APP_TYPE 编号**
 
-- `common/app/types.h`：加 `APP_PAY = 8`（假设新服务叫 pay），并把 `APP_MAX = APP_PAY`；
-- `common/app/types.cpp`：在 `AppTypeMgr` 构造函数里加 `_names.insert(std::make_pair(APP_PAY, "pay"));`；
+- `cpp_services/common/app/types.h`：加 `APP_PAY = 8`（假设新服务叫 pay），并把 `APP_MAX = APP_PAY`；
+- `cpp_services/common/app/types.cpp`：在 `AppTypeMgr` 构造函数里加 `_names.insert(std::make_pair(APP_PAY, "pay"));`；
 - `go_services/internal/common/appconst/app_type.go`：加 `AppPay = 8`，并把 `AppMax = AppPay`。
 
 **第 2 步：告诉配置系统有这个服务**
@@ -233,7 +233,7 @@ worker:
   - { segment: 8, index: 1, name: pay_create_order, proto: PayCreateOrderReq, transport: nats, app: pay, subject: gb.pay.cmd.create_order }
   ```
   同段位的 `transport / app / subject / group_scoped` 要保持一致；
-- `common/network/router/message_type.h` 加 `MT_Segment_Pay_Begin = 80000` 和 `MT_Pay_CreateOrder = 80001`；
+- `cpp_services/common/network/router/message_type.h` 加 `MT_Segment_Pay_Begin = 80000` 和 `MT_Pay_CreateOrder = 80001`；
 - `go_services/internal/common/msgids/msgids.go` 加 `SegmentPay = 8`、`TypePayCreateOrder = 80001`，以及主题常量 `SubjectPayCreateOrder = "gb.pay.cmd.create_order"`；
 - 如果使用新的 subject 命名形态，同步 `tests/fixtures/nats_subjects.yml`。
 
@@ -312,15 +312,15 @@ python tools/quick_start.py check    # 看 /healthz、/readyz
 
 C++ 服务要多写一点，但 `scene_server` 就是现成模板，照着复制改名字即可。
 
-**1. 建目录 `server/raid_server/`**
+**1. 建目录 `cpp_services/server/raid_server/`**
 
 | 文件 | 照抄谁 | 改什么 |
 |---|---|---|
-| `main.cpp` | `server/scene_server/main.cpp` | `SceneApp` 改成 `RaidApp`，错误日志前缀改 `raid_server` |
-| `RaidApp.h` | `server/scene_server/SceneApp.h` | 继承 `ServerApp`，按需重写 `OnInit()` / `OnServerInit()` / `CreateWorkerLogic()` |
-| `RaidApp.cpp` | `server/scene_server/SceneApp.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
-| `RaidWorkerLogic.h/.cpp` | `server/scene_server/SceneWorkerLogic.h/.cpp` | 在 `OnStartup()` 里注册 TCP/NATS 消息处理函数 |
-| `CMakeLists.txt` | `server/scene_server/CMakeLists.txt` | 只改第一行 `set(TARGET_NAME raid_server)`，其余照抄 |
+| `main.cpp` | `cpp_services/server/scene_server/main.cpp` | `SceneApp` 改成 `RaidApp`，错误日志前缀改 `raid_server` |
+| `RaidApp.h` | `cpp_services/server/scene_server/SceneApp.h` | 继承 `ServerApp`，按需重写 `OnInit()` / `OnServerInit()` / `CreateWorkerLogic()` |
+| `RaidApp.cpp` | `cpp_services/server/scene_server/SceneApp.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
+| `RaidWorkerLogic.h/.cpp` | `cpp_services/server/scene_server/SceneWorkerLogic.h/.cpp` | 在 `OnStartup()` 里注册 TCP/NATS 消息处理函数 |
+| `CMakeLists.txt` | `cpp_services/server/scene_server/CMakeLists.txt` | 只改第一行 `set(TARGET_NAME raid_server)`，其余照抄 |
 
 `ServerApp` 已经帮你做好：命令行 `-t/-i/-r/-e/-g/-w`、按配置创建多个 Worker、注册 Router、启动 TCP 监听、加载 Lua、优雅退出。
 
@@ -329,7 +329,7 @@ C++ 服务要多写一点，但 `scene_server` 就是现成模板，照着复制
 在根目录 `CMakeLists.txt` 末尾加一行：
 
 ```cmake
-add_subdirectory(server/raid_server)
+add_subdirectory(cpp_services/server/raid_server)
 ```
 
 **3. Lua 入口**
@@ -340,7 +340,7 @@ add_subdirectory(server/raid_server)
 
 - TCP 消息：在 Worker 的 `OnStartup()` 里 `NetworkManager::Instance()->Listen(MT_xxx, ...)`；
 - NATS 消息：`NatsManager::Instance()->RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler, key_of)`，多 Worker 时按槽位分别注册；
-- 例子可以直接看 `server/scene_server/SceneWorkerLogic.cpp` 和 `server/db_server/db_nats_handlers.cpp`。
+- 例子可以直接看 `cpp_services/server/scene_server/SceneWorkerLogic.cpp` 和 `cpp_services/server/db_server/db_nats_handlers.cpp`。
 
 **5. 编译和启动**
 

@@ -80,8 +80,7 @@ gb_server/
 ├── res/config/                        # ★ .env（不入库）+ config.yml（入库）
 ├── res/ssl/                           # 开发证书（不入库）
 ├── script/                            # Lua 业务脚本（common/ + server/<服务>/ + debug/，支持热重载）
-├── common/                               # 框架源码（每个子目录有 README）
-├── server/                            # 4 个进程入口
+├── cpp_services/                        # C++ 工程：common/ 框架源码 + server/ 4 个进程入口
 ├── go_services/                 # Go 服务（单 go.mod + 公共层 + 业务模块）
 ├── tests/                             # 五套件测试
 ├── tools/gen_deploy.py                # ★ 多实例部署生成器
@@ -141,7 +140,7 @@ build/Debug/Debug/bin/
 |---|---|
 | `CMakePresets.json` 找不到 | 必须先 `conan install`，preset 由它生成到 `build/<config>/generators/`，且**不要提交** |
 | Windows `LNK1104: 无法打开 psapi.lib` | 漏了 MSVC 的 `INCLUDE`/`LIB`，用 `build.bat` 或 vcvarsall 环境 |
-| 新增 `common/` 源文件不生效 | 全量 glob，需重新 `cmake --preset conan-debug` |
+| 新增 `cpp_services/common/` 源文件不生效 | 全量 glob，需重新 `cmake --preset conan-debug` |
 | `conan install` 报 profile 相关 | Linux 必须显式 `-pr=profiles/clang_debug_pr` |
 
 ### 2.5 Go 服务（可选）
@@ -1089,9 +1088,9 @@ sleep 3 && python tools/check_health.py --ports 30100,30200,30300,30400
 | 部署生成器 / 巡检脚本 | [tools/README.md](../tools/README.md) |
 | Prometheus 接入 | [deploy/prometheus/README.md](../deploy/prometheus/README.md) |
 | Grafana 看板接入（预置数据源 / 看板 / compose） | [deploy/grafana/README.md](../deploy/grafana/README.md)、[deploy/prometheus/README.md 第 7 节](../deploy/prometheus/README.md#7-grafana-看板接入) |
-| admin / trace / 指标全表 | [common/observability/README.md](../common/observability/README.md) |
-| 中间件与自动重连 | [common/middleware/README.md](../common/middleware/README.md) |
-| Lua 沙箱与热重载 | [common/script/README.md](../common/script/README.md) |
+| admin / trace / 指标全表 | [cpp_services/common/observability/README.md](../cpp_services/common/observability/README.md) |
+| 中间件与自动重连 | [cpp_services/common/middleware/README.md](../cpp_services/common/middleware/README.md) |
+| Lua 沙箱与热重载 | [cpp_services/common/script/README.md](../cpp_services/common/script/README.md) |
 | Go 服务从零上手 | [go_services/USAGE.md](../go_services/USAGE.md) |
 | 测试体系 | [tests/README.md](../tests/README.md) |
 | 构建脚本与 profiles | [cmake/README.md](../cmake/README.md)、[profiles/README.md](../profiles/README.md) |

@@ -33,7 +33,7 @@ cmake --build --preset conan-debug --parallel
 `MY_DEBUG_MODE` 由构建配置决定，进而影响 Lua 的默认行为：
 Debug 默认 `watch=true, debug=true`（改脚本保存自动热重载、完整标准库）；
 Release 默认 `watch=false, debug=false`（沙箱、需 GM 命令触发热重载）。
-详见 [Lua 与热重载](../common/script/README.md) 与 [全局定义](../common/define/README.md)。
+详见 [Lua 与热重载](../cpp_services/common/script/README.md) 与 [全局定义](../cpp_services/common/define/README.md)。
 
 ## 相关文档
 

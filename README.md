@@ -138,8 +138,8 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 
 | 目录 | 里面是什么 |
 |---|---|
-| `common/` | C++ 框架：生命周期、Worker/调度、网络与消息、路由、RPC、Lua、HTTP、定时器、日志、Redis/PG/NATS/etcd 封装、安全、可观测 |
-| `server/` | 各 C++ 服务入口与业务逻辑：`db_server` / `game_server` / `scene_server` / `gateway_server` |
+| `cpp_services/common/` | C++ 框架：生命周期、Worker/调度、网络与消息、路由、RPC、Lua、HTTP、定时器、日志、Redis/PG/NATS/etcd 封装、安全、可观测 |
+| `cpp_services/server/` | 各 C++ 服务入口与业务逻辑：`db_server` / `game_server` / `scene_server` / `gateway_server` |
 | `go_services/` | Go 服务：`login` / `mail` / `chat`，公共层在 `internal/common` |
 | `script/` | Lua 业务脚本 |
 | `res/` | 配置（`config.yml`、`.env.example`）、协议 `.proto`、证书等资源 |
@@ -162,13 +162,13 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 | 用脚本启停 / 多实例 | [启动与部署脚本手册](docs/SCRIPTS.md)、[启服面板手册](docs/PANEL.md) |
 | 起 Prometheus + Grafana | [监控栈上线操作清单](deploy/MONITORING_CHECKLIST.md) |
 | 改配置、端口、`.env` | [配置说明](res/config/README.md)、[运维手册](docs/operations/README.md) |
-| 改 Lua 脚本 / 热更新 | [脚本说明](script/README.md)、[Lua 实现手册](common/script/README.md) |
+| 改 Lua 脚本 / 热更新 | [脚本说明](script/README.md)、[Lua 实现手册](cpp_services/common/script/README.md) |
 | 查 NATS subject / 消息发给谁 | [NATS 路由规范](docs/NATS_ROUTING.md) |
 | 看线程/消息/RPC/路由机制 | [架构与模块手册（深入篇）](docs/ARCHITECTURE.md) |
 | 写 Go 服务 / 查 Go 接口 | [Go 服务约定](go_services/README.md)、[Go 使用手册](go_services/USAGE.md) |
 | 跑测试 / 加用例 | [测试手册](tests/README.md) |
-| 查日志、链路 id、指标 | [可观测模块](common/observability/README.md) |
-| 调账号、登录、会话、限流 | [安全模块](common/security/README.md) |
+| 查日志、链路 id、指标 | [可观测模块](cpp_services/common/observability/README.md) |
+| 调账号、登录、会话、限流 | [安全模块](cpp_services/common/security/README.md) |
 | 找全部分文档 | [文档导航](docs/README.md) |
 
 ---
@@ -177,6 +177,6 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 
 - C++23，`#pragma once`，`gb` 命名空间，4 空格缩进，指针靠左（`int* p`）。
 - 返回 `0` 成功、`-1` 失败；启动校验失败直接退出码 1，不带着半截状态跑。
-- 新增 C++ 源文件不用改 CMake：目标会自动收集 `common/` 下所有文件。
+- 新增 C++ 源文件不用改 CMake：目标会自动收集 `cpp_services/common/` 下所有文件。
 - 明文口令、证书、`.env`、`deploy/prometheus/secrets/` 都不入库，已写进 `.gitignore`。
 - 改完跑一下 `python tools/check_deps.py`（模块依赖检查）和 `tests/` 里的测试。

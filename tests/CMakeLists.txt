@@ -32,9 +32,9 @@ if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集公共源码（common 目录）==========
+# ========== 收集公共源码（cpp_services/common 目录）==========
 if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/common)
+    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/cpp_services/common)
 endif()
 set(ALL_FILE ${COMMON_CPP_DIR})
 collectHeadFiles(ALL_INC ALL_FILE)
@@ -64,30 +64,30 @@ target_sources(${TARGET_NAME} PRIVATE
     ${PROT_INC_SRC}
     ${MY_INC_SRC_MAIN}
     # 服务专属纯逻辑模块：单测直接链接（不含网络/HTTP 依赖）
-    ${CMAKE_SOURCE_DIR}/server/db_server/auth_logic.cpp
-    ${CMAKE_SOURCE_DIR}/server/db_server/pg_catalog.cpp
-    ${CMAKE_SOURCE_DIR}/server/db_server/player_picker.cpp
-    ${CMAKE_SOURCE_DIR}/server/db_server/gateway_directory.cpp
-    ${CMAKE_SOURCE_DIR}/server/db_server/group_ring.cpp
-    ${CMAKE_SOURCE_DIR}/server/db_server/route_store.cpp
-    ${CMAKE_SOURCE_DIR}/server/game_server/game_state.cpp
-    ${CMAKE_SOURCE_DIR}/server/game_server/game_protocol.cpp
-    ${CMAKE_SOURCE_DIR}/server/game_server/game_login_service.cpp
-    ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_state.cpp
-    ${CMAKE_SOURCE_DIR}/server/gateway_server/gateway_route.cpp
-    ${CMAKE_SOURCE_DIR}/server/scene_server/scene_shard.cpp
-    ${CMAKE_SOURCE_DIR}/server/scene_server/slice_worker_table.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/auth_logic.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/pg_catalog.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/player_picker.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/gateway_directory.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/group_ring.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/route_store.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_state.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_protocol.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_login_service.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_state.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_route.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server/scene_shard.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server/slice_worker_table.cpp
 )
 
 # ========== 包含目录 ==========
 target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/common
+    ${CMAKE_SOURCE_DIR}/cpp_services/common
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
-    ${CMAKE_SOURCE_DIR}/server/db_server
-    ${CMAKE_SOURCE_DIR}/server/game_server
-    ${CMAKE_SOURCE_DIR}/server/gateway_server
-    ${CMAKE_SOURCE_DIR}/server/scene_server
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

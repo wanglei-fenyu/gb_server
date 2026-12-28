@@ -3,7 +3,7 @@
 一句话：**每个服务的业务逻辑写在 `script/server/<服务>/main.lua` 里，改完保存可以不用重启进程**。
 开发机保存约 1 秒自动生效；线上改完原文件后执行一条 GM 命令生效。
 
-> 想深入了解沙箱、钩子、回滚机制，看 [`common/script/README.md`](../common/script/README.md)（实现手册）。
+> 想深入了解沙箱、钩子、回滚机制，看 [`cpp_services/common/script/README.md`](../cpp_services/common/script/README.md)（实现手册）。
 > 本文件只讲"我该改哪个文件、改完怎么生效"。
 
 ## 目录里有什么
@@ -130,4 +130,4 @@ end
 - 能热更：所有 `.lua` 逻辑（含定时器回调、HTTP/RPC/NATS 处理器），`common/` 与 `server/<服务>/` 内均可。
 - 不能热更：C++ 绑定签名变化、Lua C 扩展（如 `socket.core`）、跨版本保留的 Lua 全局状态（用钩子）。
 - 切换点在 Worker 帧边界；正在处理的异步回调会先跑完旧状态，旧状态延迟释放（最多保留 8 个）。
-- 详细机制与验证记录见 [实现手册](../common/script/README.md)、[运维手册](../docs/operations/README.md)。
+- 详细机制与验证记录见 [实现手册](../cpp_services/common/script/README.md)、[运维手册](../docs/operations/README.md)。

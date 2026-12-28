@@ -58,7 +58,7 @@ start_process.bat -s scene -t Debug
 
 Every executable (test or server) follows the same pattern:
 1. Include `cmake/base.cmake` and `cmake/def.cmake`
-2. `collectAllSrcFiles` from `common/` (glob ALL .h/.cpp)
+2. `collectAllSrcFiles` from `cpp_services/common/` (glob ALL .h/.cpp)
 3. `collectAllSrcFiles` from `protobuf/` (generated code)
 4. `collectSrcFiles` + `collectHeadFiles` from the target's own dir
 5. `conan_link_libraries(target)` — links via the macro in `def.cmake`
@@ -70,18 +70,18 @@ Binaries produced: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gate
 
 ```
 tests/common/test_main.cpp    ← unified test entrypoint (Catch2 v3)
-server/db_server/main.cpp     ← db server (DbServer extends ServerApp, HTTP auth API)
-server/game_server/main.cpp   ← game server (GameApp extends ServerApp)
-server/gateway_server/main.cpp← gateway server (GatewayApp extends ServerApp)
-server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
-  └─ App (common/app/)            ← frame loop, lifecycle hooks, graceful shutdown
-       ├─ ServerApp (common/app/server_app.h)  ← base for game server processes
+cpp_services/server/db_server/main.cpp     ← db server (DbServer extends ServerApp, HTTP auth API)
+cpp_services/server/game_server/main.cpp   ← game server (GameApp extends ServerApp)
+cpp_services/server/gateway_server/main.cpp← gateway server (GatewayApp extends ServerApp)
+cpp_services/server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
+  └─ App (cpp_services/common/app/)            ← frame loop, lifecycle hooks, graceful shutdown
+       ├─ ServerApp (cpp_services/common/app/server_app.h)  ← base for game server processes
        │    ├─ CLI parsing (-t <type> -r <res> via cxxopts)
        │    ├─ Creates N Normal Workers from config worker.<service>, calls CreateWorkerLogic(shard, count)
        │    ├─ Registers workers with Router; runs each worker's OnStartup in its own thread
        │    ├─ Starts TCP Server (ip:port from config.yml by APP_TYPE + instance id)
        │    └─ OnServerInit() hook for subclasses
-       ├─ Worker (common/worker/)  ← N normal workers (per-service) + 1 main worker
+       ├─ Worker (cpp_services/common/worker/)  ← N normal workers (per-service) + 1 main worker
        │    ├─ sharding.h: kMaxShardWorkers=64, ShardIndexOf/ShardWorkerIndex, ShardSet<T>
        │    ├─ concurrentqueue message passing
        │    ├─ TimerManager (steady + system timers)
@@ -96,12 +96,12 @@ server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
        │    ├─ ThreadLocalRpcContext (per-thread RPC pending map)
        │    └─ IoServicePool → N io_service threads
        ├─ Protobuf (protobuf/)  ← generated .pb.h/.pb.cc from res/proto/*.proto
-       ├─ Lua scripting (entry: script/server/<service>/main.lua; Main Worker entry: script/common/main_worker.lua via lua.main_entry, common/script/)
-        ├─ Middleware modules (common/middleware/redis/, common/middleware/postgres/, common/middleware/nats/, common/middleware/etcd/)
-        ├─ HTTP client/server (common/network/http/)
-        ├─ Ctrl (common/ctrl/) — ShutdownManager, SignalHandler
-        ├─ Timer (common/timer/) — Timer, TimerManager, SteadyTimer, SystemTimer
-        └─ Misc (common/misc/) — Singleton, ResPath, MD5, util_string, timer_help
+       ├─ Lua scripting (entry: script/server/<service>/main.lua; Main Worker entry: script/common/main_worker.lua via lua.main_entry, cpp_services/common/script/)
+        ├─ Middleware modules (cpp_services/common/middleware/redis/, cpp_services/common/middleware/postgres/, cpp_services/common/middleware/nats/, cpp_services/common/middleware/etcd/)
+        ├─ HTTP client/server (cpp_services/common/network/http/)
+        ├─ Ctrl (cpp_services/common/ctrl/) — ShutdownManager, SignalHandler
+        ├─ Timer (cpp_services/common/timer/) — Timer, TimerManager, SteadyTimer, SystemTimer
+        └─ Misc (cpp_services/common/misc/) — Singleton, ResPath, MD5, util_string, timer_help
 ```
 
 ### Entrypoints (main.cpp)
@@ -119,17 +119,17 @@ int main(int argc, char* argv[]) {
 ### App type hierarchy
 
 ```
-App (common/app/app.h)
- └─ ServerApp (common/app/server_app.h) — base for game servers
-      ├─ GameApp    (server/game_server/) — game server
-      ├─ SceneApp   (server/scene_server/) — scene server
-      ├─ GatewayApp (server/gateway_server/) — gateway server
-      └─ DbServer   (server/db_server/) — db server, includes HttpServer
+App (cpp_services/common/app/app.h)
+ └─ ServerApp (cpp_services/common/app/server_app.h) — base for game servers
+      ├─ GameApp    (cpp_services/server/game_server/) — game server
+      ├─ SceneApp   (cpp_services/server/scene_server/) — scene server
+      ├─ GatewayApp (cpp_services/server/gateway_server/) — gateway server
+      └─ DbServer   (cpp_services/server/db_server/) — db server, includes HttpServer
 ```
 
 **ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>` plus optional `-i <instance>` / `-e <env>` / `-g <group>` / `-w <weight>`), reads `worker.<service>` from `res/config/config.yml` (1..64, default 1), creates that many Normal Workers via `CreateWorkerLogic(shard_index, shard_count)` (default `DefaultWorkerLogic`), registers each with the Router, then in `OnStartup()` runs each worker's `OnStartup()` on its own thread via `Worker::InvokeSync` (this is where per-worker TCP/NATS handlers register into their slot). It starts a TCP `gb::Server` on the IP/port from `config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for the subclass hook. It also registers the service name via `gb::lua_reload::SetServiceName()`, so the Normal Worker Lua entry defaults to `server/<service>/main.lua`. The Main Worker (worker=0) loads `lua.main_entry` (default `common/main_worker.lua`, shared by all C++ services, externally overridable in `config.yml`); `Worker::ResolveEntry()` picks `main_entry` for MAIN workers and `entry` for NORMAL workers in both init and hot reload.
 
-### APP_TYPE enum (common/app/types.h)
+### APP_TYPE enum (cpp_services/common/app/types.h)
 
 | Value | Constant | Process |
 |---|---|---|
@@ -146,16 +146,16 @@ APP_TYPE is a contiguous integer and directly indexes the port block (`app_type`
 Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.lua`), game=2 (`server/game/main.lua`), scene=3 (`server/scene/main.lua`), gateway=4 (`server/gateway/main.lua`), login=5 (`go_services/bin/login-server`), mail=6 (`go_services/bin/mail-server`), chat=7 (`go_services/bin/chat-server`).
 
 **Key architectural facts:**
-- All C++ binaries include **every source file** from `common/` via glob — no per-file selection.
+- All C++ binaries include **every source file** from `cpp_services/common/` via glob — no per-file selection.
 - There are **5 C++ executable targets**: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gateway_server`; plus **3 Go services**: `login-server`, `mail-server`, `chat-server`.
 - Each worker has its own Lua state (sol::state). Main worker (index 0, main thread) runs the frame loop and handles `uid == 0` system messages; Normal Workers (indexes 1..N) each run their own thread/frame loop/Lua state.
-- **Multi-worker sharding**: `config.yml` `worker: {db: 2, game: 4, scene: 2, gateway: 4}` sets Normal Worker count per service (1..64, default 1, restart to apply). `ShardSet<T>` in `common/worker/sharding.h` holds one state object per shard; shard = `key % N`, worker index = shard + 1. Same rule on both paths: Router Stateless `ResolveWorkerIndex(type, uid)` / `GetExecutor` and NATS `ShardIndexOf(key, N)`. `NetworkManager` keeps `ListenMap`/`RpcInterfaceMap` per worker slot (registered by current thread's worker slot; lookup falls back to slot 0, frozen per slot). NATS sharded subscription `NatsManager::RegisterShardSlot(subject, queue, worker_index, key_of, handler)` creates one NATS subscription per `(queue, subject)` per process; `ActivateSharded()` is called at the end of `ServerApp::OnStartup`; Lua uses `nats.SubscribeSharded(subject, queue, handler[, mode])`. Services split per-shard state in `server/*/ *_shard.h` (`gateway`: SessionTable/PendingReplyTable/GatewayHandlers; `game`: PlayerTable/GateSelector/GameLoginService/handlers, load report only from shard 0 aggregating atomic `PlayerTable::Size()`; `db`: RouteTable with mutex, 7 subjects queue `db-svc`, key from body player_id or `MakePlayerId(username)`; `scene`: `SceneShard` per worker, router policy `Stateful`, slice owner resolved from `SliceWorkerTable` (`slice_id -> worker_index`, first entry registered by `Pick`, then looked up; no `scene_id % N`, and `SceneShard` holds no placement formula), player bound via `Router::SubmitBindSingle(player_id, owner_worker, on_applied)` after enter and unbound via `SubmitUnbind` after leave; unbound `MT_Scene_ClientMsg` falls back to uid hash via `AllowUnboundTypes`, then forwarded to the slice owner worker; in-scene action broadcasts locally). TCP/NATS handlers validate `meta.user_unique_id == msg.player_id()` (TCP via 3-arg `MakeNetHandler(meta, session, proto)`). Router runtime binding APIs: `SubmitBindSingle/SubmitUnbind` (thread-safe queue drained in main-thread `FreezeEntityRoutes`, `on_applied` after snapshot publish), `AllowUnboundTypes` (Stateful unbound fallback to Stateless hash for entry message types).
+- **Multi-worker sharding**: `config.yml` `worker: {db: 2, game: 4, scene: 2, gateway: 4}` sets Normal Worker count per service (1..64, default 1, restart to apply). `ShardSet<T>` in `cpp_services/common/worker/sharding.h` holds one state object per shard; shard = `key % N`, worker index = shard + 1. Same rule on both paths: Router Stateless `ResolveWorkerIndex(type, uid)` / `GetExecutor` and NATS `ShardIndexOf(key, N)`. `NetworkManager` keeps `ListenMap`/`RpcInterfaceMap` per worker slot (registered by current thread's worker slot; lookup falls back to slot 0, frozen per slot). NATS sharded subscription `NatsManager::RegisterShardSlot(subject, queue, worker_index, key_of, handler)` creates one NATS subscription per `(queue, subject)` per process; `ActivateSharded()` is called at the end of `ServerApp::OnStartup`; Lua uses `nats.SubscribeSharded(subject, queue, handler[, mode])`. Services split per-shard state in `server/*/ *_shard.h` (`gateway`: SessionTable/PendingReplyTable/GatewayHandlers; `game`: PlayerTable/GateSelector/GameLoginService/handlers, load report only from shard 0 aggregating atomic `PlayerTable::Size()`; `db`: RouteTable with mutex, 7 subjects queue `db-svc`, key from body player_id or `MakePlayerId(username)`; `scene`: `SceneShard` per worker, router policy `Stateful`, slice owner resolved from `SliceWorkerTable` (`slice_id -> worker_index`, first entry registered by `Pick`, then looked up; no `scene_id % N`, and `SceneShard` holds no placement formula), player bound via `Router::SubmitBindSingle(player_id, owner_worker, on_applied)` after enter and unbound via `SubmitUnbind` after leave; unbound `MT_Scene_ClientMsg` falls back to uid hash via `AllowUnboundTypes`, then forwarded to the slice owner worker; in-scene action broadcasts locally). TCP/NATS handlers validate `meta.user_unique_id == msg.player_id()` (TCP via 3-arg `MakeNetHandler(meta, session, proto)`). Router runtime binding APIs: `SubmitBindSingle/SubmitUnbind` (thread-safe queue drained in main-thread `FreezeEntityRoutes`, `on_applied` after snapshot publish), `AllowUnboundTypes` (Stateful unbound fallback to Stateless hash for entry message types).
 - Offline notification path: gateway detects disconnect (TCP close via `ServerApp::OnSessionClosed` hook, heartbeat miss, idle timeout) and calls `GatewayHandlers::NotifyOffline`: same-group game over TCP `MT_Game_PlayerOffline` (29) -> `RemovePlayerOnOffline` with epoch guard; scene over NATS group broadcast `gb.scene.<group>.broadcast.player.offline` (`MT_Scene_PlayerOffline`=30). scene does not take a group (`-g` only applies to game/gateway, etcd group is -1), so `ScenePlayerOfflineSubscribeSubject(group)` falls back to wildcard `gb.scene.*.broadcast.player.offline`; `SceneHandlers` shard subscription keys on `player_id`, forwards via entity route table to the owning worker, evicts with `EvictPlayer` + `SubmitUnbind` and ignores players not in a scene. Metrics: `gb_gateway_offline_notify_total`, `gb_game_player_offline_total`, `gb_scene_offline_removed_total`, `gb_scene_offline_ignored_total`.
 - Router resolves `MessageType → ServiceWorkerType` via the per-service resolver (default Normal), then selects a worker by entity route table or key hash (`uid == 0` → main worker 0).
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `res/config/.env` holds secrets (IP, passwords, token, URLs), `res/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <res>` CLI; no OS-specific IP or win/linux tags.
-- Grouping / weights (no `groups:` section in config.yml): game / gateway take `-g <1..100>` (default 1) and write etcd group keys `/gb/groups/<group>/<name>/<instance>`; only game takes `-w <1..100>` (default 1), stored as `weight` (10th field) in `ServiceInstance` JSON; scene and Go services always register group=-1 and no group key. db's `DynamicGroupRing` (`server/db_server/group_ring.*`) aggregates online game `weight` per group from etcd in real time and rebuilds `PlayerPicker` (group ring nodes = `group_weight * virtual_nodes`, compressed above `kMaxRingNodes=65536`); `route.pick` and `EtcdGatewayDirectory` both pick the group via this ring (`Sync` before pick). `tools/quick_start.py` / `gen_deploy.py` turn LAYOUT groups / `--group` / `--weight` / plans into per-instance `-g` / `-w`; grouping changes only restart the affected instance itself (etcd discovery is live).
+- Grouping / weights (no `groups:` section in config.yml): game / gateway take `-g <1..100>` (default 1) and write etcd group keys `/gb/groups/<group>/<name>/<instance>`; only game takes `-w <1..100>` (default 1), stored as `weight` (10th field) in `ServiceInstance` JSON; scene and Go services always register group=-1 and no group key. db's `DynamicGroupRing` (`cpp_services/server/db_server/group_ring.*`) aggregates online game `weight` per group from etcd in real time and rebuilds `PlayerPicker` (group ring nodes = `group_weight * virtual_nodes`, compressed above `kMaxRingNodes=65536`); `route.pick` and `EtcdGatewayDirectory` both pick the group via this ring (`Sync` before pick). `tools/quick_start.py` / `gen_deploy.py` turn LAYOUT groups / `--group` / `--weight` / plans into per-instance `-g` / `-w`; grouping changes only restart the affected instance itself (etcd discovery is live).
 - Go services: single `go_services/go.mod` — `internal/common` (appconst/config/protocol/natsclient/httpapi/logging/metrics/etcdclient/module/lifecycle) + `internal/modules/<name>` + `cmd/<name>/main.go` thin entry; generated protobuf code lives in `go_services/protobuf/` (from `res/proto/*.proto` via `res/proto/proto_go.sh|.bat`). Common layer provides zap+lumberjack logging, `gb_go_*` Prometheus metrics with `/metrics` and `/admin/log/level` (Bearer `admin.token`), and optional etcd clientv3 service registration injected via `module.Deps`. Add a service by registering its APP_TYPE and adding one module + thin entry; common code needs no changes.
 - Login (`APP_LOGIN=5`) is a Go HTTP service (`/api/register`, `/api/login` on `go_http` 18500). It validates the JSON body, then talks to `db_server` and `game_server` over NATS: register → `gb.auth.register`; login → `gb.auth.login` → `gb.player.route.pick` (consistent-hash group pick) → `gb.game.<group>.<instance>.player.login` on the chosen game, which records the player, picks a gateway in the same group, writes the Redis roster, and returns the gateway TCP address plus session token to the client. The legacy `GB_LOGIN_DB_HTTP_ADDR` config key is kept for compatibility only; login no longer calls db over HTTP.
 
@@ -278,10 +278,10 @@ common/
     register_script.h/.cpp  — _lua_() entry: register_log, register_msgpack, register_proto_msg, register_net
     register_proto_msg.cpp  — TestMsg sol2 binding (generated by proto_to_sol.py)
     lua_pb_parse.h/.cpp     — Protobuf ↔ Lua table conversion
-  timer/              — New dir (was common/common/timer/)
+  timer/              — New dir (was src/common/timer/)
     timer.h/.cpp            — Timer base, SteadyTimer, SystemTimer
     timer_manager.h/.cpp    — TimerManager (dual priority queues, shutdown support)
-  worker/             — New dir (was common/common/worker/)
+  worker/             — New dir (was src/common/worker/)
     worker.h/.cpp           — Worker: ProcessFrame, Post, Lua init, RPC seq alloc, shutdown
     worker_manager.h/.cpp   — WorkerManager (singleton): CreateWorker, GetWorker, PostToWorker
     worker_logic_interface.h— IWorkerLogic (OnStartup/OnUpdate/OnTick/OnCleanup)
@@ -329,7 +329,7 @@ build/                — Build output (gitignored)
 
 ## Source file migration history
 
-> 历史迁移记录：下表路径均为目录更名前的写法；公共层目录 `src/` 现已更名为 `common/`。
+> 历史迁移记录：下表路径均为目录更名前的写法；公共层目录 `src/` 现已更名为 `cpp_services/common/`；原 `server/` 并入 `cpp_services/server/`。
 
 The current `src/` layout has been restructured from an older layout:
 
@@ -340,8 +340,8 @@ The current `src/` layout has been restructured from an older layout:
 | `src/common/util_string.h` | `src/misc/util_string.h` |
 | `src/common/shutdown/` | `src/ctrl/shutdown.h` |
 | `src/common/signal/` | `src/ctrl/signal_handler.h` |
-| `src/common/timer/` | `src/timer/` |
-| `src/common/worker/` | `src/worker/` |
+| `src/cpp_services/common/timer/` | `src/timer/` |
+| `src/cpp_services/common/worker/` | `src/worker/` |
 | `src/network/net/` | `src/network/io/` |
 | `src/network/session/` | `src/network/io/session.h` |
 | `src/network/io_service_pool/` | `src/network/io/io_service_pool.h` |
@@ -351,7 +351,7 @@ The current `src/` layout has been restructured from an older layout:
 ## Testing
 
 - **5 C++ executable targets**: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gateway_server` (+ 3 Go services: `login-server`, `mail-server`, `chat-server`).
-- All C++ targets include **every source file** from `common/` via glob — no per-file selection.
+- All C++ targets include **every source file** from `cpp_services/common/` via glob — no per-file selection.
 - To add a new server binary, copy the `server/*/CMakeLists.txt` pattern and add it to root `CMakeLists.txt`.
 - Run: after building, `start_process.bat -s <preset> -t Debug` (presets: db, game, scene, gateway, login, mail, chat).
 - Tests: `python tests/scripts/run_tests.py all` (five suites, each in its own process).
