@@ -118,8 +118,11 @@ size_t HashName(std::string_view name)
 
 Registry& Registry::Instance()
 {
-    static Registry instance;
-    return instance;
+    // 进程级单例，故意不析构：中间件连接对象在静态析构阶段仍会写指标
+    // （如 PgConnection/RedisConnection 析构时把 connected gauge 清零），
+    // 若 Registry 先于它们销毁会触发 use-after-free（Linux 退出时 SIGSEGV）。
+    static Registry* instance = new Registry();
+    return *instance;
 }
 
 Registry::Shard& Registry::ShardFor(std::string_view name)
