@@ -3,7 +3,7 @@
 // 源：middleware/nats/nats_manager.h, middleware/nats/nats_shard_dispatch.h, middleware/nats/nats_manager_internal.h
 // ============================================================================
 module;
-<utility>
+#include <utility>
 #include <asio.hpp>
 #include <nats/nats.h>
 #include <array>

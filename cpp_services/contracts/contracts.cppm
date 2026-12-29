@@ -3,7 +3,7 @@
 // 源：contracts/message_type.h, contracts/app_types.h, contracts/message_catalog.h, contracts/nats_subject.h, contracts/runtime_config.h
 // ============================================================================
 module;
-<cstddef>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>

@@ -3,7 +3,7 @@
 // 源：script/lua_log_source.h, script/lua_pb_parse.h, script/lua_sandbox.h, script/script.h
 // ============================================================================
 module;
-<string_view>
+#include <string_view>
 #include <lua.hpp>
 #include <sol/sol.hpp>
 #include <string>

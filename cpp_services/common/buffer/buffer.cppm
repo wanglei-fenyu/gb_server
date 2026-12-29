@@ -3,7 +3,7 @@
 // 源：buffer/compressed_def.h, buffer/buffer_handle.h, buffer/compressed_stream.h, buffer/tran_buf_pool.h, buffer/buffer.h, buffer/lz4.h, buffer/block_wrappers.h, buffer/gzip_stream.h
 // ============================================================================
 module;
-<atomic>
+#include <atomic>
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream.h>
 #include <zlib.h>

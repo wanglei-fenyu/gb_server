@@ -3,7 +3,7 @@
 // 源：server/game_server/slice_resolver.h, server/game_server/game_nats_handlers.h, server/game_server/game_nats_client.h, server/game_server/game_tcp_handlers.h, server/game_server/game_shard.h, server/game_server/GameWorkerLogic.h, server/game_server/GameApp.h
 // ============================================================================
 module;
-<cstddef>
+#include <cstddef>
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <cstdint>

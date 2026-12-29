@@ -3,7 +3,7 @@
 // 源：middleware/etcd/etcd_manager.h, middleware/etcd/etcd_manager_internal.h, middleware/etcd/service_registry.h, middleware/etcd/service_directory.h
 // ============================================================================
 module;
-<cstddef>
+#include <cstddef>
 #include <source_location>
 #include <asio.hpp>
 #include <etcd/KeepAlive.hpp>

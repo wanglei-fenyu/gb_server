@@ -3,7 +3,7 @@
 // 源：middleware/postgres/db_config.h, middleware/postgres/db_value.h, middleware/postgres/db_result.h, middleware/postgres/db_connection.h, middleware/postgres/db_pool.h, middleware/postgres/pg_connection.h, middleware/postgres/pg_connection_group.h
 // ============================================================================
 module;
-<utility>
+#include <utility>
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
 #include <libpq-fe.h>

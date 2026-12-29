@@ -1,5 +1,5 @@
 module;
-<exception>
+#include <exception>
 #include <source_location>
 #include <mutex>
 #include <shared_mutex>

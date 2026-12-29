@@ -1,6 +1,6 @@
 module;
 
-<exception>
+#include <exception>
 #include <source_location>
 #include <string>
 #include <vector>
