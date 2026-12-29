@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "listener.h"
 #include "misc/endpoint_help.h"
 
@@ -22,7 +24,7 @@ Listener::Listener(IoServicePoolPtr& io_service_pool, const Endpoint& endpoint, 
 	 , _retry_timer(_ios)
 	 , _is_closed(false)
 {
-    RESOURCE_COUNTER_INC(Listener);
+    gb::ResourceCounterInc<gb::resource_tag::Listener>();
 }
 
 //Listener(IoService& ios,IoServicePoolPtr& io_service_pool, const Endpoint& endpoint)
@@ -37,7 +39,7 @@ Listener::Listener(IoServicePoolPtr& io_service_pool, const Endpoint& endpoint, 
 
  Listener::~Listener()
 {
-    RESOURCE_COUNTER_DEC(Listener);
+    gb::ResourceCounterDec<gb::resource_tag::Listener>();
 }
 
 void Listener::close()
@@ -51,7 +53,7 @@ void Listener::close()
      _acceptor.cancel(ec);
      _acceptor.close(ec);
 	 
-	 NETWORK_LOG("close(): listener closed: {}", EndpointToString(_endpoint));
+	 netlog::info("close(): listener closed: {}", EndpointToString(_endpoint));
 }
 
 bool Listener::is_close()
@@ -81,32 +83,32 @@ bool Listener::start_listen()
     _acceptor.open(_endpoint.protocol(),ec);
     if (ec)
     {
-        NETWORK_LOG("start_listen(): open acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("start_listen(): open acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
 
     _acceptor.set_option(Acceptor::reuse_address(true), ec);
     if (ec)
     {
-        NETWORK_LOG("start_listen(): set acceptor option failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("start_listen(): set acceptor option failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
 
     _acceptor.bind(_endpoint, ec);
     if (ec)
     {
-        NETWORK_LOG("start_listen(): bind acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("start_listen(): bind acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
 
     _acceptor.listen(LISTEN_MAX_CONNECTIONS, ec);
     if (ec)
     {
-        NETWORK_LOG("start_listen(): listen acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("start_listen(): listen acceptor failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
     
-	NETWORK_LOG("start_listen(): listen succeed: {}", EndpointToString(_endpoint));
+	netlog::info("start_listen(): listen succeed: {}", EndpointToString(_endpoint));
 
     _is_closed.store(false);
     async_accept();
@@ -122,7 +124,7 @@ void Listener::async_accept()
     if (_create_callback)
         _create_callback(session);
     
-    _acceptor.async_accept(session->socket(), asio_bind(&Listener::on_accept, shared_from_this(), session, _(1)));
+    _acceptor.async_accept(session->socket(), std::bind(&Listener::on_accept, shared_from_this(), session, std::placeholders::_1));
 }
 
 void Listener::schedule_accept_retry(std::chrono::milliseconds delay)
@@ -144,7 +146,7 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
 
     if (ec)
     {
-		NETWORK_LOG("on_accept(): accept error at: {} : {}", EndpointToString(_endpoint), ec.message());
+		netlog::info("on_accept(): accept error at: {} : {}", EndpointToString(_endpoint), ec.message());
         if (_accept_fail_callback)
         {
             NET_ErrorCode net_ec = ec == Asio::error::no_descriptors ? NET_ERROR_TOO_MANY_OPEN_FILES : NET_ERROR_UNKNOWN;
@@ -181,17 +183,17 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
                         }
 
                         if (!session->is_closed())
-                            NET_LOG_DEBUG("on_accept(): accept connection at: {} : {}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()));
+                            netlog::debug("on_accept(): accept connection at: {} : {}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()));
                     }
                     else
                     {
-                        NET_LOG_ERROR("handshake: {} : {} error:{}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()), error.message());
+                        netlog::error("handshake: {} : {} error:{}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()), error.message());
                     }
                 });
             }
             else
             {
-                NETWORK_LOG("ssl::sock  not find ssl::socket point");
+                netlog::info("ssl::sock  not find ssl::socket point");
             }
         }
         else
@@ -208,7 +210,7 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
 			}
 			
 			if (!session->is_closed())
-				NET_LOG_DEBUG("on_accept(): accept connection at: {} : {}", EndpointToString(_endpoint),EndpointToString(session->remote_endpoint()));
+				netlog::debug("on_accept(): accept connection at: {} : {}", EndpointToString(_endpoint),EndpointToString(session->remote_endpoint()));
         }
 		async_accept();
     

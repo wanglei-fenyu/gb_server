@@ -1,4 +1,5 @@
 ﻿#include "io_service_pool.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 #include "script/register_script.h"
 #include <memory>
@@ -49,7 +50,7 @@ void IoWorker::GracefulStop()
         // 已在关闭流程中（避免并发重复 join）
         return;
     }
-    LOG_INFO("IoWorker {} entering graceful shutdown", GetWorkerId());
+    gb::log::Info(std::source_location::current(), "IoWorker {} entering graceful shutdown", GetWorkerId());
     if (work_guard_)
         work_guard_->reset();
     if (!m_threadPtr_ || !m_threadPtr_->joinable())
@@ -65,12 +66,12 @@ void IoWorker::GracefulStop()
         std::unique_lock<std::mutex> lk(m_exit_mutex_);
         if (!m_exit_cv_.wait_for(lk, std::chrono::seconds(2), [this]() { return m_exited_; }))
         {
-            LOG_WARN("IoWorker {} graceful shutdown drain timeout, force stop", GetWorkerId());
+            gb::log::Warn(std::source_location::current(), "IoWorker {} graceful shutdown drain timeout, force stop", GetWorkerId());
             m_ioContext_.stop();
         }
     }
     m_threadPtr_->join();
-    LOG_INFO("IoWorker {} shutdown complete", GetWorkerId());
+    gb::log::Info(std::source_location::current(), "IoWorker {} shutdown complete", GetWorkerId());
 }
 
 uint32_t IoWorker::GetWorkerId()
@@ -105,12 +106,12 @@ void IoServicePool::Stop()
 
 void IoServicePool::GracefulStop()
 {
-    LOG_INFO("IoServicePool graceful shutdown initiated");
+    gb::log::Info(std::source_location::current(), "IoServicePool graceful shutdown initiated");
     for (auto& worker : m_workers)
     {
         worker->GracefulStop();
     }
-    LOG_INFO("IoServicePool graceful shutdown complete");
+    gb::log::Info(std::source_location::current(), "IoServicePool graceful shutdown complete");
 }
 
 

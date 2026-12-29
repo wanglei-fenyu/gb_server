@@ -102,12 +102,12 @@ void GatewayHandlers::Register()
         [this](gb::SessionPtr s, ChatMessage m) { OnChatMessage(s, std::move(m)); },
         "ChatMessage");
 
-    LOG_INFO("GatewayHandlers: 11 个监听已注册 (ping/client_msg/echo/enter_scene/enter_scene_resp/player_data_get/player_data_get_resp/player_data_set/player_data_set_resp/mail/chat)");
+    gb::log::Info(std::source_location::current(), "GatewayHandlers: 11 个监听已注册 (ping/client_msg/echo/enter_scene/enter_scene_resp/player_data_get/player_data_get_resp/player_data_set/player_data_set_resp/mail/chat)");
 }
 
 void GatewayHandlers::Drop(const std::string& reason, uint64_t player_id)
 {
-    LOG_WARN("GatewayHandlers: drop player={} reason={}", player_id, reason);
+    gb::log::Warn(std::source_location::current(), "GatewayHandlers: drop player={} reason={}", player_id, reason);
     IncDropped(metrics_, reason);
 }
 
@@ -221,7 +221,7 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
             }
             if (deps_.directory)
                 deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
-            LOG_INFO("GatewayHandlers: bound player={} group={} game={} epoch={}",
+            gb::log::Info(std::source_location::current(), "GatewayHandlers: bound player={} group={} game={} epoch={}",
                      player_id, r.group(), r.game_instance(), r.epoch());
             on_bound(cs);
         });
@@ -299,7 +299,7 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
     }
     metrics_.OnOfflineNotify("db", route_published ? "published" : "skipped");
 
-    LOG_INFO("GatewayHandlers: offline notify player={} group={} game={} epoch={} reason={} "
+    gb::log::Info(std::source_location::current(), "GatewayHandlers: offline notify player={} group={} game={} epoch={} reason={} "
              "game_sent={} scene_published={} route_published={}",
              cs.player_id, cs.group, cs.game_instance, cs.epoch, reason, game_sent,
              scene_published, route_published);
@@ -359,7 +359,7 @@ void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& fro
     const int from_instance = deps_.links->InstanceOfSession(from_game);
     if (from_instance != pr.game_instance)
     {
-        LOG_WARN("GatewayHandlers: echo game mismatch player={} expect_game={} from_game={}",
+        gb::log::Warn(std::source_location::current(), "GatewayHandlers: echo game mismatch player={} expect_game={} from_game={}",
                  echo.player_id(), pr.game_instance, from_instance);
         IncDropped(metrics_, "game instance mismatch");
         return;
@@ -473,7 +473,7 @@ void GatewayHandlers::OnGameEnterSceneResp(const gb::Meta& meta,
     const int from_instance = deps_.links->InstanceOfSession(from_game);
     if (from_instance != pr.game_instance)
     {
-        LOG_WARN("GatewayHandlers: enter_scene game mismatch player={} expect_game={} from_game={}",
+        gb::log::Warn(std::source_location::current(), "GatewayHandlers: enter_scene game mismatch player={} expect_game={} from_game={}",
                  resp.player_id(), pr.game_instance, from_instance);
         IncDropped(metrics_, "game instance mismatch");
         return;
@@ -538,7 +538,7 @@ void GatewayHandlers::SendGameReply(uint32_t type, const gb::Meta& meta,
     const int from_instance = deps_.links->InstanceOfSession(from_game);
     if (from_instance != pr.game_instance)
     {
-        LOG_WARN("GatewayHandlers: reply game mismatch player={} expect_game={} from_game={}",
+        gb::log::Warn(std::source_location::current(), "GatewayHandlers: reply game mismatch player={} expect_game={} from_game={}",
                  resp.player_id(), pr.game_instance, from_instance);
         IncDropped(metrics_, "game instance mismatch");
         return;

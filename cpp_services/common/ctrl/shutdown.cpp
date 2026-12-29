@@ -23,7 +23,7 @@ void ShutdownManager::Shutdown()
     {
         return; // 已经处于关闭状态
     }
-    LOG_INFO("Graceful shutdown initiated");
+    gb::log::Info(std::source_location::current(), "Graceful shutdown initiated");
     AdvancePhase();
 }
 
@@ -67,7 +67,7 @@ void ShutdownManager::NextPhase()
 
 void ShutdownManager::ForceShutdown()
 {
-    LOG_WARN("Force shutdown triggered");
+    gb::log::Warn(std::source_location::current(), "Force shutdown triggered");
     {
         std::unique_lock<std::mutex> lock(phase_mutex_);
         current_phase_.store(ShutdownPhase::Done);
@@ -82,7 +82,7 @@ void ShutdownManager::AdvancePhase()
     {
         // 已经在 AdvancePhase 中，标记需要再次推进
         pending_advance_.store(true);
-        LOG_DEBUG("AdvancePhase already in progress, will retry later");
+        gb::log::Debug(std::source_location::current(), "AdvancePhase already in progress, will retry later");
         return;
     }
 
@@ -117,23 +117,23 @@ void ShutdownManager::AdvancePhase()
         {
             case ShutdownPhase::Normal:
                 next = ShutdownPhase::StoppingIO;
-                LOG_INFO("Entering Phase 1: StoppingIO - stopping IO threads from accepting new messages");
+                gb::log::Info(std::source_location::current(), "Entering Phase 1: StoppingIO - stopping IO threads from accepting new messages");
                 break;
             case ShutdownPhase::StoppingIO:
                 next = ShutdownPhase::CompletingTimers;
-                LOG_INFO("Entering Phase 2: CompletingTimers - completing current timer frame (cancelling others)");
+                gb::log::Info(std::source_location::current(), "Entering Phase 2: CompletingTimers - completing current timer frame (cancelling others)");
                 break;
             case ShutdownPhase::CompletingTimers:
                 next = ShutdownPhase::ProcessingTasks;
-                LOG_INFO("Entering Phase 3: ProcessingTasks - processing all pending tasks");
+                gb::log::Info(std::source_location::current(), "Entering Phase 3: ProcessingTasks - processing all pending tasks");
                 break;
             case ShutdownPhase::ProcessingTasks:
                 next = ShutdownPhase::Cleaning;
-                LOG_INFO("Entering Phase 4: Cleaning - cleaning up resources");
+                gb::log::Info(std::source_location::current(), "Entering Phase 4: Cleaning - cleaning up resources");
                 break;
             case ShutdownPhase::Cleaning:
                 next = ShutdownPhase::Done;
-                LOG_INFO("Shutdown complete");
+                gb::log::Info(std::source_location::current(), "Shutdown complete");
                 break;
             case ShutdownPhase::Done:
                 return;

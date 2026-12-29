@@ -46,9 +46,9 @@ void Worker::SetWorkerLogic(std::shared_ptr<IWorkerLogic> worker_logic)
 void Worker::OnStart()
 {
     if (worker_type_ == WorkerType::MAIN)
-        LOG_INFO("Main worker start");
+        gb::log::Info(std::source_location::current(), "Main worker start");
     else
-        LOG_INFO("Worker start index:{}", index_);
+        gb::log::Info(std::source_location::current(), "Worker start index:{}", index_);
     runing_.store(true);
     InitLua();
 }   
@@ -156,7 +156,7 @@ void Worker::Stop()
 void Worker::EnterShutdownMode()
 {
     shutting_down_.store(true);
-    LOG_INFO("Worker {} entering shutdown mode", index_);
+    gb::log::Info(std::source_location::current(), "Worker {} entering shutdown mode", index_);
 }
 
 bool Worker::CleanupInWorkerThread(int timeout_ms)
@@ -355,14 +355,14 @@ void Worker::InitLua()
     }
     else
     {
-        LOG_WARN("[Lua] entry script not found: {}/{}", root, entry);
+        gb::log::Warn(std::source_location::current(), "[Lua] entry script not found: {}/{}", root, entry);
     }
 
     std::string err;
     if (!SetupScript(scriptPtr_, main_content, err))
-        LOG_ERROR("[Lua] init failed root={} entry={}: {}", root, entry, err);
+        gb::log::Error(std::source_location::current(), "[Lua] init failed root={} entry={}: {}", root, entry, err);
     else
-        LOG_INFO("[Lua] initialized worker={} root={} entry={} mode={}", index_, root, entry,
+        gb::log::Info(std::source_location::current(), "[Lua] initialized worker={} root={} entry={} mode={}", index_, root, entry,
                  cfg.debug ? "debug" : "sandbox");
 }
 
@@ -396,11 +396,9 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
     // 3. 开发/测试模式：保留 LuaPanda 调试器与 socket.core 加载
     if (legacy)
     {
-#if MY_DEBUG_MODE
-        std::string lua_socket = ResPath::Instance()->GetCurrentExeDirectory();
-#else
-        std::string lua_socket = ResPath::Instance()->FindResPath("../Release/bin/");
-#endif
+        std::string lua_socket = gb::kMyDebugMode
+            ? ResPath::Instance()->GetCurrentExeDirectory()
+            : ResPath::Instance()->FindResPath("../Release/bin/");
 #if ENGINE_PLATFORM != PLATFORM_WIN32
         lua_socket += "?.so";
 #else
@@ -418,7 +416,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
         }
         catch (const std::exception& e)
         {
-            LOG_WARN("[Lua] require(\"socket.core\") skipped: {}", e.what());
+            gb::log::Warn(std::source_location::current(), "[Lua] require(\"socket.core\") skipped: {}", e.what());
         }
 
         std::string package_path = (*sp)["package"]["path"].get<std::string>();
@@ -427,7 +425,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
             if (!pfr.valid())
             {
                 sol::error e = pfr;
-                LOG_ERROR("Start Lua Debug Fail {}", e.what());
+                gb::log::Error(std::source_location::current(), "Start Lua Debug Fail {}", e.what());
             }
             return pfr;
         });
@@ -452,7 +450,7 @@ bool Worker::RunLuaHook(Script& script, const char* hook_name, std::string* err)
         sol::error e = result;
         if (err)
             *err = e.what();
-        LOG_ERROR("[LuaReload] hook {} failed: {}", hook_name, e.what());
+        gb::log::Error(std::source_location::current(), "[LuaReload] hook {} failed: {}", hook_name, e.what());
         return false;
     }
     return true;
@@ -480,7 +478,7 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
     {
         std::string hook_err;
         if (!RunLuaHook(*old, "OnHotLeave", &hook_err))
-            LOG_WARN("[LuaReload] worker={} OnHotLeave error: {}", index_, hook_err);
+            gb::log::Warn(std::source_location::current(), "[LuaReload] worker={} OnHotLeave error: {}", index_, hook_err);
     }
 
     auto fresh = std::make_shared<Script>();
@@ -505,7 +503,7 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
     // OnHotEnter 在新状态执行；钩子报错不回滚（main.lua 的注册已生效），仅记录
     std::string hook_err;
     if (!RunLuaHook(*fresh, "OnHotEnter", &hook_err))
-        LOG_WARN("[LuaReload] worker={} OnHotEnter error: {}", index_, hook_err);
+        gb::log::Warn(std::source_location::current(), "[LuaReload] worker={} OnHotEnter error: {}", index_, hook_err);
 
     // 取消旧脚本代创建的定时器（C++ 侧 owner=0 定时器不受影响）
     size_t cancelled = 0;
@@ -520,7 +518,7 @@ bool Worker::ReloadLua(const std::string& fingerprint, const std::map<std::strin
             retired_scripts_.erase(retired_scripts_.begin());
     }
 
-    LOG_INFO("[LuaReload] worker={} switched to {} (cancelled_old_timers={} retired={})",
+    gb::log::Info(std::source_location::current(), "[LuaReload] worker={} switched to {} (cancelled_old_timers={} retired={})",
              index_, version, cancelled, retired_scripts_.size());
     return true;
 }

@@ -10,7 +10,7 @@ int SceneWorkerLogic::OnStartup()
         shard_ = deps_.shards->At(deps_.shard_index);
     if (!shard_)
     {
-        LOG_ERROR("SceneWorkerLogic: shard {} not built", deps_.shard_index);
+        gb::log::Error(std::source_location::current(), "SceneWorkerLogic: shard {} not built", deps_.shard_index);
         return -1;
     }
     worker_label_ = std::to_string(deps_.shard_index + 1);
@@ -24,7 +24,7 @@ int SceneWorkerLogic::OnStartup()
     metrics_.SetInstances(worker_label_, shard_->SceneCount());
     metrics_.SetPlayers(worker_label_, shard_->PlayerCount());
 
-    LOG_INFO("SceneWorkerLogic: shard {}/{} started (owns worker={}, slices by SliceWorkerTable)",
+    gb::log::Info(std::source_location::current(), "SceneWorkerLogic: shard {}/{} started (owns worker={}, slices by SliceWorkerTable)",
              deps_.shard_index, deps_.shard_count, deps_.shard_index + 1);
     return 0;
 }
@@ -45,7 +45,7 @@ int SceneWorkerLogic::OnTick(float /*elapsed*/)
 
 int SceneWorkerLogic::OnCleanup()
 {
-    LOG_INFO("SceneWorkerLogic: cleanup shard={} scenes={} players={}",
+    gb::log::Info(std::source_location::current(), "SceneWorkerLogic: cleanup shard={} scenes={} players={}",
              deps_.shard_index, shard_ ? shard_->SceneCount() : 0,
              shard_ ? shard_->PlayerCount() : 0);
     handlers_.reset();

@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "endpoint_help.h"
 #include <sstream>
 
@@ -31,7 +33,7 @@ bool ResolveAddress(IoService& io_service, const std::string& host, const std::s
 
     if (ec)
     {
-        NET_LOG_WARN("resolve address [{}:{}] failed: {}", host, svc, ec.message());
+        netlog::warn("resolve address [{}:{}] failed: {}", host, svc, ec.message());
         return false;
     }
 
@@ -42,7 +44,7 @@ bool ResolveAddress(IoService& io_service, const std::string& host, const std::s
         return true;
     }
 
-    NET_LOG_WARN("No valid endpoints found for [{}:{}].", host, svc);
+    netlog::warn("No valid endpoints found for [{}:{}].", host, svc);
     return false;
 }
 
@@ -53,7 +55,7 @@ bool ResolveAddress(IoService& io_service, const std::string& address, Endpoint*
     std::string::size_type pos = address.find(':');
     if (pos == std::string::npos)
     {
-        NET_LOG_WARN("invalid address: {}", address);
+        netlog::warn("invalid address: {}", address);
         return false;
     }
     

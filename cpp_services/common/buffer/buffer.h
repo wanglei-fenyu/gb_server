@@ -57,7 +57,8 @@ private:
     int                   _last_bytes; //最后读取的字节数
     int64_t               _read_bytes; //总共读取的字节数
 
-    NON_COPYABLE(ReadBuffer);
+    ReadBuffer(const ReadBuffer&) = delete;
+    ReadBuffer& operator=(const ReadBuffer&) = delete;
 };
 
 
@@ -114,7 +115,8 @@ private:
     int64_t       _write_bytes;       //总共写入的字节数
     size_t        _base_block_factor; //内存块膨胀因子
 
-    NON_COPYABLE(WriteBuffer);
+    WriteBuffer(const WriteBuffer&) = delete;
+    WriteBuffer& operator=(const WriteBuffer&) = delete;
 };
 
 using ReadBufferPtr = std::shared_ptr<ReadBuffer>;

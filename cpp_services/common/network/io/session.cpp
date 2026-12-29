@@ -1,4 +1,6 @@
 ﻿
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "session.h"
 #include "network/io/buffer_pack.hpp"
 #include "misc/timer_help.h"
@@ -78,7 +80,7 @@ void Session::Send(const Meta* meta)
 		if (header_size < 0)
 		{
 	   
-			NETWORK_LOG("reserve message header failed");
+			netlog::info("reserve message header failed");
 		}
         write_buffer.Append(reinterpret_cast<const char*>(meta), sizeof(Meta));
 		header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
@@ -104,12 +106,12 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
     int64_t       header_pos = write_buffer.Reserve(header_size);
     if (header_size < 0)
     {
-        NETWORK_LOG("reserve message header failed");
+        netlog::info("reserve message header failed");
     }
     const Meta traced = *meta;
     if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
-		NETWORK_LOG("serialize meta failed");
+		netlog::info("serialize meta failed");
 	}
    
     
@@ -119,7 +121,7 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
     {
         if (!message->SerializeToZeroCopyStream(&write_buffer))
         {
-			NETWORK_LOG("serialize data failed");
+			netlog::info("serialize data failed");
             return;
         }
     }
@@ -128,7 +130,7 @@ void Session::Send(const Meta* meta, const google::protobuf::Message* message)
         std::shared_ptr<AbstractCompressedOutputStream> os(get_compressed_output_stream(&write_buffer, traced.compress_type));
         if (!message->SerializeToZeroCopyStream(os.get()))
         {
-			NETWORK_LOG("serialize data failed");
+			netlog::info("serialize data failed");
             return;
         }
         os->Flush();
@@ -153,14 +155,14 @@ void Session::Send(const Meta* meta, const std::vector<uint8_t>& data)
     int64_t       header_pos = write_buffer.Reserve(header_size);
     if (header_size < 0)
     {
-        NETWORK_LOG("reserve message header failed");
+        netlog::info("reserve message header failed");
     }
    
     const Meta traced = *meta;
 
     if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
-		NETWORK_LOG("serialize meta failed");
+		netlog::info("serialize meta failed");
 	}
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
@@ -200,14 +202,14 @@ void Session::Send(const Meta* meta, std::string_view data)
     int64_t       header_pos = write_buffer.Reserve(header_size);
     if (header_size < 0)
     {
-        NETWORK_LOG("reserve message header failed");
+        netlog::info("reserve message header failed");
     }
    
     const Meta traced = *meta;
 
     if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
-		NETWORK_LOG("serialize meta failed");
+		netlog::info("serialize meta failed");
 	}
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
 
@@ -246,14 +248,14 @@ void Session::Send(const Meta* meta, const char* data, std::size_t size)
     int64_t       header_pos = write_buffer.Reserve(header_size);
     if (header_size < 0)
     {
-        NETWORK_LOG("reserve message header failed");
+        netlog::info("reserve message header failed");
     }
    
     const Meta traced = *meta;
 
     if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
 	{
-		NETWORK_LOG("serialize meta failed");
+		netlog::info("serialize meta failed");
 	}
     
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);
@@ -293,14 +295,14 @@ void Session::Send(const Meta* meta, const ReadBufferPtr& data_buffer)
     int64_t       header_pos = write_buffer.Reserve(header_size);
     if (header_size < 0)
     {
-        NETWORK_LOG("reserve message header failed");
+        netlog::info("reserve message header failed");
     }
 
     const Meta traced = *meta;
 
     if (!write_buffer.Append(reinterpret_cast<const char*>(&traced), sizeof(traced)))
     {
-        NETWORK_LOG("serialize meta failed");
+        netlog::info("serialize meta failed");
     }
 
     header.meta_size = static_cast<int>(write_buffer.ByteCount() - header_pos - header_size);

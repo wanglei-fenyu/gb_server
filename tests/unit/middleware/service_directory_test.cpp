@@ -42,11 +42,13 @@ TEST_CASE("service_directory 快照排序与过滤", "[unit]")
     // 顺序：按 group → service → instance
     const auto all = dir.Instances();
     REQUIRE(all.size() == 3);
-    CHECK(all[0].service == "gateway");
+    CHECK(all[0].service == "game");   // group=1, service 字典序 game < gateway
     CHECK(all[0].group == 1);
-    CHECK(all[1].service == "game");
+    CHECK(all[0].instance == 2);
+    CHECK(all[1].service == "gateway");
     CHECK(all[1].group == 1);
-    CHECK(all[1].instance == 2);
+    CHECK(all[1].instance == 1);
+    CHECK(all[2].service == "game");
     CHECK(all[2].group == 2);
 
     // 按服务过滤
@@ -58,8 +60,8 @@ TEST_CASE("service_directory 快照排序与过滤", "[unit]")
     // 按组过滤（不限服务）
     const auto group1 = dir.Instances("", 1);
     REQUIRE(group1.size() == 2);
-    CHECK(group1[0].service == "gateway");
-    CHECK(group1[1].service == "game");
+    CHECK(group1[0].service == "game");
+    CHECK(group1[1].service == "gateway");
 
     // 服务 + 组
     const auto group2_games = dir.Instances("game", 2);

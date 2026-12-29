@@ -1,5 +1,6 @@
 #include "db_pool.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "pg_connection.h"
 #include "log/log.h"
 #include <async_simple/coro/FutureAwaiter.h>
@@ -70,7 +71,7 @@ async_simple::coro::Lazy<bool> DbConnectionPool::Start()
             }
         }
 
-        LOG_INFO("[DbPool] started: {}/{} connections (min={} max={})",
+        gb::log::Info(std::source_location::current(), "[DbPool] started: {}/{} connections (min={} max={})",
                  created, to_create, config_.min_pool_size, config_.max_pool_size);
 
         // 启动心跳
@@ -109,7 +110,7 @@ async_simple::coro::Lazy<void> DbConnectionPool::Stop()
             w.promise.setValue(DbConnectionPtr{});
         }
 
-        LOG_INFO("[DbPool] stopped");
+        gb::log::Info(std::source_location::current(), "[DbPool] stopped");
         promise.setValue();
     });
 

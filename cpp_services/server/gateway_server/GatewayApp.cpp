@@ -71,7 +71,7 @@ int GatewayApp::OnServerInit()
     });
 
     const auto heartbeat = Heartbeat();
-    LOG_INFO("GatewayApp: group={} instance={} shards={} game_discovery={} heartbeat={}s/{}miss/{}s",
+    gb::log::Info(std::source_location::current(), "GatewayApp: group={} instance={} shards={} game_discovery={} heartbeat={}s/{}miss/{}s",
              group, instance, shard_count, discovery_->Prefix(), heartbeat.interval_sec,
              heartbeat.miss, heartbeat.idle_timeout_sec);
     return 0;
@@ -105,5 +105,5 @@ void GatewayApp::OnSessionClosed(const gb::SessionPtr& session)
         shard->handlers->OnSessionClosed(session);
     });
     if (!posted)
-        LOG_WARN("GatewayApp: post session-closed failed worker={}", worker_index);
+        gb::log::Warn(std::source_location::current(), "GatewayApp: post session-closed failed worker={}", worker_index);
 }

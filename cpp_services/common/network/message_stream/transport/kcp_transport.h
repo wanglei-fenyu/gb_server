@@ -1,4 +1,5 @@
 #pragma once
+#include "network/asio_def.h"
 
 #include <cstdint>
 #include <chrono>

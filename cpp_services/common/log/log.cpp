@@ -20,7 +20,7 @@ using namespace std;
 
 static void NetlogToSpdlog(netlog::Level level, const char* msg, size_t len)
 {
-    auto logger = spdlog::get(LOG_NAME);
+    auto logger = spdlog::get(gb::log::kLoggerName);
     if (!logger) return;
     spdlog::level::level_enum lv = spdlog::level::info;
     switch (level)
@@ -105,11 +105,11 @@ bool GbLog::Init(const GbLogOptions& opts)
 		{
 			spdlog::init_thread_pool(102400, 1);
 			auto tp = spdlog::thread_pool();
-			m_pLogger = std::make_shared<spdlog::async_logger>(LOG_NAME, begin(vecSink), end(vecSink), tp, spdlog::async_overflow_policy::block);
+			m_pLogger = std::make_shared<spdlog::async_logger>(gb::log::kLoggerName, begin(vecSink), end(vecSink), tp, spdlog::async_overflow_policy::block);
 		}
 		else//同步
 		{
-			m_pLogger = std::make_shared<spdlog::logger>(LOG_NAME, begin(vecSink), end(vecSink));
+			m_pLogger = std::make_shared<spdlog::logger>(gb::log::kLoggerName, begin(vecSink), end(vecSink));
 		}
 		m_pLogger->set_level(lv);
 
@@ -117,7 +117,7 @@ bool GbLog::Init(const GbLogOptions& opts)
 		m_pLogger->flush_on(spdlog::level::warn);
 		//定时flush到文件，每三秒刷新一次
 		spdlog::flush_every(std::chrono::seconds(3));
-		spdlog::drop(LOG_NAME);
+		spdlog::drop(gb::log::kLoggerName);
 		spdlog::register_logger(m_pLogger);
 
 		//注册网络日志

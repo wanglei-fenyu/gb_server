@@ -26,9 +26,7 @@
 #endif
 #endif
 
-NAMESPACE_BEGIN(gb::msgpack)
-
-class Packer;
+namespace gb::msgpack {class Packer;
 class Unpacker;
 
 enum class UnPackErrorType
@@ -70,7 +68,7 @@ inline std::error_code make_error_code(UnPackErrorType error_type)
     return ec;
 }
 
-NAMESPACE_END
+}
 
 namespace std
 {
@@ -80,9 +78,7 @@ namespace std
     };
 }
 
-NAMESPACE_BEGIN(gb::msgpack)
-
-enum class format_t : uint8_t
+namespace gb::msgpack {enum class format_t : uint8_t
 {
     nil = 0xc0,
     false_bool = 0xc2,
@@ -1780,17 +1776,4 @@ sol::variadic_args unpack(sol::state_view &state, const uint8_t *dataStart, cons
 sol::variadic_args unpack(sol::state_view &state, const std::vector<uint8_t> &data, std::error_code &ec);
 sol::variadic_args unpack(sol::state_view &state, const std::vector<uint8_t> &data);
 
-NAMESPACE_END
-
-#define PACKER_BASE gb::msgpack::MsgPackBase
-
-#define REGISTER_PACKER(...)                                   \
-public:                                                        \
-    virtual void pack(gb::msgpack::Packer &packer)             \
-    {                                                          \
-        packer(__VA_ARGS__);                                   \
-    }                                                          \
-    virtual void unpack(gb::msgpack::Unpacker &unpacker)       \
-    {                                                          \
-        unpacker(__VA_ARGS__);                                 \
-    }
+}

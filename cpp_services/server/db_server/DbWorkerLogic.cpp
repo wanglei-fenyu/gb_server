@@ -8,7 +8,7 @@ int DbWorkerLogic::OnStartup()
         shard_ = deps_.shards->At(deps_.shard_index);
     if (!shard_ || !shard_->nats_handlers)
     {
-        LOG_ERROR("DbWorkerLogic: shard {} not built", deps_.shard_index);
+        gb::log::Error(std::source_location::current(), "DbWorkerLogic: shard {} not built", deps_.shard_index);
         return -1;
     }
     // OnStartup 在所属 Worker 线程执行：登记的处理器/分片槽位归属该 Worker。
@@ -19,9 +19,9 @@ int DbWorkerLogic::OnStartup()
     {
         std::string err;
         if (!(*deps_.discovery)->Start(err))
-            LOG_WARN("DbWorkerLogic: service discovery not started: {}", err);
+            gb::log::Warn(std::source_location::current(), "DbWorkerLogic: service discovery not started: {}", err);
     }
-    LOG_INFO("DbWorkerLogic: shard {}/{} started", deps_.shard_index,
+    gb::log::Info(std::source_location::current(), "DbWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
@@ -38,6 +38,6 @@ int DbWorkerLogic::OnTick(float /*elapsed*/)
 
 int DbWorkerLogic::OnCleanup()
 {
-    LOG_INFO("DbWorkerLogic: cleanup shard={}", deps_.shard_index);
+    gb::log::Info(std::source_location::current(), "DbWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

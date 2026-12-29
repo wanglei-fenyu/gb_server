@@ -82,7 +82,7 @@ void PostReplyToWorker(size_t worker_index,
             SendSceneReply(session, code, message, player_id, scene_id, op, payload, sequence);
         });
     if (!posted)
-        LOG_WARN("SceneHandlers: reply post failed worker={}", worker_index);
+        gb::log::Warn(std::source_location::current(), "SceneHandlers: reply post failed worker={}", worker_index);
 }
 
 /// 通知 db 覆盖写 / 条件删除玩家场景位置（Redis player_scene:<player_id>）。
@@ -123,7 +123,7 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
     const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
     if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
     {
-        LOG_ERROR("SceneHandlers: shard {} does not own slice {} (player={} owner_worker={})",
+        gb::log::Error(std::source_location::current(), "SceneHandlers: shard {} does not own slice {} (player={} owner_worker={})",
                   shard->ShardIndex(), scene_id, player_id, owner_worker);
         IncDropped(metrics, "wrong_owner");
         return;
@@ -146,7 +146,7 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
                               kSceneOpEnter, "", sequence);
         });
     metrics.OnEnter();
-    LOG_INFO("SceneHandlers: player={} enter slice={} owner_worker={} prev_slice={} shard={} "
+    gb::log::Info(std::source_location::current(), "SceneHandlers: player={} enter slice={} owner_worker={} prev_slice={} shard={} "
              "entity_route=registered",
              player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
 }
@@ -196,7 +196,7 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
                               kSceneOpLeave, "", sequence);
         });
     metrics.OnLeave();
-    LOG_INFO("SceneHandlers: player={} leave scene={} shard={}", player_id, left_scene,
+    gb::log::Info(std::source_location::current(), "SceneHandlers: player={} leave scene={} shard={}", player_id, left_scene,
              shard->ShardIndex());
     (void)shard_count;
 }
@@ -232,7 +232,7 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
         });
     (void)targets;
     metrics.OnAction();
-    LOG_DEBUG("SceneHandlers: action scene={} from={} targets={}", scene_id, player_id,
+    gb::log::Debug(std::source_location::current(), "SceneHandlers: action scene={} from={} targets={}", scene_id, player_id,
               targets);
 }
 
@@ -248,7 +248,7 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
     if (!shard->EvictPlayer(player_id, &left_scene))
     {
         metrics.OnOfflineIgnored();
-        LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
+        gb::log::Debug(std::source_location::current(), "SceneHandlers: offline ignored player={} (not in scene) shard={}",
                   player_id, shard->ShardIndex());
         return;
     }
@@ -261,7 +261,7 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
                                  player_id, left_scene, scene_instance, kcp_addr);
         });
     metrics.OnOfflineRemoved();
-    LOG_INFO("SceneHandlers: player={} offline removed slice={} shard={} reason={} "
+    gb::log::Info(std::source_location::current(), "SceneHandlers: player={} offline removed slice={} shard={} reason={} "
              "entity_route=removed",
              player_id, left_scene, shard->ShardIndex(), reason);
 }
@@ -320,7 +320,7 @@ void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
     const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
     if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
     {
-        LOG_ERROR("SceneHandlers: switch shard {} does not own slice {} (player={} owner={})",
+        gb::log::Error(std::source_location::current(), "SceneHandlers: switch shard {} does not own slice {} (player={} owner={})",
                   shard->ShardIndex(), scene_id, player_id, owner_worker);
         metrics.OnDropped("switch_wrong_owner");
         ReplyScene(reply_to, req, 3, "wrong_owner", player_id, scene_id, kSceneOpEnter, sequence);
@@ -343,7 +343,7 @@ void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
                        kSceneOpEnter, sequence);
         });
     metrics.OnEnter();
-    LOG_INFO("SceneHandlers: switch-enter player={} slice={} owner_worker={} prev_slice={} "
+    gb::log::Info(std::source_location::current(), "SceneHandlers: switch-enter player={} slice={} owner_worker={} prev_slice={} "
              "shard={} entity_route=registered",
              player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
 }
@@ -388,7 +388,7 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
                        kSceneOpLeave, sequence);
         });
     metrics.OnLeave();
-    LOG_INFO("SceneHandlers: switch-leave player={} left_slice={} shard={} "
+    gb::log::Info(std::source_location::current(), "SceneHandlers: switch-leave player={} left_slice={} shard={} "
              "entity_route=removed",
              player_id, left_scene, shard->ShardIndex());
 }
@@ -437,7 +437,7 @@ void SceneHandlers::Register()
             },
             [this](const Meta& meta, const std::vector<uint8_t>& data,
                    const std::string& /*reply_to*/) { OnPlayerOffline(meta, data); });
-        LOG_INFO("SceneHandlers: subscribed offline notify '{}' shard={}/{}",
+        gb::log::Info(std::source_location::current(), "SceneHandlers: subscribed offline notify '{}' shard={}/{}",
                  offline_subject, shard_index_, shard_count_);
     }
 
@@ -454,11 +454,11 @@ void SceneHandlers::Register()
             [this](const Meta& meta, const std::vector<uint8_t>& data,
                    const std::string& reply_to) { OnSceneSwitch(meta, data, reply_to); },
             SceneSwitchKey);
-        LOG_INFO("SceneHandlers: subscribed directed switch '{}' shard={}/{}",
+        gb::log::Info(std::source_location::current(), "SceneHandlers: subscribed directed switch '{}' shard={}/{}",
                  switch_subject, shard_index_, shard_count_);
     }
 
-    LOG_INFO("SceneHandlers: listening scene_client_msg type={} shard={}/{}",
+    gb::log::Info(std::source_location::current(), "SceneHandlers: listening scene_client_msg type={} shard={}/{}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg), shard_index_, shard_count_);
 }
 
@@ -468,7 +468,7 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     if (!notify.ParseFromArray(data.data(), static_cast<int>(data.size())))
     {
         IncDropped(metrics_, "bad_offline_notify");
-        LOG_WARN("SceneHandlers: bad PlayerOfflineNotify shard={}", shard_index_);
+        gb::log::Warn(std::source_location::current(), "SceneHandlers: bad PlayerOfflineNotify shard={}", shard_index_);
         return;
     }
     const uint64_t player_id = notify.player_id();
@@ -495,7 +495,7 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     }
     // 玩家不在这张场景：忽略。
     metrics_.OnOfflineIgnored();
-    LOG_DEBUG("SceneHandlers: offline ignored player={} (not in scene) shard={}",
+    gb::log::Debug(std::source_location::current(), "SceneHandlers: offline ignored player={} (not in scene) shard={}",
               player_id, shard_index_);
 }
 
@@ -506,7 +506,7 @@ void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_
     if (!msg.ParseFromArray(data.data(), static_cast<int>(data.size())))
     {
         IncDropped(metrics_, "bad_switch_msg");
-        LOG_WARN("SceneHandlers: bad SceneClientMessage on switch channel shard={}",
+        gb::log::Warn(std::source_location::current(), "SceneHandlers: bad SceneClientMessage on switch channel shard={}",
                  shard_index_);
         return;
     }
@@ -590,7 +590,7 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
     if (player_id == 0 || meta.user_unique_id != player_id)
     {
         IncDropped(metrics_, "player_id_mismatch");
-        LOG_WARN("SceneHandlers: player id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "SceneHandlers: player id mismatch meta={} body={}",
                  meta.user_unique_id, player_id);
         return;
     }
@@ -613,7 +613,7 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
             break;
         default:
             IncDropped(metrics_, "unknown_op");
-            LOG_WARN("SceneHandlers: unknown op={} player={}", msg.op(), player_id);
+            gb::log::Warn(std::source_location::current(), "SceneHandlers: unknown op={} player={}", msg.op(), player_id);
             break;
     }
 }
@@ -630,7 +630,7 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
     if (owner_worker == 0)
     {
         IncDropped(metrics_, "slice_worker_unavailable");
-        LOG_WARN("SceneHandlers: no worker for slice={} player={}", scene_id, player_id);
+        gb::log::Warn(std::source_location::current(), "SceneHandlers: no worker for slice={} player={}", scene_id, player_id);
         return;
     }
     const size_t current_worker = gb::WorkerManager::Instance()->CurrentWorkerIndex();
@@ -658,7 +658,7 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
     if (!target_shard || !target_worker)
     {
         IncDropped(metrics_, "owner_unavailable");
-        LOG_ERROR("SceneHandlers: owner unavailable scene={} worker={} shard={} player={}",
+        gb::log::Error(std::source_location::current(), "SceneHandlers: owner unavailable scene={} worker={} shard={} player={}",
                   scene_id, owner_worker, owner_shard, player_id);
         return;
     }

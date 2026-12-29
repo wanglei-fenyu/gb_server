@@ -22,7 +22,7 @@ ReadBuffer::~ReadBuffer()
 
 void ReadBuffer::Append(const BufferHandle& buf_handle)
 {
-    NET_CHECK_GT(buf_handle.size, 0);
+    netlog::check((buf_handle.size) > (0), "buf_handle.size > 0");
     _buf_list.push_back(buf_handle);
     TranBufPool::add_ref(buf_handle.data);
     _total_block_size += TranBufPool::block_size(buf_handle.data);
@@ -32,7 +32,7 @@ void ReadBuffer::Append(const BufferHandle& buf_handle)
 
 void ReadBuffer::Append(const ReadBuffer* read_buffer)
 {
-    NET_CHECK(read_buffer != NULL);
+    netlog::check((read_buffer != NULL), "read_buffer != NULL");
     BufHandleList::const_iterator it  = read_buffer->_buf_list.begin();
     BufHandleList::const_iterator end = read_buffer->_buf_list.end();
     for (; it != end; ++it)
@@ -76,7 +76,7 @@ bool ReadBuffer::Next(const void** data, int* size)
 {
     if (_cur_it != _buf_list.end())
     {
-        NET_CHECK_LT(_cur_pos, _cur_it->size);
+        netlog::check((_cur_pos) < (_cur_it->size), "_cur_pos < _cur_it->size");
         *data = _cur_it->data + _cur_it->offset + _cur_pos;
         *size = _cur_it->size - _cur_pos;
         ++_cur_it;
@@ -94,9 +94,9 @@ bool ReadBuffer::Next(const void** data, int* size)
 
 void ReadBuffer::BackUp(int count)
 {
-    NET_CHECK_GT(_last_bytes, 0);
-    NET_CHECK_GE(count, 0);
-    NET_CHECK_LE(count, _last_bytes);
+    netlog::check((_last_bytes) > (0), "_last_bytes > 0");
+    netlog::check((count) >= (0), "count >= 0");
+    netlog::check((count) <= (_last_bytes), "count <= _last_bytes");
     if (count > 0)
     {
         --_cur_it;
@@ -108,7 +108,7 @@ void ReadBuffer::BackUp(int count)
 
 bool ReadBuffer::Skip(int count)
 {
-    NET_CHECK_GE(count, 0);
+    netlog::check((count) >= (0), "count >= 0");
     const void* data;
     int         size;
     while (count > 0 && Next(&data, &size))
@@ -186,7 +186,7 @@ void WriteBuffer::SwapOut(ReadBuffer* is)
 
 int64_t WriteBuffer::Reserve(int count)
 {
-    NET_CHECK_GT(count, 0);
+    netlog::check((count) > (0), "count > 0");
     int64_t head = ByteCount();
     void*   data;
     int     size;
@@ -210,14 +210,14 @@ int64_t WriteBuffer::Reserve(int count)
 
 void WriteBuffer::SetData(int64_t pos, const char* data, int size)
 {
-    NET_CHECK_GE(pos, 0);
-    NET_CHECK_GT(size, 0);
-    NET_CHECK_LE(pos + size, ByteCount());
+    netlog::check((pos) >= (0), "pos >= 0");
+    netlog::check((size) > (0), "size > 0");
+    netlog::check((pos + size) <= (ByteCount()), "pos + size <= ByteCount()");
     BufHandleListIterator cur_it     = _buf_list.begin();
     int                   cur_offset = 0;
     while (pos > 0)
     {
-        NET_CHECK(cur_it != _buf_list.end());
+        netlog::check((cur_it != _buf_list.end()), "cur_it != _buf_list.end()");
         int cur_size = cur_it->size - cur_offset;
         if (cur_size > pos)
         {
@@ -233,7 +233,7 @@ void WriteBuffer::SetData(int64_t pos, const char* data, int size)
     }
     while (size > 0)
     {
-        NET_CHECK(cur_it != _buf_list.end());
+        netlog::check((cur_it != _buf_list.end()), "cur_it != _buf_list.end()");
         int cur_size = cur_it->size - cur_offset;
         if (cur_size > size)
         {
@@ -273,9 +273,9 @@ bool WriteBuffer::Next(void** data, int* size)
 
 void WriteBuffer::BackUp(int count)
 {
-    NET_CHECK_GT(_last_bytes, 0);
-    NET_CHECK_GE(count, 0);
-    NET_CHECK_LE(count, _last_bytes);
+    netlog::check((_last_bytes) > (0), "_last_bytes > 0");
+    netlog::check((count) >= (0), "count >= 0");
+    netlog::check((count) <= (_last_bytes), "count <= _last_bytes");
     _buf_list.back().size -= count;
     _last_bytes = 0;
     _write_bytes -= count;

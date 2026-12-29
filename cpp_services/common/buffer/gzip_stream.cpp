@@ -74,7 +74,7 @@ GzipInputStream::GzipInputStream(
     output_buffer_length_ = buffer_size;
   }
   output_buffer_ = operator new(output_buffer_length_);
-  NET_CHECK(output_buffer_ != NULL);
+  netlog::check((output_buffer_ != NULL), "output_buffer_ != NULL");
   zcontext_.next_out = static_cast<Bytef*>(output_buffer_);
   zcontext_.avail_out = output_buffer_length_;
   output_position_ = output_buffer_;
@@ -261,7 +261,7 @@ void GzipOutputStream::Init(ZeroCopyOutputStream* sub_stream,
 
   input_buffer_length_ = options.buffer_size;
   input_buffer_ = operator new(input_buffer_length_);
-  NET_CHECK(input_buffer_ != NULL);
+  netlog::check((input_buffer_ != NULL), "input_buffer_ != NULL");
 
   zcontext_.zalloc = Z_NULL;
   zcontext_.zfree = Z_NULL;
@@ -305,7 +305,7 @@ int GzipOutputStream::Deflate(int flush) {
         sub_data_size_ = 0;
         return Z_BUF_ERROR;
       }
-      NET_CHECK_GT(sub_data_size_, 0);
+      netlog::check((sub_data_size_) > (0), "sub_data_size_ > 0");
       zcontext_.next_out = static_cast<Bytef*>(sub_data_);
       zcontext_.avail_out = sub_data_size_;
     }
@@ -345,7 +345,7 @@ bool GzipOutputStream::Next(void** data, int* size) {
   return true;
 }
 void GzipOutputStream::BackUp(int count) {
-  NET_CHECK_GE(int(zcontext_.avail_in), count);
+  netlog::check((int(zcontext_.avail_in)) >= (count), "int(zcontext_.avail_in) >= count");
   zcontext_.avail_in -= count;
 }
 int64 GzipOutputStream::ByteCount() const {

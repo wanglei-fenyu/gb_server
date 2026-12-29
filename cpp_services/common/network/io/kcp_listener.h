@@ -1,4 +1,5 @@
 #pragma once
+#include "network/asio_def.h"
 
 #include "network/io/session.h"
 #include "network/io/io_service_pool.h"
@@ -61,7 +62,8 @@ private:
     std::atomic<bool> _is_closed;
     std::mutex _close_mutex;
 
-    NON_COPYABLE(KcpListener);
+    KcpListener(const KcpListener&) = delete;
+    KcpListener& operator=(const KcpListener&) = delete;
 };
 
 using KcpListenerPtr = std::shared_ptr<KcpListener>;

@@ -1,3 +1,4 @@
+#include "network/asio_def.h"
 #include "observability/admin_server.h"
 
 #include "log/log.h"
@@ -262,7 +263,7 @@ struct AdminServer::Impl
 
         if (provided.empty() || !ConstantTimeEquals(provided, token))
         {
-            LOG_WARN("[Admin] auth failed op={} path={} remote={}",
+            gb::log::Warn(std::source_location::current(), "[Admin] auth failed op={} path={} remote={}",
                      op, req->path, req->remote_endpoint_address());
             res->write(StatusCode::client_error_unauthorized,
                        gb::http::ToJson(ApiResponse{1, "unauthorized"}),
@@ -354,7 +355,7 @@ struct AdminServer::Impl
         std::string       err;
         if (!ParseLogLevelRequest(body, req->query_string, level, err))
         {
-            LOG_WARN("[Admin] op=log.level remote={} result=bad_request reason={}",
+            gb::log::Warn(std::source_location::current(), "[Admin] op=log.level remote={} result=bad_request reason={}",
                      req->remote_endpoint_address(), err);
             SendJson(res, StatusCode::client_error_bad_request, ApiResponse{1, err});
             return;
@@ -363,14 +364,14 @@ struct AdminServer::Impl
         std::string level_err;
         if (!gb::logcfg::SetRuntimeLevel(level, level_err))
         {
-            LOG_WARN("[Admin] op=log.level level={} remote={} result=bad_request reason={}",
+            gb::log::Warn(std::source_location::current(), "[Admin] op=log.level level={} remote={} result=bad_request reason={}",
                      level, req->remote_endpoint_address(), level_err);
             SendJson(res, StatusCode::client_error_bad_request, ApiResponse{1, level_err});
             return;
         }
 
         const std::string applied = gb::logcfg::CurrentLevelName();
-        LOG_INFO("[Admin] op=log.level level={} applied={} remote={} result=ok",
+        gb::log::Info(std::source_location::current(), "[Admin] op=log.level level={} applied={} remote={} result=ok",
                  level, applied, req->remote_endpoint_address());
         SendJson(res, StatusCode::success_ok, AdminLogLevelBody{applied});
     }
@@ -429,7 +430,7 @@ struct AdminServer::Impl
         std::string err;
         if (!ParseLuaReloadInput(req, input, workers, err))
         {
-            LOG_WARN("[Admin] op={} remote={} result=bad_request reason={}",
+            gb::log::Warn(std::source_location::current(), "[Admin] op={} remote={} result=bad_request reason={}",
                      op, req->remote_endpoint_address(), err);
             SendJson(res, StatusCode::client_error_bad_request, ApiResponse{1, err});
             return;
@@ -438,7 +439,7 @@ struct AdminServer::Impl
         auto& mgr = gb::lua_reload::LuaReloadManager::Instance();
         auto  rr  = rollback ? mgr.Rollback(workers) : mgr.Reload(input.dry_run, workers);
 
-        LOG_INFO("[Admin] op={} from={} to={} dry_run={} workers={} remote={} result={} error={}",
+        gb::log::Info(std::source_location::current(), "[Admin] op={} from={} to={} dry_run={} workers={} remote={} result={} error={}",
                  op, rr.from, rr.to, rr.dry_run, rr.workers.size(),
                  req->remote_endpoint_address(), rr.ok ? "ok" : "fail", rr.error);
 

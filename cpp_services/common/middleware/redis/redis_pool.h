@@ -1,5 +1,6 @@
 #pragma once
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "redis_config.h"
 #include "redis_connection.h"
 #include <memory>

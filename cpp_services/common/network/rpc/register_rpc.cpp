@@ -6,9 +6,7 @@
 #include "network/io/message_meta.h"
 #include "msgpack/msgpack.hpp"
 
-NAMESPACE_BEGIN(gb)
-
-void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
+namespace gb {void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
 {
     // 获取 register_net() 创建的既有 "net" 表
     sol::table network = (*scriptPtr)["net"];
@@ -100,4 +98,4 @@ void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
     )");
 }
 
-NAMESPACE_END
+}

@@ -1,9 +1,8 @@
 // Watch 监听：注册、前缀监听、取消与事件填充。
+#include "log/log.h"
 #include "etcd_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ────────────────────────────────────────────────────────────────────────
+namespace gb {// ────────────────────────────────────────────────────────────────────────
 // Watch（监听）
 // ────────────────────────────────────────────────────────────────────────
 
@@ -12,12 +11,12 @@ int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCall
     auto client = GetClient();
     if (!client)
     {
-        LOG_WARN("[EtcdManager] Watch while disconnected");
+        gb::log::Warn(std::source_location::current(), "[EtcdManager] Watch while disconnected");
         return -1;
     }
     if (!cb)
     {
-        LOG_WARN("[EtcdManager] Watch: empty callback");
+        gb::log::Warn(std::source_location::current(), "[EtcdManager] Watch: empty callback");
         return -1;
     }
 
@@ -73,7 +72,7 @@ int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCall
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR("[EtcdManager] Watch create failed for '{}': {}", key, e.what());
+        gb::log::Error(std::source_location::current(), "[EtcdManager] Watch create failed for '{}': {}", key, e.what());
         return -1;
     }
 
@@ -81,7 +80,7 @@ int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCall
         std::lock_guard<std::mutex> lock(watch_mutex_);
         watches_[watch_id] = ctx;
     }
-    LOG_INFO("[EtcdManager] watch {} on '{}' (recursive={})", watch_id, key, recursive);
+    gb::log::Info(std::source_location::current(), "[EtcdManager] watch {} on '{}' (recursive={})", watch_id, key, recursive);
     return watch_id;
 }
 
@@ -110,7 +109,7 @@ void EtcdManager::CancelWatch(int64_t watch_id)
         ctx->watcher->Cancel();
         ctx->watcher.reset();
     }
-    LOG_INFO("[EtcdManager] watch {} cancelled", watch_id);
+    gb::log::Info(std::source_location::current(), "[EtcdManager] watch {} cancelled", watch_id);
 }
 
 void EtcdManager::FillWatchEvent(const etcd::Response& resp, std::vector<EtcdWatchEvent>& out)
@@ -141,4 +140,4 @@ void EtcdManager::FillWatchEvent(const etcd::Response& resp, std::vector<EtcdWat
     }
 }
 
-NAMESPACE_END
+}

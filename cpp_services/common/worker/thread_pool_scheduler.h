@@ -1,4 +1,5 @@
 #pragma once
+#include "log/log.h"
 #include "worker/thread_pool.h"
 #include <async_simple/coro/Lazy.h>
 #include "worker/worker_manager.h"
@@ -92,7 +93,7 @@ public:
     void Dispatch(std::function<T()> task, std::function<void(T)> callback) {
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker) {
-            LOG_WARN("ThreadPoolScheduler::Dispatch called from non-Worker thread");
+            gb::log::Warn(std::source_location::current(), "ThreadPoolScheduler::Dispatch called from non-Worker thread");
             callback(task());
             return;
         }
@@ -112,7 +113,7 @@ public:
     void Dispatch(std::function<void()> task, std::function<void()> callback) {
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker) {
-            LOG_WARN("ThreadPoolScheduler::Dispatch called from non-Worker thread");
+            gb::log::Warn(std::source_location::current(), "ThreadPoolScheduler::Dispatch called from non-Worker thread");
             task();
             if (callback) callback();
             return;
@@ -306,7 +307,7 @@ struct ThreadPoolAwaiter
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
-            LOG_ERROR("ThreadPoolAwaiter used outside of Worker thread, running inline");
+            gb::log::Error(std::source_location::current(), "ThreadPoolAwaiter used outside of Worker thread, running inline");
             state_->Bind(handle, WorkerPtr{});
             state_->ExecuteOnPool();
             return false;

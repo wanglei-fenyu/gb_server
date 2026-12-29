@@ -1,5 +1,6 @@
 // EtcdManager 内部实现共享定义（仅 etcd_manager*.cpp 使用，不对外暴露）。
 #pragma once
+#include "network/asio_def.h"
 #include "middleware/etcd/etcd_manager.h"
 
 #include "log/log.h"
@@ -22,9 +23,7 @@
 #include <optional>
 #include <utility>
 
-NAMESPACE_BEGIN(gb)
-
-namespace detail
+namespace gb {namespace detail
 {
 // ────────────────────────────────────────────────────────────────────────
 // EtcdPoolAwaiter —— 在 EtcdManager 自有线程池上执行阻塞调用，
@@ -138,7 +137,7 @@ struct EtcdPoolAwaiter
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
-            LOG_WARN("EtcdPoolAwaiter used outside of Worker thread, running inline");
+            gb::log::Warn(std::source_location::current(), "EtcdPoolAwaiter used outside of Worker thread, running inline");
             state_->Bind(handle, WorkerPtr{});
             state_->ExecuteOnPool();
             return false;
@@ -176,14 +175,14 @@ async_simple::coro::Lazy<EtcdResult<T>> EtcdManager::RunOpResult(
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR("[EtcdManager] op exception: {}", e.what());
+        gb::log::Error(std::source_location::current(), "[EtcdManager] op exception: {}", e.what());
         co_return EtcdResult<T>{EtcdError::RequestFailed};
     }
     catch (...)
     {
-        LOG_ERROR("[EtcdManager] op non-std exception escaped");
+        gb::log::Error(std::source_location::current(), "[EtcdManager] op non-std exception escaped");
         co_return EtcdResult<T>{EtcdError::RequestFailed};
     }
 }
 
-NAMESPACE_END
+}

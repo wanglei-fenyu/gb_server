@@ -1,9 +1,8 @@
 // nats.c 回调：订阅消息与 inbox 响应（在 nats.c IO 线程触发）。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ══════════════════════════════════════════════════════════════════════
+namespace gb {// ══════════════════════════════════════════════════════════════════════
 // nats.c 回调（在 nats.c 内部 IO 线程上触发）
 // ══════════════════════════════════════════════════════════════════════
 
@@ -61,7 +60,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
         if (payload.size() < kMetaWireSize)
         {
             gb::metrics::Metrics::Instance().Nats().OnDropped("invalid_meta");
-            LOG_WARN("[NatsManager] sharded message '{}' has invalid meta ({} bytes)",
+            gb::log::Warn(std::source_location::current(), "[NatsManager] sharded message '{}' has invalid meta ({} bytes)",
                      subject, payload.size());
             return;
         }
@@ -80,7 +79,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
             // Stateful 未绑定实体等：Router 判定丢弃，绝不回退主线程，
             // 否则又会出现「先投错线程、再查实体表转发」的补丁逻辑。
             gb::metrics::Metrics::Instance().Nats().OnDropped("no_worker");
-            LOG_DEBUG("[NatsManager] sharded message '{}' type {} player {} has no worker",
+            gb::log::Debug(std::source_location::current(), "[NatsManager] sharded message '{}' type {} player {} has no worker",
                       subject, meta.type, player_id);
             return;
         }
@@ -92,7 +91,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
             handler = sub->handlers.Entry(0);
         if (!handler)
         {
-            LOG_DEBUG("[NatsManager] no sharded handler for '{}' target worker {}", subject, target);
+            gb::log::Debug(std::source_location::current(), "[NatsManager] no sharded handler for '{}' target worker {}", subject, target);
             return;
         }
         WorkerManager::Instance()->PostToWorker(
@@ -113,7 +112,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
             auto it = tls.subs.find(sub_id);
             if (it == tls.subs.end())
             {
-                LOG_DEBUG("[NatsManager] no handler for subscription {} (subject '{}')",
+                gb::log::Debug(std::source_location::current(), "[NatsManager] no handler for subscription {} (subject '{}')",
                           sub_id, subject);
                 return;
             }
@@ -224,4 +223,4 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
         });
 }
 
-NAMESPACE_END
+}

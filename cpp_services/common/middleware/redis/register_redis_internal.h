@@ -56,7 +56,7 @@ public:
             if (!result.valid())
             {
                 sol::error err = result;
-                LOG_ERROR("[PostError] callback LUA ERROR: {}", err.what());
+                gb::log::Error(std::source_location::current(), "[PostError] callback LUA ERROR: {}", err.what());
             }
         });
     }
@@ -110,7 +110,7 @@ public:
     void PostCbBool(RedisError ec, bool val)
     {
         auto w = worker_.lock();
-        if (!w) { LOG_WARN("[PostCbBool] worker expired"); return; }
+        if (!w) { gb::log::Warn(std::source_location::current(), "[PostCbBool] worker expired"); return; }
         auto cb_ptr = cb_;
         w->Post([cb_ptr, ec, val]() {
             if (cb_ptr->valid())
@@ -123,7 +123,7 @@ public:
                 if (!result.valid())
                 {
                     sol::error err = result;
-                    LOG_ERROR("[PostCbBool] callback LUA ERROR: {}", err.what());
+                    gb::log::Error(std::source_location::current(), "[PostCbBool] callback LUA ERROR: {}", err.what());
                 }
             }
         });

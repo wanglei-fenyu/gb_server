@@ -23,9 +23,7 @@
 #include <unordered_set>
 #include <vector>
 
-NAMESPACE_BEGIN(gb)
-
-class NetworkManager : public Singleton<NetworkManager>
+namespace gb {class NetworkManager : public Singleton<NetworkManager>
 {
 public:
 	NetworkManager() = default;
@@ -211,6 +209,6 @@ private:
 
 };
 
-NAMESPACE_END
+}
 
 #include "network/rpc/rpc_coro.h"

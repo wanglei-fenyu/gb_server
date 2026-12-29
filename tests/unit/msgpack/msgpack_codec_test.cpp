@@ -36,7 +36,7 @@ static T roundtrip_rvalue(T&& val)
 }
 
 // ============================================================
-// Custom object with REGISTER_PACKER
+// Custom object with MsgPackBase pack/unpack
 // ============================================================
 struct TestPackerObj : public gb::msgpack::MsgPackBase
 {
@@ -53,7 +53,14 @@ struct TestPackerObj : public gb::msgpack::MsgPackBase
         return x == o.x && y == o.y && z == o.z;
     }
 
-    REGISTER_PACKER(x, y, z)
+    void pack(gb::msgpack::Packer& packer) override
+    {
+        packer(x, y, z);
+    }
+    void unpack(gb::msgpack::Unpacker& unpacker) override
+    {
+        unpacker(x, y, z);
+    }
 };
 
 // ============================================================
@@ -365,9 +372,9 @@ TEST_CASE("msgpack: 时间点序列化反序列化", "[unit][msgpack][timepoint]
 }
 
 // ============================================================
-// Custom MsgPackBase object with REGISTER_PACKER
+// Custom MsgPackBase object with explicit pack/unpack
 // ============================================================
-TEST_CASE("msgpack: REGISTER_PACKER 自定义对象序列化反序列化", "[unit][msgpack][custom]")
+TEST_CASE("msgpack: MsgPackBase 自定义对象序列化反序列化", "[unit][msgpack][custom]")
 {
     TestPackerObj in{42, "hello", 3.14};
     auto data = gb::msgpack::pack(in);
@@ -375,7 +382,7 @@ TEST_CASE("msgpack: REGISTER_PACKER 自定义对象序列化反序列化", "[uni
     REQUIRE(out == in);
 }
 
-TEST_CASE("msgpack: REGISTER_PACKER 默认值对象序列化反序列化", "[unit][msgpack][custom]")
+TEST_CASE("msgpack: MsgPackBase 默认值对象序列化反序列化", "[unit][msgpack][custom]")
 {
     TestPackerObj in;
     auto data = gb::msgpack::pack(in);

@@ -14,7 +14,7 @@ double SafeStod(const std::string& s)
     double v  = std::strtod(s.c_str(), &end);
     if (end == s.c_str())
     {
-        LOG_ERROR("Redis parse double failed: \"{}\"", s);
+        gb::log::Error(std::source_location::current(), "Redis parse double failed: \"{}\"", s);
         return 0.0;
     }
     return v;
@@ -29,7 +29,7 @@ int64_t SafeStoll(const std::string& s)
     long long v = std::strtoll(s.c_str(), &end, 10);
     if (end == s.c_str())
     {
-        LOG_ERROR("Redis parse int failed: \"{}\"", s);
+        gb::log::Error(std::source_location::current(), "Redis parse int failed: \"{}\"", s);
         return 0;
     }
     return static_cast<int64_t>(v);
@@ -50,7 +50,7 @@ std::string RedisValue::as_str() const
     case Type::Bool:
         return bool_val ? "1" : "0";
     default:
-        LOG_ERROR("RedisValue::as_str on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_str on type {}", static_cast<int>(type));
         return {};
     }
 }
@@ -68,7 +68,7 @@ int64_t RedisValue::as_int() const
     case Type::Str:
         return SafeStoll(str_val);
     default:
-        LOG_ERROR("RedisValue::as_int on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_int on type {}", static_cast<int>(type));
         return 0;
     }
 }
@@ -84,7 +84,7 @@ double RedisValue::as_double() const
     case Type::Str:
         return SafeStod(str_val);
     default:
-        LOG_ERROR("RedisValue::as_double on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_double on type {}", static_cast<int>(type));
         return 0.0;
     }
 }
@@ -100,7 +100,7 @@ bool RedisValue::as_bool() const
     case Type::Str:
         return str_val == "1" || str_val == "true";
     default:
-        LOG_ERROR("RedisValue::as_bool on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_bool on type {}", static_cast<int>(type));
         return false;
     }
 }
@@ -110,7 +110,7 @@ std::vector<std::string> RedisValue::as_str_array() const
     std::vector<std::string> out;
     if (type != Type::Array)
     {
-        LOG_ERROR("RedisValue::as_str_array on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_str_array on type {}", static_cast<int>(type));
         return out;
     }
     out.reserve(array_val->size());
@@ -131,7 +131,7 @@ std::vector<std::pair<std::string, double>> RedisValue::as_pairs() const
     std::vector<std::pair<std::string, double>> out;
     if (type != Type::Array)
     {
-        LOG_ERROR("RedisValue::as_pairs on type {}", static_cast<int>(type));
+        gb::log::Error(std::source_location::current(), "RedisValue::as_pairs on type {}", static_cast<int>(type));
         return out;
     }
     out.reserve(array_val->size() / 2);
@@ -190,7 +190,7 @@ RedisValue RedisValue::FromReply(const redisReply* r)
         return MakeMap(map);
     }
     default:
-        LOG_ERROR("RedisValue::FromReply unknown reply type {}", static_cast<int>(r->type));
+        gb::log::Error(std::source_location::current(), "RedisValue::FromReply unknown reply type {}", static_cast<int>(r->type));
         return MakeNil();
     }
 }

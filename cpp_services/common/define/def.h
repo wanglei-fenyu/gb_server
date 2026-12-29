@@ -1,6 +1,13 @@
-#pragma once 
-#define NAMESPACE_BEGIN(name) namespace name {
-#define NAMESPACE_END }
+#pragma once
+// ============================================================================
+// common/define/def.h — 平台与编译期配置（S2 起不再定义函数式宏）
+//
+// 已移除：
+//   - NAMESPACE_BEGIN/END → 直接写 namespace
+//   - NON_COPYABLE(T)     → 在类内显式 = delete
+//   - engine_stricmp/access/strncpy → 未使用
+//   - MY_DEBUG_MODE       → gb::kMyDebugMode（编译期常量）
+// ============================================================================
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -17,7 +24,6 @@
 #include <semaphore.h>
 #include <unistd.h>
 #endif
-#pragma once
 
 #include <climits>
 #include <string>
@@ -25,9 +31,9 @@
 #include <vector>
 #include <iostream>
 
-#ifndef PATH_MAX  
-#define PATH_MAX 1024  
-#endif  
+#ifndef PATH_MAX
+#define PATH_MAX 1024
+#endif
 
 #define PLATFORM_WIN32			0
 #define PLATFORM_UNIX			1
@@ -41,25 +47,6 @@
 #if ENGINE_PLATFORM != PLATFORM_WIN32
 #include <string.h>
 #include <stdint.h>
-#define engine_stricmp strcasecmp
-#define engine_access access
-#define engine_strncpy(dest, destsz, src, srcsz) strncpy(dest, src, srcsz)
-
-#else
-#define engine_stricmp _stricmp
-#define engine_access _access
-#define engine_strncpy(dest, destsz, src, srcsz) strncpy_s(dest, destsz, src, srcsz)
-
-#endif
-
-#if ENGINE_PLATFORM != PLATFORM_WIN32
-
-#define SOCKET int
-#define INVALID_SOCKET -1
-
-#include <stdint.h>
-typedef uint64_t	uint64;
-typedef uint32_t	uint32;
 
 #else
 
@@ -72,19 +59,24 @@ typedef uint32_t	uint32;
 typedef unsigned __int64	uint64;
 typedef unsigned __int32	uint32;
 
-#endif 
-
-#if defined(_MSC_VER) && defined(_DEBUG)
-    #define MY_DEBUG_MODE 1
-#elif defined(__GNUC__) && !defined(__OPTIMIZE__)
-    #define MY_DEBUG_MODE 1
-#else
-    #define MY_DEBUG_MODE 0
 #endif
 
-#define NON_COPYABLE(TypeName)    \
-    TypeName(const TypeName&)                  = delete; \
-    const TypeName& operator=(const TypeName&) = delete;
+#if ENGINE_PLATFORM != PLATFORM_WIN32
+#define SOCKET int
+#define INVALID_SOCKET -1
+typedef uint64_t	uint64;
+typedef uint32_t	uint32;
+#endif
+
+namespace gb
+{
+// 是否为带调试信息的构建（MSVC _DEBUG 或 GCC/Clang 未开优化）
+#if (defined(_MSC_VER) && defined(_DEBUG)) || (defined(__GNUC__) && !defined(__OPTIMIZE__))
+inline constexpr bool kMyDebugMode = true;
+#else
+inline constexpr bool kMyDebugMode = false;
+#endif
+} // namespace gb
 
 // ---------------------------------------------------------------------------
 // OnTick(elapsed) 的 elapsed 语义选择（切换 tick 时间推进方式，二选一）

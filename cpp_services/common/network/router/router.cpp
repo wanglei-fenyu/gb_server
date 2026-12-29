@@ -259,11 +259,11 @@ namespace gb
             }
             catch (const std::exception& e)
             {
-                LOG_ERROR("Router: entity op callback failed: {}", e.what());
+                gb::log::Error(std::source_location::current(), "Router: entity op callback failed: {}", e.what());
             }
             catch (...)
             {
-                LOG_ERROR("Router: entity op callback failed (unknown)");
+                gb::log::Error(std::source_location::current(), "Router: entity op callback failed (unknown)");
             }
         }
     }

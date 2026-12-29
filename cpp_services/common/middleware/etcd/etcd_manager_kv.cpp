@@ -1,9 +1,7 @@
 // KV 操作（异步回调风格）：Put/Add/Modify/Rm/Rmdir/Get/Ls。
 #include "etcd_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ────────────────────────────────────────────────────────────────────────
+namespace gb {// ────────────────────────────────────────────────────────────────────────
 // KV 操作（异步回调风格）
 // ────────────────────────────────────────────────────────────────────────
 
@@ -139,4 +137,4 @@ void EtcdManager::AsyncLs(const std::string& key, CbStringVec cb)
         });
 }
 
-NAMESPACE_END
+}

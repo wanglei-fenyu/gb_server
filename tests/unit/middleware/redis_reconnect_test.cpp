@@ -10,6 +10,7 @@
 #include "common/test_common.h"
 
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "middleware/redis/redis_connection.h"
 #include "observability/metrics.h"
 

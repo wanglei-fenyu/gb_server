@@ -167,7 +167,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             google::protobuf::Message* msg = proto_obj.as<google::protobuf::Message*>();
             if (!msg)
             {
-                LOG_ERROR("[Lua] Publish: argument is not a protobuf message");
+                gb::log::Error(std::source_location::current(), "[Lua] Publish: argument is not a protobuf message");
                 return;
             }
             Meta meta{};
@@ -210,7 +210,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
             google::protobuf::Message* msg = proto_obj.as<google::protobuf::Message*>();
             if (!msg)
             {
-                LOG_ERROR("[Lua] Reply: argument is not a protobuf message");
+                gb::log::Error(std::source_location::current(), "[Lua] Reply: argument is not a protobuf message");
                 return;
             }
             Meta meta{};
@@ -367,7 +367,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
 
         if (!callback.valid())
         {
-            LOG_ERROR("[Lua] AsyncRequest: missing callback");
+            gb::log::Error(std::source_location::current(), "[Lua] AsyncRequest: missing callback");
             return;
         }
 
@@ -386,7 +386,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
 
         if (argv.empty() || !argv.back().is<sol::function>())
         {
-            LOG_ERROR("[Lua] AsyncRequestMsgpack: missing callback");
+            gb::log::Error(std::source_location::current(), "[Lua] AsyncRequestMsgpack: missing callback");
             return;
         }
 
@@ -425,7 +425,7 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
 
         if (argv.empty() || !argv.back().is<sol::function>())
         {
-            LOG_ERROR("[Lua] AsyncRequestProto: missing callback");
+            gb::log::Error(std::source_location::current(), "[Lua] AsyncRequestProto: missing callback");
             return;
         }
 
@@ -552,5 +552,5 @@ void register_nats(std::shared_ptr<Script>& scriptPtr)
         end
     )");
 
-    LOG_INFO("NATS Lua API registered (async + await)");
+    gb::log::Info(std::source_location::current(), "NATS Lua API registered (async + await)");
 }

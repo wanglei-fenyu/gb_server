@@ -96,14 +96,14 @@ int GameApp::OnServerInit()
     {
         std::string err;
         if (!gb::game::EnsurePlayerDataSchema(err))
-            LOG_ERROR("GameApp: ensure player_data schema failed: {}", err);
+            gb::log::Error(std::source_location::current(), "GameApp: ensure player_data schema failed: {}", err);
         else
-            LOG_INFO("GameApp: player_data schema ready (db={} coll={} index=player_id)",
+            gb::log::Info(std::source_location::current(), "GameApp: player_data schema ready (db={} coll={} index=player_id)",
                      gb::game::kPlayerDataDb, gb::game::kPlayerDataCollection);
     }
     else
     {
-        LOG_WARN("GameApp: mongodb not initialized; player_data requests will return error");
+        gb::log::Warn(std::source_location::current(), "GameApp: mongodb not initialized; player_data requests will return error");
     }
 
     // ---- 周期负载上报（etcd，供 db 的 route.pick 挑最闲 game）----
@@ -120,7 +120,7 @@ int GameApp::OnServerInit()
         },
         Runtime().player_route.capacity_per_game);
 
-    LOG_INFO("GameApp: group={} weight={} instance={} shards={} subject={} gate_dir={} capacity={}",
+    gb::log::Info(std::source_location::current(), "GameApp: group={} weight={} instance={} shards={} subject={} gate_dir={} capacity={}",
              group, weight, instance, shard_count, game_subject, gate_directory_->Prefix(),
              Runtime().player_route.capacity_per_game);
     return 0;

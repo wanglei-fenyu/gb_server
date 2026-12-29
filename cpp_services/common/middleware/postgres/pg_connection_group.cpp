@@ -1,3 +1,4 @@
+#include "network/asio_def.h"
 #include "pg_connection_group.h"
 
 #include "log/log.h"
@@ -86,9 +87,9 @@ void PgConnectionGroup::ConnectRest(const DbConfig& cfg)
         conn->SetAutoReconnect(true);
         conn->AsyncConnect(cfg, [self, i, db = cfg.database](bool ok) {
             if (ok)
-                LOG_INFO("[PgGroup] connected (db={}, slot={})", db, i);
+                gb::log::Info(std::source_location::current(), "[PgGroup] connected (db={}, slot={})", db, i);
             else
-                LOG_WARN("[PgGroup] connect failed (db={}, slot={}), auto-reconnecting", db, i);
+                gb::log::Warn(std::source_location::current(), "[PgGroup] connect failed (db={}, slot={}), auto-reconnecting", db, i);
         });
     }
 }
@@ -158,7 +159,7 @@ bool PgConnectionGroup::ConnectPrimarySync(const DbConfig& cfg)
 {
     if (io_ctx_.get_executor().running_in_this_thread())
     {
-        LOG_WARN("[PgGroup] ConnectPrimarySync must not be called from pg io thread");
+        gb::log::Warn(std::source_location::current(), "[PgGroup] ConnectPrimarySync must not be called from pg io thread");
         return false;
     }
     if (io_ctx_.stopped() || !Primary())

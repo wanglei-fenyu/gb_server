@@ -1,3 +1,4 @@
+#include "network/asio_def.h"
 #include "pg_cluster.h"
 
 #include "log/log.h"
@@ -95,7 +96,7 @@ void PgCluster::Start(ReadyCb cb)
         ConfigFor(maintenance_database_, false), [self, cb = std::move(cb)](bool ok) {
             if (!ok)
             {
-                LOG_ERROR("PgCluster: 维护库连接失败 (db={})，无法预创建业务库",
+                gb::log::Error(std::source_location::current(), "PgCluster: 维护库连接失败 (db={})，无法预创建业务库",
                           self->maintenance_database_);
                 if (cb) cb(false, "维护库连接失败: " + self->maintenance_database_);
                 return;
@@ -122,7 +123,7 @@ void PgCluster::EnsureDatabase(size_t index, const ReadyCb& cb)
         [self, index, name, cb](gb::DbResult res) {
             if (res.is_error())
             {
-                LOG_ERROR("PgCluster: 查询 pg_database 失败 (db={}): {}", name,
+                gb::log::Error(std::source_location::current(), "PgCluster: 查询 pg_database 失败 (db={}): {}", name,
                           res.error().message);
                 self->Fail(cb, "查询 pg_database 失败: " + name);
                 self->EnsureDatabase(index + 1, cb);
@@ -130,7 +131,7 @@ void PgCluster::EnsureDatabase(size_t index, const ReadyCb& cb)
             }
             if (res.rows_count() > 0)
             {
-                LOG_INFO("PgCluster: database {} already exists, skip create", name);
+                gb::log::Info(std::source_location::current(), "PgCluster: database {} already exists, skip create", name);
                 self->EnsureDatabase(index + 1, cb);
                 return;
             }
@@ -145,17 +146,17 @@ void PgCluster::EnsureDatabase(size_t index, const ReadyCb& cb)
                                               std::string::npos;
                         if (duplicate)
                         {
-                            LOG_INFO("PgCluster: database {} created by peer, skip", name);
+                            gb::log::Info(std::source_location::current(), "PgCluster: database {} created by peer, skip", name);
                             self->EnsureDatabase(index + 1, cb);
                             return;
                         }
-                        LOG_ERROR("PgCluster: CREATE DATABASE {} failed: {}", name,
+                        gb::log::Error(std::source_location::current(), "PgCluster: CREATE DATABASE {} failed: {}", name,
                                   r.error().message);
                         self->Fail(cb, "CREATE DATABASE 失败: " + name);
                         self->EnsureDatabase(index + 1, cb);
                         return;
                     }
-                    LOG_INFO("PgCluster: database {} created", name);
+                    gb::log::Info(std::source_location::current(), "PgCluster: database {} created", name);
                     self->EnsureDatabase(index + 1, cb);
                 });
         });
@@ -174,11 +175,11 @@ void PgCluster::ConnectDatabase(size_t index, const ReadyCb& cb)
     group->ConnectPrimary(ConfigFor(name, true), [self, index, name, cb](bool ok) {
         if (!ok)
         {
-            LOG_ERROR("PgCluster: connect database {} failed", name);
+            gb::log::Error(std::source_location::current(), "PgCluster: connect database {} failed", name);
             self->FinishDatabase(index, false, "连接 database 失败: " + name, cb);
             return;
         }
-        LOG_INFO("PgCluster: postgres connected (db={}, schema={})", name, self->schema_);
+        gb::log::Info(std::source_location::current(), "PgCluster: postgres connected (db={}, schema={})", name, self->schema_);
         self->InitSchema(index, cb);
     });
 }
@@ -192,7 +193,7 @@ void PgCluster::InitSchema(size_t index, const ReadyCb& cb)
                      [self, index, name, cb](gb::DbResult r) {
                          if (r.is_error())
                          {
-                             LOG_ERROR("PgCluster: CREATE SCHEMA failed (db={}): {}", name,
+                             gb::log::Error(std::source_location::current(), "PgCluster: CREATE SCHEMA failed (db={}): {}", name,
                                        r.error().message);
                              self->FinishDatabase(index, false, "CREATE SCHEMA 失败: " + name, cb);
                              return;
@@ -214,7 +215,7 @@ void PgCluster::InitMigrationTable(size_t index, const ReadyCb& cb)
         [self, index, name, cb](gb::DbResult r) {
             if (r.is_error())
             {
-                LOG_ERROR("PgCluster: 建 migration 记录表失败 (db={}): {}", name,
+                gb::log::Error(std::source_location::current(), "PgCluster: 建 migration 记录表失败 (db={}): {}", name,
                           r.error().message);
                 self->FinishDatabase(index, false, "建 migration 记录表失败: " + name, cb);
                 return;
@@ -233,7 +234,7 @@ void PgCluster::LoadApplied(size_t index, const ReadyCb& cb)
         [self, index, name, cb](gb::DbResult r) {
             if (r.is_error())
             {
-                LOG_ERROR("PgCluster: 读取 migration 版本失败 (db={}): {}", name,
+                gb::log::Error(std::source_location::current(), "PgCluster: 读取 migration 版本失败 (db={}): {}", name,
                           r.error().message);
                 self->FinishDatabase(index, false, "读取 migration 版本失败: " + name, cb);
                 return;
@@ -267,7 +268,7 @@ void PgCluster::ApplyNext(size_t index, size_t mig_index, const ReadyCb& cb)
     std::string sql, err;
     if (!ReadSqlFile(mig.path, sql, err))
     {
-        LOG_ERROR("PgCluster: {} (db={})", err, db.name);
+        gb::log::Error(std::source_location::current(), "PgCluster: {} (db={})", err, db.name);
         FinishDatabase(index, false, err, cb);
         return;
     }
@@ -279,7 +280,7 @@ void PgCluster::ApplyNext(size_t index, size_t mig_index, const ReadyCb& cb)
         const SqlMigration& mig = db.migrations[mig_index];
         if (r.is_error())
         {
-            LOG_ERROR("PgCluster: migration 失败 db={} file={}: {}", db.name, mig.filename,
+            gb::log::Error(std::source_location::current(), "PgCluster: migration 失败 db={} file={}: {}", db.name, mig.filename,
                       r.error().message);
             self->FinishDatabase(index, false,
                                  "migration 失败 " + db.name + "/" + mig.filename, cb);
@@ -295,12 +296,12 @@ void PgCluster::ApplyNext(size_t index, size_t mig_index, const ReadyCb& cb)
                 const SqlMigration& mig = db.migrations[mig_index];
                 if (ins.is_error())
                 {
-                    LOG_ERROR("PgCluster: 记录 migration 版本失败 db={} V{}: {}", db.name,
+                    gb::log::Error(std::source_location::current(), "PgCluster: 记录 migration 版本失败 db={} V{}: {}", db.name,
                               mig.version, ins.error().message);
                     self->FinishDatabase(index, false, "记录 migration 版本失败: " + db.name, cb);
                     return;
                 }
-                LOG_INFO("PgCluster: migration applied db={} V{} ({})", db.name, mig.version,
+                gb::log::Info(std::source_location::current(), "PgCluster: migration applied db={} V{} ({})", db.name, mig.version,
                          mig.filename);
                 self->ApplyNext(index, mig_index + 1, cb);
             });

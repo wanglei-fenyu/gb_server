@@ -1,6 +1,7 @@
 // 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
 #include "pg_connection.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 
 #include <future>
@@ -80,7 +81,7 @@ bool CanRunBoolSync(const Asio::io_context& io, bool connected, bool on_io_threa
 {
     if (on_io_thread)
     {
-        LOG_WARN("[PgConnection] {} must not be called from pg io thread", what);
+        gb::log::Warn(std::source_location::current(), "[PgConnection] {} must not be called from pg io thread", what);
         return false;
     }
     if (!connected || io.stopped())

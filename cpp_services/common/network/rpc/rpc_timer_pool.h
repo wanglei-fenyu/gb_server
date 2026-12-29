@@ -5,6 +5,7 @@
 #include <atomic>
 #include "define/def.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 
 namespace gb
 {

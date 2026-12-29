@@ -3,9 +3,7 @@
 #include "log/log.h"
 #include "observability/metrics_facade.h"
 
-NAMESPACE_BEGIN(gb)
-
-void NatsShardHandlerTable::RegisterType(size_t   worker_index,
+namespace gb {void NatsShardHandlerTable::RegisterType(size_t   worker_index,
                                          uint32_t message_type,
                                          NatsHandler handler)
 {
@@ -120,7 +118,7 @@ bool NatsShardHandlerTable::Dispatch(size_t worker_index, const Meta& meta,
     if (!handler || !(*handler))
     {
         gb::metrics::Metrics::Instance().Nats().OnDropped("no_handler");
-        LOG_DEBUG("[NatsManager] no sharded handler for type {} on worker {}",
+        gb::log::Debug(std::source_location::current(), "[NatsManager] no sharded handler for type {} on worker {}",
                   meta.type, worker_index);
         return false;
     }
@@ -151,14 +149,14 @@ uint64_t CompleteShardPlayerId(const Meta& meta, const std::vector<uint8_t>& bod
     }
     catch (const std::exception& e)
     {
-        LOG_WARN("[NatsManager] sharded identity completion failed: {}", e.what());
+        gb::log::Warn(std::source_location::current(), "[NatsManager] sharded identity completion failed: {}", e.what());
         return 0;
     }
     catch (...)
     {
-        LOG_WARN("[NatsManager] sharded identity completion failed (unknown)");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] sharded identity completion failed (unknown)");
         return 0;
     }
 }
 
-NAMESPACE_END
+}

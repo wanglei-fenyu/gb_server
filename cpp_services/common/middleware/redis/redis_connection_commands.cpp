@@ -24,7 +24,7 @@ double SafeStod(const std::string& s)
     double v  = std::strtod(s.c_str(), &end);
     if (end == s.c_str())
     {
-        LOG_ERROR("Redis parse double failed: \"{}\"", s);
+        gb::log::Error(std::source_location::current(), "Redis parse double failed: \"{}\"", s);
         return 0.0;
     }
     return v;
@@ -38,7 +38,7 @@ int64_t SafeStoll(const std::string& s)
     long long v = std::strtoll(s.c_str(), &end, 10);
     if (end == s.c_str())
     {
-        LOG_ERROR("Redis parse int failed: \"{}\"", s);
+        gb::log::Error(std::source_location::current(), "Redis parse int failed: \"{}\"", s);
         return 0;
     }
     return static_cast<int64_t>(v);

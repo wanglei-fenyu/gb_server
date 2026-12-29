@@ -1,9 +1,8 @@
 // 请求-响应：AsyncRequest 回调版与 RequestRaw 协程版。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-void NatsManager::AsyncRequest(const std::string&          subject,
+namespace gb {void NatsManager::AsyncRequest(const std::string&          subject,
                                const Meta&                 meta,
                                const std::vector<uint8_t>& data,
                                RequestCallback             callback,
@@ -121,7 +120,7 @@ NatsManager::RequestRaw(const std::string&          subject,
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] Request while disconnected");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] Request while disconnected");
         gb::metrics::Metrics::Instance().Nats().OnDropped();
         co_return NatsResult<std::vector<uint8_t>>{NatsError::Disconnected};
     }
@@ -136,7 +135,7 @@ NatsManager::RequestRaw(const std::string&          subject,
         &NatsManager::OnNatsInboxMsg, nullptr);
     if (subStatus != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] inbox subscribe failed: {}",
+        gb::log::Error(std::source_location::current(), "[NatsManager] inbox subscribe failed: {}",
                   natsStatus_GetText(subStatus));
         co_return NatsResult<std::vector<uint8_t>>{NatsError::SubscribeFailed};
     }
@@ -160,7 +159,7 @@ NatsManager::RequestRaw(const std::string&          subject,
     natsStatus pubStatus = detail::PublishMessage(conn_, subject, inbox, payload);
     if (pubStatus != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] PublishRequest failed: {}",
+        gb::log::Error(std::source_location::current(), "[NatsManager] PublishRequest failed: {}",
                   natsStatus_GetText(pubStatus));
         // 清理 —— 同一 Worker 线程，无竞争
         auto& tls = tlsNats();
@@ -209,4 +208,4 @@ NatsManager::RequestRaw(const std::string&          subject,
     co_return result;
 }
 
-NAMESPACE_END
+}

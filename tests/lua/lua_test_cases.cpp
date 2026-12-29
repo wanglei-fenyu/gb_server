@@ -9,10 +9,6 @@
 // ============================================================================
 #include <catch2/catch_test_macros.hpp>
 
-#ifdef CHECK
-#undef CHECK
-#endif
-
 #include "lua/lua_runner.h"
 
 #include <cstdio>

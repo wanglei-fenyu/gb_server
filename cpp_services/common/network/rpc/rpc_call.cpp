@@ -1,3 +1,4 @@
+#include "network/asio_def.h"
 #include "rpc_call.h"
 #include "rpc_timer_pool.h"
 #include "misc/timer_help.h"
@@ -154,7 +155,7 @@ void RpcCall::StartTimer()
         if (!self->state_.compare_exchange_strong(expected, RpcState::Timeout, std::memory_order_acq_rel, std::memory_order_acquire))
             return;
 
-        LOG_WARN("RPC timeout {}", self->id_);
+        gb::log::Warn(std::source_location::current(), "RPC timeout {}", self->id_);
 
         // 超时在IO线程上触发 — 投递到所属Worker
         auto worker = WorkerManager::Instance()->GetWorker(self->worker_index_);

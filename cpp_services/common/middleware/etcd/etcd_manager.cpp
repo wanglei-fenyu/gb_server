@@ -1,9 +1,8 @@
 // 私有工具与连接管理：客户端访问、阻塞调用封装、错误映射、Connect/Disconnect。
+#include "log/log.h"
 #include "etcd_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ────────────────────────────────────────────────────────────────────────
+namespace gb {// ────────────────────────────────────────────────────────────────────────
 // 私有工具
 // ────────────────────────────────────────────────────────────────────────
 EtcdManager::SyncClientPtr EtcdManager::GetClient()
@@ -20,7 +19,7 @@ async_simple::coro::Lazy<etcd::Response> EtcdManager::RunOp(SyncClientPtr client
 {
     if (!client)
     {
-        LOG_WARN("[EtcdManager] operation while disconnected");
+        gb::log::Warn(std::source_location::current(), "[EtcdManager] operation while disconnected");
         throw std::runtime_error("etcd disconnected");
     }
     // 在 EtcdManager 自有线程池执行后自动回投到发起 Worker 线程。
@@ -56,7 +55,7 @@ int EtcdManager::Connect(const std::string& url)
 {
     if (url.empty())
     {
-        LOG_ERROR("[EtcdManager] Connect: empty url");
+        gb::log::Error(std::source_location::current(), "[EtcdManager] Connect: empty url");
         return -1;
     }
 
@@ -81,12 +80,12 @@ int EtcdManager::Connect(const std::string& url)
         connected_url_  = url;
         connected_.store(true, std::memory_order_release);
         gb::metrics::Metrics::Instance().Etcd().SetConnected(true);
-        LOG_INFO("[EtcdManager] connected to {}", url);
+        gb::log::Info(std::source_location::current(), "[EtcdManager] connected to {}", url);
         return 0;
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR("[EtcdManager] Connect failed: {}", e.what());
+        gb::log::Error(std::source_location::current(), "[EtcdManager] Connect failed: {}", e.what());
         client_.reset();
         connected_url_.clear();
         connected_.store(false, std::memory_order_release);
@@ -118,7 +117,7 @@ void EtcdManager::Disconnect()
                 ctx->watcher->Cancel();
             ctx->watcher.reset();
         }
-        LOG_INFO("[EtcdManager] cancelled {} watcher(s)", ctxs.size());
+        gb::log::Info(std::source_location::current(), "[EtcdManager] cancelled {} watcher(s)", ctxs.size());
     }
 
     // 2. 取消全部 KeepAlive（join 刷新线程）
@@ -138,10 +137,10 @@ void EtcdManager::Disconnect()
             }
             catch (const std::exception& e)
             {
-                LOG_WARN("[EtcdManager] KeepAlive cancel: {}", e.what());
+                gb::log::Warn(std::source_location::current(), "[EtcdManager] KeepAlive cancel: {}", e.what());
             }
         }
-        LOG_INFO("[EtcdManager] cancelled {} keepalive(s)", kas.size());
+        gb::log::Info(std::source_location::current(), "[EtcdManager] cancelled {} keepalive(s)", kas.size());
     }
 
     // 3. 释放连接（此时无 Watch/KeepAlive 线程引用）
@@ -152,7 +151,7 @@ void EtcdManager::Disconnect()
         connected_.store(false, std::memory_order_release);
         gb::metrics::Metrics::Instance().Etcd().SetConnected(false);
     }
-    LOG_INFO("[EtcdManager] disconnected");
+    gb::log::Info(std::source_location::current(), "[EtcdManager] disconnected");
 }
 
 void EtcdManager::Shutdown()
@@ -166,4 +165,4 @@ EtcdManager::~EtcdManager()
         Disconnect();
 }
 
-NAMESPACE_END
+}

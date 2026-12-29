@@ -1,11 +1,21 @@
 #pragma once
-
+// ============================================================================
+// common/log/net_log_help.h — 网络层轻量日志（可注入 Sink）
+//
+// S2 起不再导出 NET_LOG_*/NET_CHECK* 宏，改为 netlog 命名空间中的函数模板：
+//     netlog::info("frame size={}", n);
+//     netlog::check(a == b, "a == b");
+// 行为与原宏一致：格式化正文交给进程级 Sink；Fatal 级别记录后抛异常。
+// ============================================================================
 #include <string>
+#include <string_view>
 #include <chrono>
 #include <format>
 #include <stdexcept>
 #include <cstdint>
 #include <ctime>
+#include <utility>
+#include <cstdio>
 
 namespace netlog
 {
@@ -113,43 +123,53 @@ inline void logImpl(
         throw std::runtime_error(body);
 }
 
+//------------------------------------------------------------
+// 各级别日志（原 NET_LOG_* 宏）
+//------------------------------------------------------------
+template <typename... Args>
+inline void trace(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Trace, fmt, std::forward<Args>(args)...);
+}
+
+template <typename... Args>
+inline void debug(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Debug, fmt, std::forward<Args>(args)...);
+}
+
+template <typename... Args>
+inline void info(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Info, fmt, std::forward<Args>(args)...);
+}
+
+template <typename... Args>
+inline void warn(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Warning, fmt, std::forward<Args>(args)...);
+}
+
+template <typename... Args>
+inline void error(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Error, fmt, std::forward<Args>(args)...);
+}
+
+template <typename... Args>
+inline void fatal(std::format_string<Args...> fmt, Args&&... args)
+{
+    logImpl(Level::Fatal, fmt, std::forward<Args>(args)...);
+}
+
+//------------------------------------------------------------
+// 条件断言（原 NET_CHECK / NET_CHECK_LE 等宏）
+// 条件不成立时按 Error 级别记录表达式文本
+//------------------------------------------------------------
+inline void check(bool cond, std::string_view expr)
+{
+    if (!cond)
+        logImpl(Level::Error, "CHECK failed: {}", expr);
+}
+
 } // namespace netlog
-
-//------------------------------------------------------------
-// 日志宏
-// //------------------------------------------------------------
-#define NET_LOG_TRACE(fmt, ...) \
-    netlog::logImpl(netlog::Level::Trace, fmt, ##__VA_ARGS__)
-
-#define NET_LOG_DEBUG(fmt, ...) \
-    netlog::logImpl(netlog::Level::Debug, fmt, ##__VA_ARGS__)
-
-#define NET_LOG_INFO(fmt, ...) \
-    netlog::logImpl(netlog::Level::Info, fmt, ##__VA_ARGS__)
-
-#define NET_LOG_WARN(fmt, ...) \
-    netlog::logImpl(netlog::Level::Warning, fmt, ##__VA_ARGS__)
-
-#define NET_LOG_ERROR(fmt, ...) \
-    netlog::logImpl(netlog::Level::Error, fmt, ##__VA_ARGS__)
-
-#define NET_LOG_FATAL(fmt, ...) \
-    netlog::logImpl(netlog::Level::Fatal, fmt, ##__VA_ARGS__)
-
-//------------------------------------------------------------
-// CHECK 宏
-//------------------------------------------------------------
-#define NET_LOG_IF(cond, fmt, ...)                                           \
-    do {                                                                     \
-        if (cond) netlog::logImpl(netlog::Level::Error, fmt, ##__VA_ARGS__); \
-    } while (0)
-
-#define NET_CHECK(expr) \
-    NET_LOG_IF(!(expr), "CHECK failed: {}", #expr)
-
-#define NET_CHECK_EQ(a, b) NET_CHECK((a) == (b))
-#define NET_CHECK_NE(a, b) NET_CHECK((a) != (b))
-#define NET_CHECK_LT(a, b) NET_CHECK((a) < (b))
-#define NET_CHECK_LE(a, b) NET_CHECK((a) <= (b))
-#define NET_CHECK_GT(a, b) NET_CHECK((a) > (b))
-#define NET_CHECK_GE(a, b) NET_CHECK((a) >= (b))

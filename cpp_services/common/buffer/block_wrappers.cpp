@@ -1,5 +1,6 @@
 #include "block_wrappers.h"
 #include "define/define.h"
+#include "log/net_log_help.h"
 #include "lz4.h"
 namespace gb
 {
@@ -59,15 +60,15 @@ bool BlockCompressionInputStream::Next(const void** data, int* size)
 void BlockCompressionInputStream::BackUp(int count)
 {
     if (count <= 0) return;
-    NET_CHECK(_output_buffer);
-    NET_CHECK_LE(static_cast<size_t>(count), _output_buffer_size - _backed_up_bytes);
+    netlog::check((_output_buffer), "_output_buffer");
+    netlog::check((static_cast<size_t>(count)) <= (_output_buffer_size - _backed_up_bytes), "static_cast<size_t>(count) <= _output_buffer_size - _backed_up_bytes");
     _backed_up_bytes += count;
     _byte_count -= count;
 }
 
 bool BlockCompressionInputStream::Skip(int count)
 {
-    NET_CHECK(false);
+    netlog::check((false), "false");
     return false;
 }
 
@@ -94,7 +95,7 @@ BlockCompressionOutputStream::BlockCompressionOutputStream(ZeroCopyOutputStream*
 {
 	 if (_input_buffer) 
      {
-	    NET_CHECK(false);
+	    netlog::check((false), "false");
     }
     delete _sub_stream;
 }
@@ -121,8 +122,8 @@ bool BlockCompressionOutputStream::Next(void** data, int* size)
 void BlockCompressionOutputStream::BackUp(int count)
 {
     if (count <= 0) return;
-    NET_CHECK(_input_buffer);
-    NET_CHECK_LE(static_cast<size_t>(count), BLOCKSIZE - _backed_up_bytes);
+    netlog::check((_input_buffer), "_input_buffer");
+    netlog::check((static_cast<size_t>(count)) <= (BLOCKSIZE - _backed_up_bytes), "static_cast<size_t>(count) <= BLOCKSIZE - _backed_up_bytes");
     _backed_up_bytes += count;
     _byte_count -= count;
 }
@@ -136,7 +137,7 @@ bool BlockCompressionOutputStream::Flush()
     char * compressed_data = new char[MaxCompressedLength(size)];
     compressed_size = RawCompress(_input_buffer, size, compressed_data);
 
-    NET_CHECK_LE(compressed_size, 2*BLOCKSIZE);
+    netlog::check((compressed_size) <= (2*BLOCKSIZE), "compressed_size <= 2*BLOCKSIZE");
     
     uint32_t compressed_size_32 = static_cast<uint32_t>(compressed_size);
     _sub_stream->WriteVarint32(compressed_size_32);

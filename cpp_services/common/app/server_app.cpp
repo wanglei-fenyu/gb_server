@@ -1,3 +1,4 @@
+#include "log/log.h"
 #include "server_app.h"
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
@@ -33,14 +34,14 @@
 // ---------------------------------------------------------------------------
 int DefaultWorkerLogic::OnStartup()
 {
-    LOG_INFO("{} (worker)", __FUNCTION__);
+    gb::log::Info(std::source_location::current(), "{} (worker)", __FUNCTION__);
     return 0;
 }
 int DefaultWorkerLogic::OnUpdate(float /*elapsed*/) { return 0; }
 int DefaultWorkerLogic::OnTick(float /*elapsed*/) { return 0; }
 int DefaultWorkerLogic::OnCleanup()
 {
-    LOG_INFO("{} (worker)", __FUNCTION__);
+    gb::log::Info(std::source_location::current(), "{} (worker)", __FUNCTION__);
     return 0;
 }
 
@@ -59,29 +60,29 @@ bool ServerApp::BootstrapConfig()
     const std::string yml = ResPath::Instance()->FindResPath("config/config.yml");
     if (!gb::config::LoadRuntimeConfig(yml, runtime_, err))
     {
-        LOG_ERROR("ServerApp: {}", err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", err);
         return false;
     }
     catalog_ = std::make_shared<gb::net::MessageCatalog>();
     const std::string ids = ResPath::Instance()->FindResPath("config/message_ids.yml");
     if (!catalog_->Load(ids, err))
     {
-        LOG_ERROR("ServerApp: {}", err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", err);
         return false;
     }
     // 清单自校验：跨进程段位字段完整、同段位路由规则一致、app 在 service_types 登记。
     // 段位路由不再有第二份表，配歪了直接启动失败。
     if (!catalog_->ValidateRoutes(runtime_.ServiceNames(), err))
     {
-        LOG_ERROR("ServerApp: {}", err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", err);
         return false;
     }
     if (!catalog_->ApplyBlacklist(runtime_.blacklist.types, runtime_.blacklist.segments, err))
     {
-        LOG_ERROR("ServerApp: {}", err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", err);
         return false;
     }
-    LOG_INFO("ServerApp: runtime config ok messages={} stride={} services={}",
+    gb::log::Info(std::source_location::current(), "ServerApp: runtime config ok messages={} stride={} services={}",
              catalog_->Entries().size(), catalog_->Stride(), runtime_.ServiceNames().size());
     return true;
 }
@@ -96,20 +97,20 @@ void ServerApp::BootstrapServices()
     if (loader->GetString("nats.url", nats_url, err, false) && !nats_url.empty())
     {
         if (const int rc = gb::NatsManager::Instance()->Connect(nats_url); rc != 0)
-            LOG_WARN("ServerApp: NATS 连接失败 url={} code={}", nats_url, rc);
+            gb::log::Warn(std::source_location::current(), "ServerApp: NATS 连接失败 url={} code={}", nats_url, rc);
         else
-            LOG_INFO("ServerApp: NATS connected url={}", nats_url);
+            gb::log::Info(std::source_location::current(), "ServerApp: NATS connected url={}", nats_url);
     }
     else
     {
-        LOG_WARN("ServerApp: nats.url 未配置，跳过 NATS 连接");
+        gb::log::Warn(std::source_location::current(), "ServerApp: nats.url 未配置，跳过 NATS 连接");
     }
 
     // etcd：结构化注册（lease + keepalive + 组键），失败只告警
     std::string etcd_url;
     if (!loader->GetString("etcd.url", etcd_url, err, false) || etcd_url.empty())
     {
-        LOG_WARN("ServerApp: etcd.url 未配置，跳过服务注册");
+        gb::log::Warn(std::source_location::current(), "ServerApp: etcd.url 未配置，跳过服务注册");
         return;
     }
     gb::ServiceRegistry::Options opts;
@@ -117,7 +118,7 @@ void ServerApp::BootstrapServices()
     opts.ttl_sec  = 10;
     if (!registry_.Start(opts, err))
     {
-        LOG_WARN("ServerApp: {}", err);
+        gb::log::Warn(std::source_location::current(), "ServerApp: {}", err);
         return;
     }
 
@@ -153,9 +154,9 @@ void ServerApp::BootstrapServices()
         inst.weight   = weight_;
     }
     if (!registry_.Register(inst, err))
-        LOG_WARN("ServerApp: {}", err);
+        gb::log::Warn(std::source_location::current(), "ServerApp: {}", err);
     else
-        LOG_INFO("ServerApp: etcd registered {}[{}] group={} weight={} tcp={} kcp={} http={} admin={}",
+        gb::log::Info(std::source_location::current(), "ServerApp: etcd registered {}[{}] group={} weight={} tcp={} kcp={} http={} admin={}",
                  inst.service, inst.instance, inst.group, inst.weight,
                  inst.tcp_addr, inst.kcp_addr, inst.http_addr, inst.admin_addr);
 }
@@ -313,12 +314,12 @@ int ServerApp::OnInit()
 {
     if (!cli_error_.empty())
     {
-        LOG_ERROR("ServerApp: {}", cli_error_);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", cli_error_);
         return -1;
     }
     if (!log_cfg_error_.empty())
     {
-        LOG_ERROR("ServerApp: {}", log_cfg_error_);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", log_cfg_error_);
         return -1;
     }
 
@@ -327,7 +328,7 @@ int ServerApp::OnInit()
     std::string                         cfg_err;
     if (!AppTypeMgr::Instance()->TryGetServerIpPort(appType_, gb::config::EndpointKind::Tcp, endpoint, cfg_err))
     {
-        LOG_ERROR("ServerApp: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", cfg_err);
         return -1;
     }
     // 监听用 bind_ip（可通配 0.0.0.0），对外宣告地址由端点表 / advertise_ip 负责。
@@ -350,12 +351,12 @@ int ServerApp::OnInit()
             gb::MongoConfig mongo_cfg;
             if (!gb::LoadMongoConfig(mongo_cfg, mongo_err))
             {
-                LOG_ERROR("ServerApp: invalid mongodb config: {}", mongo_err);
+                gb::log::Error(std::source_location::current(), "ServerApp: invalid mongodb config: {}", mongo_err);
                 return -1;
             }
             if (!gb::MongoManager::Instance()->Init(mongo_cfg, mongo_err))
             {
-                LOG_ERROR("ServerApp: mongodb init failed: {}", mongo_err);
+                gb::log::Error(std::source_location::current(), "ServerApp: mongodb init failed: {}", mongo_err);
                 return -1;
             }
         }
@@ -371,7 +372,7 @@ int ServerApp::OnInit()
         gb::ThreadPoolScheduler::Instance()->Init(static_cast<uint32_t>(tp_size));
     else
         gb::metrics::Metrics::Instance().ThreadPool().OnStarted(0);
-    LOG_INFO("ServerApp: {} preemptive thread_pool size={} ({})", service_name, tp_size,
+    gb::log::Info(std::source_location::current(), "ServerApp: {} preemptive thread_pool size={} ({})", service_name, tp_size,
              tp_size > 0 ? "started" : "disabled");
 
     // --- worker — 按服务配置创建 N 个逻辑工作线程（子类通过 CreateWorkerLogic 注入）---
@@ -392,7 +393,7 @@ int ServerApp::OnInit()
         // 注册到 Router（Worker 自身已携带 service_type，此处保持显式注册便于后续扩展）
         gb::NetworkManager::Instance()->GetRouter().RegisterWorker(gb::SWT_Normal, worker);
     }
-    LOG_INFO("ServerApp: {} logic worker(s) created for {}", worker_shard_count_, service_name);
+    gb::log::Info(std::source_location::current(), "ServerApp: {} logic worker(s) created for {}", worker_shard_count_, service_name);
 
     // --- network — 启动网络 ---
     std::string uri = ip + ":" + port;
@@ -404,10 +405,10 @@ int ServerApp::OnInit()
 
     // 每来一个连接打一条 INFO 会在高频接入/健康探测时刷屏，降到 DEBUG（默认 info 级别不落盘）。
     server_->SetConnnectCallBack([](const gb::SessionPtr& session) {
-        LOG_DEBUG("Accept:{}", session->remote_endpoint().address().to_string());
+        gb::log::Debug(std::source_location::current(), "Accept:{}", session->remote_endpoint().address().to_string());
     });
     server_->SetCloseCallBack([this](const gb::SessionPtr& session) {
-        LOG_DEBUG("Close:{}", session->remote_endpoint().address().to_string());
+        gb::log::Debug(std::source_location::current(), "Close:{}", session->remote_endpoint().address().to_string());
         OnSessionClosed(session);
     });
 
@@ -417,7 +418,7 @@ int ServerApp::OnInit()
     // server_->GetIoServicePool() 的 io_context（HTTP 共享等）
     if (!server_->Start(uri))
     {
-        LOG_ERROR("ServerApp::OnInit server start failed: {}", uri);
+        gb::log::Error(std::source_location::current(), "ServerApp::OnInit server start failed: {}", uri);
         return -1;
     }
 
@@ -435,7 +436,7 @@ int ServerApp::OnInit()
         if (!AppTypeMgr::Instance()->TryGetServerIpPort(
                 appType_, gb::config::EndpointKind::Kcp, kcp_ep, kcp_err))
         {
-            LOG_ERROR("ServerApp: {}", kcp_err);
+            gb::log::Error(std::source_location::current(), "ServerApp: {}", kcp_err);
             StopAdminAndServer();
             return -1;
         }
@@ -446,17 +447,17 @@ int ServerApp::OnInit()
         kopts.transport_type       = gb::TRANSPORT_TYPE::KCP;
         kcp_server_ = std::make_unique<gb::Server>(kopts);
         kcp_server_->SetCloseCallBack([this](const gb::SessionPtr& session) {
-            LOG_DEBUG("Kcp Close:{}", session->remote_endpoint().address().to_string());
+            gb::log::Debug(std::source_location::current(), "Kcp Close:{}", session->remote_endpoint().address().to_string());
             OnSessionClosed(session);
         });
         gb::NetworkManager::Instance()->Init(kcp_server_.get());
         if (!kcp_server_->Start(kcp_uri))
         {
-            LOG_ERROR("ServerApp::OnInit kcp server start failed: {}", kcp_uri);
+            gb::log::Error(std::source_location::current(), "ServerApp::OnInit kcp server start failed: {}", kcp_uri);
             StopAdminAndServer();
             return -1;
         }
-        LOG_INFO("ServerApp: kcp endpoint listening on {} (advertise {})", kcp_uri,
+        gb::log::Info(std::source_location::current(), "ServerApp: kcp endpoint listening on {} (advertise {})", kcp_uri,
                  kcp_ep.first + ":" + kcp_ep.second);
     }
 
@@ -466,7 +467,7 @@ int ServerApp::OnInit()
     const std::string             cfg_path = ResPath::Instance()->FindResPath("config/config.yml");
     if (!gb::ops::LoadAdminConfig(appType_, admin_cfg, admin_err))
     {
-        LOG_ERROR("ServerApp: {}", admin_err);
+        gb::log::Error(std::source_location::current(), "ServerApp: {}", admin_err);
         StopAdminAndServer();
         return -1;
     }
@@ -484,16 +485,16 @@ int ServerApp::OnInit()
                                   GB_BUILD_TIME,
                                   admin_err))
         {
-            LOG_ERROR("ServerApp: admin server start failed ({}:{}): {}",
+            gb::log::Error(std::source_location::current(), "ServerApp: admin server start failed ({}:{}): {}",
                       admin_cfg.ip, admin_cfg.port, admin_err);
             StopAdminAndServer();
             return -1;
         }
-        LOG_INFO("ServerApp: admin endpoint listening on {}:{}", admin_cfg.ip, admin_server_->Port());
+        gb::log::Info(std::source_location::current(), "ServerApp: admin endpoint listening on {}:{}", admin_cfg.ip, admin_server_->Port());
     }
     else
     {
-        LOG_WARN("ServerApp: admin endpoint disabled (no admin base port / instance for {} in {})",
+        gb::log::Warn(std::source_location::current(), "ServerApp: admin endpoint disabled (no admin base port / instance for {} in {})",
                  AppTypeMgr::Instance()->GetAppName(appType_), cfg_path);
     }
 
@@ -503,7 +504,7 @@ int ServerApp::OnInit()
     // 子类钩子（此时 IO 池已就绪）
     if (int ret = OnServerInit(); ret != 0)
     {
-        LOG_ERROR("ServerApp::OnInit OnServerInit failed (code={})", ret);
+        gb::log::Error(std::source_location::current(), "ServerApp::OnInit OnServerInit failed (code={})", ret);
         StopAdminAndServer();
         return ret;
     }
@@ -522,7 +523,7 @@ int ServerApp::OnStartup()
         // 每个 Worker 在自身线程执行 OnStartup：处理器注册按当前 Worker 槽位归位，
         // Lua 状态与分片状态只从所属线程访问。
         if (!w->InvokeSync([w]() { w->OnStartup(); }))
-            LOG_ERROR("ServerApp: worker[{}] OnStartup dispatch failed", w->GetIndex());
+            gb::log::Error(std::source_location::current(), "ServerApp: worker[{}] OnStartup dispatch failed", w->GetIndex());
     }
     // 所有 shard 槽位登记完毕后再建立进程级 NATS 分片订阅，避免启动窗口丢消息。
     gb::NatsManager::Instance()->ActivateSharded();

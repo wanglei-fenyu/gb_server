@@ -8,7 +8,7 @@ int GameWorkerLogic::OnStartup()
         shard_ = deps_.shards->At(deps_.shard_index);
     if (!shard_)
     {
-        LOG_ERROR("GameWorkerLogic: shard {} not built", deps_.shard_index);
+        gb::log::Error(std::source_location::current(), "GameWorkerLogic: shard {} not built", deps_.shard_index);
         return -1;
     }
     // 注册处理器必须在 NetworkManager::Freeze() 之前（App::Run 保证该顺序）。
@@ -22,7 +22,7 @@ int GameWorkerLogic::OnStartup()
     {
         std::string err;
         if (!(*deps_.discovery)->Start(err))
-            LOG_WARN("GameWorkerLogic: gateway discovery not started: {}", err);
+            gb::log::Warn(std::source_location::current(), "GameWorkerLogic: gateway discovery not started: {}", err);
     }
     // 在线 scene 实例目录走 etcd watch，只由 shard 0 驱动，其余分片读加锁后的快照；
     // 片归属不再缓存，进场景时经 db 现查 Redis（deps_.resolver）。
@@ -30,9 +30,9 @@ int GameWorkerLogic::OnStartup()
     {
         std::string err;
         if (deps_.scenes && *deps_.scenes && !(*deps_.scenes)->Start(err))
-            LOG_WARN("GameWorkerLogic: scene discovery not started: {}", err);
+            gb::log::Warn(std::source_location::current(), "GameWorkerLogic: scene discovery not started: {}", err);
     }
-    LOG_INFO("GameWorkerLogic: shard {}/{} started", deps_.shard_index,
+    gb::log::Info(std::source_location::current(), "GameWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
@@ -50,12 +50,12 @@ int GameWorkerLogic::OnTick(float elapsed)
     since_report_ = 0.0f;
     std::string err;
     if (!(*deps_.load)->Report(err))
-        LOG_WARN("GameWorkerLogic: etcd load report failed: {}", err);
+        gb::log::Warn(std::source_location::current(), "GameWorkerLogic: etcd load report failed: {}", err);
     return 0;
 }
 
 int GameWorkerLogic::OnCleanup()
 {
-    LOG_INFO("GameWorkerLogic: cleanup shard={}", deps_.shard_index);
+    gb::log::Info(std::source_location::current(), "GameWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

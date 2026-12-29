@@ -14,13 +14,13 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
-            LOG_ERROR("[Lua] timer.Register failed: no current worker");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.Register failed: no current worker");
             return -1;
         }
         auto& timer_mgr = worker->GetTimerManager();
         if (!timer_mgr)
         {
-            LOG_ERROR("[Lua] timer.Register failed: no timer manager");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.Register failed: no timer manager");
             return -1;
         }
 
@@ -32,7 +32,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
             if (!result.valid())
             {
                 sol::error err = result;
-                LOG_ERROR("[Lua] timer callback error: {}", err.what());
+                gb::log::Error(std::source_location::current(), "[Lua] timer callback error: {}", err.what());
             }
         }, loop, worker->GetLuaGeneration());
 
@@ -44,13 +44,13 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
-            LOG_ERROR("[Lua] timer.RegisterSystem failed: no current worker");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.RegisterSystem failed: no current worker");
             return -1;
         }
         auto& timer_mgr = worker->GetTimerManager();
         if (!timer_mgr)
         {
-            LOG_ERROR("[Lua] timer.RegisterSystem failed: no timer manager");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.RegisterSystem failed: no timer manager");
             return -1;
         }
 
@@ -60,7 +60,7 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
             if (!result.valid())
             {
                 sol::error err = result;
-                LOG_ERROR("[Lua] timer callback error: {}", err.what());
+                gb::log::Error(std::source_location::current(), "[Lua] timer callback error: {}", err.what());
             }
         }, loop, worker->GetLuaGeneration());
 
@@ -72,13 +72,13 @@ void register_timer(std::shared_ptr<Script>& scriptPtr)
         auto worker = WorkerManager::Instance()->GetCurWorker();
         if (!worker)
         {
-            LOG_ERROR("[Lua] timer.UnRegister failed: no current worker");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.UnRegister failed: no current worker");
             return;
         }
         auto& timer_mgr = worker->GetTimerManager();
         if (!timer_mgr)
         {
-            LOG_ERROR("[Lua] timer.UnRegister failed: no timer manager");
+            gb::log::Error(std::source_location::current(), "[Lua] timer.UnRegister failed: no timer manager");
             return;
         }
         timer_mgr->UnRegisterTimer(static_cast<int64_t>(timer_id));

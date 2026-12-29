@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "tcp_transport.h"
 #include "network/message_stream/byte_stream.h"
 
@@ -8,14 +10,14 @@ TcpTransport::TcpTransport(ByteStream* host, IoService& ios)
     : _socket(ios)
 {
     _host = host;
-    RESOURCE_COUNTER_INC(TcpTransport);
+    gb::ResourceCounterInc<gb::resource_tag::TcpTransport>();
 }
 
 TcpTransport::~TcpTransport()
 {
     Error_code ec;
     _socket.close(ec);
-    RESOURCE_COUNTER_DEC(TcpTransport);
+    gb::ResourceCounterDec<gb::resource_tag::TcpTransport>();
 }
 
 void TcpTransport::async_connect(const Endpoint& remote_endpoint)
@@ -34,7 +36,7 @@ void TcpTransport::on_connect(const Error_code& error)
     }
     if (error)
     {
-        NETWORK_LOG("on_connect(): connect error: {} ", error.message());
+        netlog::info("on_connect(): connect error: {} ", error.message());
         _host->close("on_connect(): connect error:" + error.message());
         return;
     }
@@ -54,7 +56,7 @@ bool TcpTransport::set_connected_options(Endpoint& local_endpoint, bool no_delay
     _socket.set_option(Asio::ip::tcp::no_delay(no_delay), ec);
     if (ec)
     {
-        NETWORK_LOG("set no_delay option failed: {} ", ec.message().c_str());
+        netlog::info("set no_delay option failed: {} ", ec.message().c_str());
         _host->close("set no_delay option failed: " + ec.message());
         return false;
     }
@@ -62,7 +64,7 @@ bool TcpTransport::set_connected_options(Endpoint& local_endpoint, bool no_delay
     local_endpoint = _socket.local_endpoint(ec);
     if (ec)
     {
-        NETWORK_LOG("get local endpoint failed: {} ", ec.message().c_str());
+        netlog::info("get local endpoint failed: {} ", ec.message().c_str());
         _host->close("get local endpoint failed: " + ec.message());
         return false;
     }
@@ -106,7 +108,7 @@ void TcpTransport::update_remote_endpoint(Endpoint& remote_endpoint)
     remote_endpoint = _socket.remote_endpoint(ec);
     if (ec)
     {
-        NETWORK_LOG("get remote endpoint failed : {} ", ec.message().c_str());
+        netlog::info("get remote endpoint failed : {} ", ec.message().c_str());
         _host->close("update remote endpoint failed: " + ec.message());
     }
 }

@@ -1,3 +1,4 @@
+#include "log/log.h"
 #include "log/log_config.h"
 #include "misc/util_string.h"
 
@@ -240,7 +241,7 @@ bool SetRuntimeLevel(std::string_view level, std::string& err)
               "\"（可选: trace/debug/info/warn/error/critical/off）";
         return false;
     }
-    auto logger = spdlog::get(LOG_NAME);
+    auto logger = spdlog::get(gb::log::kLoggerName);
     if (!logger)
         logger = spdlog::default_logger();
     if (!logger)
@@ -254,7 +255,7 @@ bool SetRuntimeLevel(std::string_view level, std::string& err)
 
 std::string CurrentLevelName()
 {
-    auto logger = spdlog::get(LOG_NAME);
+    auto logger = spdlog::get(gb::log::kLoggerName);
     if (!logger)
         logger = spdlog::default_logger();
     if (!logger)

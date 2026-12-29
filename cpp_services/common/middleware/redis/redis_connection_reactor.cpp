@@ -1,6 +1,7 @@
 // 底层基础设施：hiredis 异步 API + Boost.Asio reactor 适配。
 #include "redis_connection.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "redis_value.h"
 #include "log/log.h"
 #include "observability/metrics_facade.h"
@@ -69,7 +70,7 @@ void RedisConnection::PostCommandOnIo(uint64_t id,
     if (rc != REDIS_OK)
     {
         std::string err = async_ctx_ ? async_ctx_->errstr : "unknown redis error";
-        LOG_ERROR("redisAsyncCommandArgv failed: {}", err);
+        gb::log::Error(std::source_location::current(), "redisAsyncCommandArgv failed: {}", err);
         auto it = pending_cbs_.find(id);
         if (it != pending_cbs_.end())
         {
@@ -111,7 +112,7 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
     async_ctx_ = redisAsyncConnect(config_.host.c_str(), config_.port);
     if (!async_ctx_ || async_ctx_->err)
     {
-        LOG_ERROR("Redis async connect failed: {}",
+        gb::log::Error(std::source_location::current(), "Redis async connect failed: {}",
                   async_ctx_ ? async_ctx_->errstr : "unknown error");
         if (async_ctx_)
         {
@@ -136,7 +137,7 @@ void RedisConnection::StartConnectChain(const std::shared_ptr<ConnectChain>& cha
     int fd = async_ctx_->c.fd;
     if (fd < 0)
     {
-        LOG_ERROR("Redis async get fd failed");
+        gb::log::Error(std::source_location::current(), "Redis async get fd failed");
         redisAsyncFree(async_ctx_);
         async_ctx_ = nullptr;
         CompleteConnectChain(chain, false);
@@ -389,7 +390,7 @@ void RedisConnection::OnSocketError(const char* reason)
 {
     if (!async_ctx_ || !ctx_alive_.load())
         return;
-    LOG_WARN("[Redis] socket error ({}): {}:{}", reason, config_.host, config_.port);
+    gb::log::Warn(std::source_location::current(), "[Redis] socket error ({}): {}:{}", reason, config_.host, config_.port);
     // 不能仅依赖 redisAsyncFree 触发 onDisconnect：连接尚未建立（REDIS_CONNECTED
     // 未置位）时 hiredis 不会回调 onDisconnect，async_ctx_ 会悬空。这里统一走
     // DisconnectInternal 完成清理/释放，再按配置调度自动重连。
@@ -403,7 +404,7 @@ void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
 {
     if (status != REDIS_OK)
     {
-        LOG_ERROR("Redis connect failed: {}", ac->errstr);
+        gb::log::Error(std::source_location::current(), "Redis connect failed: {}", ac->errstr);
         if (connect_state_)
         {
             auto chain = connect_state_;
@@ -412,7 +413,7 @@ void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
         return;
     }
 
-    LOG_INFO("Redis connected: {}:{}", config_.host, config_.port);
+    gb::log::Info(std::source_location::current(), "Redis connected: {}:{}", config_.host, config_.port);
 
     if (connect_state_)
         OnConnectStep(connect_state_, RedisValue::MakeNil());
@@ -425,7 +426,7 @@ void RedisConnection::OnDisconnectStatus(const redisAsyncContext* ac, int status
     if (ac != async_ctx_)
         return;
 
-    LOG_WARN("Redis disconnected: {}:{}", config_.host, config_.port);
+    gb::log::Warn(std::source_location::current(), "Redis disconnected: {}:{}", config_.host, config_.port);
     SetConnectedState(false);
     ctx_alive_.store(false);
     ++io_epoch_;
@@ -467,7 +468,7 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
     if (chain->done.load())
         return;
 
-    LOG_DEBUG("[Redis] handshake step {}", chain->step);
+    gb::log::Debug(std::source_location::current(), "[Redis] handshake step {}", chain->step);
 
     switch (chain->step)
     {
@@ -477,7 +478,7 @@ void RedisConnection::OnConnectStep(const std::shared_ptr<ConnectChain>& chain,
             PostCommand({"AUTH", config_.password}, [chain, this](RedisValue r) {
                 if (r.is_error())
                 {
-                    LOG_ERROR("Redis AUTH failed: {}", r.err().message);
+                    gb::log::Error(std::source_location::current(), "Redis AUTH failed: {}", r.err().message);
                     CompleteConnectChain(chain, false);
                     return;
                 }

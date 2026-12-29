@@ -51,7 +51,7 @@ void GameTcpHandlers::Register()
             OnPlayerDataSet(meta, session, msg);
         },
         "PlayerDataSetReq");
-    LOG_INFO("GameTcpHandlers: listening types={} (client_msg) / {} (player_offline) / {} (enter_scene) "
+    gb::log::Info(std::source_location::current(), "GameTcpHandlers: listening types={} (client_msg) / {} (player_offline) / {} (enter_scene) "
              "/ {} (player_data_get) / {} (player_data_set)",
              static_cast<uint32_t>(gb::MT_Game_ClientMsg),
              static_cast<uint32_t>(gb::MT_Game_PlayerOffline),
@@ -72,7 +72,7 @@ void GameTcpHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
     // 玩家表按玩家分片：消息头路由键必须与消息体玩家一致，否则可能落错分片。
     if (meta.user_unique_id != msg.player_id())
     {
-        LOG_WARN("GameTcpHandlers: player id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player id mismatch meta={} body={}",
                  meta.user_unique_id, msg.player_id());
         metrics_.OnClientMessageDropped("player_id_mismatch");
         return;
@@ -80,7 +80,7 @@ void GameTcpHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
     if (!deps_.players || !deps_.players->IsBound(msg.player_id()))
     {
         // 玩家没在本 game 加载过（或落点已迁移），拒绝转发，避免幽灵消息。
-        LOG_WARN("GameTcpHandlers: unbound player={} seq={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: unbound player={} seq={}",
                  msg.player_id(), msg.sequence());
         metrics_.OnClientMessageDropped("unbound_player");
         return;
@@ -102,7 +102,7 @@ void GameTcpHandlers::OnPlayerOffline(const gb::Meta& meta,
     const uint64_t pid = msg.player_id();
     if (pid == 0 || meta.user_unique_id != pid)
     {
-        LOG_WARN("GameTcpHandlers: offline player id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: offline player id mismatch meta={} body={}",
                  meta.user_unique_id, pid);
         metrics_.OnPlayerOffline("id_mismatch");
         return;
@@ -111,7 +111,7 @@ void GameTcpHandlers::OnPlayerOffline(const gb::Meta& meta,
         (deps_.instance > 0 && msg.game_instance() != 0 &&
          msg.game_instance() != deps_.instance))
     {
-        LOG_WARN("GameTcpHandlers: offline target mismatch player={} group={} game={} "
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: offline target mismatch player={} group={} game={} "
                  "(local group={} game={})",
                  pid, msg.group(), msg.game_instance(), deps_.group, deps_.instance);
         metrics_.OnPlayerOffline("target_mismatch");
@@ -125,20 +125,20 @@ void GameTcpHandlers::OnPlayerOffline(const gb::Meta& meta,
     {
         case OfflineOutcome::Removed:
             metrics_.OnPlayerOffline("removed");
-            LOG_INFO("GameTcpHandlers: player offline player={} group={} game={} gate={} "
+            gb::log::Info(std::source_location::current(), "GameTcpHandlers: player offline player={} group={} game={} gate={} "
                      "epoch={} reason={} removed",
                      pid, msg.group(), msg.game_instance(), msg.gate_instance(),
                      msg.epoch(), msg.reason());
             break;
         case OfflineOutcome::StaleEpoch:
             metrics_.OnPlayerOffline("stale_epoch");
-            LOG_WARN("GameTcpHandlers: stale offline ignored player={} notify_epoch={} "
+            gb::log::Warn(std::source_location::current(), "GameTcpHandlers: stale offline ignored player={} notify_epoch={} "
                      "reason={}",
                      pid, msg.epoch(), msg.reason());
             break;
         case OfflineOutcome::NotFound:
             metrics_.OnPlayerOffline("not_found");
-            LOG_DEBUG("GameTcpHandlers: offline ignored player={} (not in this game)",
+            gb::log::Debug(std::source_location::current(), "GameTcpHandlers: offline ignored player={} (not in this game)",
                       pid);
             break;
     }
@@ -186,7 +186,7 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
     }
     if (pid == 0 || meta.user_unique_id != pid)
     {
-        LOG_WARN("GameTcpHandlers: enter_scene player id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: enter_scene player id mismatch meta={} body={}",
                  meta.user_unique_id, pid);
         send(2, "player_id_mismatch", {}, 0, 0, "player_id_mismatch");
         return;
@@ -194,7 +194,7 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
     const GamePlayer* player = deps_.players ? deps_.players->Find(pid) : nullptr;
     if (!player)
     {
-        LOG_WARN("GameTcpHandlers: enter_scene unbound player={}", pid);
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: enter_scene unbound player={}", pid);
         send(3, "unbound_player", {}, 0, 0, "unbound_player");
         return;
     }
@@ -237,7 +237,7 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
             int code, const SliceRoute& route, const std::string& message) mutable {
             if (code != 0)
             {
-                LOG_WARN("GameTcpHandlers: enter_scene resolve failed player={} slice={} "
+                gb::log::Warn(std::source_location::current(), "GameTcpHandlers: enter_scene resolve failed player={} slice={} "
                          "code={} msg={}",
                          pid, slice_id, code, message);
                 send(7, message.empty() ? "resolve_failed" : message, {}, 0, 0,
@@ -245,7 +245,7 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
                 return;
             }
             send(0, "ok", route.kcp_addr, route.scene_instance, epoch, "ok");
-            LOG_INFO("GameTcpHandlers: enter_scene player={} slice={} -> scene[{}] kcp={} epoch={}",
+            gb::log::Info(std::source_location::current(), "GameTcpHandlers: enter_scene player={} slice={} -> scene[{}] kcp={} epoch={}",
                      pid, slice_id, route.scene_instance, route.kcp_addr, epoch);
         });
 }
@@ -275,7 +275,7 @@ void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
 
     if (pid == 0 || meta.user_unique_id != pid)
     {
-        LOG_WARN("GameTcpHandlers: player_data_get id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_get id mismatch meta={} body={}",
                  meta.user_unique_id, pid);
         metrics_.OnPlayerDataGet("id_mismatch");
         send(2, "player_id_mismatch", false, 0, 0);
@@ -283,7 +283,7 @@ void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
     }
     if (!deps_.players || !deps_.players->IsBound(pid))
     {
-        LOG_WARN("GameTcpHandlers: player_data_get unbound player={}", pid);
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_get unbound player={}", pid);
         metrics_.OnPlayerDataGet("unbound_player");
         send(3, "unbound_player", false, 0, 0);
         return;
@@ -339,7 +339,7 @@ void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
 
     if (pid == 0 || meta.user_unique_id != pid)
     {
-        LOG_WARN("GameTcpHandlers: player_data_set id mismatch meta={} body={}",
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_set id mismatch meta={} body={}",
                  meta.user_unique_id, pid);
         metrics_.OnPlayerDataSet("id_mismatch");
         send(2, "player_id_mismatch", 0, 0, false);
@@ -347,7 +347,7 @@ void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
     }
     if (!deps_.players || !deps_.players->IsBound(pid))
     {
-        LOG_WARN("GameTcpHandlers: player_data_set unbound player={}", pid);
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_set unbound player={}", pid);
         metrics_.OnPlayerDataSet("unbound_player");
         send(3, "unbound_player", 0, 0, false);
         return;
@@ -384,7 +384,7 @@ void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
                     return;
                 }
                 metrics_.OnPlayerDataSet(r.created ? "created" : "updated");
-                LOG_INFO("GameTcpHandlers: player_data saved player={} level={} exp={} created={}",
+                gb::log::Info(std::source_location::current(), "GameTcpHandlers: player_data saved player={} level={} exp={} created={}",
                          pid, level, exp, r.created);
                 send(0, "", r.level, r.exp, r.created);
             });

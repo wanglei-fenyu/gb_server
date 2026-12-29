@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "byte_stream.h"
 #include "buffer/buffer.h"
 #include "buffer/tran_buf_pool.h"
@@ -24,7 +26,7 @@ namespace gb
 	 , _connect_timeout(std::chrono::duration<int64_t, std::ratio<1>>(-1))
 	 , _status(NET_STSTUS::STATUS_INIT)
  {
-     RESOURCE_COUNTER_INC(ByteStream);
+     gb::ResourceCounterInc<gb::resource_tag::ByteStream>();
 
      if (transport_type == TRANSPORT_TYPE::SSL)
      {
@@ -42,7 +44,7 @@ namespace gb
 
  ByteStream::~ByteStream()
 {
-     RESOURCE_COUNTER_DEC(ByteStream);
+     gb::ResourceCounterDec<gb::resource_tag::ByteStream>();
 }
 
 bool ByteStream::no_delay()
@@ -83,7 +85,7 @@ void ByteStream::close(const std::string& reason)
         on_closed();
         if (_remote_endpoint != Endpoint())
 		{
-            NET_LOG_DEBUG("connection closed: {}:{}", EndpointToString(_remote_endpoint), reason);
+            netlog::debug("connection closed: {}:{}", EndpointToString(_remote_endpoint), reason);
 		}
 	}
 
@@ -110,7 +112,7 @@ void ByteStream::async_connect()
      if (_connect_timeout.count() > 0)
      {
          _timer.expires_after(std::chrono::duration_cast<Asio::steady_timer::duration>(_connect_timeout));
-         _timer.async_wait(asio_bind(&ByteStream::on_connect_timeout,shared_from_this(),_(1)));
+         _timer.async_wait(std::bind(&ByteStream::on_connect_timeout,shared_from_this(),std::placeholders::_1));
      }
 
 }
@@ -132,7 +134,7 @@ void ByteStream::set_socket_connected()
 
     if (!on_connected())
     {
-        NETWORK_LOG("call on_connected() failed");
+        netlog::info("call on_connected() failed");
         close("call on_connected() failed");
         return;
     }

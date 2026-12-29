@@ -13,11 +13,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-// Catch2 的 CHECK 与项目 log.h 的 CHECK 冲突，取消 Catch2 版本
-#ifdef CHECK
-#undef CHECK
-#endif
-
 #include "worker/thread_pool_scheduler.h"
 #include "worker/thread_pool.h"
 #include "network/rpc/executor.h"

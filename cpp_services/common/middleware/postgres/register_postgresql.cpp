@@ -1,5 +1,6 @@
 #include "register_postgresql.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "pg_connection.h"          // PgConnection（异步回调 API）
 #include "db_config.h"              // DbConfig
 #include "misc/process_io_context.h"
@@ -154,7 +155,7 @@ static sol::object DbResultToLua(lua_State* L, const gb::DbResult& result_ref)
 
     if (r.is_error())
     {
-        LOG_ERROR("[PostgreSQL] query error: {}", r.error().message);
+        gb::log::Error(std::source_location::current(), "[PostgreSQL] query error: {}", r.error().message);
         return sol::lua_nil;
     }
 
@@ -218,7 +219,7 @@ struct PgCallbackBridge
             if (!res.valid())
             {
                 sol::error e = res;
-                LOG_ERROR("[PostgreSQL] lua callback error: {}", e.what());
+                gb::log::Error(std::source_location::current(), "[PostgreSQL] lua callback error: {}", e.what());
             }
         });
     }
@@ -272,7 +273,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         if (!w) return;
         if (va.size() < 2)
         {
-            LOG_ERROR("[PostgreSQL] AsyncConnect 需要 (cfg, cb) 或 (db, cfg, cb)");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncConnect 需要 (cfg, cb) 或 (db, cfg, cb)");
             return;
         }
         size_t idx = 0;
@@ -289,13 +290,13 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         }
         if (va.size() < idx + 2 || db_name.empty())
         {
-            LOG_ERROR("[PostgreSQL] AsyncConnect 参数不足或 db 名为空");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncConnect 参数不足或 db 名为空");
             return;
         }
         sol::object cb_obj = va[idx + 1];
         if (cb_obj.get_type() != sol::type::function)
         {
-            LOG_ERROR("[PostgreSQL] AsyncConnect callback 必须是函数");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncConnect callback 必须是函数");
             return;
         }
         auto bridge = PgCallbackBridge::Create(w, cb_obj.as<sol::main_function>());
@@ -310,7 +311,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         // 解析并校验 Lua 配置表 → DbConfig
         gb::DbConfig config;
         auto fail = [&](const std::string& msg) {
-            LOG_ERROR("[PostgreSQL] AsyncConnect config invalid: {}", msg);
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncConnect config invalid: {}", msg);
             ReplyError(bridge, msg, false);
         };
 
@@ -402,7 +403,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
                     }
                     return cb("", true);
                 }
-                LOG_ERROR("[PostgreSQL] async connect failed");
+                gb::log::Error(std::source_location::current(), "[PostgreSQL] async connect failed");
                 return cb("AsyncConnect failed", false);
             });
         });
@@ -460,13 +461,13 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         // 最后一个参数是 callback；缺失或类型不对时只能记日志（没有对象可回调）
         if (args.size() == 0)
         {
-            LOG_ERROR("[PostgreSQL] AsyncQuery 缺少 callback");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncQuery 缺少 callback");
             return;
         }
         sol::object cb_obj = args[args.size() - 1];
         if (cb_obj.get_type() != sol::type::function)
         {
-            LOG_ERROR("[PostgreSQL] AsyncQuery 最后一个参数必须是 callback 函数");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncQuery 最后一个参数必须是 callback 函数");
             return;
         }
         sol::main_function cb = cb_obj.as<sol::main_function>();
@@ -525,19 +526,19 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     pg["AsyncExecute"] = [](const std::string& sql, sol::variadic_args args) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) {
-            LOG_ERROR("[AsyncExecute] no worker");
+            gb::log::Error(std::source_location::current(), "[AsyncExecute] no worker");
             return;
         }
 
         if (args.size() == 0)
         {
-            LOG_ERROR("[PostgreSQL] AsyncExecute 缺少 callback");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncExecute 缺少 callback");
             return;
         }
         sol::object cb_obj = args[args.size() - 1];
         if (cb_obj.get_type() != sol::type::function)
         {
-            LOG_ERROR("[PostgreSQL] AsyncExecute 最后一个参数必须是 callback 函数");
+            gb::log::Error(std::source_location::current(), "[PostgreSQL] AsyncExecute 最后一个参数必须是 callback 函数");
             return;
         }
         sol::main_function cb = cb_obj.as<sol::main_function>();
@@ -750,9 +751,9 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     )") != LUA_OK)
     {
         const char* msg = lua_tostring(L, -1);
-        LOG_ERROR("[PostgreSQL] failed to register pg.Await: {}", msg ? msg : "unknown");
+        gb::log::Error(std::source_location::current(), "[PostgreSQL] failed to register pg.Await: {}", msg ? msg : "unknown");
         lua_pop(L, 1);
     }
 
-    LOG_INFO("PostgreSQL Lua API registered (async + await)");
+    gb::log::Info(std::source_location::current(), "PostgreSQL Lua API registered (async + await)");
 }

@@ -11,9 +11,7 @@
 #include <type_traits>
 #include <utility>
 
-NAMESPACE_BEGIN(gb)
-
-namespace http
+namespace gb {namespace http
 {
 
 namespace detail
@@ -109,4 +107,4 @@ private:
 
 } // namespace http
 
-NAMESPACE_END
+}

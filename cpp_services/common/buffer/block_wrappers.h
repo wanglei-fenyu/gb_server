@@ -41,7 +41,8 @@ private:
     int _backed_up_bytes;
     size_t _byte_count;
 
-    NON_COPYABLE(BlockCompressionInputStream);
+    BlockCompressionInputStream(const BlockCompressionInputStream&) = delete;
+    BlockCompressionInputStream& operator=(const BlockCompressionInputStream&) = delete;
 };
 
 
@@ -68,7 +69,8 @@ class BlockCompressionOutputStream : public AbstractCompressedOutputStream {
     int _backed_up_bytes;
     size_t _byte_count;
 
-    NON_COPYABLE(BlockCompressionOutputStream);
+    BlockCompressionOutputStream(const BlockCompressionOutputStream&) = delete;
+    BlockCompressionOutputStream& operator=(const BlockCompressionOutputStream&) = delete;
 };
 
 class SnappyOutputStream : public BlockCompressionOutputStream {
@@ -78,7 +80,8 @@ class SnappyOutputStream : public BlockCompressionOutputStream {
   virtual uint32_t MaxCompressedLength(size_t input_size);
   virtual uint32_t RawCompress(char* input_buffer, size_t input_size, char* output_buffer);
   
-  NON_COPYABLE(SnappyOutputStream);
+  SnappyOutputStream(const SnappyOutputStream&) = delete;
+  SnappyOutputStream& operator=(const SnappyOutputStream&) = delete;
 };
 
 
@@ -89,7 +92,8 @@ class LZ4InputStream : public BlockCompressionInputStream {
   
   virtual void RawUncompress(char* input_buffer, uint32_t compressed_size);
   
-  NON_COPYABLE(LZ4InputStream);
+  LZ4InputStream(const LZ4InputStream&) = delete;
+  LZ4InputStream& operator=(const LZ4InputStream&) = delete;
 };
 
 class LZ4OutputStream : public BlockCompressionOutputStream {
@@ -99,7 +103,8 @@ class LZ4OutputStream : public BlockCompressionOutputStream {
   virtual uint32_t MaxCompressedLength(size_t input_size);
   virtual uint32_t RawCompress(char* input_buffer, size_t input_size, char* output_buffer);
   
-  NON_COPYABLE(LZ4OutputStream);
+  LZ4OutputStream(const LZ4OutputStream&) = delete;
+  LZ4OutputStream& operator=(const LZ4OutputStream&) = delete;
 };
 
 }

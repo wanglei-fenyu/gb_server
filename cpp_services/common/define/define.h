@@ -1,27 +1,16 @@
 #pragma once
-#include <cstdint>
+// ============================================================================
+// common/define/define.h — 网络通用枚举/连接标识与资源计数器
+//
+// S2 起本文件不再引入 asio/boost.asio 头与日志头，也不再定义函数式宏：
+//   - asio 适配与类型别名（IoService/Socket/Endpoint 等）见 network/asio_def.h
+//   - 日志改为 log/log.h、log/net_log_help.h 中的函数模板
+//   - 资源计数器改为 gb::ResourceCounter<tag>() 模板（tag 定义在本文件）
+// ============================================================================
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include "def.h"
-#include "log/net_log_help.h"
-
-#ifdef USE_STANDALONE_ASIO
-#    include <functional>
-#    include <asio.hpp>
-#    include <asio/ssl.hpp>
-#    define asio_bind std::bind
-    namespace Asio = asio;
-    namespace ec   = asio;
-#    define _(i)      std::placeholders::_##i
-
-#else
-    #include<boost/asio.hpp>
-    #include<boost/asio/ssl.hpp>
-    #include <boost/bind.hpp>
-    namespace Asio = boost::asio;
-    namespace ec   = boost::system;
-    #define asio_bind boost::bind
-    #define _(i)      _##i
-#endif 
 
 namespace gb
 {
@@ -110,73 +99,44 @@ enum NET_ErrorCode {
 
     NET_ERROR_UNKNOWN = 999,
     NET_ERROR_FROM_USER = 1000,
-}; 
+};
 
+// 资源计数器标签：每个标签对应一个进程内唯一计数器（原 DEF_RESOURCE_COUNTER 宏）
+namespace resource_tag
+{
+struct ByteStream {};
+struct TcpTransport {};
+struct SslTransport {};
+struct KcpTransport {};
+struct Listener {};
+} // namespace resource_tag
 
-//是否使用资源计数
-#define USE_RESOURCE_COUNTER true
+template <typename Tag>
+inline std::atomic<int>& ResourceCounter()
+{
+    static std::atomic<int> counter{0};
+    return counter;
+}
 
-#ifdef USE_RESOURCE_COUNTER
+template <typename Tag>
+inline int ResourceCounterInc()
+{
+    return ResourceCounter<Tag>().fetch_add(1);
+}
 
-#    define DEF_RESOURCE_COUNTER(name)                       \
-        static std::atomic<int>& g_resource_counter_##name() \
-        {                                                    \
-            static std::atomic<int> counter;                 \
-            return counter;                                  \
-        }
+template <typename Tag>
+inline int ResourceCounterDec()
+{
+    return ResourceCounter<Tag>().fetch_sub(1);
+}
 
-#    define RESOURCE_COUNTER_INC(name) g_resource_counter_##name().fetch_add(1)
-
-#    define RESOURCE_COUNTER_DEC(name) g_resource_counter_##name().fetch_sub(1)
-
-#    define GET_RESOURCE_COUNTER(name)                 \
-        []() -> int {                                  \
-            return g_resource_counter_##name().load(); \
-        }();
-
-#else
-
-#    define DEF_RESOURCE_COUNTER(name) // 空定义
-
-#    define RESOURCE_COUNTER_INC(name) // 空定义
-
-#    define RESOURCE_COUNTER_DEC(name) // 空定义
-
-#    define GET_RESOURCE_COUNTER(name) 0 // 返回0，表示计数器未定义
-
-#endif
-
-DEF_RESOURCE_COUNTER(ByteStream);
-DEF_RESOURCE_COUNTER(TcpTransport);
-DEF_RESOURCE_COUNTER(SslTransport);
-DEF_RESOURCE_COUNTER(KcpTransport);
-DEF_RESOURCE_COUNTER(Listener);
-
-
-//是否使用网络日志
-#define USE_NETWORK_LOG_TRACK true
-
-#if USE_NETWORK_LOG_TRACK   
-    #define NETWORK_LOG(...)     NET_LOG_INFO(__VA_ARGS__);
-#else                       
-    #define NETWORK_LOG(...);
-#endif 
-
-
-
+template <typename Tag>
+inline int ResourceCounterGet()
+{
+    return ResourceCounter<Tag>().load();
+}
 
 using time_point_t = std::chrono::steady_clock::time_point;
 using duration_t = std::chrono::steady_clock::duration;
-using IoService = Asio::io_context;
-using SSLContext = Asio::ssl::context;
-using IoServiceStrand = Asio::io_context::strand;
-using Socket = Asio::ip::tcp::socket;
-using SSLSocket = Asio::ssl::stream<Asio::ip::tcp::socket>;
-using Endpoint = Asio::ip::tcp::endpoint;
-using Resolver = Asio::ip::tcp::resolver; 
-using Acceptor = Asio::ip::tcp::acceptor;
-using Error_code = ec::error_code;
 
-
-}
-
+} // namespace gb

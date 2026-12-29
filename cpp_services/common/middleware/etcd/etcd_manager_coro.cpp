@@ -1,9 +1,7 @@
 // 协程风格接口（Coro* 桥接 Async* 回调）与 KeepAlive 句柄查询。
 #include "etcd_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ────────────────────────────────────────────────────────────────────────
+namespace gb {// ────────────────────────────────────────────────────────────────────────
 // 协程风格（Coro* 桥接 Async* 回调）
 // ────────────────────────────────────────────────────────────────────────
 
@@ -133,4 +131,4 @@ std::shared_ptr<void> EtcdManager::GetKeepAlive(int64_t lease_id)
     return nullptr;
 }
 
-NAMESPACE_END
+}

@@ -1,4 +1,5 @@
 #pragma once
+#include "network/asio_def.h"
 // ============================================================================
 // server/db_server/pg_cluster.h — 一个 PG 实例上的多 database 集群
 //

@@ -67,7 +67,7 @@ bool DynamicGroupRing::Sync(std::string* err)
     {
         picker_->Clear();
         if (!weights_.empty() || !initialized_)
-            LOG_INFO("DynamicGroupRing: 无在线 game，选组环已清空");
+            gb::log::Info(std::source_location::current(), "DynamicGroupRing: 无在线 game，选组环已清空");
         weights_      = {};
         initialized_  = true;
         return true;
@@ -84,11 +84,11 @@ bool DynamicGroupRing::Sync(std::string* err)
     {
         if (err)
             *err = init_err;
-        LOG_WARN("DynamicGroupRing: 重建选组环失败: {} weights={}", init_err,
+        gb::log::Warn(std::source_location::current(), "DynamicGroupRing: 重建选组环失败: {} weights={}", init_err,
                  FormatWeights(weights));
         return false;
     }
-    LOG_INFO("DynamicGroupRing: 在线 game 组权重变更 {}（virtual_nodes={}）",
+    gb::log::Info(std::source_location::current(), "DynamicGroupRing: 在线 game 组权重变更 {}（virtual_nodes={}）",
              FormatWeights(weights), virtual_nodes_);
     weights_     = weights;
     initialized_ = true;

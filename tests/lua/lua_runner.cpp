@@ -130,12 +130,12 @@ bool EnsureEnv()
     catch (const std::exception& e)
     {
         g_init_error = e.what();
-        LOG_WARN("[lua-test] InitMainWorker partial failure: {}", e.what());
+        gb::log::Warn(std::source_location::current(), "[lua-test] InitMainWorker partial failure: {}", e.what());
     }
     catch (...)
     {
         g_init_error = "unknown exception during InitMainWorker";
-        LOG_WARN("[lua-test] InitMainWorker partial failure: unknown");
+        gb::log::Warn(std::source_location::current(), "[lua-test] InitMainWorker partial failure: unknown");
     }
 
     g_worker = gb::WorkerManager::Instance()->GetMainWorker();

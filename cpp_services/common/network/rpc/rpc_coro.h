@@ -11,9 +11,7 @@
 #include <type_traits>
 #include <utility>
 
-NAMESPACE_BEGIN(gb)
-
-namespace detail
+namespace gb {namespace detail
 {
 
 template <typename T>
@@ -150,4 +148,4 @@ struct CoRpc
     }
 };
 
-NAMESPACE_END
+}

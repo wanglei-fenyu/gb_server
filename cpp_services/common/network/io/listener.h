@@ -3,6 +3,7 @@
 #include "network/io/session.h"
 #include "network/io/io_service_pool.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 namespace gb
 {
 
@@ -47,7 +48,8 @@ private:
     std::atomic<bool> _is_closed;
     std::mutex        _close_mutex;
 
-	NON_COPYABLE(Listener);
+	Listener(const Listener&) = delete;
+	Listener& operator=(const Listener&) = delete;
 };
 
 using ListenerPtr = std::shared_ptr<Listener>;

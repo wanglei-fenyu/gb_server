@@ -3,11 +3,6 @@
 // Catch2 必须先包含以识别 CATCH_CONFIG_RUNNER
 #include <catch2/catch_all.hpp>
 
-// Catch2 的 CHECK 与项目 log.h 的 CHECK 冲突
-#ifdef CHECK
-#undef CHECK
-#endif
-
 #include "log/log.h"
 #include "log/net_log_help.h"
 #include "lua/lua_runner.h"
@@ -96,7 +91,7 @@ int RunSuitesInSeparateProcesses(int argc, char* argv[])
 /// 环境变量 GB_TEST_LOG_LEVEL=trace|debug|info|warn|err 打开。
 int main(int argc, char* argv[])
 {
-    auto logger = spdlog::stdout_color_mt(LOG_NAME);
+    auto logger = spdlog::stdout_color_mt(gb::log::kLoggerName);
 
     spdlog::level::level_enum level = spdlog::level::off;
     if (const char* env = std::getenv("GB_TEST_LOG_LEVEL"))

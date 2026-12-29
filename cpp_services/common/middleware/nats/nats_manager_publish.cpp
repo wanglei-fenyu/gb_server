@@ -1,9 +1,8 @@
 // 发布与回复：原始字节 / protobuf 载荷。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ── 发布 ──────────────────────────────────────────────────────────
+namespace gb {// ── 发布 ──────────────────────────────────────────────────────────
 
 void NatsManager::Publish(const std::string&       subject,
                           const Meta&              meta,
@@ -11,7 +10,7 @@ void NatsManager::Publish(const std::string&       subject,
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] Publish while disconnected, dropping");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] Publish while disconnected, dropping");
         gb::metrics::Metrics::Instance().Nats().OnDropped();
         return;
     }
@@ -21,7 +20,7 @@ void NatsManager::Publish(const std::string&       subject,
     natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
 
     if (s != NATS_OK)
-        LOG_ERROR("[NatsManager] Publish '{}' failed: {}", subject,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Publish '{}' failed: {}", subject,
                   natsStatus_GetText(s));
 }
 
@@ -31,7 +30,7 @@ void NatsManager::Publish(const std::string&       subject,
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] Publish while disconnected, dropping");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] Publish while disconnected, dropping");
         gb::metrics::Metrics::Instance().Nats().OnDropped();
         return;
     }
@@ -39,7 +38,7 @@ void NatsManager::Publish(const std::string&       subject,
     std::string proto_data;
     if (!msg.SerializeToString(&proto_data))
     {
-        LOG_ERROR("[NatsManager] Publish proto serialization failed");
+        gb::log::Error(std::source_location::current(), "[NatsManager] Publish proto serialization failed");
         return;
     }
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
@@ -48,7 +47,7 @@ void NatsManager::Publish(const std::string&       subject,
     natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
 
     if (s != NATS_OK)
-        LOG_ERROR("[NatsManager] Publish proto '{}' failed: {}", subject,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Publish proto '{}' failed: {}", subject,
                   natsStatus_GetText(s));
 }
 
@@ -60,7 +59,7 @@ void NatsManager::Reply(const std::string&       reply_to,
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] Reply while disconnected");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] Reply while disconnected");
         return;
     }
 
@@ -68,7 +67,7 @@ void NatsManager::Reply(const std::string&       reply_to,
     natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
 
     if (s != NATS_OK)
-        LOG_ERROR("[NatsManager] Reply to '{}' failed: {}", reply_to,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Reply to '{}' failed: {}", reply_to,
                   natsStatus_GetText(s));
 }
 
@@ -78,14 +77,14 @@ void NatsManager::Reply(const std::string&       reply_to,
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] Reply while disconnected");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] Reply while disconnected");
         return;
     }
 
     std::string proto_data;
     if (!msg.SerializeToString(&proto_data))
     {
-        LOG_ERROR("[NatsManager] Reply proto serialization failed");
+        gb::log::Error(std::source_location::current(), "[NatsManager] Reply proto serialization failed");
         return;
     }
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
@@ -94,8 +93,8 @@ void NatsManager::Reply(const std::string&       reply_to,
     natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
 
     if (s != NATS_OK)
-        LOG_ERROR("[NatsManager] Reply proto to '{}' failed: {}", reply_to,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Reply proto to '{}' failed: {}", reply_to,
                   natsStatus_GetText(s));
 }
 
-NAMESPACE_END
+}

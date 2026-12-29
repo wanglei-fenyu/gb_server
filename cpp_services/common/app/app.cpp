@@ -1,3 +1,4 @@
+#include "log/log.h"
 #include "app.h"
 #include "define/def.h"
 #include "worker/worker_manager.h"
@@ -141,25 +142,25 @@ void App::Stop()
 
 void App::OnPhaseStoppingIO(gb::ShutdownManager::ShutdownPhase phase)
 {
-    LOG_INFO("=== Phase 1: Stopping network IO ===");
+    gb::log::Info(std::source_location::current(), "=== Phase 1: Stopping network IO ===");
     try
     {
         OnStopNetwork();
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR("OnStopNetwork exception: {}", e.what());
+        gb::log::Error(std::source_location::current(), "OnStopNetwork exception: {}", e.what());
     }
     if (io_service_pool_)
         io_service_pool_->GracefulStop();
-    LOG_INFO("Network IO stopped, proceeding to next phase");
+    gb::log::Info(std::source_location::current(), "Network IO stopped, proceeding to next phase");
     if (shutdown_manager_)
         shutdown_manager_->NextPhase();
 }
 
 void App::OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase)
 {
-    LOG_INFO("=== Phase 2: Stopping workers ===");
+    gb::log::Info(std::source_location::current(), "=== Phase 2: Stopping workers ===");
 
     // 阻止新任务进入 worker；普通 worker 线程会排干队列、在自身线程执行 OnCleanup 后退出
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
@@ -174,22 +175,22 @@ void App::OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase)
     // 停止并 join 所有普通 worker（必须在本线程之外完成 join，避免主线程直接操作 worker 状态）
     gb::WorkerManager::Instance()->StopAndJoinWorkers();
 
-    LOG_INFO("All worker threads stopped");
+    gb::log::Info(std::source_location::current(), "All worker threads stopped");
     if (shutdown_manager_)
         shutdown_manager_->NextPhase();
 }
 
 void App::OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase)
 {
-    LOG_INFO("=== Phase 3: Processing pending tasks ===");
+    gb::log::Info(std::source_location::current(), "=== Phase 3: Processing pending tasks ===");
 
     // 未启用（size=0）时无需 Drain；启用时先把重度任务的回投排干再停池。
     auto* tp = gb::ThreadPoolScheduler::Instance();
     if (tp->Running())
     {
-        LOG_INFO("Draining ThreadPool (threads: {}, pending: {})", tp->ThreadCount(), tp->PendingCount());
+        gb::log::Info(std::source_location::current(), "Draining ThreadPool (threads: {}, pending: {})", tp->ThreadCount(), tp->PendingCount());
         tp->Stop();
-        LOG_INFO("ThreadPool drained");
+        gb::log::Info(std::source_location::current(), "ThreadPool drained");
     }
 
     // 普通 worker 已在阶段 2 于各自线程中排干任务；此处仅主 worker 由主线程安全排干
@@ -210,17 +211,17 @@ void App::OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase)
 
 void App::OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase)
 {
-    LOG_INFO("=== Phase 4: Cleaning up resources ===");
+    gb::log::Info(std::source_location::current(), "=== Phase 4: Cleaning up resources ===");
 
     if (cleanup_done_)
     {
-        LOG_WARN("Cleanup already executed, skip duplicate call");
+        gb::log::Warn(std::source_location::current(), "Cleanup already executed, skip duplicate call");
     }
     else
     {
         cleanup_done_ = true;
         if (0 != OnCleanup())
-            LOG_ERROR("OnCleanup failed");
+            gb::log::Error(std::source_location::current(), "OnCleanup failed");
     }
 
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
@@ -234,7 +235,7 @@ void App::OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase)
 
     gb::ThreadPoolScheduler::Instance()->Stop();
 
-    LOG_INFO("All resources cleaned up, shutdown complete");
+    gb::log::Info(std::source_location::current(), "All resources cleaned up, shutdown complete");
 
     if (shutdown_manager_)
         shutdown_manager_->NextPhase();
@@ -279,7 +280,7 @@ void App::Run()
                 std::chrono::duration_cast<std::chrono::milliseconds>(frame_duration_ - frame_time));
     }
 
-    LOG_INFO("Main loop exited, starting graceful shutdown");
+    gb::log::Info(std::source_location::current(), "Main loop exited, starting graceful shutdown");
 
     if (shutdown_manager_)
     {

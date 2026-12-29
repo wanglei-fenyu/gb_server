@@ -79,7 +79,7 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
         [this, req, gate_addr, done](int code, const PlayerLoadData& data) {
             if (code != 0)
             {
-                LOG_WARN("GameLoginService: load failed player={} code={}", req.player_id, code);
+                gb::log::Warn(std::source_location::current(), "GameLoginService: load failed player={} code={}", req.player_id, code);
                 done(Fail(kLoginLoadFailed));
                 return;
             }
@@ -98,7 +98,7 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
             std::string err;
             if (!deps_.players->Add(p, err))
             {
-                LOG_WARN("GameLoginService: player table rejected player={}: {}",
+                gb::log::Warn(std::source_location::current(), "GameLoginService: player table rejected player={}: {}",
                          req.player_id, err);
                 done(Fail(kLoginStaleEpoch));
                 return;
@@ -109,13 +109,13 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
                 [this, p, done](int route_code) {
                     if (route_code != 0)
                     {
-                        LOG_WARN("GameLoginService: route report failed player={} code={}",
+                        gb::log::Warn(std::source_location::current(), "GameLoginService: route report failed player={} code={}",
                                  p.player_id, route_code);
                         deps_.players->Remove(p.player_id);
                         done(Fail(kLoginRouteFailed));
                         return;
                     }
-                    LOG_INFO("GameLoginService: player={} group={} game={} gate={} epoch={}",
+                    gb::log::Info(std::source_location::current(), "GameLoginService: player={} group={} game={} gate={} epoch={}",
                              p.player_id, p.group, p.game_instance, p.gate_addr, p.epoch);
                     done(Ok(p));
                 });

@@ -1,4 +1,6 @@
 // 注册辅助：全局 IO 上下文、连接池、配置解析与 Lua 值转换。
+#include "log/log.h"
+#include "network/asio_def.h"
 #include "register_redis_internal.h"
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -82,7 +84,7 @@ auto RedisValueToLua(lua_State* L, const RedisValue& v) -> sol::object
         return sol::lua_nil;
     if (v.is_error())
     {
-        LOG_ERROR("Redis error: {}", v.error_msg);
+        gb::log::Error(std::source_location::current(), "Redis error: {}", v.error_msg);
         return sol::lua_nil;
     }
     if (v.is_bool())
@@ -214,7 +216,7 @@ RedisConnection* GetConn()
     EnsureRedisIoThread();
     std::call_once(GetRedisInitFlag(), []() {
         RedisConfig default_cfg;
-        LOG_WARN("redis.Connect() not called, using default config {}:{}",
+        gb::log::Warn(std::source_location::current(), "redis.Connect() not called, using default config {}:{}",
                  default_cfg.host, default_cfg.port);
         GetRedisPool().Init(default_cfg);
     });

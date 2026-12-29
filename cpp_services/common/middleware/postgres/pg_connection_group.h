@@ -14,6 +14,7 @@
 // 连接数变化而改变。
 // ============================================================================
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "middleware/postgres/db_config.h"
 #include "middleware/postgres/db_result.h"
 #include "middleware/postgres/db_value.h"

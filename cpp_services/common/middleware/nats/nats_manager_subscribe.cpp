@@ -1,9 +1,8 @@
 // 持久订阅：普通订阅、队列组订阅与统一入口。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ── 订阅 ────────────────────────────────────────────────────────
+namespace gb {// ── 订阅 ────────────────────────────────────────────────────────
 //
 // 每条 NATS 订阅分配一个唯一 sub_id，并把 handler 存入当前 Worker
 // 的 thread_local 映射。nats.c 回调（OnNatsSubMsg）把消息回投到该
@@ -22,7 +21,7 @@ void NatsManager::QueueSubscribe(const std::string& subject, const std::string& 
 {
     if (queue.empty())
     {
-        LOG_ERROR("[NatsManager] QueueSubscribe '{}' failed: queue name is empty", subject);
+        gb::log::Error(std::source_location::current(), "[NatsManager] QueueSubscribe '{}' failed: queue name is empty", subject);
         return;
     }
     SubscribeInternal(subject, queue, std::move(handler));
@@ -33,7 +32,7 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
 {
     if (!connected_.load(std::memory_order_acquire))
     {
-        LOG_ERROR("[NatsManager] Subscribe before Connect");
+        gb::log::Error(std::source_location::current(), "[NatsManager] Subscribe before Connect");
         return;
     }
 
@@ -71,7 +70,7 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
 
     if (s != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] {} '{}'{} failed: {}",
+        gb::log::Error(std::source_location::current(), "[NatsManager] {} '{}'{} failed: {}",
                   queue.empty() ? "Subscribe" : "QueueSubscribe", subject,
                   queue.empty() ? "" : " (queue=" + queue + ")",
                   natsStatus_GetText(s));
@@ -86,10 +85,10 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
     }
 
     if (queue.empty())
-        LOG_INFO("[NatsManager] subscribed to '{}' (worker {})", subject, wi);
+        gb::log::Info(std::source_location::current(), "[NatsManager] subscribed to '{}' (worker {})", subject, wi);
     else
-        LOG_INFO("[NatsManager] queue-subscribed to '{}' queue='{}' (worker {})",
+        gb::log::Info(std::source_location::current(), "[NatsManager] queue-subscribed to '{}' queue='{}' (worker {})",
                  subject, queue, wi);
 }
 
-NAMESPACE_END
+}

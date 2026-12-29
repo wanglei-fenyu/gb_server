@@ -50,7 +50,7 @@ inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& met
     // 只接受固定 30 字节 Meta；其余长度一律拒绝，禁止按报文声明长度越界拷贝
     if (input == nullptr || meta_size != kMetaWireSize)
     {
-        LOG_ERROR("ReadMeta: invalid meta_size={} (expected {})", meta_size, kMetaWireSize);
+        gb::log::Error(std::source_location::current(), "ReadMeta: invalid meta_size={} (expected {})", meta_size, kMetaWireSize);
         return false;
     }
 
@@ -64,7 +64,7 @@ inline bool ReadMeta(google::protobuf::io::ZeroCopyInputStream* input, Meta& met
         int         size = 0;
         if (!input->Next(&data, &size) || data == nullptr || size <= 0)
         {
-            LOG_ERROR("ReadMeta: insufficient data, got={}, need={}", got, meta_size);
+            gb::log::Error(std::source_location::current(), "ReadMeta: insufficient data, got={}, need={}", got, meta_size);
             return false;
         }
         const size_t take = std::min(static_cast<size_t>(size), meta_size - got);

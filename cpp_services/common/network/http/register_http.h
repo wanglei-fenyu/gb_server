@@ -206,12 +206,12 @@ private:
                 }
                 catch (const std::exception& e)
                 {
-                    LOG_ERROR("http lua handler error: {}", e.what());
+                    gb::log::Error(std::source_location::current(), "http lua handler error: {}", e.what());
                     Send404(res);
                 }
                 catch (...)
                 {
-                    LOG_ERROR("http lua handler unknown error");
+                    gb::log::Error(std::source_location::current(), "http lua handler unknown error");
                     Send404(res);
                 }
             });

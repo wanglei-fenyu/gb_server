@@ -6,7 +6,7 @@ int main(int argc, char* argv[])
     DbServer app(argc, argv);
     if (app.Init() != 0)
     {
-        LOG_ERROR("db_server: Init failed, exit");
+        gb::log::Error(std::source_location::current(), "db_server: Init failed, exit");
         return 1;
     }
     app.Run();

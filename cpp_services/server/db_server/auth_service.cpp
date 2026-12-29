@@ -26,7 +26,7 @@ AuthService::AuthService(std::shared_ptr<gb::PgConnectionGroup> db,
       player_ids_(APP_DB, db_instance_id)
 {
     if (!player_ids_.Valid())
-        LOG_ERROR("AuthService: 玩家 ID 生成器配置非法: {}", player_ids_.Error());
+        gb::log::Error(std::source_location::current(), "AuthService: 玩家 ID 生成器配置非法: {}", player_ids_.Error());
 }
 
 void AuthService::Register(const std::string& username, const std::string& password,
@@ -41,7 +41,7 @@ void AuthService::Register(const std::string& username, const std::string& passw
     const uint64_t player_id = player_ids_.Next();
     if (player_id == 0)
     {
-        LOG_ERROR("AuthService: 雪花玩家 ID 生成失败: {}", player_ids_.Error());
+        gb::log::Error(std::source_location::current(), "AuthService: 雪花玩家 ID 生成失败: {}", player_ids_.Error());
         if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
         return;
     }
@@ -51,7 +51,7 @@ void AuthService::Register(const std::string& username, const std::string& passw
         [this, username, password, player_id, cb](gb::DbResult result) {
             if (!result.is_ok())
             {
-                LOG_ERROR("AuthService: register check failed: {}", result.error().message);
+                gb::log::Error(std::source_location::current(), "AuthService: register check failed: {}", result.error().message);
                 if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                 return;
             }
@@ -71,7 +71,7 @@ void AuthService::Register(const std::string& username, const std::string& passw
                 [this, username, player_id, cb](gb::DbResult r) {
                     if (!r.is_ok() || r.affected_rows() == 0)
                     {
-                        LOG_ERROR("AuthService: insert user failed");
+                        gb::log::Error(std::source_location::current(), "AuthService: insert user failed");
                         if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                         return;
                     }
@@ -125,7 +125,7 @@ void AuthService::CreatePlayerRecord(const std::string& username, uint64_t playe
         p, [this, username, player_id, attempts, done](gb::DbResult pr) {
             if (!pr.is_ok())
             {
-                LOG_ERROR("AuthService: insert player failed: {}", pr.error().message);
+                gb::log::Error(std::source_location::current(), "AuthService: insert player failed: {}", pr.error().message);
                 if (done) done(0, false);
                 return;
             }
@@ -137,7 +137,7 @@ void AuthService::CreatePlayerRecord(const std::string& username, uint64_t playe
             // 未插入：雪花 ID 撞车（概率极低）或 username 被并发占用；换一个 ID 重试
             if (attempts <= 1)
             {
-                LOG_ERROR("AuthService: insert player conflicted after retries username={}",
+                gb::log::Error(std::source_location::current(), "AuthService: insert player conflicted after retries username={}",
                           username);
                 if (done) done(0, false);
                 return;
@@ -168,7 +168,7 @@ void AuthService::Login(const std::string& username, const std::string& password
         [this, username, password, cb](gb::DbResult result) {
             if (!result.is_ok())
             {
-                LOG_ERROR("AuthService: login query failed: {}", result.error().message);
+                gb::log::Error(std::source_location::current(), "AuthService: login query failed: {}", result.error().message);
                 if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
                 return;
             }
@@ -192,7 +192,7 @@ void AuthService::Login(const std::string& username, const std::string& password
             }
             if (player_id == 0)
             {
-                LOG_ERROR("AuthService: players 记录缺失或 player_id 非法 username={}", username);
+                gb::log::Error(std::source_location::current(), "AuthService: players 记录缺失或 player_id 非法 username={}", username);
                 metrics_.OnLoginFailed();
                 if (cb) cb(LoginResult{AuthCode::InvalidCredentials, CodeName(AuthCode::InvalidCredentials)});
                 return;
@@ -206,7 +206,7 @@ void AuthService::Login(const std::string& username, const std::string& password
                     db_->AsyncQuery("UPDATE users SET password=$1 WHERE username=$2", up,
                         [username](gb::DbResult r) {
                             if (!r.is_ok())
-                                LOG_WARN("AuthService: rehash upgrade failed for {}: {}", username, r.error().message);
+                                gb::log::Warn(std::source_location::current(), "AuthService: rehash upgrade failed for {}: {}", username, r.error().message);
                         });
                 }
             }

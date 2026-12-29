@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "ssl_transport.h"
 #include "network/message_stream/byte_stream.h"
 #include <openssl/ssl.h>
@@ -12,14 +14,14 @@ SslTransport::SslTransport(ByteStream* host, NET_TYPE net_type, IoService& ios)
     , _socket(ios, _ssl_context)
 {
     _host = host;
-    RESOURCE_COUNTER_INC(SslTransport);
+    gb::ResourceCounterInc<gb::resource_tag::SslTransport>();
 }
 
 SslTransport::~SslTransport()
 {
     Error_code ec;
     _socket.lowest_layer().close(ec);
-    RESOURCE_COUNTER_DEC(SslTransport);
+    gb::ResourceCounterDec<gb::resource_tag::SslTransport>();
 }
 
 void SslTransport::async_connect(const Endpoint& remote_endpoint)
@@ -52,7 +54,7 @@ void SslTransport::on_handshake(const Error_code& error)
     }
     else
     {
-        NET_LOG_ERROR("handshake error: {}", error.message());
+        netlog::error("handshake error: {}", error.message());
         _host->close("handshake failed:" + error.message());
     }
 }
@@ -69,7 +71,7 @@ bool SslTransport::set_connected_options(Endpoint& local_endpoint, bool no_delay
     _socket.lowest_layer().set_option(Asio::ip::tcp::no_delay(no_delay), ec);
     if (ec)
     {
-        NETWORK_LOG("set no_delay option failed: {} ", ec.message().c_str());
+        netlog::info("set no_delay option failed: {} ", ec.message().c_str());
         _host->close("set no_delay option failed: " + ec.message());
         return false;
     }
@@ -77,7 +79,7 @@ bool SslTransport::set_connected_options(Endpoint& local_endpoint, bool no_delay
     local_endpoint = _socket.lowest_layer().local_endpoint(ec);
     if (ec)
     {
-        NETWORK_LOG("get local endpoint failed: {} ", ec.message().c_str());
+        netlog::info("get local endpoint failed: {} ", ec.message().c_str());
         _host->close("get local endpoint failed: " + ec.message());
         return false;
     }
@@ -121,7 +123,7 @@ void SslTransport::update_remote_endpoint(Endpoint& remote_endpoint)
     remote_endpoint = _socket.lowest_layer().remote_endpoint(ec);
     if (ec)
     {
-        NETWORK_LOG("get remote endpoint failed : {} ", ec.message().c_str());
+        netlog::info("get remote endpoint failed : {} ", ec.message().c_str());
         _host->close("update remote endpoint failed: " + ec.message());
     }
 }
@@ -144,7 +146,7 @@ void SslTransport::set_ssl_server_file_path(std::string& path, std::string& key_
     }
     catch (const std::exception& e)
     {
-        NETWORK_LOG("SSL configuration error: {}", e.what());
+        netlog::info("SSL configuration error: {}", e.what());
         throw;
     }
 }
@@ -167,7 +169,7 @@ void SslTransport::set_ssl_client_file_path(std::string& path)
     }
     catch (const std::exception& e)
     {
-        NETWORK_LOG("SSL configuration error: {}", e.what());
+        netlog::info("SSL configuration error: {}", e.what());
         throw;
     }
 }

@@ -9,6 +9,7 @@
 //   - 真实回环 HTTP：请求头 X-Trace-Id 归一化、handler 上下文、响应头回写、
 //     缺省自动生成、非法输入忽略；HTTP Client 自动附带当前 trace_id
 // ============================================================================
+#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include "log/log.h"
@@ -277,18 +278,18 @@ TEST_CASE("trace: WrapCallback 跨线程保留上下文", "[unit][trace]")
 
 TEST_CASE("trace: LOG_* 自动附带 tid 前缀", "[unit][trace]")
 {
-    auto previous = spdlog::get(LOG_NAME);
+    auto previous = spdlog::get(gb::log::kLoggerName);
     if (previous)
-        spdlog::drop(LOG_NAME);
+        spdlog::drop(gb::log::kLoggerName);
 
     auto sink = std::make_shared<CaptureSink>();
-    auto logger = std::make_shared<spdlog::logger>(LOG_NAME, sink);
+    auto logger = std::make_shared<spdlog::logger>(gb::log::kLoggerName, sink);
     logger->set_pattern("%v");
     logger->set_level(spdlog::level::trace);
     spdlog::register_logger(logger);
 
     gb::trace::Clear();
-    LOG_INFO("hello {}", 42);
+    gb::log::Info(std::source_location::current(), "hello {}", 42);
     REQUIRE(sink->captured.find("hello 42") != std::string::npos);
     REQUIRE(sink->captured.find("tid=") == std::string::npos);
 
@@ -296,8 +297,8 @@ TEST_CASE("trace: LOG_* 自动附带 tid 前缀", "[unit][trace]")
     sink->captured.clear();
     {
         gb::trace::ScopedTrace guard(id);
-        LOG_WARN("warn {}", "msg");
-        LOG_ERROR("error {}", 7);
+        gb::log::Warn(std::source_location::current(), "warn {}", "msg");
+        gb::log::Error(std::source_location::current(), "error {}", 7);
     }
     REQUIRE(sink->captured.find("tid=0123456789abcdef0123456789abcdef| warn msg") !=
             std::string::npos);
@@ -306,11 +307,11 @@ TEST_CASE("trace: LOG_* 自动附带 tid 前缀", "[unit][trace]")
 
     // 退出作用域后恢复无前缀
     sink->captured.clear();
-    LOG_INFO("plain");
+    gb::log::Info(std::source_location::current(), "plain");
     REQUIRE(sink->captured.find("plain") != std::string::npos);
     REQUIRE(sink->captured.find("tid=") == std::string::npos);
 
-    spdlog::drop(LOG_NAME);
+    spdlog::drop(gb::log::kLoggerName);
     if (previous)
         spdlog::register_logger(previous);
 }

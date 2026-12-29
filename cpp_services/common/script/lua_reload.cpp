@@ -57,7 +57,7 @@ constexpr const char* kDefaultMainEntry = "common/main_worker.lua";
 Config LoadConfigFromDisk(const std::string& service_name)
 {
     Config cfg;
-    cfg.debug       = (MY_DEBUG_MODE != 0);
+    cfg.debug       = gb::kMyDebugMode;
     cfg.watch       = cfg.debug;
     cfg.script_root = ResPath::Instance()->FindResPath("../script");
     // 缺省入口：server/<service>/main.lua；无服务上下文（测试等）时保持 Config 默认 main.lua
@@ -441,10 +441,10 @@ ReloadResult LuaReloadManager::ApplySnapshot(const SnapshotPtr& snap,
     }
 
     if (result.ok)
-        LOG_INFO("[LuaReload] action={} from={} to={} workers={} result=ok",
+        gb::log::Info(std::source_location::current(), "[LuaReload] action={} from={} to={} workers={} result=ok",
                  action, result.from, result.to, result.workers.size());
     else
-        LOG_ERROR("[LuaReload] action={} from={} to={} workers={} result=fail error={}",
+        gb::log::Error(std::source_location::current(), "[LuaReload] action={} from={} to={} workers={} result=fail error={}",
                   action, result.from, result.to, result.workers.size(), result.error);
     return result;
 }
@@ -460,7 +460,7 @@ ReloadResult LuaReloadManager::Reload(bool dry_run, const std::vector<uint32_t>&
     {
         result.error = err;
         result.ok    = false;
-        LOG_ERROR("[LuaReload] action=reload scan failed: {}", err);
+        gb::log::Error(std::source_location::current(), "[LuaReload] action=reload scan failed: {}", err);
         return result;
     }
     auto snap_ptr = std::make_shared<Snapshot>(std::move(snap));
@@ -468,7 +468,7 @@ ReloadResult LuaReloadManager::Reload(bool dry_run, const std::vector<uint32_t>&
     if (auto init = EnsureInitialSnapshot(err); !init)
     {
         // 初始快照失败（启动时脚本目录不可读）时仍允许本次候选继续
-        LOG_WARN("[LuaReload] initial snapshot unavailable: {}", err);
+        gb::log::Warn(std::source_location::current(), "[LuaReload] initial snapshot unavailable: {}", err);
     }
 
     if (!CompileSnapshot(*snap_ptr, err))
@@ -484,7 +484,7 @@ ReloadResult LuaReloadManager::Reload(bool dry_run, const std::vector<uint32_t>&
             GetState().last_time   = NowText();
         }
         gb::metrics::Metrics::Instance().LuaReload().OnReload("fail");
-        LOG_ERROR("[LuaReload] action=reload to={} precheck failed: {}", result.to, result.error);
+        gb::log::Error(std::source_location::current(), "[LuaReload] action=reload to={} precheck failed: {}", result.to, result.error);
         return result;
     }
 
@@ -511,13 +511,13 @@ ReloadResult LuaReloadManager::Rollback(const std::vector<uint32_t>& only_worker
     if (!target)
     {
         result.error = "no last-good snapshot to rollback";
-        LOG_WARN("[LuaReload] action=rollback rejected: {}", result.error);
+        gb::log::Warn(std::source_location::current(), "[LuaReload] action=rollback rejected: {}", result.error);
         return result;
     }
     if (!CompileSnapshot(*target, err))
     {
         result.error = "rollback snapshot compile failed: " + err;
-        LOG_ERROR("[LuaReload] action=rollback: {}", result.error);
+        gb::log::Error(std::source_location::current(), "[LuaReload] action=rollback: {}", result.error);
         return result;
     }
     result = ApplySnapshot(target, false, only_workers, "rollback");
@@ -555,7 +555,7 @@ void LuaReloadManager::StartWatcher()
     // 无论是否开启 watch，都在启动阶段记录初始脚本快照（作为首次 reload 的 last-good）
     std::string err;
     if (auto init = EnsureInitialSnapshot(err); !init)
-        LOG_WARN("[LuaReload] initial snapshot unavailable: {}", err);
+        gb::log::Warn(std::source_location::current(), "[LuaReload] initial snapshot unavailable: {}", err);
 
     const auto cfg = GetConfig();
     if (!cfg.watch)
@@ -577,7 +577,7 @@ void LuaReloadManager::StartWatcher()
         std::chrono::steady_clock::time_point change_at{};
         bool pending = false;
 
-        LOG_INFO("[LuaReload] watcher started root={} interval_ms={} debounce_ms={}",
+        gb::log::Info(std::source_location::current(), "[LuaReload] watcher started root={} interval_ms={} debounce_ms={}",
                  root, cfg.watch_interval_ms, cfg.debounce_ms);
 
         while (!state.watcher_stop.load())
@@ -615,10 +615,10 @@ void LuaReloadManager::StartWatcher()
             }
 
             last_attempt_fp = last_seen_fp;
-            LOG_INFO("[LuaReload] change detected to={}", snap.ShortVersion());
+            gb::log::Info(std::source_location::current(), "[LuaReload] change detected to={}", snap.ShortVersion());
             Instance().Reload(false, {});
         }
-        LOG_INFO("[LuaReload] watcher stopped");
+        gb::log::Info(std::source_location::current(), "[LuaReload] watcher stopped");
     });
 }
 

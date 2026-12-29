@@ -12,6 +12,7 @@
 #include "common/test_common.h"
 
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log_config.h"
 #include "observability/admin_server.h"
 #include "observability/metrics.h"

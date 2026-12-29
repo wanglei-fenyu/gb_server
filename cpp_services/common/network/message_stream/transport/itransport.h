@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include "define/define.h"
+#include "network/asio_def.h"
 
 namespace gb
 {

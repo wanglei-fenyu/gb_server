@@ -1,6 +1,7 @@
 // 协程接口：查询/执行与事务（基于异步管道）。
 #include "pg_connection.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 #include "observability/metrics_facade.h"
 #include "observability/trace.h"

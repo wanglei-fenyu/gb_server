@@ -58,12 +58,12 @@ public:
         if (thread_count == 0)
         {
             metrics_.OnStarted(0); // 明确记录「未启用」，Prometheus 上能看到 0
-            LOG_INFO("ThreadPool disabled by config (0 threads), no thread created");
+            gb::log::Info(std::source_location::current(), "ThreadPool disabled by config (0 threads), no thread created");
             return;
         }
         if (thread_count > kMaxThreads)
         {
-            LOG_WARN("ThreadPool size {} exceeds max {}, clamped", thread_count, kMaxThreads);
+            gb::log::Warn(std::source_location::current(), "ThreadPool size {} exceeds max {}, clamped", thread_count, kMaxThreads);
             thread_count = kMaxThreads;
         }
 
@@ -72,14 +72,14 @@ public:
         for (size_t i = 0; i < thread_count; ++i)
         {
             threads_.emplace_back([this, i]() {
-                LOG_INFO("ThreadPool worker {} started", i);
+                gb::log::Info(std::source_location::current(), "ThreadPool worker {} started", i);
                 WorkerLoop();
-                LOG_INFO("ThreadPool worker {} stopped", i);
+                gb::log::Info(std::source_location::current(), "ThreadPool worker {} stopped", i);
             });
             thread_ids_.insert(threads_.back().get_id());
         }
         metrics_.OnStarted(thread_count);
-        LOG_INFO("ThreadPool initialized with {} threads", thread_count);
+        gb::log::Info(std::source_location::current(), "ThreadPool initialized with {} threads", thread_count);
     }
 
     /// 投递一个任务到线程池。
@@ -89,7 +89,7 @@ public:
         if (!running_)
         {
             metrics_.OnDiscarded();
-            LOG_WARN("ThreadPool not running, discarding task");
+            gb::log::Warn(std::source_location::current(), "ThreadPool not running, discarding task");
             return;
         }
         const size_t pending = pending_.fetch_add(1, std::memory_order_release) + 1;
@@ -113,7 +113,7 @@ public:
         threads_.clear();
         thread_ids_.clear();
         metrics_.OnStopped();
-        LOG_INFO("ThreadPool stopped");
+        gb::log::Info(std::source_location::current(), "ThreadPool stopped");
     }
 
     /// 当前待处理任务数。

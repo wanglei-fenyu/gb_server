@@ -1,4 +1,5 @@
 // 泛型异步命令（AsyncCall/AsyncEval）与 Lua 协程桥接（Await）注册。
+#include "log/log.h"
 #include "register_redis_internal.h"
 
 void RegisterRedisGeneric(sol::table& redis)
@@ -31,7 +32,7 @@ void RegisterRedisGeneric(sol::table& redis)
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) {
-            LOG_ERROR("[Redis] AsyncCall: no current worker");
+            gb::log::Error(std::source_location::current(), "[Redis] AsyncCall: no current worker");
             return;
         }
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
@@ -70,7 +71,7 @@ void RegisterRedisGeneric(sol::table& redis)
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) {
-            LOG_ERROR("[Redis] AsyncEval: no current worker");
+            gb::log::Error(std::source_location::current(), "[Redis] AsyncEval: no current worker");
             return;
         }
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
@@ -167,7 +168,7 @@ void RegisterRedisAwait(sol::table& redis)
     )") != LUA_OK)
     {
         const char* msg = lua_tostring(L, -1);
-        LOG_ERROR("[Redis] failed to register redis.Await / Sync sugar: {}",
+        gb::log::Error(std::source_location::current(), "[Redis] failed to register redis.Await / Sync sugar: {}",
                   msg ? msg : "unknown");
         lua_pop(L, 1);
     }

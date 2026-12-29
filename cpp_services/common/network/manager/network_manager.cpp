@@ -1,12 +1,11 @@
 ﻿#include "network_manager.h"
+#include "log/log.h"
 #include "network/io/server.h"
 #include "observability/metrics_facade.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 
-NAMESPACE_BEGIN(gb)
-
-size_t NetworkManager::CurrentWorkerSlot()
+namespace gb {size_t NetworkManager::CurrentWorkerSlot()
 {
     auto cur = WorkerManager::Instance()->GetCurWorker();
     if (!cur)
@@ -51,7 +50,7 @@ void NetworkManager::Init(HandleInterface* handleInterface)
 {
 	if (!handleInterface)
 	{
-        LOG_ERROR("handle interface is nullptr");
+        gb::log::Error(std::source_location::current(), "handle interface is nullptr");
         return;
 	}
     handleInterface->SetReceivedCallBack([this](const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size) {
@@ -159,7 +158,7 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 	auto worker = WorkerManager::Instance()->GetCurWorker();
 	if (!worker)
 	{
-		LOG_ERROR("RPC call must be made from a worker thread");
+		gb::log::Error(std::source_location::current(), "RPC call must be made from a worker thread");
 		return;
 	}
 
@@ -324,7 +323,7 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
             if (!worker)
             {
                 gb::metrics::Metrics::Instance().Messages().OnDropped("unknown_worker");
-                LOG_WARN("Response for unknown worker index: {}", worker_index);
+                gb::log::Warn(std::source_location::current(), "Response for unknown worker index: {}", worker_index);
                 return;
             }
 
@@ -367,7 +366,7 @@ void NetworkManager::SubmitOrBackpressure(const SessionPtr& session, RetryFn att
         pending.push_back(std::move(attempt));
         gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
         if (first)
-            LOG_WARN("Backpressure: session paused with pending message, paused count: {}", paused_sessions_.size());
+            gb::log::Warn(std::source_location::current(), "Backpressure: session paused with pending message, paused count: {}", paused_sessions_.size());
     }
 }
 
@@ -382,7 +381,7 @@ void NetworkManager::PauseSession(const SessionPtr& session)
         auto [it, inserted] = paused_sessions_.try_emplace(session);
         gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
         if (inserted)
-            LOG_WARN("Backpressure: session paused, paused count: {}", paused_sessions_.size());
+            gb::log::Warn(std::source_location::current(), "Backpressure: session paused, paused count: {}", paused_sessions_.size());
     }
 }
 
@@ -422,7 +421,7 @@ void NetworkManager::ResumeBackpressuredSessions()
     }
     gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
     if (resumed > 0)
-        LOG_INFO("Backpressure released: {} session(s) resumed, {} still pending", resumed, paused_sessions_.size());
+        gb::log::Info(std::source_location::current(), "Backpressure released: {} session(s) resumed, {} still pending", resumed, paused_sessions_.size());
 }
 
 void NetworkManager::Freeze()
@@ -453,7 +452,7 @@ void NetworkManager::Freeze()
     frozen_listen_tables_.store(listen_snapshot, std::memory_order_release);
     frozen_rpc_tables_.store(rpc_snapshot, std::memory_order_release);
     router_.Freeze();
-    LOG_INFO("NetworkManager frozen: {} listeners, {} RPC methods (per-worker tables)",
+    gb::log::Info(std::source_location::current(), "NetworkManager frozen: {} listeners, {} RPC methods (per-worker tables)",
              listeners, rpc_methods);
 }
 
@@ -488,7 +487,7 @@ void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPt
     if (!ReadMeta(buffer.get(), meta, meta_size))
     {
         gb::metrics::Metrics::Instance().Messages().OnDropped("invalid_meta");
-        LOG_ERROR("read meta failed! meta_size={}", meta_size);
+        gb::log::Error(std::source_location::current(), "read meta failed! meta_size={}", meta_size);
         if (session)
             session->ShutDown();
         return;
@@ -496,4 +495,4 @@ void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPt
 	Dispatch(session, buffer, meta, meta_size, data_size);
 }
 
-NAMESPACE_END
+}

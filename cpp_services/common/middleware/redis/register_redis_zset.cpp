@@ -1,4 +1,5 @@
 // Sorted Set 与 Key 管理异步命令注册。
+#include "log/log.h"
 #include "register_redis_internal.h"
 
 void RegisterRedisZSet(sol::table& redis)
@@ -325,7 +326,7 @@ void RegisterRedisKey(sol::table& redis)
     redis["AsyncPing"] = [](sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        LOG_INFO("[AsyncPing] entered: c={} w={}", static_cast<void*>(c), static_cast<void*>(w.get()));
+        gb::log::Info(std::source_location::current(), "[AsyncPing] entered: c={} w={}", static_cast<void*>(c), static_cast<void*>(w.get()));
         if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
         if (!c)
@@ -334,7 +335,7 @@ void RegisterRedisKey(sol::table& redis)
             return;
         }
         c->AsyncPing([bridge](RedisError ec, bool ok) {
-            LOG_INFO("[AsyncPing] callback fired, ec={} ok={}", ec ? ec.message : "none", ok);
+            gb::log::Info(std::source_location::current(), "[AsyncPing] callback fired, ec={} ok={}", ec ? ec.message : "none", ok);
             bridge->PostCbBool(std::move(ec), ok);
         });
     };

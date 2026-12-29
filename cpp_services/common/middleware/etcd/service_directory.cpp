@@ -48,14 +48,12 @@ bool ServiceDirectory::Start(std::string& err)
     etcd->AsyncLs(prefix_, [this](int ec, std::vector<std::string> keys) {
         OnListed(ec, std::move(keys));
     });
-    LOG_INFO("ServiceDirectory: watching {}", prefix_);
+    gb::log::Info(std::source_location::current(), "ServiceDirectory: watching {}", prefix_);
     return true;
 }
 
 void ServiceDirectory::Stop()
 {
-    if (!started_ && watch_id_ <= 0)
-        return;
     started_ = false;
     if (watch_id_ > 0)
     {
@@ -112,7 +110,7 @@ void ServiceDirectory::OnListed(int ec, std::vector<std::string> keys)
         return;
     if (ec != 0)
     {
-        LOG_WARN("ServiceDirectory: ls {} failed code={}（后续仅依赖 watch 事件）",
+        gb::log::Warn(std::source_location::current(), "ServiceDirectory: ls {} failed code={}（后续仅依赖 watch 事件）",
                  prefix_, ec);
         return;
     }
@@ -142,7 +140,7 @@ void ServiceDirectory::OnWatch(int64_t watch_id, int ec,
         return;
     if (ec != 0)
     {
-        LOG_WARN("ServiceDirectory: watch {} 结束 code={}（目录保持现有快照）",
+        gb::log::Warn(std::source_location::current(), "ServiceDirectory: watch {} 结束 code={}（目录保持现有快照）",
                  watch_id, ec);
         return;
     }

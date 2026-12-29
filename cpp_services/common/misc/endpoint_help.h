@@ -1,6 +1,7 @@
 #pragma once
 #include <string.h>
 #include "define/define.h"
+#include "network/asio_def.h"
 namespace gb
 {
 

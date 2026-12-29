@@ -1,4 +1,5 @@
 #pragma once
+#include "network/asio_def.h"
 // ============================================================================
 // tests/common/echo_client.h — 基于真实 MessageStream 的 TCP 测试客户端
 //

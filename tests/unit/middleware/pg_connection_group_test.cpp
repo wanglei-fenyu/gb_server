@@ -2,6 +2,7 @@
 // tests/unit/middleware/pg_connection_group_test.cpp — 连接组门面契约
 // 不连真实 PG：只验证连接对象管理、无健康连接时的转发行为与关闭语义。
 // ============================================================================
+#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include "middleware/postgres/db_value.h"

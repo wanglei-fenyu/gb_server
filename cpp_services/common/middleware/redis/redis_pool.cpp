@@ -1,3 +1,4 @@
+#include "network/asio_def.h"
 #include "redis_pool.h"
 #include "misc/process_io_context.h"
 #include "log/log.h"
@@ -32,19 +33,19 @@ bool RedisConnectionPool::Init(const RedisConfig& cfg)
 
         if (!ok)
         {
-            LOG_WARN("Redis pool connection [{}/{}] failed (will auto-reconnect in background): {}:{}",
+            gb::log::Warn(std::source_location::current(), "Redis pool connection [{}/{}] failed (will auto-reconnect in background): {}:{}",
                      i + 1, pool_size, cfg.host, cfg.port);
         }
         else
         {
-            LOG_INFO("Redis pool connection [{}/{}] connected: {}:{}/{}",
+            gb::log::Info(std::source_location::current(), "Redis pool connection [{}/{}] connected: {}:{}/{}",
                      i + 1, pool_size, cfg.host, cfg.port, cfg.db_index);
         }
         connections_.emplace_back(std::move(conn));
     }
 
     const int healthy = CountHealthy();
-    LOG_INFO("RedisConnectionPool initialized: {} connection(s), {} healthy",
+    gb::log::Info(std::source_location::current(), "RedisConnectionPool initialized: {} connection(s), {} healthy",
              pool_size, healthy);
 
     return healthy > 0;
@@ -69,13 +70,13 @@ void RedisConnectionPool::InitAsync(const RedisConfig& cfg)
         const int         idx  = i + 1;
         raw->ConnectAsync(cfg, [idx, pool_size, host, port, db](bool ok) {
             if (ok)
-                LOG_INFO("Redis pool connection [{}/{}] connected: {}:{}/{}", idx, pool_size, host, port, db);
+                gb::log::Info(std::source_location::current(), "Redis pool connection [{}/{}] connected: {}:{}/{}", idx, pool_size, host, port, db);
             else
-                LOG_WARN("Redis pool connection [{}/{}] failed (auto-reconnecting): {}:{}", idx, pool_size, host, port);
+                gb::log::Warn(std::source_location::current(), "Redis pool connection [{}/{}] failed (auto-reconnecting): {}:{}", idx, pool_size, host, port);
         });
         connections_.emplace_back(std::move(conn));
     }
-    LOG_INFO("RedisConnectionPool async init started: {} connection(s)", pool_size);
+    gb::log::Info(std::source_location::current(), "RedisConnectionPool async init started: {} connection(s)", pool_size);
 }
 
 void RedisConnectionPool::CloseAll()
@@ -87,7 +88,7 @@ void RedisConnectionPool::CloseAll()
             conn->Disconnect();
     }
     connections_.clear();
-    LOG_INFO("RedisConnectionPool closed all connections");
+    gb::log::Info(std::source_location::current(), "RedisConnectionPool closed all connections");
 }
 
 RedisConnection* RedisConnectionPool::GetConnection()

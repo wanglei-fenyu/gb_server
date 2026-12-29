@@ -232,7 +232,7 @@ std::size_t PendingReplyTable::Expire(int64_t now_ms, int64_t ttl_ms)
     const std::size_t before = pending_.size();
     for (auto it = pending_.begin(); it != pending_.end();)
     {
-        if (now_ms - it->second.created_ms > ttl_ms)
+        if (now_ms - it->second.created_ms >= ttl_ms)
             it = pending_.erase(it);
         else
             ++it;

@@ -46,7 +46,7 @@ bool AppTypeMgr::TryGetServerIpPort(APP_TYPE app_type,
 	auto* loader = gb::config::ConfigLoader::Instance();
 	if (!loader->Load(err))
 	{
-		LOG_ERROR("[Config] {}", err);
+		gb::log::Error(std::source_location::current(), "[Config] {}", err);
 		return false;
 	}
 
@@ -54,14 +54,14 @@ bool AppTypeMgr::TryGetServerIpPort(APP_TYPE app_type,
 	uint16_t    port = 0;
 	if (!loader->GetEndpoint(static_cast<int>(app_type), kind, loader->InstanceId(), ip, port, err))
 	{
-		LOG_ERROR("[Config] {}", err);
+		gb::log::Error(std::source_location::current(), "[Config] {}", err);
 		return false;
 	}
 	if (ip.empty() || port == 0)
 	{
 		err = "config.yml: 端点 " + GetAppName(app_type) + "/" +
 		      gb::config::EndpointKindName(kind) + " 的 ip 或端口为空";
-		LOG_ERROR("[Config] {}", err);
+		gb::log::Error(std::source_location::current(), "[Config] {}", err);
 		return false;
 	}
 	out = { ip, std::to_string(port) };

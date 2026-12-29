@@ -5,9 +5,7 @@
 #include "script/script.h"
 #include <memory>
 
-NAMESPACE_BEGIN(gb)
-
-/// 把 sol::function 从协程的 lua_State 迁移到 Worker 的主 lua_State。
+namespace gb {/// 把 sol::function 从协程的 lua_State 迁移到 Worker 的主 lua_State。
 /// 防止协程内捕获的回调稍后在 Worker 线程触发时产生冲突
 /// （coroutine.yield/resume 不兼容）。
 /// 与 register_redis.cpp 中 redis 的 LuaCbBridge 模式互为镜像。
@@ -31,4 +29,4 @@ inline sol::function BridgeCallback(sol::function func)
 /// 必须在 register_net() 创建全局 "net" 表之后调用。
 void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr);
 
-NAMESPACE_END
+}

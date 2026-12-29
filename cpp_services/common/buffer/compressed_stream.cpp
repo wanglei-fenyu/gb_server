@@ -1,3 +1,4 @@
+#include "log/net_log_help.h"
 #include "compressed_stream.h"
 #include "gzip_stream.h"
 #include "block_wrappers.h"
@@ -29,7 +30,7 @@ AbstractCompressedOutputStream* get_compressed_output_stream(google::protobuf::i
             return new LZ4OutputStream(ostream);
             break;
         default:
-            NET_CHECK(false);
+            netlog::check((false), "false");
             return nullptr;
     }
 }
@@ -48,7 +49,7 @@ AbstractCompressedInputStream* get_compressed_input_stream(google::protobuf::io:
             return new LZ4InputStream(istream);
             break;
         default:
-            NET_CHECK(false);
+            netlog::check((false), "false");
             return nullptr;
     }
 }

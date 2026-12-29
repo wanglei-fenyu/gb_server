@@ -1,6 +1,7 @@
 // ============================================================================
 // tests/unit/misc/misc_test.cpp — MD5 / 端点工具 / 字符串工具 / ResPath 测试
 // ============================================================================
+#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include "misc/endpoint_help.h"

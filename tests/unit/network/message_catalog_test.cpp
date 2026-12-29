@@ -136,7 +136,7 @@ messages:
         MessageCatalog cat;
         std::string err;
         REQUIRE(cat.Load(tmp.path.string(), err));
-        CHECK_FALSE(cat.ValidateRoutes({"game", "mail", "chat"}, err));
+        CHECK_FALSE(cat.ValidateRoutes({"game", "mail", "chat", "scene"}, err));
         CHECK(err.find(c.want) != std::string::npos);
     }
 }

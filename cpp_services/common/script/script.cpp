@@ -7,7 +7,7 @@ void Script::StackDump()
 	lua_State* L = this->lua_state();
 	int i;
 	int top = lua_gettop(L);
-	LOG_INFO("------start----- :{}",top);
+	gb::log::Info(std::source_location::current(), "------start----- :{}",top);
 
 	for (i = 1; i <= top; i++)
 	{
@@ -15,26 +15,26 @@ void Script::StackDump()
 		switch (t)
 		{
 		case LUA_TSTRING:
-			LOG_INFO("type:{} value:{}", lua_typename(L, t),lua_tostring(L, i));
+			gb::log::Info(std::source_location::current(), "type:{} value:{}", lua_typename(L, t),lua_tostring(L, i));
 			break;
 		case LUA_TBOOLEAN:
 		{
 			std::string _bool(lua_toboolean(L, i) ? "true" : "false");
-			LOG_INFO("type:{} value:{}",lua_typename(L, t),_bool.c_str());
+			gb::log::Info(std::source_location::current(), "type:{} value:{}",lua_typename(L, t),_bool.c_str());
 			break;
 		}
 		case LUA_TNUMBER:
-			LOG_INFO("type:{} value:{}",lua_typename(L, t),lua_tonumber(L, i));
+			gb::log::Info(std::source_location::current(), "type:{} value:{}",lua_typename(L, t),lua_tonumber(L, i));
 			break;
 		case LUA_TTABLE:
 			PrintTable(L, i);
 			break;
 		default:
-			LOG_INFO("type:{}", lua_typename(L, t));
+			gb::log::Info(std::source_location::current(), "type:{}", lua_typename(L, t));
 			break;
 		}
 	}
-	LOG_INFO("------end----");
+	gb::log::Info(std::source_location::current(), "------end----");
 }
 
 void Script::PrintTable(lua_State* pState, int index)
@@ -172,7 +172,7 @@ void Script::Load(std::string filename)
 {
 	this->safe_script_file(filename,[](lua_State*, sol::protected_function_result pfr) {
 		sol::error err = pfr;
-		LOG_ERROR("[LUA]: {}", err.what());
+		gb::log::Error(std::source_location::current(), "[LUA]: {}", err.what());
 		return pfr;
 	});
 }
@@ -204,5 +204,5 @@ bool Script::LoadFromMemory(const std::string& chunk_name, const std::string& co
 
 void OnScriptError(sol::error&& err)
 {
-	LOG_ERROR("[script error]: {}", err.what());
+	gb::log::Error(std::source_location::current(), "[script error]: {}", err.what());
 }

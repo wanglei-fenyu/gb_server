@@ -1,6 +1,7 @@
 #include "game_link_manager.h"
 
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 #include "network/io/session.h"
 #include "network/manager/network_manager.h"
@@ -47,10 +48,10 @@ void GameLinkManager::Start()
     // 回包（EchoMessage 等）与客户端消息共用同一套 Listen/Dispatch。
     gb::NetworkManager::Instance()->Init(client_.get());
     client_->SetConnnectCallBack([](const gb::SessionPtr& s) {
-        LOG_INFO("GameLinkManager: connected {}", s->remote_endpoint().address().to_string());
+        gb::log::Info(std::source_location::current(), "GameLinkManager: connected {}", s->remote_endpoint().address().to_string());
     });
     client_->SetCloseCallBack([](const gb::SessionPtr& s) {
-        LOG_WARN("GameLinkManager: link closed {}", s->remote_endpoint().address().to_string());
+        gb::log::Warn(std::source_location::current(), "GameLinkManager: link closed {}", s->remote_endpoint().address().to_string());
     });
 }
 
@@ -85,7 +86,7 @@ bool GameLinkManager::Send(int game_instance, const gb::Meta& meta,
         client_->Send(l.key, &meta, &msg);
         return true;
     }
-    LOG_WARN("GameLinkManager: game[{}] 不在本组链路表中，拒绝跨组转发", game_instance);
+    gb::log::Warn(std::source_location::current(), "GameLinkManager: game[{}] 不在本组链路表中，拒绝跨组转发", game_instance);
     return false;
 }
 
@@ -129,7 +130,7 @@ void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
             if (!session || session->is_closed())
             {
                 client_->Connect(link.key, link.addr);
-                LOG_INFO("GameLinkManager: group={} game[{}] 重连 -> {}",
+                gb::log::Info(std::source_location::current(), "GameLinkManager: group={} game[{}] 重连 -> {}",
                          group_, link.instance, link.addr);
             }
         }
@@ -156,13 +157,13 @@ void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
         if (removed.count(old.instance))
         {
             CloseSessionAsync(client_->GetSession(old.key));
-            LOG_INFO("GameLinkManager: group={} game[{}] 下线（etcd 键删除 / 租约过期）addr={}",
+            gb::log::Info(std::source_location::current(), "GameLinkManager: group={} game[{}] 下线（etcd 键删除 / 租约过期）addr={}",
                      group_, old.instance, old.addr);
         }
         else if (changed.count(old.instance))
         {
             CloseSessionAsync(client_->GetSession(old.key));
-            LOG_INFO("GameLinkManager: group={} game[{}] 地址变化 {} -> {}",
+            gb::log::Info(std::source_location::current(), "GameLinkManager: group={} game[{}] 地址变化 {} -> {}",
                      group_, old.instance, old.addr, changed_addr[old.instance]);
         }
     }
@@ -175,7 +176,7 @@ void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
         if (added.count(link.instance))
         {
             client_->Connect(link.key, link.addr);
-            LOG_INFO("GameLinkManager: group={} game[{}] 发现并连接 -> {}",
+            gb::log::Info(std::source_location::current(), "GameLinkManager: group={} game[{}] 发现并连接 -> {}",
                      group_, link.instance, link.addr);
             continue;
         }
@@ -188,7 +189,7 @@ void GameLinkManager::Sync(const std::vector<gb::ServiceInstance>& games)
         if (!session || session->is_closed())
         {
             client_->Connect(link.key, link.addr);
-            LOG_INFO("GameLinkManager: group={} game[{}] 重连 -> {}",
+            gb::log::Info(std::source_location::current(), "GameLinkManager: group={} game[{}] 重连 -> {}",
                      group_, link.instance, link.addr);
         }
     }

@@ -30,9 +30,7 @@ typedef struct __natsOptions natsOptions;
 typedef struct __natsSubscription natsSubscription;
 typedef struct __natsMsg natsMsg;
 
-NAMESPACE_BEGIN(gb)
-
-// ── 错误码 ───────────────────────────────────────────────────────
+namespace gb {// ── 错误码 ───────────────────────────────────────────────────────
 
 namespace NatsError {
     constexpr int OK              = 0;
@@ -445,4 +443,4 @@ private:
     std::unordered_map<std::string, std::shared_ptr<NatsShardSub>> sharded_subs_;
 };
 
-NAMESPACE_END
+}

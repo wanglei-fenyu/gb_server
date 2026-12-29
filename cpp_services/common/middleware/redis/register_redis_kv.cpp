@@ -1,4 +1,5 @@
 // 连接与 KV/Hash/List 异步命令注册。
+#include "log/log.h"
 #include "register_redis_internal.h"
 // ═══════════════════════════════════════════════════════════════════════
     // 异步回调接口
@@ -21,7 +22,7 @@ void RegisterRedisConnection(sol::table& redis)
         std::string err;
         if (!ParseConfig(cfg, config, err))
         {
-            LOG_ERROR("redis.Connect config invalid: {}", err);
+            gb::log::Error(std::source_location::current(), "redis.Connect config invalid: {}", err);
             return false;
         }
         EnsureRedisIoThread();

@@ -1,3 +1,4 @@
+#include "log/net_log_help.h"
 #include "server.h"
 #include "misc/endpoint_help.h"
 #include "observability/metrics_facade.h"
@@ -23,7 +24,7 @@ namespace gb
 
     _restart_listen_interval_ticks = _ticks_per_second * 3;
 
-    NETWORK_LOG("RpcServerImpl(): quota_in={}MB/s, quota_out={}MB/s, max_pending_buffer_size={}MB, keep_alive_time={}seconds",
+    netlog::info("RpcServerImpl(): quota_in={}MB/s, quota_out={}MB/s, max_pending_buffer_size={}MB, keep_alive_time={}seconds",
                 _slice_quota_in == -1 ? -1 : _slice_quota_in * _slice_count / (1024L * 1024L),
                 _slice_quota_out == -1 ? -1 : _slice_quota_out * _slice_count / (1024L * 1024L),
                 _max_pending_buffer_size / (1024L * 1024L),
@@ -51,7 +52,7 @@ bool ServerImpl::Start(std::string_view server_address)
     
     if (!ResolveAddress(_maintain_thread->GetIoContext(), std::string(server_address), &_listen_endpoint))
     {
-        NETWORK_LOG("Start(): resolve server address failed: {}", server_address);
+        netlog::info("Start(): resolve server address failed: {}", server_address);
         _maintain_thread.reset();
         _io_service_pool.reset();
         _flow_controller.reset();
@@ -62,29 +63,29 @@ bool ServerImpl::Start(std::string_view server_address)
     {
         _kcp_listener.reset(new KcpListener(_maintain_thread->GetIoContext(), _io_service_pool, _listen_endpoint));
         _kcp_listener->set_flow_controller(_flow_controller);
-        _kcp_listener->set_create_callback(asio_bind(&ServerImpl::OnCreated, shared_from_this(), _(1)));
-        _kcp_listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted, shared_from_this(), _(1)));
-        _kcp_listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), _(1), _(2)));
+        _kcp_listener->set_create_callback(std::bind(&ServerImpl::OnCreated, shared_from_this(), std::placeholders::_1));
+        _kcp_listener->set_accept_callback(std::bind(&ServerImpl::OnAccepted, shared_from_this(), std::placeholders::_1));
+        _kcp_listener->set_accept_fail_callback(std::bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), std::placeholders::_1, std::placeholders::_2));
         if (!_kcp_listener->start_listen())
         {
-            NETWORK_LOG("Start(): kcp listen failed: {}", server_address);
+            netlog::info("Start(): kcp listen failed: {}", server_address);
             _kcp_listener.reset();
             _maintain_thread.reset();
             _io_service_pool.reset();
             _flow_controller.reset();
             return false;
         }
-        NETWORK_LOG("Start(): kcp listen succeed: {}", server_address);
+        netlog::info("Start(): kcp listen succeed: {}", server_address);
     }
     else
     {
         _listener.reset(new Listener(_maintain_thread->GetIoContext(), _io_service_pool, _listen_endpoint, _options.transport_type));
-        _listener->set_create_callback(asio_bind(&ServerImpl::OnCreated, shared_from_this(), _(1)));
-        _listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted, shared_from_this(), _(1)));
-        _listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), _(1), _(2)));
+        _listener->set_create_callback(std::bind(&ServerImpl::OnCreated, shared_from_this(), std::placeholders::_1));
+        _listener->set_accept_callback(std::bind(&ServerImpl::OnAccepted, shared_from_this(), std::placeholders::_1));
+        _listener->set_accept_fail_callback(std::bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), std::placeholders::_1, std::placeholders::_2));
         if (!_listener->start_listen())
         {
-            NETWORK_LOG("Start(): listen failed: {}", server_address);
+            netlog::info("Start(): listen failed: {}", server_address);
             _listener.reset();
             _maintain_thread.reset();
             _io_service_pool.reset();
@@ -92,11 +93,11 @@ bool ServerImpl::Start(std::string_view server_address)
             return false;
         }
 
-        NETWORK_LOG("Start(): listen succeed:: {}", server_address);
+        netlog::info("Start(): listen succeed:: {}", server_address);
     }
     _timer_worker.reset(new TimerWorker(_maintain_thread->GetIoContext()));
     _timer_worker->set_time_duration(std::chrono::milliseconds(MAINTAIN_INTERVAL_IN_MS));
-    _timer_worker->set_work_routine(asio_bind(&ServerImpl::TimerMaintain, shared_from_this(), _(1)));
+    _timer_worker->set_work_routine(std::bind(&ServerImpl::TimerMaintain, shared_from_this(), std::placeholders::_1));
     _timer_worker->start();
     
     _is_runing = true;
@@ -181,7 +182,7 @@ void ServerImpl::ResetOptions(const ServerOptions& options)
         _flow_controller->reset_write_quota(_slice_quota_out == -1, _slice_quota_out);
     }
 
-    NETWORK_LOG("ResetOptions(): quota_in={}MB/s(old {}MB/s),\n quota_out={}MB/s(old {}MB/s),\n max_pending_buffer_size={}MB(old {}MB),\n keep_alive_time={}seconds(old {}seconds),\n max_connection_count={}(old {})",
+    netlog::info("ResetOptions(): quota_in={}MB/s(old {}MB/s),\n quota_out={}MB/s(old {}MB/s),\n max_pending_buffer_size={}MB(old {}MB),\n keep_alive_time={}seconds(old {}seconds),\n max_connection_count={}(old {})",
          _slice_quota_in == -1 ? -1 : _slice_quota_in * _slice_count / (1024L * 1024L),
          old_slice_quota_in == -1 ? -1 : old_slice_quota_in * _slice_count / (1024L * 1024L),
          _slice_quota_out == -1 ? -1 : _slice_quota_out * _slice_count / (1024L * 1024L),
@@ -241,30 +242,30 @@ bool ServerImpl::ReStartListenLocked()
             _kcp_listener->close();
         _kcp_listener.reset(new KcpListener(_io_service_pool, _listen_endpoint));
         _kcp_listener->set_flow_controller(_flow_controller);
-        _kcp_listener->set_create_callback(asio_bind(&ServerImpl::OnCreated, shared_from_this(), _(1)));
-        _kcp_listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted, shared_from_this(), _(1)));
-        _kcp_listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), _(1), _(2)));
+        _kcp_listener->set_create_callback(std::bind(&ServerImpl::OnCreated, shared_from_this(), std::placeholders::_1));
+        _kcp_listener->set_accept_callback(std::bind(&ServerImpl::OnAccepted, shared_from_this(), std::placeholders::_1));
+        _kcp_listener->set_accept_fail_callback(std::bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), std::placeholders::_1, std::placeholders::_2));
         if (!_kcp_listener->start_listen())
         {
-            NETWORK_LOG("Start(): kcp listen failed");
+            netlog::info("Start(): kcp listen failed");
             return false;
         }
-        NETWORK_LOG("Start(): kcp listen succeed");
+        netlog::info("Start(): kcp listen succeed");
         return true;
     }
 
     if (_listener)
         _listener->close();
     _listener.reset(new Listener(_io_service_pool, _listen_endpoint, _options.transport_type));
-    _listener->set_create_callback(asio_bind(&ServerImpl::OnCreated, shared_from_this(), _(1)));
-    _listener->set_accept_callback(asio_bind(&ServerImpl::OnAccepted, shared_from_this(), _(1)));
-    _listener->set_accept_fail_callback(asio_bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), _(1), _(2)));
+    _listener->set_create_callback(std::bind(&ServerImpl::OnCreated, shared_from_this(), std::placeholders::_1));
+    _listener->set_accept_callback(std::bind(&ServerImpl::OnAccepted, shared_from_this(), std::placeholders::_1));
+    _listener->set_accept_fail_callback(std::bind(&ServerImpl::OnAcceptedFailed, shared_from_this(), std::placeholders::_1, std::placeholders::_2));
     if (!_listener->start_listen())
     {
-        NETWORK_LOG("Start(): listen failed");
+        netlog::info("Start(): listen failed");
         return false;
     }
-    NETWORK_LOG("Start(): listen succeed");
+    netlog::info("Start(): listen succeed");
     return true;
 }
 
@@ -291,8 +292,8 @@ void ServerImpl::SetCloseCallBack(Session::session_closed_callback_t callback)
 void ServerImpl::OnCreated(const SessionPtr& session)
 {
     session->set_flow_controller(_flow_controller);
-    session->set_received_callback(asio_bind(&ServerImpl::OnReceived, shared_from_this(), _(1), _(2), _(3), _(4)));
-    session->set_closed_callback(asio_bind(&ServerImpl::OnClosed, shared_from_this(), _(1)));
+    session->set_received_callback(std::bind(&ServerImpl::OnReceived, shared_from_this(), std::placeholders::_1, std::placeholders::_2, std::placeholders::_3, std::placeholders::_4));
+    session->set_closed_callback(std::bind(&ServerImpl::OnClosed, shared_from_this(), std::placeholders::_1));
 
     if (_options.transport_type == TRANSPORT_TYPE::SSL)
     {
@@ -336,7 +337,7 @@ void ServerImpl::OnAccepted(const SessionPtr& session)
 
 void ServerImpl::OnAcceptedFailed(NET_ErrorCode error_code, const std::string_view reason)
 {
-    NETWORK_LOG("OnAcceptedFailed(): code={}, reason={}", static_cast<int>(error_code), std::string(reason));
+    netlog::info("OnAcceptedFailed(): code={}, reason={}", static_cast<int>(error_code), std::string(reason));
 }
 
 void ServerImpl::OnReceived(const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size)

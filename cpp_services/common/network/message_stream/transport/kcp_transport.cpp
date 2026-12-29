@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "kcp_transport.h"
 #include <cstring>
 #include "network/message_stream/byte_stream.h"
@@ -29,13 +31,13 @@ KcpTransport::KcpTransport(ByteStream* host, IoService& ios, uint32_t conv)
     , _placeholder_socket(ios)
 {
     _host = host;
-    RESOURCE_COUNTER_INC(KcpTransport);
+    gb::ResourceCounterInc<gb::resource_tag::KcpTransport>();
 }
 
 KcpTransport::~KcpTransport()
 {
     close();
-    RESOURCE_COUNTER_DEC(KcpTransport);
+    gb::ResourceCounterDec<gb::resource_tag::KcpTransport>();
 }
 
 void KcpTransport::async_connect(const Endpoint& remote_endpoint)
@@ -230,7 +232,7 @@ void KcpTransport::OnReceive(const Error_code& ec, std::size_t bytes_transferred
     {
         if (ec != Asio::error::operation_aborted)
         {
-            NETWORK_LOG("kcp recv error: {}", ec.message());
+            netlog::info("kcp recv error: {}", ec.message());
         }
         StartReceive();
         return;
@@ -239,7 +241,7 @@ void KcpTransport::OnReceive(const Error_code& ec, std::size_t bytes_transferred
     int ret = ikcp_input(_kcp, buf->data(), static_cast<long>(bytes_transferred));
     if (ret < 0)
     {
-        NETWORK_LOG("ikcp_input failed: {}", ret);
+        netlog::info("ikcp_input failed: {}", ret);
     }
 
     DrainInput();
@@ -326,7 +328,7 @@ int KcpTransport::SendUdp(const char* buf, int len)
     _socket->send_to(Asio::buffer(buf, len), _remote_udp_endpoint, 0, ec);
     if (ec && ec != Asio::error::would_block)
     {
-        NETWORK_LOG("kcp send_to failed: {}", ec.message());
+        netlog::info("kcp send_to failed: {}", ec.message());
     }
     // 非阻塞 socket 发送缓冲满(would_block)时丢包,由 KCP 重传兜底
     return len;
@@ -382,7 +384,7 @@ void KcpTransport::HandleInput(const char* buf, int len)
     int ret = ikcp_input(_kcp, buf, len);
     if (ret < 0)
     {
-        NETWORK_LOG("ikcp_input failed: {}", ret);
+        netlog::info("ikcp_input failed: {}", ret);
     }
     DrainInput();
 }

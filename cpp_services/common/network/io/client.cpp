@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "client.h"
 #include "misc/endpoint_help.h"
 namespace gb
@@ -21,7 +23,7 @@ namespace gb
 	 _max_pending_buffer_size = std::max(0L, _options.max_pending_buffer_size * 1024L * 1024L);
 	 _keep_alive_ticks = _options.keep_alive_time == -1 ? -1 : std::max(1, _options.keep_alive_time) * _ticks_per_second;
 	
-	 NETWORK_LOG("RpcClientImpl(): quota_in={}MB/s, quota_out={}MB/s, max_pending_buffer_size={}MB, keep_alive_time={}seconds",
+	 netlog::info("RpcClientImpl(): quota_in={}MB/s, quota_out={}MB/s, max_pending_buffer_size={}MB, keep_alive_time={}seconds",
             _slice_quota_in == -1 ? -1 : _slice_quota_in * _slice_count / (1024L * 1024L),
             _slice_quota_out == -1 ? -1 : _slice_quota_out * _slice_count / (1024L * 1024L),
             _max_pending_buffer_size / (1024L * 1024L),
@@ -50,11 +52,11 @@ void ClientImpl::Start()
 
 	_timer_worker.reset(new TimerWorker(_maintain_thread->GetIoContext()));
     _timer_worker->set_time_duration(std::chrono::milliseconds(MAINTAIN_INTERVAL_IN_MS));
-    _timer_worker->set_work_routine(asio_bind(&ClientImpl::TimerMaintain, shared_from_this(), _(1)));
+    _timer_worker->set_work_routine(std::bind(&ClientImpl::TimerMaintain, shared_from_this(), std::placeholders::_1));
     _timer_worker->start();
 
     _is_runing = true;
-    NETWORK_LOG("Start(): client started");
+    netlog::info("Start(): client started");
 }
 
 void ClientImpl::Stop()
@@ -80,7 +82,7 @@ void ClientImpl::Stop()
     _flow_controller.reset();
    
 
-    NETWORK_LOG("Stop(): client stop");
+    netlog::info("Stop(): client stop");
 }
 
 gb::ClientOptions ClientImpl::GetOptions()
@@ -155,7 +157,7 @@ void ClientImpl::ResetOptions(const ClientOptions& options)
             session->set_max_pending_buffer_size(_max_pending_buffer_size);
         }
     }
-    NETWORK_LOG("ResetOptions(): quota_in={}MB/s(old {}MB/s), quota_out={}MB/s(old {}MB/s), max_pending_buffer_size={}MB(old {}MB), keep_alive_time={}seconds(old {}seconds)",
+    netlog::info("ResetOptions(): quota_in={}MB/s(old {}MB/s), quota_out={}MB/s(old {}MB/s), max_pending_buffer_size={}MB(old {}MB), keep_alive_time={}seconds(old {}seconds)",
             _slice_quota_in == -1 ? -1 : _slice_quota_in * _slice_count / (1024L * 1024L),
             old_slice_quota_in == -1 ? -1 : old_slice_quota_in * _slice_count / (1024L * 1024L),
             _slice_quota_out == -1 ? -1 : _slice_quota_out * _slice_count / (1024L * 1024L),
@@ -197,9 +199,9 @@ gb::SessionPtr ClientImpl::FindOrCreateStream(const Endpoint& remote_endpoint)
             session->set_max_pending_buffer_size(_max_pending_buffer_size);
             session->reset_ticks(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - _epoch_time).count(), true);
             session->set_connect_timeout(_options.connect_timeout);
-            session->set_closed_callback(asio_bind(&ClientImpl::OnClosed, shared_from_this(), _(1)));
-            session->set_connected_callback(asio_bind(&ClientImpl::OnConnected, shared_from_this(), _(1)));
-            session->set_received_callback(asio_bind(&ClientImpl::OnReceived, shared_from_this(), _(1),_(2),_(3),_(4)));
+            session->set_closed_callback(std::bind(&ClientImpl::OnClosed, shared_from_this(), std::placeholders::_1));
+            session->set_connected_callback(std::bind(&ClientImpl::OnConnected, shared_from_this(), std::placeholders::_1));
+            session->set_received_callback(std::bind(&ClientImpl::OnReceived, shared_from_this(), std::placeholders::_1,std::placeholders::_2,std::placeholders::_3,std::placeholders::_4));
             session->set_no_delay(_options.no_delay);
 
             if (_options.transport_type == TRANSPORT_TYPE::SSL)
@@ -424,7 +426,7 @@ void Client::Send(uint64_t key, Meta* meta)
     if (session)
         session->Send(meta);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::Send(uint64_t key, const Meta* meta, const google::protobuf::Message* message)
@@ -433,7 +435,7 @@ void Client::Send(uint64_t key, const Meta* meta, const google::protobuf::Messag
     if (session)
         session->Send(meta,message);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::Send(uint64_t key, const Meta* meta, const std::vector<uint8_t>& data)
@@ -442,7 +444,7 @@ void Client::Send(uint64_t key, const Meta* meta, const std::vector<uint8_t>& da
     if (session)
         session->Send(meta,data);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::Send(uint64_t key, const Meta* meta, std::string_view data)
@@ -451,7 +453,7 @@ void Client::Send(uint64_t key, const Meta* meta, std::string_view data)
     if (session)
         session->Send(meta,data);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::Send(uint64_t key, const Meta* meta, const char* data, std::size_t size)
@@ -460,7 +462,7 @@ void Client::Send(uint64_t key, const Meta* meta, const char* data, std::size_t 
     if (session)
         session->Send(meta,data,size);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::Send(uint64_t key, const Meta* meta, const ReadBufferPtr& buffer)
@@ -469,7 +471,7 @@ void Client::Send(uint64_t key, const Meta* meta, const ReadBufferPtr& buffer)
     if (session)
         session->Send(meta,buffer);
     else
-        NETWORK_LOG("session is null")
+        netlog::info("session is null");
 }
 
 void Client::SetReceivedCallBack(Session::session_received_callback_t callback)

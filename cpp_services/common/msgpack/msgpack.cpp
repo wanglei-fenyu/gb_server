@@ -1,7 +1,5 @@
 ﻿#include "msgpack.hpp"
-NAMESPACE_BEGIN(gb::msgpack)
-
-std::vector<uint8_t> pack(sol::variadic_args& args)
+namespace gb::msgpack {std::vector<uint8_t> pack(sol::variadic_args& args)
 {
 	auto packer = Packer{};
 	for (int i = 0; i < args.size(); ++i)
@@ -109,4 +107,4 @@ sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& da
 	return ret;
 }
 
-NAMESPACE_END
+}

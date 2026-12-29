@@ -333,7 +333,7 @@ TEST_CASE("mongo lua_bson: 各 BSON 类型转 Lua 与错误输入", "[unit][mong
         kvp("bin", bsoncxx::types::b_binary{bsoncxx::binary_sub_type::k_binary, 3,
                                             reinterpret_cast<const uint8_t*>("abc")}),
         kvp("re", bsoncxx::types::b_regex{"^a.*", "i"}),
-        kvp("ts", bsoncxx::types::b_timestamp{42, 7}),
+        kvp("ts", bsoncxx::types::b_timestamp{7, 42}), // {increment, timestamp}
         kvp("i32", bsoncxx::types::b_int32{123}),
         kvp("nil", bsoncxx::types::b_null{}));
 

@@ -377,7 +377,7 @@ enum class TRANSPORT_TYPE : int8_t
 - 证书配置：
   - 服务端 `ServerOptions.ssl_cert_file` + `ssl_key_file`（证书链 + 私钥，`use_certificate_chain_file` + `use_private_key_file`）；
   - 客户端 `ClientOptions.ssl_ca_file`（CA 证书，`load_verify_file` + `verify_peer` 校验服务端证书链）。
-- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`NET_LOG_ERROR` 记录 `handshake error`，见模块十）。自签名测试证书**不入库**，用 `tools/gen_dev_certs.sh`（Windows：`tools\gen_dev_certs.bat`）生成到 `resource/ssl/`（ca/server/client × .crt/.key，默认 825 天，见 `resource/ssl/README.md`）。
+- ⚠️ 服务端证书必须由客户端信任的 CA 签发且**在有效期内**——证书过期/链不匹配时握手失败（`netlog::error` 记录 `handshake error`，见模块十）。自签名测试证书**不入库**，用 `tools/gen_dev_certs.sh`（Windows：`tools\gen_dev_certs.bat`）生成到 `resource/ssl/`（ca/server/client × .crt/.key，默认 825 天，见 `resource/ssl/README.md`）。
 
 ## KCP（可靠 UDP）
 
@@ -566,7 +566,7 @@ local tbl = net.ParseMeta(meta_bytes)
 ```cpp
 // C++ — 处理器直接接收解包后的 protobuf 消息（框架自动按 protoName 反序列化）
 void OnEnterScene(TestMsg& msg) {
-    LOG_INFO("enter scene, index:{}", msg.index());
+    gb::log::Info(std::source_location::current(), "enter scene, index:{}", msg.index());
 }
 
 // C++ — 注册消息处理（必须在目标 Worker 线程内注册）
@@ -1065,21 +1065,23 @@ timer.UnRegister(id)                                     -- 反注册
 spdlog 封装 `GbLog`：支持异步模式、控制台/文件输出、按大小轮转，落盘规则为
 `logs/<服务名>/<服务名><实例号>_<YYYYMMDD_HHMMSS>.log`（详见 [cpp_services/common/log/README.md](../cpp_services/common/log/README.md)）。
 
-| 宏 | 级别 |
+| 函数（`gb::log::`） | 级别 |
 |---|---|
-| `LOG_DEBUG` / `LOG_INFO` | 调试 / 信息 |
-| `LOG_WARN` | 警告 |
-| `LOG_ERROR` / `LOG_CRITI` | 错误 / 致命 |
+| `Debug` / `Info` | 调试 / 信息 |
+| `Warn` | 警告 |
+| `Error` / `Criti` | 错误 / 致命 |
 
 ```cpp
-LOG_INFO("player {} enter scene {}", player_id, scene_id);   // fmt 风格变参
+// fmt 风格变参；调用位置经 std::source_location::current() 传入
+gb::log::Info(std::source_location::current(), "player {} enter scene {}", player_id, scene_id);
 ```
 
 Lua 侧 `log.Info/Error/Warning` 自动携带 `文件:行号`（通过 `debug.getinfo` 定位）。
 
-## CHECK 断言
+## 断言日志
 
-`CHECK(expr)` / `CHECK_EQ/NE/LT/LE/GT/GE` — 失败记录错误日志，**不终止进程**（发布环境可用）。
+`gb::log::Check(cond, "expr", std::source_location::current())` 与网络层的 `netlog::check(cond, "expr")` —
+失败记录错误日志，**不终止进程**（发布环境可用）；此前 `CHECK*` 宏与 Catch2 的 `CHECK` 冲突问题已随宏移除而消失。
 
 ## 错误码
 

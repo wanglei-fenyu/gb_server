@@ -1,4 +1,5 @@
 // Redis Lua API 注册入口：按命令组调用各注册函数。
+#include "log/log.h"
 #include "register_redis_internal.h"
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -18,5 +19,5 @@ void register_redis(std::shared_ptr<Script>& scriptPtr)
     RegisterRedisGeneric(redis);
     RegisterRedisAwait(redis);
 
-    LOG_INFO("Redis Lua API registered (async + await)");
+    gb::log::Info(std::source_location::current(), "Redis Lua API registered (async + await)");
 }

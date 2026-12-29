@@ -45,7 +45,7 @@ bool GameDiscovery::Start(std::string& err)
     etcd->AsyncLs(prefix, [this](int ec, std::vector<std::string> keys) {
         OnListed(ec, std::move(keys));
     });
-    LOG_INFO("GameDiscovery: watching {} (group={})", prefix, group_);
+    gb::log::Info(std::source_location::current(), "GameDiscovery: watching {} (group={})", prefix, group_);
     return true;
 }
 
@@ -68,7 +68,7 @@ void GameDiscovery::OnListed(int ec, std::vector<std::string> keys)
         return;
     if (ec != 0)
     {
-        LOG_WARN("GameDiscovery: ls {} failed code={}（后续仅依赖 watch 事件）",
+        gb::log::Warn(std::source_location::current(), "GameDiscovery: ls {} failed code={}（后续仅依赖 watch 事件）",
                  Prefix(), ec);
         return;
     }
@@ -99,7 +99,7 @@ void GameDiscovery::OnWatch(int64_t watch_id, int ec,
         return;
     if (ec != 0)
     {
-        LOG_WARN("GameDiscovery: watch {} 结束 code={}（链路表保持现状）", watch_id, ec);
+        gb::log::Warn(std::source_location::current(), "GameDiscovery: watch {} 结束 code={}（链路表保持现状）", watch_id, ec);
         return;
     }
     if (events.empty())

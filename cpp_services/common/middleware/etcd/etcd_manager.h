@@ -2,6 +2,7 @@
 #include "misc/singleton.h"
 #include "network/rpc/executor.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include <async_simple/coro/Lazy.h>
 #include <atomic>
 #include <cstdint>
@@ -23,9 +24,7 @@ class Watcher;
 class KeepAlive;
 }
 
-NAMESPACE_BEGIN(gb)
-
-// ── 错误码 ─────────────────────────────────────────────────────────────
+namespace gb {// ── 错误码 ─────────────────────────────────────────────────────────────
 // 对齐 etcd-cpp-apiv3 的 error code（见 etcdv3::action_constants）：
 //   0     = 成功
 //   5     = gRPC NOT_FOUND（键不存在）
@@ -275,4 +274,4 @@ private:
     Asio::thread_pool op_pool_{1};
 };
 
-NAMESPACE_END
+}

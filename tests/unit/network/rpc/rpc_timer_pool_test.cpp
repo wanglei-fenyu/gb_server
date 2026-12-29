@@ -1,6 +1,7 @@
 // ============================================================================
 // tests/unit/network/rpc/rpc_timer_pool_test.cpp — IO 线程 timer 池
 // ============================================================================
+#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include "network/rpc/rpc_timer_pool.h"

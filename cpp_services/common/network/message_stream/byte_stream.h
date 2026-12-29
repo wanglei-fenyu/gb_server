@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "network/message_stream/transport/itransport.h"
 
 

@@ -170,7 +170,7 @@ bool EtcdLoadReporter::Report(std::string& err)
     if (!registry_->UpdateLoad(load, capacity_, err))
         return false;
     last_reported_ = load;
-    LOG_INFO("EtcdLoadReporter: load={} capacity={}", load, capacity_);
+    gb::log::Info(std::source_location::current(), "EtcdLoadReporter: load={} capacity={}", load, capacity_);
     return true;
 }
 

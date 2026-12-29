@@ -17,7 +17,7 @@ constexpr std::size_t kMinAdminTokenLength = 16;
 bool Fail(std::string& err, const std::string& message)
 {
     err = message;
-    LOG_ERROR("[Config] {}", err);
+    gb::log::Error(std::source_location::current(), "[Config] {}", err);
     return false;
 }
 

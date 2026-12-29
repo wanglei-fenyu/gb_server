@@ -160,7 +160,7 @@ private:
 
 static void register_log(std::shared_ptr<Script>& scriptPtr)
 {
-    auto logger = spdlog::get(LOG_NAME);
+    auto logger = spdlog::get(gb::log::kLoggerName);
     if (!logger)
         return;
     static thread_local LuaSourceCache lua_files;

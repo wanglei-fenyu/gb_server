@@ -1,19 +1,22 @@
-#pragma once 
-#include "define/define.h"
+#pragma once
+// ============================================================================
+// common/misc/timer_help.h — steady_clock 时长换算（原 CHRONO_* 宏改为函数模板）
+// ============================================================================
 #include <chrono>
 
-#ifdef USE_STANDALONE_ASIO
+namespace gb::time_detail
+{
 
-#	define CHRONO_SECOND(std_duration) std::chrono::duration_cast<std::chrono::seconds>(std_duration)
-#   define CHRONO_MICROSECONDS(std_duration) std::chrono::duration_cast<std::chrono::microseconds>(std_duration)
+template <typename Duration>
+inline std::chrono::seconds ToSeconds(const Duration& d)
+{
+    return std::chrono::duration_cast<std::chrono::seconds>(d);
+}
 
-#else
-#	define CHRONO_SECOND(std_duration) boost::posix_time::seconds(std::chrono::duration_cast<std::chrono::seconds>(std_duration).count())
-#   define CHRONO_MICROSECONDS(std_duration) boost::posix_time::microseconds(std::chrono::duration_cast<std::chrono::microseconds>(std_duration).count())
+template <typename Duration>
+inline std::chrono::microseconds ToMicroseconds(const Duration& d)
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(d);
+}
 
-#endif
-
-
-
-
-
+} // namespace gb::time_detail

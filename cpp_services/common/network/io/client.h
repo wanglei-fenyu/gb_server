@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "network/asio_def.h"
 #include "network/io/session.h"
 #include "network/io/timer_worker.h"
 #include "network/io/io_service_pool.h"
@@ -118,7 +119,8 @@ private:
     Session::session_received_callback_t  _received_callback;
     Session::session_connected_callback_t _connected_callback; 
     Session::session_closed_callback_t    _close_callback;
-    NON_COPYABLE(ClientImpl);
+    ClientImpl(const ClientImpl&) = delete;
+    ClientImpl& operator=(const ClientImpl&) = delete;
 };
 
 

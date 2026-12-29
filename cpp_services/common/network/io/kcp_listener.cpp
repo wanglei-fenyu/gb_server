@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "kcp_listener.h"
 #include "misc/endpoint_help.h"
 #include <ikcp.h>
@@ -45,7 +47,7 @@ void KcpListener::close()
         _kcp_map.clear();
     }
 
-    NETWORK_LOG("kcp listener closed: {}", EndpointToString(_endpoint));
+    netlog::info("kcp listener closed: {}", EndpointToString(_endpoint));
 }
 
 bool KcpListener::is_close()
@@ -80,7 +82,7 @@ bool KcpListener::start_listen()
     _socket->open(Asio::ip::udp::v4(), ec);
     if (ec)
     {
-        NETWORK_LOG("kcp start_listen(): open failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("kcp start_listen(): open failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
 
@@ -88,7 +90,7 @@ bool KcpListener::start_listen()
     _socket->bind(Asio::ip::udp::endpoint(_endpoint.address(), _endpoint.port()), ec);
     if (ec)
     {
-        NETWORK_LOG("kcp start_listen(): bind failed: {}: {}", EndpointToString(_endpoint), ec.message());
+        netlog::info("kcp start_listen(): bind failed: {}: {}", EndpointToString(_endpoint), ec.message());
         return false;
     }
     _socket->non_blocking(true);
@@ -96,7 +98,7 @@ bool KcpListener::start_listen()
     _is_closed.store(false);
     StartReceive();
 
-    NETWORK_LOG("kcp start_listen(): listen succeed: {}", EndpointToString(_endpoint));
+    netlog::info("kcp start_listen(): listen succeed: {}", EndpointToString(_endpoint));
     return true;
 }
 

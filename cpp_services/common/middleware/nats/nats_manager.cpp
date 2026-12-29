@@ -1,9 +1,8 @@
 // 生命周期与连接：构造/析构、Connect/Disconnect、连接状态回调、Inbox 辅助。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ── Inbox 辅助 ────────────────────────────────────────────────────
+namespace gb {// ── Inbox 辅助 ────────────────────────────────────────────────────
 
 bool NatsManager::IsNatsInbox(const std::string& subject)
 {
@@ -43,37 +42,37 @@ NatsManager::~NatsManager()
 
 void NatsManager::OnNatsDisconnected(natsConnection* /*nc*/, void* /*closure*/)
 {
-    LOG_WARN("[NatsManager] connection lost, auto-reconnecting...");
+    gb::log::Warn(std::source_location::current(), "[NatsManager] connection lost, auto-reconnecting...");
     gb::metrics::Metrics::Instance().Nats().OnDisconnected();
 }
 
 void NatsManager::OnNatsReconnected(natsConnection* /*nc*/, void* /*closure*/)
 {
-    LOG_INFO("[NatsManager] reconnected");
+    gb::log::Info(std::source_location::current(), "[NatsManager] reconnected");
     gb::metrics::Metrics::Instance().Nats().OnReconnected();
 }
 
 void NatsManager::OnNatsClosed(natsConnection* /*nc*/, void* /*closure*/)
 {
-    LOG_ERROR("[NatsManager] connection closed");
+    gb::log::Error(std::source_location::current(), "[NatsManager] connection closed");
     gb::metrics::Metrics::Instance().Nats().SetConnected(false);
 }
 
 int NatsManager::Connect(const std::string& url)
 {    if (connected_.load(std::memory_order_acquire))
     {
-        LOG_WARN("[NatsManager] already connected");
+        gb::log::Warn(std::source_location::current(), "[NatsManager] already connected");
         return 0;
     }
 
     if (natsOptions_Create(&opts_) != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] failed to create options");
+        gb::log::Error(std::source_location::current(), "[NatsManager] failed to create options");
         return -1;
     }
     if (natsOptions_SetURL(opts_, url.c_str()) != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] failed to set URL: {}", url);
+        gb::log::Error(std::source_location::current(), "[NatsManager] failed to set URL: {}", url);
         natsOptions_Destroy(opts_);
         opts_ = nullptr;
         return -1;
@@ -91,7 +90,7 @@ int NatsManager::Connect(const std::string& url)
     natsStatus s = natsConnection_Connect(&conn_, opts_);
     if (s != NATS_OK)
     {
-        LOG_ERROR("[NatsManager] failed to connect to {}: {}",
+        gb::log::Error(std::source_location::current(), "[NatsManager] failed to connect to {}: {}",
                   url, natsStatus_GetText(s));
         natsOptions_Destroy(opts_);
         opts_  = nullptr;
@@ -101,7 +100,7 @@ int NatsManager::Connect(const std::string& url)
 
     connected_.store(true, std::memory_order_release);
     gb::metrics::Metrics::Instance().Nats().SetConnected(true);
-    LOG_INFO("[NatsManager] connected to {}", url);
+    gb::log::Info(std::source_location::current(), "[NatsManager] connected to {}", url);
     return 0;
 }
 
@@ -148,7 +147,7 @@ void NatsManager::Disconnect()
         tls.pending.clear();
     }
 
-    LOG_INFO("[NatsManager] disconnected");
+    gb::log::Info(std::source_location::current(), "[NatsManager] disconnected");
 }
 
-NAMESPACE_END
+}

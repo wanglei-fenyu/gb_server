@@ -72,7 +72,7 @@ struct LuaMongoBridge
             if (!res.valid())
             {
                 sol::error e = res;
-                LOG_ERROR("[MongoDB] lua callback error: {}", e.what());
+                gb::log::Error(std::source_location::current(), "[MongoDB] lua callback error: {}", e.what());
             }
         });
     }
@@ -851,13 +851,13 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         std::string err;
         if (!ParseLuaConfig(cfg, c, err))
         {
-            LOG_ERROR("[MongoDB] mongo.Connect config invalid: {}", err);
+            gb::log::Error(std::source_location::current(), "[MongoDB] mongo.Connect config invalid: {}", err);
             return false;
         }
         std::string init_err;
         if (!gb::MongoManager::Instance()->Init(c, init_err))
         {
-            LOG_ERROR("[MongoDB] mongo.Connect failed: {}", init_err);
+            gb::log::Error(std::source_location::current(), "[MongoDB] mongo.Connect failed: {}", init_err);
             return false;
         }
         return true;
@@ -901,7 +901,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         ArgReader a{L, va, {}};
         if (va.size() < 2 || !a.IsType(va.size() - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncInsertOne expects (coll, doc, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncInsertOne expects (coll, doc, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(va.size() - 1));
@@ -941,7 +941,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncInsertMany expects (coll, docs, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncInsertMany expects (coll, docs, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -996,7 +996,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncFindOne expects (coll, filter, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncFindOne expects (coll, filter, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1058,7 +1058,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncFind expects (coll, filter, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncFind expects (coll, filter, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1125,7 +1125,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncAggregate expects (coll, pipeline, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncAggregate expects (coll, pipeline, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1184,7 +1184,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncCount expects (coll, filter, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncCount expects (coll, filter, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1224,7 +1224,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncUpdateOne expects (coll, filter, update, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncUpdateOne expects (coll, filter, update, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1283,7 +1283,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncUpdateMany expects (coll, filter, update, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncUpdateMany expects (coll, filter, update, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1342,7 +1342,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR(
+            gb::log::Error(std::source_location::current(), 
                 "[MongoDB] AsyncReplaceOne expects (coll, filter, replacement, [opts], callback)");
             return;
         }
@@ -1397,7 +1397,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncUpsert expects (coll, filter, update, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncUpsert expects (coll, filter, update, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1441,7 +1441,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncDeleteOne expects (coll, filter, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncDeleteOne expects (coll, filter, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1480,7 +1480,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncDeleteMany expects (coll, filter, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncDeleteMany expects (coll, filter, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1519,7 +1519,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncRunCommand expects (cmd, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncRunCommand expects (cmd, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1565,7 +1565,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncCreateIndex expects (coll, keys, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncCreateIndex expects (coll, keys, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1626,7 +1626,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncCreateIndexes expects (coll, specs, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncCreateIndexes expects (coll, specs, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1668,7 +1668,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncDropIndex expects (coll, name, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncDropIndex expects (coll, name, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1710,7 +1710,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 1 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncListIndexes expects (coll, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncListIndexes expects (coll, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1753,7 +1753,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 1 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncDropCollection expects (coll, callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncDropCollection expects (coll, callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1792,7 +1792,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncBulkWrite expects (coll, operations, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncBulkWrite expects (coll, operations, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -1847,7 +1847,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR(
+            gb::log::Error(std::source_location::current(), 
                 "[MongoDB] AsyncFindOneAndUpdate expects (coll, filter, update, [opts], callback)");
             return;
         }
@@ -1901,7 +1901,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 3 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncFindOneAndReplace expects (coll, filter, replacement, "
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncFindOneAndReplace expects (coll, filter, replacement, "
                       "[opts], callback)");
             return;
         }
@@ -1948,7 +1948,7 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
         const size_t n = va.size();
         if (n < 2 || !a.IsType(n - 1, sol::type::function))
         {
-            LOG_ERROR("[MongoDB] AsyncFindOneAndDelete expects (coll, filter, [opts], callback)");
+            gb::log::Error(std::source_location::current(), "[MongoDB] AsyncFindOneAndDelete expects (coll, filter, [opts], callback)");
             return;
         }
         auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
@@ -2154,9 +2154,9 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
     )") != LUA_OK)
     {
         const char* msg = lua_tostring(L, -1);
-        LOG_ERROR("[MongoDB] failed to register mongo Lua wrappers: {}", msg ? msg : "unknown");
+        gb::log::Error(std::source_location::current(), "[MongoDB] failed to register mongo Lua wrappers: {}", msg ? msg : "unknown");
         lua_pop(L, 1);
     }
 
-    LOG_INFO("MongoDB Lua API registered (async + await)");
+    gb::log::Info(std::source_location::current(), "MongoDB Lua API registered (async + await)");
 }

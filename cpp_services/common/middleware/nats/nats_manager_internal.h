@@ -15,9 +15,7 @@
 #include <memory>
 #include <string>
 
-NAMESPACE_BEGIN(gb)
-
-// ── 载荷辅助 ──────────────────────────────────────────────────
+namespace gb {// ── 载荷辅助 ──────────────────────────────────────────────────
 
 namespace detail
 {
@@ -137,4 +135,4 @@ inline std::string ShardSubMapKey(const std::string& queue,
     return queue + '\x1f' + subject;
 }
 
-NAMESPACE_END
+}

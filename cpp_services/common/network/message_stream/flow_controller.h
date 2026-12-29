@@ -82,7 +82,8 @@ private:
     bool _saved_read_no_limit{true};
     int  _saved_read_quota{-1};
 
-    NON_COPYABLE(FlowController);
+    FlowController(const FlowController&) = delete;
+    FlowController& operator=(const FlowController&) = delete;
 };
 
 

@@ -1,3 +1,5 @@
+#include "log/log.h"
+#include "network/asio_def.h"
 #include "DbServer.h"
 #include "app/types.h"
 #include "misc/config_value.h"
@@ -195,7 +197,7 @@ DbServer::DbServer(int argc, char* argv[])
 
 int DbServer::OnServerInit()
 {
-    LOG_INFO("DbServer::OnServerInit");
+    gb::log::Info(std::source_location::current(), "DbServer::OnServerInit");
 
     // ---- HTTP 地址端口（config.yml service_types[APP_DB].http + 实例号）----
     std::pair<std::string, std::string> endpoint;
@@ -205,14 +207,14 @@ int DbServer::OnServerInit()
             gb::config::EndpointKind::Http,
             endpoint, cfg_err))
     {
-        LOG_ERROR("DbServer: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "DbServer: {}", cfg_err);
         return -1;
     }
     const std::string& http_ip = endpoint.first;
     uint16_t http_port = 0;
     if (!strutil::parse_port(endpoint.second, http_port))
     {
-        LOG_ERROR("DbServer: invalid http port \"{}\"", endpoint.second);
+        gb::log::Error(std::source_location::current(), "DbServer: invalid http port \"{}\"", endpoint.second);
         return -1;
     }
 
@@ -228,7 +230,7 @@ int DbServer::OnServerInit()
     std::string  pg_schema, pg_sql_dir;
     if (!LoadDbConfig(db_cfg, pg_schema, pg_sql_dir, cfg_err))
     {
-        LOG_ERROR("DbServer: invalid pgsql config: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "DbServer: invalid pgsql config: {}", cfg_err);
         return -1;
     }
     // SQL 目录是业务库与建表脚本的唯一事实源（目录名 = database 名）。
@@ -236,18 +238,18 @@ int DbServer::OnServerInit()
     const std::string sql_root = ResPath::Instance()->FindResPath(pg_sql_dir);
     if (!gb::db::PgCatalog::Load(sql_root, pg_databases, cfg_err))
     {
-        LOG_ERROR("DbServer: invalid SQL catalog: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "DbServer: invalid SQL catalog: {}", cfg_err);
         return -1;
     }
     RedisConfig redis_cfg;
     if (!gb::LoadRedisConfig(redis_cfg, cfg_err))
     {
-        LOG_ERROR("DbServer: invalid redis config: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "DbServer: invalid redis config: {}", cfg_err);
         return -1;
     }
     if (!LoadSessionConfig(session_ttl_sec_, cfg_err))
     {
-        LOG_ERROR("DbServer: invalid session config: {}", cfg_err);
+        gb::log::Error(std::source_location::current(), "DbServer: invalid session config: {}", cfg_err);
         return -1;
     }
 
@@ -257,7 +259,7 @@ int DbServer::OnServerInit()
         io_service, db_cfg, pg_schema, pg_databases, db_cfg.database);
     if (!pg_cluster_->Get("user"))
     {
-        LOG_ERROR("DbServer: SQL 目录缺少 user 库（AuthService 依赖 users/players 表）: {}",
+        gb::log::Error(std::source_location::current(), "DbServer: SQL 目录缺少 user 库（AuthService 依赖 users/players 表）: {}",
                   sql_root);
         return -1;
     }
@@ -265,7 +267,7 @@ int DbServer::OnServerInit()
 
     // Redis 连接池改为异步建连，避免外部依赖不可达时阻塞 HTTP 启动
     redis_pool_->InitAsync(redis_cfg);
-    LOG_INFO("DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
+    gb::log::Info(std::source_location::current(), "DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
 
     // ---- 业务模块：账号/会话/花名册走共享 PG/Redis；RouteTable 按分片独立 ----
     runtime_cfg_ = std::make_shared<gb::config::RuntimeConfig>(Runtime());
@@ -306,16 +308,16 @@ int DbServer::OnServerInit()
         state->nats_handlers = std::make_shared<gb::db::DbNatsHandlers>(std::move(deps));
         return state;
     });
-    LOG_INFO("DbServer: {} logic worker shard(s) for NATS handlers", shard_count);
+    gb::log::Info(std::source_location::current(), "DbServer: {} logic worker shard(s) for NATS handlers", shard_count);
 
     // 异步启动 PG 集群：维护库查 pg_database 建库（存在就跳过）→ 逐库连库并建
     // <schema> → 按 schema_migrations 顺序执行未跑过的 V<序号>__*.sql。
     // 不阻塞 HTTP 启动；迁移失败记 ERROR 日志与汇总错误，服务仍可起来（与旧行为一致）。
     pg_cluster_->Start([](bool ok, const std::string& cluster_err) {
         if (ok)
-            LOG_INFO("DbServer: pg cluster ready (databases initialized, migrations applied)");
+            gb::log::Info(std::source_location::current(), "DbServer: pg cluster ready (databases initialized, migrations applied)");
         else
-            LOG_ERROR("DbServer: pg cluster init failed: {}", cluster_err);
+            gb::log::Error(std::source_location::current(), "DbServer: pg cluster init failed: {}", cluster_err);
     });
 
     // ---- HTTP 路由 ----
@@ -327,7 +329,7 @@ int DbServer::OnServerInit()
         std::shared_ptr<HttpServer::Request> req)
     {
         const std::string ip = req->remote_endpoint_address();
-        LOG_INFO("DbServer: http request POST /api/login from {}", ip);
+        gb::log::Info(std::source_location::current(), "DbServer: http request POST /api/login from {}", ip);
         LoginBody         body;
         if (!ParseJsonBody(req, body))
         {
@@ -363,7 +365,7 @@ int DbServer::OnServerInit()
         std::shared_ptr<HttpServer::Request> req)
     {
         const std::string ip = req->remote_endpoint_address();
-        LOG_INFO("DbServer: http request POST /api/register from {}", ip);
+        gb::log::Info(std::source_location::current(), "DbServer: http request POST /api/register from {}", ip);
         if (!rate_limiter_.Allow("register:ip:" + ip, NowMs(), kRegisterPerIpPerMin, kRateWindowMs))
         {
             auth_metrics_.OnRateLimited();
@@ -400,7 +402,7 @@ int DbServer::OnServerInit()
                      ApiResponse{1, "invalid request"});
             return;
         }
-        LOG_INFO("DbServer: http request POST /api/session/verify from {}",
+        gb::log::Info(std::source_location::current(), "DbServer: http request POST /api/session/verify from {}",
                  req->remote_endpoint_address());
         if (!gb::security::IsWellFormedSessionToken(body.token))
         {
@@ -423,7 +425,7 @@ int DbServer::OnServerInit()
                      ApiResponse{1, "invalid request"});
             return;
         }
-        LOG_INFO("DbServer: http request POST /api/logout from {}",
+        gb::log::Info(std::source_location::current(), "DbServer: http request POST /api/logout from {}",
                  req->remote_endpoint_address());
         HandleLogout(std::move(res), std::move(body.token));
     };
@@ -435,12 +437,12 @@ int DbServer::OnServerInit()
     }
     catch (const std::exception& e)
     {
-        LOG_ERROR("DbServer failed to start HTTP server on {}:{}: {}", http_ip, http_port, e.what());
+        gb::log::Error(std::source_location::current(), "DbServer failed to start HTTP server on {}:{}: {}", http_ip, http_port, e.what());
         http_server_.stop();
         return -1;
     }
 
-    LOG_INFO("DbServer HTTP listening on {}:{}", http_ip, http_port);
+    gb::log::Info(std::source_location::current(), "DbServer HTTP listening on {}:{}", http_ip, http_port);
     return 0;
 }
 
@@ -522,7 +524,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
     auto* conn = redis_pool_->GetConnection();
     if (conn == nullptr)
     {
-        LOG_ERROR("DbServer: redis connection unavailable");
+        gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                  ApiResponse{1, "internal error"});
         return;
@@ -532,7 +534,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
         [this, res, token_hash](RedisError err, std::string username) {
             if (err)
             {
-                LOG_ERROR("DbServer: session lookup failed: {}", err.message);
+                gb::log::Error(std::source_location::current(), "DbServer: session lookup failed: {}", err.message);
                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                          ApiResponse{1, "internal error"});
                 return;
@@ -546,7 +548,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
             auto* conn = redis_pool_->GetConnection();
             if (conn == nullptr)
             {
-                LOG_ERROR("DbServer: redis connection unavailable");
+                gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                          ApiResponse{1, "internal error"});
                 return;
@@ -555,7 +557,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                 [this, res, username, token_hash](RedisError err, std::string active_hash) {
                     if (err)
                     {
-                        LOG_ERROR("DbServer: active session lookup failed: {}", err.message);
+                        gb::log::Error(std::source_location::current(), "DbServer: active session lookup failed: {}", err.message);
                         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                  ApiResponse{1, "internal error"});
                         return;
@@ -571,7 +573,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                     auto* conn = redis_pool_->GetConnection();
                     if (conn == nullptr)
                     {
-                        LOG_ERROR("DbServer: redis connection unavailable");
+                        gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
                         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                  ApiResponse{1, "internal error"});
                         return;
@@ -580,7 +582,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                         [this, res, username](RedisError err, std::string gateway) {
                             if (err)
                             {
-                                LOG_ERROR("DbServer: gateway lookup failed: {}", err.message);
+                                gb::log::Error(std::source_location::current(), "DbServer: gateway lookup failed: {}", err.message);
                                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                          ApiResponse{1, "internal error"});
                                 return;
@@ -600,7 +602,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                                 pg_cluster_ ? pg_cluster_->Get("user") : nullptr;
                             if (!user_db)
                             {
-                                LOG_WARN("DbServer: session verify player lookup unavailable");
+                                gb::log::Warn(std::source_location::current(), "DbServer: session verify player lookup unavailable");
                                 SendJson(res, gb::http::StatusCode::success_ok,
                                          DataResponse<SessionData>{0, "ok", SessionData{username, gateway}});
                                 return;
@@ -612,7 +614,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                                     std::string chosen = gateway;
                                     if (!pr.is_ok())
                                     {
-                                        LOG_WARN("DbServer: session verify player lookup failed: {}",
+                                        gb::log::Warn(std::source_location::current(), "DbServer: session verify player lookup failed: {}",
                                                  pr.error().message);
                                     }
                                     else if (pr.rows_count() > 0)
@@ -643,7 +645,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
     auto* conn = redis_pool_->GetConnection();
     if (conn == nullptr)
     {
-        LOG_ERROR("DbServer: redis connection unavailable");
+        gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                  ApiResponse{1, "internal error"});
         return;
@@ -653,7 +655,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
         [this, res, token_hash](RedisError err, std::string username) {
             if (err)
             {
-                LOG_ERROR("DbServer: logout lookup failed: {}", err.message);
+                gb::log::Error(std::source_location::current(), "DbServer: logout lookup failed: {}", err.message);
                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                          ApiResponse{1, "internal error"});
                 return;
@@ -666,7 +668,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
             auto* conn = redis_pool_->GetConnection();
             if (conn == nullptr)
             {
-                LOG_ERROR("DbServer: redis connection unavailable");
+                gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                          ApiResponse{1, "internal error"});
                 return;
@@ -675,7 +677,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                 [this, res, username, token_hash](RedisError err, int64_t) {
                     if (err)
                     {
-                        LOG_ERROR("DbServer: logout delete session failed: {}", err.message);
+                        gb::log::Error(std::source_location::current(), "DbServer: logout delete session failed: {}", err.message);
                         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                  ApiResponse{1, "internal error"});
                         return;
@@ -683,7 +685,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                     auto* conn = redis_pool_->GetConnection();
                     if (conn == nullptr)
                     {
-                        LOG_ERROR("DbServer: redis connection unavailable");
+                        gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
                         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                  ApiResponse{1, "internal error"});
                         return;
@@ -692,7 +694,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                         [this, res, username, token_hash](RedisError err, std::string active_hash) {
                             if (err)
                             {
-                                LOG_ERROR("DbServer: logout active session lookup failed: {}",
+                                gb::log::Error(std::source_location::current(), "DbServer: logout active session lookup failed: {}",
                                           err.message);
                                 SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
                                          ApiResponse{1, "internal error"});
@@ -709,7 +711,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                             auto* conn = redis_pool_->GetConnection();
                             if (conn == nullptr)
                             {
-                                LOG_ERROR("DbServer: redis connection unavailable");
+                                gb::log::Error(std::source_location::current(), "DbServer: redis connection unavailable");
                                 SendJson(res,
                                          gb::http::StatusCode::server_error_internal_server_error,
                                          ApiResponse{1, "internal error"});
@@ -719,7 +721,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                                 [res](RedisError err, int64_t) {
                                     if (err)
                                     {
-                                        LOG_ERROR("DbServer: logout delete active session failed: {}",
+                                        gb::log::Error(std::source_location::current(), "DbServer: logout delete active session failed: {}",
                                                   err.message);
                                         SendJson(res,
                                                  gb::http::StatusCode::server_error_internal_server_error,

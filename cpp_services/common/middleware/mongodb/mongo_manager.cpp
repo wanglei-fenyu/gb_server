@@ -1,6 +1,7 @@
 #include "middleware/mongodb/mongo_manager.h"
 
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 #include "observability/metric_middleware.h"
 
@@ -544,7 +545,7 @@ bool MongoManager::Init(const MongoConfig& cfg, std::string& err)
         d.accepting.store(true);
         d.connected.store(true);
         d.metrics.SetConnected(true);
-        LOG_INFO("MongoManager initialized: host={} port={} pool_size={} op_threads={}",
+        gb::log::Info(std::source_location::current(), "MongoManager initialized: host={} port={} pool_size={} op_threads={}",
                  cfg.host, cfg.port, cfg.pool_size, cfg.op_threads);
         err.clear();
         return true;

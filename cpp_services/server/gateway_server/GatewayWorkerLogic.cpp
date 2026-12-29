@@ -3,6 +3,7 @@
 #include "gateway_state.h"
 
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 
 namespace
@@ -24,7 +25,7 @@ int GatewayWorkerLogic::OnStartup()
         shard_ = deps_.shards->At(deps_.shard_index);
     if (!shard_ || !shard_->handlers)
     {
-        LOG_ERROR("GatewayWorkerLogic: shard {} not built", deps_.shard_index);
+        gb::log::Error(std::source_location::current(), "GatewayWorkerLogic: shard {} not built", deps_.shard_index);
         return -1;
     }
     // 注册监听：在各自 Worker 线程内登记到本 Worker 槽位（NetworkManager::Freeze 之前）。
@@ -35,9 +36,9 @@ int GatewayWorkerLogic::OnStartup()
     {
         std::string err;
         if (!(*deps_.discovery)->Start(err))
-            LOG_WARN("GatewayWorkerLogic: game discovery not started: {}", err);
+            gb::log::Warn(std::source_location::current(), "GatewayWorkerLogic: game discovery not started: {}", err);
     }
-    LOG_INFO("GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
+    gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
@@ -66,7 +67,7 @@ void GatewayWorkerLogic::Maintain(float elapsed)
         const auto kicked = shard_->sessions->TakeMissed(now, deps_.heartbeat);
         for (const auto& cs : kicked)
         {
-            LOG_WARN("GatewayWorkerLogic: heartbeat miss player={} shard={} kicked",
+            gb::log::Warn(std::source_location::current(), "GatewayWorkerLogic: heartbeat miss player={} shard={} kicked",
                      cs.player_id, deps_.shard_index);
             if (shard_->handlers)
                 shard_->handlers->NotifyOffline(cs, "heartbeat_timeout");
@@ -76,7 +77,7 @@ void GatewayWorkerLogic::Maintain(float elapsed)
         const auto expired = shard_->sessions->TakeExpired(now, deps_.heartbeat);
         for (const auto& cs : expired)
         {
-            LOG_WARN("GatewayWorkerLogic: idle timeout player={} shard={} removed",
+            gb::log::Warn(std::source_location::current(), "GatewayWorkerLogic: idle timeout player={} shard={} removed",
                      cs.player_id, deps_.shard_index);
             if (shard_->handlers)
                 shard_->handlers->NotifyOffline(cs, "idle_timeout");
@@ -103,6 +104,6 @@ void GatewayWorkerLogic::Maintain(float elapsed)
 
 int GatewayWorkerLogic::OnCleanup()
 {
-    LOG_INFO("GatewayWorkerLogic: cleanup shard={}", deps_.shard_index);
+    gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: cleanup shard={}", deps_.shard_index);
     return 0;
 }

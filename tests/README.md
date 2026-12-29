@@ -129,7 +129,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/security/session_token_test.cpp` | `GenerateSessionToken` 64 位小写十六进制且每次不同、格式校验拒绝非法输入、SHA-256 标准向量与 `HashSessionToken`、`ConstantTimeEquals` 语义、`RandomHex` 长度/上限 |
 | `unit/security/rate_limiter_test.cpp` | `FixedWindowLimiter`：窗口内放行 limit 次后拒绝、窗口滚动重置、不同 key 隔离、`Prune` 清理过期、`max_keys` 超限时有界、非法参数拒绝、`Reset` |
 | `unit/script/lua_sandbox_reload_test.cpp` | Lua 生产沙箱（io/debug/ffi/jit 关闭、os 白名单、load/dofile/string.dump 禁用、package.loadlib 剥离）；require 仅允许脚本根目录模块并拒绝 `../` 与绝对路径；脚本快照 sha256 指纹随修改变化；预检编译定位语法错误且不执行脚本；`LuaReloadManager` dry_run 成功/失败与无 last-good 时回滚拒绝；主线程入口默认 `common/main_worker.lua` 与 `lua.main_entry` 外部切换、路径归一化 |
-| `unit/observability/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`LOG_*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
+| `unit/observability/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`gb::log::*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
 | `unit/msgpack/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
 | `unit/network/route_test.cpp` | **迁自旧 `test/unit_test`**：`LockFreeRouteTable` 区间绑定/重叠覆盖/拆分/Freeze 发布、`RouteTable` resolver 与 worker 注册、`Router` 实体/服务路由、`SequenceId` 编解码、`Meta` 字段与 `MsgMode`，27 用例 |
 | `unit/worker/sharding_test.cpp` | 多逻辑 Worker 分片：`ShardIndexOf` / `ShardWorkerIndex` 取模与范围、`ShardSet` 每片独立对象及按下标/Worker 下标访问、`Router::ResolveWorkerIndex`（Stateful 实体绑定 / Stateless hash 与 `ShardWorkerIndex` 一致 / 运行期 `SubmitBindSingle`/`SubmitUnbind` 冻结后生效与回调 / 未绑定兜底类型）、`NetworkManager` 按 Worker 槽位查找与槽位 0 回退、`RuntimeConfig` 的 `worker:` 段解析与 1..64 范围校验、`nats.Subject` 契约 |
@@ -263,10 +263,9 @@ Release 构建请重新运行基准获取数值。
 
 ## 约定与注意事项
 
-- 用例文件必须先 `#include "common/test_common.h"`（内部先引入 Catch2 再引入项目头，避免
-  Catch2 `CHECK` 与 `log.h` 的 `CHECK` 冲突）。**例外**：迁自旧 `test/unit_test` 的
-  `msgpack_codec_test.cpp` / `route_test.cpp` / `scheduler_test.cpp` 保留自带的
-  `<catch2/catch_test_macros.hpp>` + `#ifdef CHECK / #undef CHECK`，效果等价；
+- 用例文件必须先 `#include "common/test_common.h"`（内部先引入 Catch2 再引入项目头）。
+  S2 起项目日志改为 `gb::log::*` 函数模板，不再定义 `CHECK` 宏，直接使用 Catch2 的
+  `CHECK` 即可（原 `#ifdef CHECK / #undef CHECK` 写法已全部删除）；
   新增用例请统一用 `test_common.h`。
 - `RawTcpClient` 用于精确控制字节流（逐字节分片、粘包、畸形包）；`EchoClient` 使用真实
   `MessageStream` 收发。

@@ -26,7 +26,7 @@ std::string EtcdGatewayDirectory::PickForPlayer(uint64_t player_id) const
     // 再用玩家 ID 一致性 hash 定组，最后在组内在线 gate 里选。
     std::string err;
     if (!ring_->Sync(&err))
-        LOG_WARN("EtcdGatewayDirectory: sync group ring failed: {}", err);
+        gb::log::Warn(std::source_location::current(), "EtcdGatewayDirectory: sync group ring failed: {}", err);
 
     auto picker = ring_->Picker();
     const int group = picker ? picker->PickGroup(player_id) : -1;

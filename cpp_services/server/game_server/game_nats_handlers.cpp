@@ -28,7 +28,7 @@ void GameNatsHandlers::Register()
         [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) {
             OnPlayerLogin(m, d, r);
         });
-    LOG_INFO("GameNatsHandlers: sharded slot {} registered for {}", worker_index, subject);
+    gb::log::Info(std::source_location::current(), "GameNatsHandlers: sharded slot {} registered for {}", worker_index, subject);
 }
 
 std::string GameNatsHandlers::Subject() const
@@ -62,12 +62,12 @@ void GameNatsHandlers::OnPlayerLogin(const gb::Meta& meta,
     PlayerLoginReq req;
     if (!req.ParseFromArray(data.data(), static_cast<int>(data.size())))
     {
-        LOG_WARN("GameNatsHandlers: bad PlayerLoginReq on {}", Subject());
+        gb::log::Warn(std::source_location::current(), "GameNatsHandlers: bad PlayerLoginReq on {}", Subject());
         return;
     }
     if (!deps_.login)
     {
-        LOG_ERROR("GameNatsHandlers: login service not injected");
+        gb::log::Error(std::source_location::current(), "GameNatsHandlers: login service not injected");
         return;
     }
 

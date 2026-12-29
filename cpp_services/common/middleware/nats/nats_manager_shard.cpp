@@ -1,9 +1,8 @@
 // 进程级分片订阅：槽位登记、编号登记与统一激活。
+#include "log/log.h"
 #include "nats_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ── 进程级分片订阅 ───────────────────────────────────────────────
+namespace gb {// ── 进程级分片订阅 ───────────────────────────────────────────────
 
 void NatsManager::RegisterShardSlot(const std::string& subject,
                                     const std::string& queue,
@@ -13,7 +12,7 @@ void NatsManager::RegisterShardSlot(const std::string& subject,
 {
     if (worker_index >= kMaxWorkerSlots)
     {
-        LOG_ERROR("[NatsManager] RegisterShardSlot '{}' worker_index {} out of range (max {})",
+        gb::log::Error(std::source_location::current(), "[NatsManager] RegisterShardSlot '{}' worker_index {} out of range (max {})",
                   subject, worker_index, kMaxWorkerSlots - 1);
         return;
     }
@@ -49,7 +48,7 @@ void NatsManager::RegisterShardTypeHandler(const std::string& subject,
 {
     if (worker_index >= kMaxWorkerSlots)
     {
-        LOG_ERROR("[NatsManager] RegisterShardTypeHandler '{}' worker_index {} out of range (max {})",
+        gb::log::Error(std::source_location::current(), "[NatsManager] RegisterShardTypeHandler '{}' worker_index {} out of range (max {})",
                   subject, worker_index, kMaxWorkerSlots - 1);
         return;
     }
@@ -91,7 +90,7 @@ void NatsManager::ActivateSharded()
             }
         }
         if (pending)
-            LOG_WARN("[NatsManager] NATS 未连接，{} 个分片订阅待连接后激活", sharded_subs_.size());
+            gb::log::Warn(std::source_location::current(), "[NatsManager] NATS 未连接，{} 个分片订阅待连接后激活", sharded_subs_.size());
         return;
     }
 
@@ -125,7 +124,7 @@ void NatsManager::ActivateSharded()
                                               &NatsManager::OnNatsSubMsg, ctx.get());
         if (s != NATS_OK)
         {
-            LOG_ERROR("[NatsManager] sharded subscribe '{}'{} failed: {}",
+            gb::log::Error(std::source_location::current(), "[NatsManager] sharded subscribe '{}'{} failed: {}",
                       sub->subject, sub->queue.empty() ? "" : " (queue=" + sub->queue + ")",
                       natsStatus_GetText(s));
             continue;
@@ -137,9 +136,9 @@ void NatsManager::ActivateSharded()
             std::lock_guard<std::mutex> lock(sub_ctx_mutex_);
             sub_ctxs_.push_back(std::move(ctx));
         }
-        LOG_INFO("[NatsManager] sharded-subscribed '{}'{} shards={}",
+        gb::log::Info(std::source_location::current(), "[NatsManager] sharded-subscribed '{}'{} shards={}",
                  sub->subject, sub->queue.empty() ? "" : " queue='" + sub->queue + "'", slots);
     }
 }
 
-NAMESPACE_END
+}

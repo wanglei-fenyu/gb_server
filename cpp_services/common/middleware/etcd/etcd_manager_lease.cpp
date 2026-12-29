@@ -1,9 +1,8 @@
 // 租约：授予、撤销与 KeepAlive 自动续约。
+#include "log/log.h"
 #include "etcd_manager_internal.h"
 
-NAMESPACE_BEGIN(gb)
-
-// ────────────────────────────────────────────────────────────────────────
+namespace gb {// ────────────────────────────────────────────────────────────────────────
 // 租约
 // ────────────────────────────────────────────────────────────────────────
 
@@ -44,7 +43,7 @@ void EtcdManager::AsyncLeaseRevoke(int64_t lease_id, CbVoid cb)
             }
             catch (const std::exception& e)
             {
-                LOG_WARN("[EtcdManager] LeaseRevoke: keepalive cancel: {}", e.what());
+                gb::log::Warn(std::source_location::current(), "[EtcdManager] LeaseRevoke: keepalive cancel: {}", e.what());
             }
             keepalives_.erase(it);
         }
@@ -91,11 +90,11 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
                 std::lock_guard<std::mutex> lock(keepalive_mutex_);
                 keepalives_[r.lease_id] = ka;
             }
-            LOG_INFO("[EtcdManager] lease {} keepalive started (ttl={})", r.lease_id, r.ttl);
+            gb::log::Info(std::source_location::current(), "[EtcdManager] lease {} keepalive started (ttl={})", r.lease_id, r.ttl);
         }
         catch (const std::exception& e)
         {
-            LOG_ERROR("[EtcdManager] KeepAlive create failed: {}", e.what());
+            gb::log::Error(std::source_location::current(), "[EtcdManager] KeepAlive create failed: {}", e.what());
             r.error_code = EtcdError::RequestFailed;
         }
         return r;
@@ -164,4 +163,4 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
     }
 }
 
-NAMESPACE_END
+}

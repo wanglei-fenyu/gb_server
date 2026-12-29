@@ -1,5 +1,6 @@
 #pragma once
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "db_connection.h"
 #include "db_config.h"
 #include "db_result.h"

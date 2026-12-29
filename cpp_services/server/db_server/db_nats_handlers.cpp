@@ -195,7 +195,7 @@ void DbNatsHandlers::Register()
         if (!directed.empty())
             mgr->RegisterShardTypeHandler(directed, "", wi, h.type, h.fn, DbRequestKey);
     }
-    LOG_INFO("DbNatsHandlers: {} 个消息编号已登记到 {}（worker={}，队列组 {}）与定向 {}",
+    gb::log::Info(std::source_location::current(), "DbNatsHandlers: {} 个消息编号已登记到 {}（worker={}，队列组 {}）与定向 {}",
              std::size(handlers), subject, wi, queue,
              directed.empty() ? "未生成（实例号无效）" : directed);
 }
@@ -307,7 +307,7 @@ void DbNatsHandlers::OnRouteSet(const gb::Meta& meta, const std::vector<uint8_t>
     std::string err;
     if (!deps_.table->Set(route, err))
     {
-        LOG_WARN("DbNatsHandlers: route set rejected: {}", err);
+        gb::log::Warn(std::source_location::current(), "DbNatsHandlers: route set rejected: {}", err);
         Reply(reply_to, meta, MakeRouteReply(1, err));
         return;
     }
@@ -335,7 +335,7 @@ void DbNatsHandlers::OnRouteDel(const gb::Meta& meta, const std::vector<uint8_t>
     deps_.routes->AsyncDel(player_id, epoch,
         [this, reply_to, req_meta = meta, player_id, epoch, table_removed](int code) {
             if (code == 0)
-                LOG_DEBUG("DbNatsHandlers: route del player={} epoch={} table_removed={}",
+                gb::log::Debug(std::source_location::current(), "DbNatsHandlers: route del player={} epoch={} table_removed={}",
                           player_id, epoch, table_removed);
             Reply(reply_to, req_meta, MakeRouteReply(code, code == 0 ? "ok" : "redis error"));
         });
@@ -376,13 +376,13 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
                 return;
             }
             if (!deps_.ring->Sync(&err))
-                LOG_WARN("DbNatsHandlers: sync group ring failed: {}", err);
+                gb::log::Warn(std::source_location::current(), "DbNatsHandlers: sync group ring failed: {}", err);
             auto picker = deps_.ring->Picker();
             if (!picker ||
                 !picker->PickGame(req.player_id(), CandidateNodes(req.exclude_game_instance()),
                                   chosen, err))
             {
-                LOG_WARN("DbNatsHandlers: route pick failed: {}", err);
+                gb::log::Warn(std::source_location::current(), "DbNatsHandlers: route pick failed: {}", err);
                 Reply(reply_to, req_meta, MakeRouteReply(1, err));
                 return;
             }

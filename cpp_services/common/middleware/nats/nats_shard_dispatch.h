@@ -29,9 +29,7 @@
 #include <unordered_map>
 #include <vector>
 
-NAMESPACE_BEGIN(gb)
-
-/// 单个分片订阅（主题）的处理器表：Worker 槽位 × 消息编号 → 回调。
+namespace gb {/// 单个分片订阅（主题）的处理器表：Worker 槽位 × 消息编号 → 回调。
 /// 槽位 0 是主线程槽位，同时也是所有 Worker 的全局兜底表。
 /// 对外只暴露「每槽位一个入口函数」，符合 NatsShardSub::slots[wi] 的形状。
 class NatsShardHandlerTable
@@ -88,4 +86,4 @@ size_t ResolveShardWorkerIndex(const Router& router, uint32_t message_type,
 uint64_t CompleteShardPlayerId(const Meta& meta, const std::vector<uint8_t>& body,
                                const NatsShardKeyFn& key_of);
 
-NAMESPACE_END
+}

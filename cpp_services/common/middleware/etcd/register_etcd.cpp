@@ -264,7 +264,7 @@ void register_etcd(std::shared_ptr<Script>& scriptPtr)
     etcd["Watch"] = [](const std::string& key, bool recursive, sol::main_function cb_fn) -> int64_t {
         if (!cb_fn.valid())
         {
-            LOG_ERROR("[Lua] etcd.Watch: empty callback");
+            gb::log::Error(std::source_location::current(), "[Lua] etcd.Watch: empty callback");
             return -1;
         }
         int64_t watch_id = EtcdManager::Instance()->Watch(
@@ -280,7 +280,7 @@ void register_etcd(std::shared_ptr<Script>& scriptPtr)
     etcd["WatchPrefix"] = [](const std::string& prefix, sol::main_function cb_fn) -> int64_t {
         if (!cb_fn.valid())
         {
-            LOG_ERROR("[Lua] etcd.WatchPrefix: empty callback");
+            gb::log::Error(std::source_location::current(), "[Lua] etcd.WatchPrefix: empty callback");
             return -1;
         }
         int64_t watch_id = EtcdManager::Instance()->WatchPrefix(
@@ -358,5 +358,5 @@ void register_etcd(std::shared_ptr<Script>& scriptPtr)
         end
     )");
 
-    LOG_INFO("ETCD Lua API registered (async + await)");
+    gb::log::Info(std::source_location::current(), "ETCD Lua API registered (async + await)");
 }

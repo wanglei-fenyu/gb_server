@@ -1,6 +1,7 @@
 // 生命周期 / 自动重连：RedisConnection 核心状态机。
 #include "redis_connection.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "redis_value.h"
 #include "log/log.h"
 #include "observability/metrics_facade.h"
@@ -53,7 +54,7 @@ RedisConnection::~RedisConnection()
         if (fut.wait_for(std::chrono::milliseconds(2000)) != std::future_status::ready)
         {
             drained = false;
-            LOG_WARN("[Redis] destructor barrier timeout for {}:{}", config_.host, config_.port);
+            gb::log::Warn(std::source_location::current(), "[Redis] destructor barrier timeout for {}:{}", config_.host, config_.port);
         }
     }
 
@@ -132,7 +133,7 @@ bool RedisConnection::Connect(const RedisConfig& cfg)
         return fut.get();
     }
 
-    LOG_ERROR("[Redis] Connect timeout after {}ms (fd never became writable)", timeout_ms);
+    gb::log::Error(std::source_location::current(), "[Redis] Connect timeout after {}ms (fd never became writable)", timeout_ms);
     chain->done.store(true);
     FailConnect();
     return false;
@@ -206,11 +207,11 @@ void RedisConnection::Disconnect()
         // 调用方紧接着析构对象或复用时不会与 IO 线程竞争。
         if (fut.wait_for(std::chrono::milliseconds(1000)) != std::future_status::ready)
         {
-            LOG_WARN("[Redis] Disconnect barrier timeout for {}:{}", config_.host, config_.port);
+            gb::log::Warn(std::source_location::current(), "[Redis] Disconnect barrier timeout for {}:{}", config_.host, config_.port);
         }
     }
     if (was_connected)
-        LOG_INFO("Redis disconnected: {}:{}", config_.host, config_.port);
+        gb::log::Info(std::source_location::current(), "Redis disconnected: {}:{}", config_.host, config_.port);
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -255,7 +256,7 @@ void RedisConnection::MaybeScheduleReconnectOnIo()
     reconnect_timer_.expires_after(std::chrono::milliseconds(delay));
 
     auto life = life_;
-    LOG_INFO("[Redis] reconnect scheduled in {}ms (attempt {}) {}:{}",
+    gb::log::Info(std::source_location::current(), "[Redis] reconnect scheduled in {}ms (attempt {}) {}:{}",
              delay, reconnect_attempt_, config_.host, config_.port);
     reconnect_timer_.async_wait([this, life](const Asio::error_code& ec) {
         if (ec || !life || !life->alive.load())
@@ -273,7 +274,7 @@ void RedisConnection::TryReconnectOnIo()
         return;
 
     gb::metrics::Metrics::Instance().Redis().OnReconnectAttempt();
-    LOG_INFO("[Redis] reconnecting {}:{} (attempt {})",
+    gb::log::Info(std::source_location::current(), "[Redis] reconnecting {}:{} (attempt {})",
              config_.host, config_.port, reconnect_attempt_);
     if (ctx_alive_.load() || async_ctx_ != nullptr)
         DisconnectInternal();

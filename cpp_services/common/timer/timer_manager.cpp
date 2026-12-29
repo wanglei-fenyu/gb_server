@@ -22,9 +22,9 @@ void TimerManager::Update()
             try {
                 (*timer)();
             } catch (const std::exception& e) {
-                LOG_ERROR("steady timer {} callback exception: {}", timer->Id(), e.what());
+                gb::log::Error(std::source_location::current(), "steady timer {} callback exception: {}", timer->Id(), e.what());
             } catch (...) {
-                LOG_ERROR("steady timer {} callback unknown exception", timer->Id());
+                gb::log::Error(std::source_location::current(), "steady timer {} callback unknown exception", timer->Id());
             }
             if (timer->IsLoop()) {
                 timer->Reset();
@@ -52,9 +52,9 @@ void TimerManager::Update()
             try {
                 (*timer)();
             } catch (const std::exception& e) {
-                LOG_ERROR("system timer {} callback exception: {}", timer->Id(), e.what());
+                gb::log::Error(std::source_location::current(), "system timer {} callback exception: {}", timer->Id(), e.what());
             } catch (...) {
-                LOG_ERROR("system timer {} callback unknown exception", timer->Id());
+                gb::log::Error(std::source_location::current(), "system timer {} callback unknown exception", timer->Id());
             }
             if (timer->IsLoop()) {
                 timer->Reset();
@@ -143,7 +143,7 @@ Timer* TimerManager::GetTimer(int64_t timerId)
 void TimerManager::EnterShutdownMode()
 {
     shutting_down_.store(true);
-    LOG_INFO("TimerManager entering shutdown mode - completing current frame timers, cancelling future ones");
+    gb::log::Info(std::source_location::current(), "TimerManager entering shutdown mode - completing current frame timers, cancelling future ones");
     
     // 取消所有未过期的定时器以防止它们被调度
     for (auto& [id, timer] : all_timers_)

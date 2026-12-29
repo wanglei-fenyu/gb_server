@@ -27,7 +27,7 @@ int SceneApp::OnInit()
     // 由 Router 按 uid hash 兜底落片，处理器再查 SliceWorkerTable 转到片 Owner Worker。
     router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
                               static_cast<uint32_t>(gb::MT_Scene_Switch)});
-    LOG_INFO("SceneApp: router policy=Stateful (player_id -> slice owner worker via entity route), "
+    gb::log::Info(std::source_location::current(), "SceneApp: router policy=Stateful (player_id -> slice owner worker via entity route), "
              "unbound fallback types={},{}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
              static_cast<uint32_t>(gb::MT_Scene_Switch));
@@ -54,7 +54,7 @@ std::shared_ptr<gb::IWorkerLogic> SceneApp::CreateWorkerLogic(size_t shard_index
     }
     else
     {
-        LOG_WARN("SceneApp: kcp endpoint unresolved: {}", kcp_err);
+        gb::log::Warn(std::source_location::current(), "SceneApp: kcp endpoint unresolved: {}", kcp_err);
     }
     return std::make_shared<SceneWorkerLogic>(std::move(deps));
 }
@@ -67,7 +67,7 @@ int SceneApp::OnServerInit()
     });
     // 片 → Worker 的进程内全局映射表：首次进入按 slice_id 确定性登记，之后一律查表。
     gb::SliceWorkerTable::Instance().Init(shard_count);
-    LOG_INFO("SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices)",
+    gb::log::Info(std::source_location::current(), "SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices)",
              shard_count);
     return 0;
 }

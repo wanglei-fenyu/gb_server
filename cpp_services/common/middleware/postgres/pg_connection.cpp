@@ -1,6 +1,7 @@
 // 生命周期与连接管理：构造/析构、DbConnection 接口、自动重连、内部工具。
 #include "pg_connection.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "log/log.h"
 #include "observability/metrics_facade.h"
 #include "observability/trace.h"
@@ -46,7 +47,7 @@ bool PgConnection::ConnectSync(const DbConfig& cfg)
     auto conn_str = BuildPgConnString(cfg);
     conn_ = PQconnectdb(conn_str.c_str());
     if (!conn_ || PQstatus(conn_) != CONNECTION_OK) {
-        LOG_ERROR("[PgConnection] connect failed: {}",
+        gb::log::Error(std::source_location::current(), "[PgConnection] connect failed: {}",
                   conn_ ? PQerrorMessage(conn_) : "PQconnectdb returned null");
         SetConnectedState(false);
         return false;
@@ -55,7 +56,7 @@ bool PgConnection::ConnectSync(const DbConfig& cfg)
     PQsetnonblocking(conn_, 1);
     SetConnectedState(true);
     reconnect_attempt_ = 0;
-    LOG_INFO("[PgConnection] connected to {}:{}/{}",
+    gb::log::Info(std::source_location::current(), "[PgConnection] connected to {}:{}/{}",
              config_.host, config_.port, config_.database);
     return true;
 }
@@ -123,7 +124,7 @@ void PgConnection::ScheduleReconnectOnIo()
     reconnect_timer_.expires_after(std::chrono::milliseconds(delay));
 
     std::weak_ptr<DbConnection> weak = weak_from_this();
-    LOG_INFO("[PgConnection] reconnect scheduled in {}ms (attempt {}) {}:{}",
+    gb::log::Info(std::source_location::current(), "[PgConnection] reconnect scheduled in {}ms (attempt {}) {}:{}",
              delay, reconnect_attempt_, config_.host, config_.port);
     reconnect_timer_.async_wait([weak](const Asio::error_code& ec) {
         if (ec)
@@ -143,13 +144,13 @@ void PgConnection::TryReconnectOnIo()
     if (config_.host.empty() || config_.port <= 0)
         return;
 
-    LOG_INFO("[PgConnection] reconnecting {}:{} (attempt {})",
+    gb::log::Info(std::source_location::current(), "[PgConnection] reconnecting {}:{} (attempt {})",
              config_.host, config_.port, reconnect_attempt_);
     gb::metrics::Metrics::Instance().Pg().OnReconnectAttempt();
     if (ConnectSync(config_))
     {
         gb::metrics::Metrics::Instance().Pg().OnReconnectSuccess();
-        LOG_INFO("[PgConnection] reconnected to {}:{}/{}",
+        gb::log::Info(std::source_location::current(), "[PgConnection] reconnected to {}:{}/{}",
                  config_.host, config_.port, config_.database);
     }
     else
@@ -162,7 +163,7 @@ void PgConnection::MarkBrokenOnIo()
 {
     const bool was_connected = SetConnectedState(false);
     if (was_connected)
-        LOG_WARN("[PgConnection] connection lost: {}:{} (auto-reconnect={})",
+        gb::log::Warn(std::source_location::current(), "[PgConnection] connection lost: {}:{} (auto-reconnect={})",
                  config_.host, config_.port, auto_reconnect_.load());
     if (!closed_.load())
         ScheduleReconnectOnIo();

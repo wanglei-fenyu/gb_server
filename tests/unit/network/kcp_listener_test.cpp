@@ -5,6 +5,8 @@
 // 原为独立可执行（退出码 0=PASS），现由下方 Catch2 用例调用 RunKcpListenerTest()，
 // 保留全部原始检查点与清理路径，仅把结果映射为一条 REQUIRE 断言。
 
+#include "log/log.h"
+#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include <cstdio>
@@ -158,10 +160,10 @@ static constexpr int kPayloadCount = 3;
 static int RunKcpListenerTest()
 {
     // gb_tests 入口已创建同名 logger；独立运行时才需要自己创建
-    auto test_logger = spdlog::get(LOG_NAME);
+    auto test_logger = spdlog::get(gb::log::kLoggerName);
     if (!test_logger)
     {
-        test_logger = spdlog::stderr_color_mt(LOG_NAME);
+        test_logger = spdlog::stderr_color_mt(gb::log::kLoggerName);
         test_logger->set_level(spdlog::level::info);
         spdlog::set_default_logger(test_logger);
     }

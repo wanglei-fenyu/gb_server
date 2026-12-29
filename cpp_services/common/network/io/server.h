@@ -2,6 +2,7 @@
 #include "listener.h"
 #include "kcp_listener.h"
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "network/io/timer_worker.h"
 #include "handle_interface.h"
 namespace gb
@@ -137,7 +138,8 @@ private:
     Session::session_connected_callback_t _connected_callback; 
     Session::session_closed_callback_t    _close_callback;
 
-    NON_COPYABLE(ServerImpl);
+    ServerImpl(const ServerImpl&) = delete;
+    ServerImpl& operator=(const ServerImpl&) = delete;
     
 };
 

@@ -129,6 +129,14 @@ common 侧 10 个库 + 1 个 proto 生成库：
 - 目标依赖中 `gb_net ↔ gb_runtime` 存在静态库环（对应 `io_service_pool.h` 被 net 头文件包含），CMake 对 STATIC 库环路会自动重复归档；S3 解耦后消除。
 - 各 target 的精确源文件清单与上述临时归属以 `cpp_services/common/CMakeLists.txt` 注释为准。
 
+**S2 实际落点**（公共接口不再依赖宏）：
+
+- 日志：`log/log.h` 提供 `gb::log::Trace/Debug/Info/Warn/Error/Criti/LogIf/Check`（函数模板 + 显式 `std::source_location::current()` 参数），`log/net_log_help.h` 提供 `netlog::trace/debug/info/warn/error/fatal/check`；`LOG_NAME` → `gb::log::kLoggerName`；`NETWORK_LOG` → `netlog::info`。输出格式、级别、trace 前缀、调用位置字段保持不变。
+- 断言：`CHECK*`/`NET_CHECK*` 宏删除；`gb::log::Check`、`netlog::check((a) OP (b), "a OP b")` 替代。测试统一使用 Catch2 `CHECK`，此前 5 个测试文件的 `#undef CHECK` 规避块已删除。
+- 定义与计数器：`define.h` 移除 asio/日志依赖与全部函数式宏，资源计数器改为 `gb::ResourceCounter<gb::resource_tag::X>()` 模板（`Inc/Dec/Get`）；asio 适配与别名（`Asio`/`IoService`/`Socket`/`Endpoint` 等）迁到 `network/asio_def.h`，仅真正使用 asio 类型的文件包含它。
+- 其他宏：`NAMESPACE_BEGIN/END` → 直接写 `namespace`；`NON_COPYABLE(T)` → 类内显式 `= delete`；`MY_DEBUG_MODE` → `gb::kMyDebugMode`；`asio_bind`/`_(N)` → `std::bind`/`std::placeholders::_N`；`REGISTER_PACKER`/`PACKER_BASE`（msgpack 自定义类型）→ 显式实现 `MsgPackBase::pack/unpack`；`CHRONO_*` → `gb::time_detail::ToSeconds/ToMicroseconds`（`misc/timer_help.h`）；`engine_*` 平台宏（未使用）删除。
+- 宏治理暴露的既有测试失效（见 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) S2 行）：修复 `PendingReplyTable::Expire` TTL 边界与 `ServiceDirectory::Stop` 快照清理两个实现问题，并修正 4 处过时测试断言。
+
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：

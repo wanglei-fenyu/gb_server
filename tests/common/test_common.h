@@ -4,19 +4,15 @@
 //
 // 约定：
 //   1. 任何测试文件必须先包含本头（Catch2 优先），再包含项目头文件；
-//      避免 Catch2 的 CHECK 宏与 log.h 中的 CHECK 冲突。
+//      S2 起项目日志改为函数模板，不再定义 CHECK 宏，可直接使用 Catch2 的 CHECK。
 //   2. 所有测试不依赖 App / Lua / 外部中间件，进程内自包含。
 // ============================================================================
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
-// Catch2 定义了 CHECK 宏，与项目 log.h 中的 CHECK 冲突。
-#ifdef CHECK
-#undef CHECK
-#endif
-
 #include "define/define.h"
+#include "network/asio_def.h"
 #include "network/message_stream/message_header.h"
 #include "network/io/message_meta.h"
 

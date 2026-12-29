@@ -150,11 +150,11 @@ bool ServiceRegistry::Start(const Options& opts, std::string& err)
         [this](EtcdManager::LeaseGrantResult r) {
             if (r.error_code != 0 || r.lease_id <= 0)
             {
-                LOG_ERROR("service_registry: lease grant failed code={}", r.error_code);
+                gb::log::Error(std::source_location::current(), "service_registry: lease grant failed code={}", r.error_code);
                 return;
             }
             lease_id_ = r.lease_id;
-            LOG_INFO("service_registry: lease ready id={}", lease_id_);
+            gb::log::Info(std::source_location::current(), "service_registry: lease ready id={}", lease_id_);
             if (!local_.service.empty())
             {
                 std::string ignored;
@@ -209,7 +209,7 @@ bool ServiceRegistry::WriteKeys(std::string& err)
     {
         mgr->AsyncPut(key, value, lease_id_, [key](int code) {
             if (code != 0)
-                LOG_ERROR("service_registry: put {} failed code={}", key, code);
+                gb::log::Error(std::source_location::current(), "service_registry: put {} failed code={}", key, code);
         });
     }
     return true;
@@ -223,7 +223,7 @@ void ServiceRegistry::Stop()
     {
         EtcdManager::Instance()->AsyncLeaseRevoke(lease_id_, [](int code) {
             if (code != 0)
-                LOG_WARN("service_registry: revoke lease failed code={}", code);
+                gb::log::Warn(std::source_location::current(), "service_registry: revoke lease failed code={}", code);
         });
         lease_id_ = 0;
     }

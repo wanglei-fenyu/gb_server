@@ -1,3 +1,5 @@
+#include "log/net_log_help.h"
+#include "network/asio_def.h"
 #include "message_stream.h"
 #include "misc/endpoint_help.h"
 #include <algorithm>
@@ -185,7 +187,7 @@ void MessageStream::on_read_some(const Error_code& error, size_t bytes_transferr
 	if (error)
 	{
 		if (error != Asio::error::eof)
-            NETWORK_LOG("on_read_some(): {}: read error: {}", EndpointToString(_remote_endpoint), error.message());
+            netlog::info("on_read_some(): {}: read error: {}", EndpointToString(_remote_endpoint), error.message());
         
 		close(error.message());
 		return;
@@ -234,7 +236,7 @@ void MessageStream::on_write_some(const Error_code& error, size_t bytes_transfer
 
 	if (error)
 	{
-        NETWORK_LOG("on_write_some(): {}: write error: {}", EndpointToString(_remote_endpoint), error.message());
+        netlog::info("on_write_some(): {}: write error: {}", EndpointToString(_remote_endpoint), error.message());
         on_send_failed(error.message(), _sending_message);
         clear_sending_env();
         close(error.message());
@@ -254,7 +256,7 @@ void MessageStream::on_write_some(const Error_code& error, size_t bytes_transfer
 		else
 		{
 			// 检查消息是否全部发完
-            NET_CHECK_EQ(_sent_size, _sending_message->ByteCount());
+            netlog::check((_sent_size) == (_sending_message->ByteCount()), "_sent_size == _sending_message->ByteCount()");
 			
 			on_sent(_sending_message);
 			
@@ -270,7 +272,7 @@ void MessageStream::on_write_some(const Error_code& error, size_t bytes_transfer
 	else
 	{
 		// 检查是否只发送了部分数据
-		NET_CHECK_LT(static_cast<int>(bytes_transferred), _sending_size);
+		netlog::check((static_cast<int>(bytes_transferred)) < (_sending_size), "static_cast<int>(bytes_transferred) < _sending_size");
 		_sending_data += bytes_transferred;
         _sending_size -= bytes_transferred;
         async_write_some(_sending_data, _sending_size);
@@ -322,9 +324,9 @@ bool MessageStream::get_from_pending_queue(ReadBufferPtr* message)
         return true;
 	}
 
-	NET_CHECK_EQ(0, _swapped_message_count);
-    NET_CHECK_EQ(0, _swapped_data_size);
-    NET_CHECK_EQ(0, _swapped_buffer_size);
+	netlog::check((0) == (_swapped_message_count), "0 == _swapped_message_count");
+    netlog::check((0) == (_swapped_data_size), "0 == _swapped_data_size");
+    netlog::check((0) == (_swapped_buffer_size), "0 == _swapped_buffer_size");
     return false;
 }
 
@@ -343,8 +345,8 @@ bool MessageStream::try_start_receive()
 	bool started = false;
 	if (is_connected() && atomic_comp_swap(&_receive_token, TOKEN_LOCK, TOKEN_FREE) == TOKEN_FREE)
 	{
-        NET_CHECK(_receiving_data != nullptr);
-        NET_CHECK(_receiving_size > 0);
+        netlog::check((_receiving_data != nullptr), "_receiving_data != nullptr");
+        netlog::check((_receiving_size > 0), "_receiving_size > 0");
 		if ((_read_quota_token = _flow_controller->acquire_read_quota(_receiving_size)) <= 0)	// 检查是否有读取配额
 		{
 			// 没有读取配额，释放令牌
@@ -391,7 +393,7 @@ bool MessageStream::try_start_send()
 			{
                 _sent_size = 0;
 				bool ret = _sending_message->Next(reinterpret_cast<const void**>(&_sending_data), &_sending_size);
-                NET_CHECK(ret);
+                netlog::check((ret), "ret");
                 async_write_some(_sending_data, _sending_size);
                 started = true;
                 break;
@@ -502,7 +504,7 @@ int MessageStream::identify_message_header(char* data, int size, int* consumed)
 		const char* reason = nullptr;
 		if (!ValidateMessageHeader(_receiving_header, &reason))
 		{
-            NETWORK_LOG("identify_message_header(): {}: invalid header ({}): magic={:#x}, meta_size={}, data_size={}, message_size={}",
+            netlog::info("identify_message_header(): {}: invalid header ({}): magic={:#x}, meta_size={}, data_size={}, message_size={}",
                         EndpointToString(_remote_endpoint), reason ? reason : "unknown", _receiving_header.magic_str_value,
                         _receiving_header.meta_size, _receiving_header.data_size, _receiving_header.message_size);
             return -1;
@@ -538,7 +540,7 @@ bool MessageStream::reset_tran_buf()
 	_tran_buf = reinterpret_cast<char*>(TranBufPool::malloc(_read_buffer_base_block_factor));
 	if (_tran_buf == nullptr)
 	{
-        NETWORK_LOG("reset_tran_buf(): {}: malloc buffer failed: out of memory", EndpointToString(_remote_endpoint));
+        netlog::info("reset_tran_buf(): {}: malloc buffer failed: out of memory", EndpointToString(_remote_endpoint));
         return false;
 	}
 	

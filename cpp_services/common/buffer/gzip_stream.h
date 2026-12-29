@@ -117,7 +117,8 @@ class GzipInputStream : public AbstractCompressedInputStream {
   int Inflate(int flush);
   void DoNextOutput(const void** data, int* size);
 
-  NON_COPYABLE(GzipInputStream);
+  GzipInputStream(const GzipInputStream&) = delete;
+  GzipInputStream& operator=(const GzipInputStream&) = delete;
 };
 
 class GzipOutputStream : public AbstractCompressedOutputStream {
@@ -207,7 +208,8 @@ class GzipOutputStream : public AbstractCompressedOutputStream {
   // 返回 zlib 错误码。
   int Deflate(int flush);
 
-  NON_COPYABLE(GzipOutputStream);
+  GzipOutputStream(const GzipOutputStream&) = delete;
+  GzipOutputStream& operator=(const GzipOutputStream&) = delete;
 };
 
 } 
