@@ -19,7 +19,9 @@ public:
 
 protected:
     Singleton() = default;
-    virtual ~Singleton() = default;
+    // 非虚：避免派生类在导入方 TU 被模板实例化出 weak deleting destructor，
+    // 与模块内生成的带模块标记符号冲突（MSVC 模块构建 LNK1227）。
+    ~Singleton() = default;
     Singleton(const Singleton&) = delete;
     Singleton& operator=(const Singleton&) = delete;
 };

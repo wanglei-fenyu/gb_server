@@ -302,5 +302,5 @@ private:
     Asio::thread_pool op_pool_{1};
 };
 
-}
+} // namespace gb
 } // export

@@ -236,4 +236,4 @@ EtcdManager::~EtcdManager()
         Disconnect();
 }
 
-}
+} // namespace gb
