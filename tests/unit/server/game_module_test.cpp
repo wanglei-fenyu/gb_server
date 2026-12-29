@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "game_login_service.h"
+#include "game_player_data.h"
 #include "game_protocol.h"
 #include "game_state.h"
 
@@ -516,4 +517,23 @@ TEST_CASE("game RemovePlayerOnOffline epoch guard", "[unit][game]")
     CHECK(RemovePlayerOnOffline(t, 1002, 0) == OfflineOutcome::Removed);
     CHECK(t.Size() == 0);
     CHECK(t.Find(1001) == nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// 玩家业务数据字段校验（MongoDB player_data）
+// ---------------------------------------------------------------------------
+TEST_CASE("game player data: level/exp 校验", "[unit][game]")
+{
+    std::string err;
+    CHECK(ValidatePlayerData(1, 0, err));
+    CHECK(err.empty());
+    CHECK(ValidatePlayerData(12, 3456, err));
+    CHECK(ValidatePlayerData(10000, 9999999999LL, err));
+
+    CHECK_FALSE(ValidatePlayerData(0, 0, err));
+    CHECK(err.find("level") != std::string::npos);
+    CHECK_FALSE(ValidatePlayerData(-1, 0, err));
+    CHECK_FALSE(ValidatePlayerData(10001, 0, err));
+    CHECK_FALSE(ValidatePlayerData(1, -1, err));
+    CHECK(err.find("exp") != std::string::npos);
 }

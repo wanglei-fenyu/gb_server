@@ -18,4 +18,6 @@ const (
 	IDSceneEnter    = 9  // 直连首包携带片 ID 进入，校验实体路由绑定后的 ack
 	IDSceneAction   = 10 // 片内动作广播
 	IDSceneLeave    = 11 // 离开片并关闭 KCP 直连
+	IDPlayerDataGet = 12 // 查询玩家业务数据（MongoDB player_data）
+	IDPlayerDataSet = 13 // 设置玩家业务数据（MongoDB upsert，没有则创建）
 )

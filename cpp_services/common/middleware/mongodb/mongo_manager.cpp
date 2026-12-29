@@ -11,19 +11,37 @@
 #include <bsoncxx/exception/exception.hpp>
 #include <async_simple/coro/FutureAwaiter.h>
 #include <async_simple/Promise.h>
+#include <mongocxx/bulk_write.hpp>
 #include <mongocxx/options/replace.hpp>
 #include <mongocxx/client.hpp>
 #include <mongocxx/collection.hpp>
 #include <mongocxx/database.hpp>
 #include <mongocxx/exception/exception.hpp>
 #include <mongocxx/instance.hpp>
+#include <mongocxx/model/delete_many.hpp>
+#include <mongocxx/model/delete_one.hpp>
+#include <mongocxx/model/insert_one.hpp>
+#include <mongocxx/model/replace_one.hpp>
+#include <mongocxx/model/update_many.hpp>
+#include <mongocxx/model/update_one.hpp>
+#include <mongocxx/model/write.hpp>
+#include <mongocxx/options/aggregate.hpp>
+#include <mongocxx/options/bulk_write.hpp>
 #include <mongocxx/options/find.hpp>
+#include <mongocxx/options/find_one_and_delete.hpp>
+#include <mongocxx/options/find_one_and_replace.hpp>
+#include <mongocxx/options/find_one_and_update.hpp>
+#include <mongocxx/options/index.hpp>
+#include <mongocxx/options/insert.hpp>
 #include <mongocxx/options/update.hpp>
+#include <mongocxx/pipeline.hpp>
 #include <mongocxx/pool.hpp>
+#include <mongocxx/result/bulk_write.hpp>
 #include <mongocxx/uri.hpp>
 
 #include <atomic>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 
 namespace gb
@@ -59,6 +77,243 @@ MongoStatus MakeInvalid(std::string msg)
 bool ValidateTarget(const std::string& db, const std::string& coll, std::string& err)
 {
     return ValidateDatabaseName(db, err) && ValidateCollectionName(coll, err);
+}
+
+/// 把插入结果的 _id（bson_value）转成可读文本：ObjectId→24 hex，字符串/数值→文本。
+std::string IdValueToString(const bsoncxx::types::bson_value::view& v)
+{
+    switch (v.type())
+    {
+    case bsoncxx::type::k_oid:    return v.get_oid().value.to_string();
+    case bsoncxx::type::k_string: return std::string(v.get_string().value);
+    case bsoncxx::type::k_int32:  return std::to_string(v.get_int32().value);
+    case bsoncxx::type::k_int64:  return std::to_string(v.get_int64().value);
+    case bsoncxx::type::k_double: return std::to_string(v.get_double().value);
+    default:                      return {};
+    }
+}
+
+MongoInsertManyResult BuildInsertManyResult(const mongocxx::result::insert_many& r)
+{
+    MongoInsertManyResult out;
+    out.inserted = r.inserted_count();
+    const auto ids = r.inserted_ids();
+    out.ids.reserve(ids.size());
+    for (const auto& kv : ids)
+        out.ids.push_back(IdValueToString(kv.second.get_value()));
+    return out;
+}
+
+/// 构造 createIndex 的索引选项文档（name/unique/sparse）。
+bsoncxx::document::value BuildIndexOptions(const MongoIndexSpec& spec)
+{
+    using namespace bsoncxx::builder::basic;
+    document doc;
+    if (!spec.name.empty())
+        doc.append(kvp("name", spec.name));
+    if (spec.unique)
+        doc.append(kvp("unique", true));
+    if (spec.sparse)
+        doc.append(kvp("sparse", true));
+    return doc.extract();
+}
+
+mongocxx::pipeline MakePipeline(const bsoncxx::array::view& stages)
+{
+    mongocxx::pipeline p;
+    p.append_stages(stages);
+    return p;
+}
+
+/// 校验批量写操作列表（空列表、缺失必需字段）
+bool ValidateBulkOps(const std::vector<MongoBulkOp>& ops, std::string& err)
+{
+    if (ops.empty())
+    {
+        err = "operations must not be empty";
+        return false;
+    }
+    for (size_t i = 0; i < ops.size(); ++i)
+    {
+        const MongoBulkOp& op = ops[i];
+        const std::string  at = "operations[" + std::to_string(i) + "]";
+        switch (op.kind)
+        {
+        case MongoBulkOpKind::InsertOne:
+            if (!op.doc)
+            {
+                err = at + ": insertOne requires doc";
+                return false;
+            }
+            break;
+        case MongoBulkOpKind::UpdateOne:
+        case MongoBulkOpKind::UpdateMany:
+            if (!op.filter)
+            {
+                err = at + ": update requires filter";
+                return false;
+            }
+            if (!op.update && !op.pipeline)
+            {
+                err = at + ": update requires update or pipeline";
+                return false;
+            }
+            break;
+        case MongoBulkOpKind::ReplaceOne:
+            if (!op.filter || !op.doc)
+            {
+                err = at + ": replaceOne requires filter and doc";
+                return false;
+            }
+            break;
+        case MongoBulkOpKind::DeleteOne:
+        case MongoBulkOpKind::DeleteMany:
+            if (!op.filter)
+            {
+                err = at + ": delete requires filter";
+                return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+/// 按 MongoBulkOp 构造驱动批量写模型（模型持有 op 内 BSON 的 view，调用方保证 ops 存活）。
+bool BuildBulkWrites(const std::vector<MongoBulkOp>& ops,
+                     std::vector<mongocxx::model::write>& out, std::string& err)
+{
+    if (!ValidateBulkOps(ops, err))
+        return false;
+    out.reserve(ops.size());
+    for (const auto& op : ops)
+    {
+        switch (op.kind)
+        {
+        case MongoBulkOpKind::InsertOne:
+            out.emplace_back(mongocxx::model::insert_one(op.doc->view()));
+            break;
+        case MongoBulkOpKind::UpdateOne:
+        case MongoBulkOpKind::UpdateMany:
+        {
+            const bool one = op.kind == MongoBulkOpKind::UpdateOne;
+            if (op.pipeline)
+            {
+                mongocxx::pipeline p = MakePipeline(op.pipeline->view());
+                if (one)
+                {
+                    mongocxx::model::update_one u(op.filter->view(), p);
+                    if (op.upsert)
+                        u.upsert(true);
+                    out.emplace_back(std::move(u));
+                }
+                else
+                {
+                    mongocxx::model::update_many u(op.filter->view(), p);
+                    if (op.upsert)
+                        u.upsert(true);
+                    out.emplace_back(std::move(u));
+                }
+            }
+            else if (one)
+            {
+                mongocxx::model::update_one u(op.filter->view(), op.update->view());
+                if (op.upsert)
+                    u.upsert(true);
+                out.emplace_back(std::move(u));
+            }
+            else
+            {
+                mongocxx::model::update_many u(op.filter->view(), op.update->view());
+                if (op.upsert)
+                    u.upsert(true);
+                out.emplace_back(std::move(u));
+            }
+            break;
+        }
+        case MongoBulkOpKind::ReplaceOne:
+        {
+            mongocxx::model::replace_one r(op.filter->view(), op.doc->view());
+            if (op.upsert)
+                r.upsert(true);
+            out.emplace_back(std::move(r));
+            break;
+        }
+        case MongoBulkOpKind::DeleteOne:
+            out.emplace_back(mongocxx::model::delete_one(op.filter->view()));
+            break;
+        case MongoBulkOpKind::DeleteMany:
+            out.emplace_back(mongocxx::model::delete_many(op.filter->view()));
+            break;
+        }
+    }
+    return true;
+}
+
+MongoBulkResult ToBulkResult(const mongocxx::result::bulk_write& r)
+{
+    MongoBulkResult out;
+    out.inserted = r.inserted_count();
+    out.matched  = r.matched_count();
+    out.modified = r.modified_count();
+    out.deleted  = r.deleted_count();
+    out.upserted = r.upserted_count();
+    return out;
+}
+
+/// 执行批量写（ops 必须在本次调用期间存活；供 Async op 线程与 Sync 复用）。
+MongoBulkResult ExecuteBulkWrite(mongocxx::collection& collection,
+                                 const std::vector<MongoBulkOp>& ops, bool ordered,
+                                 std::string& build_err)
+{
+    MongoBulkResult out;
+    std::vector<mongocxx::model::write> writes;
+    if (!BuildBulkWrites(ops, writes, build_err))
+        return out;
+    mongocxx::options::bulk_write bo;
+    bo.ordered(ordered);
+    auto bw = collection.create_bulk_write(bo);
+    for (const auto& w : writes)
+        bw.append(w);
+    auto res = bw.execute();
+    if (res.has_value())
+        out = ToBulkResult(*res);
+    return out;
+}
+
+void ApplyModifyOptions(mongocxx::options::find_one_and_update& o,
+                        const MongoFindOneAndModifyOptions& opts)
+{
+    if (opts.return_after)
+        o.return_document(mongocxx::options::return_document::k_after);
+    if (opts.upsert)
+        o.upsert(true);
+    if (opts.sort)
+        o.sort(opts.sort->view());
+    if (opts.projection)
+        o.projection(opts.projection->view());
+}
+
+void ApplyModifyOptions(mongocxx::options::find_one_and_replace& o,
+                        const MongoFindOneAndModifyOptions& opts)
+{
+    if (opts.return_after)
+        o.return_document(mongocxx::options::return_document::k_after);
+    if (opts.upsert)
+        o.upsert(true);
+    if (opts.sort)
+        o.sort(opts.sort->view());
+    if (opts.projection)
+        o.projection(opts.projection->view());
+}
+
+void ApplyModifyOptions(mongocxx::options::find_one_and_delete& o,
+                        const MongoFindOneAndModifyOptions& opts)
+{
+    if (opts.sort)
+        o.sort(opts.sort->view());
+    if (opts.projection)
+        o.projection(opts.projection->view());
 }
 
 } // namespace
@@ -199,12 +454,23 @@ namespace
 {
 
 template <typename T, typename Start>
-async_simple::coro::Lazy<std::pair<MongoStatus, T>> CoCall(Start&& start)
+async_simple::coro::Lazy<std::pair<MongoStatus, T>> CoCall(Start start)
 {
     async_simple::Promise<std::pair<MongoStatus, T>> promise;
     auto future = promise.getFuture();
     start([promise = std::move(promise)](MongoStatus status, T value) mutable {
         promise.setValue(std::make_pair(std::move(status), std::move(value)));
+    });
+    co_return co_await std::move(future);
+}
+
+template <typename Start>
+async_simple::coro::Lazy<MongoStatus> CoCallStatus(Start start)
+{
+    async_simple::Promise<MongoStatus> promise;
+    auto future = promise.getFuture();
+    start([promise = std::move(promise)](MongoStatus status) mutable {
+        promise.setValue(std::move(status));
     });
     co_return co_await std::move(future);
 }
@@ -359,6 +625,46 @@ void MongoManager::AsyncInsertOne(const std::string& db, const std::string& coll
         cb(MakeError(rc), false);
 }
 
+void MongoManager::AsyncInsertMany(const std::string& db, const std::string& coll,
+                                   std::vector<bsoncxx::document::value> docs, bool ordered,
+                                   InsertManyCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    if (docs.empty())
+    {
+        cb(MakeInvalid("documents must not be empty"), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, docs = std::move(docs), ordered,
+         cb](std::shared_ptr<PoolState> st) mutable {
+            MongoInsertManyResult out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                std::vector<bsoncxx::document::view> views;
+                views.reserve(docs.size());
+                for (const auto& doc : docs)
+                    views.push_back(doc.view());
+                mongocxx::options::insert io;
+                io.ordered(ordered);
+                auto res = collection.insert_many(views.begin(), views.end(), io);
+                if (res.has_value())
+                    out = BuildInsertManyResult(*res);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
 void MongoManager::AsyncFindOne(const std::string& db, const std::string& coll,
                                 bsoncxx::document::value filter,
                                 MongoFindOptions opts, DocCb cb)
@@ -406,6 +712,40 @@ void MongoManager::AsyncFind(const std::string& db, const std::string& coll,
             MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
                 auto collection = client[db][coll];
                 auto cursor     = collection.find(filter.view(), Impl::ToFindOptions(opts));
+                for (const auto& doc : cursor)
+                    out.emplace_back(doc);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
+void MongoManager::AsyncAggregate(const std::string& db, const std::string& coll,
+                                  bsoncxx::array::value pipeline,
+                                  MongoAggregateOptions opts, DocsCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, pipeline = std::move(pipeline), opts,
+         cb](std::shared_ptr<PoolState> st) mutable {
+            std::vector<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::aggregate ao;
+                if (opts.allow_disk_use)
+                    ao.allow_disk_use(true);
+                if (opts.batch_size > 0)
+                    ao.batch_size(opts.batch_size);
+                auto cursor = collection.aggregate(MakePipeline(pipeline.view()), ao);
                 for (const auto& doc : cursor)
                     out.emplace_back(doc);
             });
@@ -500,6 +840,82 @@ void MongoManager::AsyncUpdateMany(const std::string& db, const std::string& col
                 if (upsert)
                     uo.upsert(true);
                 auto res = collection.update_many(filter.view(), update.view(), uo);
+                if (res.has_value())
+                {
+                    out.matched  = res->matched_count();
+                    out.modified = res->modified_count();
+                    out.upserted = res->upserted_id().has_value();
+                }
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), out);
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
+void MongoManager::AsyncUpdateOnePipeline(const std::string& db, const std::string& coll,
+                                          bsoncxx::document::value filter,
+                                          bsoncxx::array::value pipeline, bool upsert,
+                                          UpdateCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), pipeline = std::move(pipeline), upsert,
+         cb](std::shared_ptr<PoolState> st) mutable {
+            MongoUpdateResult out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::update uo;
+                if (upsert)
+                    uo.upsert(true);
+                auto res = collection.update_one(filter.view(),
+                                                 MakePipeline(pipeline.view()), uo);
+                if (res.has_value())
+                {
+                    out.matched  = res->matched_count();
+                    out.modified = res->modified_count();
+                    out.upserted = res->upserted_id().has_value();
+                }
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), out);
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
+void MongoManager::AsyncUpdateManyPipeline(const std::string& db, const std::string& coll,
+                                           bsoncxx::document::value filter,
+                                           bsoncxx::array::value pipeline, bool upsert,
+                                           UpdateCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), pipeline = std::move(pipeline), upsert,
+         cb](std::shared_ptr<PoolState> st) mutable {
+            MongoUpdateResult out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::update uo;
+                if (upsert)
+                    uo.upsert(true);
+                auto res = collection.update_many(filter.view(),
+                                                  MakePipeline(pipeline.view()), uo);
                 if (res.has_value())
                 {
                     out.matched  = res->matched_count();
@@ -640,6 +1056,307 @@ void MongoManager::AsyncRunCommand(const std::string& db, bsoncxx::document::val
         cb(MakeError(rc), std::nullopt);
 }
 
+void MongoManager::AsyncCreateIndex(const std::string& db, const std::string& coll,
+                                    MongoIndexSpec spec, StatusCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr));
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, spec = std::move(spec), cb](std::shared_ptr<PoolState> st) mutable {
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                auto options    = BuildIndexOptions(spec);
+                (void)collection.create_index(spec.keys.view(), options.view());
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc));
+}
+
+void MongoManager::AsyncCreateIndexes(const std::string& db, const std::string& coll,
+                                      std::vector<MongoIndexSpec> specs, StatusCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr));
+        return;
+    }
+    if (specs.empty())
+    {
+        cb(MakeInvalid("indexes must not be empty"));
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, specs = std::move(specs),
+         cb](std::shared_ptr<PoolState> st) mutable {
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                for (const auto& spec : specs)
+                {
+                    auto options = BuildIndexOptions(spec);
+                    (void)collection.create_index(spec.keys.view(), options.view());
+                }
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc));
+}
+
+void MongoManager::AsyncDropIndex(const std::string& db, const std::string& coll,
+                                  const std::string& name, StatusCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr));
+        return;
+    }
+    if (name.empty())
+    {
+        cb(MakeInvalid("index name is empty"));
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, name, cb](std::shared_ptr<PoolState> st) mutable {
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                collection.indexes().drop_one(name);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc));
+}
+
+void MongoManager::AsyncListIndexes(const std::string& db, const std::string& coll, DocsCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, cb](std::shared_ptr<PoolState> st) mutable {
+            std::vector<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                auto cursor     = collection.list_indexes();
+                for (const auto& doc : cursor)
+                    out.emplace_back(doc);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
+void MongoManager::AsyncDropCollection(const std::string& db, const std::string& coll,
+                                       StatusCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr));
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, cb](std::shared_ptr<PoolState> st) mutable {
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                collection.drop();
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc));
+}
+
+void MongoManager::AsyncBulkWrite(const std::string& db, const std::string& coll,
+                                  std::vector<MongoBulkOp> ops, bool ordered,
+                                  BulkWriteCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr) || !ValidateBulkOps(ops, verr))
+    {
+        cb(MakeInvalid(verr), {});
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, ops = std::move(ops), ordered,
+         cb](std::shared_ptr<PoolState> st) mutable {
+            MongoBulkResult out;
+            std::string berr;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                out = ExecuteBulkWrite(collection, ops, ordered, berr);
+            });
+            if (!status.ok())
+            {
+                d.metrics.OnOpError();
+            }
+            else if (!berr.empty())
+            {
+                status = MakeInvalid(berr);
+                d.metrics.OnOpError();
+            }
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), {});
+}
+
+void MongoManager::AsyncFindOneAndUpdate(const std::string& db, const std::string& coll,
+                                         bsoncxx::document::value filter,
+                                         bsoncxx::document::value update,
+                                         MongoFindOneAndModifyOptions opts, DocCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), std::nullopt);
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), update = std::move(update),
+         opts = std::move(opts), cb](std::shared_ptr<PoolState> st) mutable {
+            std::optional<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::find_one_and_update o;
+                ApplyModifyOptions(o, opts);
+                auto res = collection.find_one_and_update(filter.view(), update.view(), o);
+                if (res.has_value())
+                    out = std::move(*res);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), std::nullopt);
+}
+
+void MongoManager::AsyncFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                                                 bsoncxx::document::value filter,
+                                                 bsoncxx::array::value pipeline,
+                                                 MongoFindOneAndModifyOptions opts, DocCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), std::nullopt);
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), pipeline = std::move(pipeline),
+         opts = std::move(opts), cb](std::shared_ptr<PoolState> st) mutable {
+            std::optional<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::find_one_and_update o;
+                ApplyModifyOptions(o, opts);
+                auto res = collection.find_one_and_update(filter.view(),
+                                                          MakePipeline(pipeline.view()), o);
+                if (res.has_value())
+                    out = std::move(*res);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), std::nullopt);
+}
+
+void MongoManager::AsyncFindOneAndReplace(const std::string& db, const std::string& coll,
+                                          bsoncxx::document::value filter,
+                                          bsoncxx::document::value replacement,
+                                          MongoFindOneAndModifyOptions opts, DocCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), std::nullopt);
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), replacement = std::move(replacement),
+         opts = std::move(opts), cb](std::shared_ptr<PoolState> st) mutable {
+            std::optional<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::find_one_and_replace o;
+                ApplyModifyOptions(o, opts);
+                auto res = collection.find_one_and_replace(filter.view(), replacement.view(), o);
+                if (res.has_value())
+                    out = std::move(*res);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), std::nullopt);
+}
+
+void MongoManager::AsyncFindOneAndDelete(const std::string& db, const std::string& coll,
+                                         bsoncxx::document::value filter,
+                                         MongoFindOneAndModifyOptions opts, DocCb cb)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+    {
+        cb(MakeInvalid(verr), std::nullopt);
+        return;
+    }
+    auto& d = *impl_;
+    const int rc = d.Enqueue(
+        [&d, db, coll, filter = std::move(filter), opts = std::move(opts),
+         cb](std::shared_ptr<PoolState> st) mutable {
+            std::optional<bsoncxx::document::value> out;
+            MongoStatus status = Impl::WithClient(*st, [&](mongocxx::client& client) {
+                auto collection = client[db][coll];
+                mongocxx::options::find_one_and_delete o;
+                ApplyModifyOptions(o, opts);
+                auto res = collection.find_one_and_delete(filter.view(), o);
+                if (res.has_value())
+                    out = std::move(*res);
+            });
+            if (!status.ok())
+                d.metrics.OnOpError();
+            cb(std::move(status), std::move(out));
+        });
+    if (rc != MongoError::Ok)
+        cb(MakeError(rc), std::nullopt);
+}
+
 // ── 同步接口（阻塞调用线程，仅供非 Worker 线程）──────────────────────────
 
 MongoStatus MongoManager::SyncPing()
@@ -664,6 +1381,31 @@ std::pair<MongoStatus, bool> MongoManager::SyncInsertOne(
         inserted        = res.has_value();
     });
     return {std::move(status), inserted};
+}
+
+std::pair<MongoStatus, MongoInsertManyResult> MongoManager::SyncInsertMany(
+    const std::string& db, const std::string& coll,
+    std::vector<bsoncxx::document::value> docs, bool ordered)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), {}};
+    if (docs.empty())
+        return {MakeInvalid("documents must not be empty"), {}};
+    MongoInsertManyResult out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        std::vector<bsoncxx::document::view> views;
+        views.reserve(docs.size());
+        for (const auto& doc : docs)
+            views.push_back(doc.view());
+        mongocxx::options::insert io;
+        io.ordered(ordered);
+        auto res = collection.insert_many(views.begin(), views.end(), io);
+        if (res.has_value())
+            out = BuildInsertManyResult(*res);
+    });
+    return {std::move(status), std::move(out)};
 }
 
 std::pair<MongoStatus, std::optional<bsoncxx::document::value>> MongoManager::SyncFindOne(
@@ -694,6 +1436,28 @@ std::pair<MongoStatus, std::vector<bsoncxx::document::value>> MongoManager::Sync
     MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
         auto collection = client[db][coll];
         auto cursor     = collection.find(filter.view(), Impl::ToFindOptions(opts));
+        for (const auto& doc : cursor)
+            out.emplace_back(doc);
+    });
+    return {std::move(status), std::move(out)};
+}
+
+std::pair<MongoStatus, std::vector<bsoncxx::document::value>> MongoManager::SyncAggregate(
+    const std::string& db, const std::string& coll, bsoncxx::array::value pipeline,
+    MongoAggregateOptions opts)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), {}};
+    std::vector<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::aggregate ao;
+        if (opts.allow_disk_use)
+            ao.allow_disk_use(true);
+        if (opts.batch_size > 0)
+            ao.batch_size(opts.batch_size);
+        auto cursor = collection.aggregate(MakePipeline(pipeline.view()), ao);
         for (const auto& doc : cursor)
             out.emplace_back(doc);
     });
@@ -753,6 +1517,54 @@ std::pair<MongoStatus, MongoUpdateResult> MongoManager::SyncUpdateMany(
         if (upsert)
             uo.upsert(true);
         auto res = collection.update_many(filter.view(), update.view(), uo);
+        if (res.has_value())
+        {
+            out.matched  = res->matched_count();
+            out.modified = res->modified_count();
+            out.upserted = res->upserted_id().has_value();
+        }
+    });
+    return {std::move(status), out};
+}
+
+std::pair<MongoStatus, MongoUpdateResult> MongoManager::SyncUpdateOnePipeline(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::array::value pipeline, bool upsert)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), {}};
+    MongoUpdateResult out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::update uo;
+        if (upsert)
+            uo.upsert(true);
+        auto res = collection.update_one(filter.view(), MakePipeline(pipeline.view()), uo);
+        if (res.has_value())
+        {
+            out.matched  = res->matched_count();
+            out.modified = res->modified_count();
+            out.upserted = res->upserted_id().has_value();
+        }
+    });
+    return {std::move(status), out};
+}
+
+std::pair<MongoStatus, MongoUpdateResult> MongoManager::SyncUpdateManyPipeline(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::array::value pipeline, bool upsert)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), {}};
+    MongoUpdateResult out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::update uo;
+        if (upsert)
+            uo.upsert(true);
+        auto res = collection.update_many(filter.view(), MakePipeline(pipeline.view()), uo);
         if (res.has_value())
         {
             out.matched  = res->matched_count();
@@ -840,6 +1652,176 @@ std::pair<MongoStatus, std::optional<bsoncxx::document::value>> MongoManager::Sy
     return {std::move(status), std::move(out)};
 }
 
+MongoStatus MongoManager::SyncCreateIndex(const std::string& db, const std::string& coll,
+                                          MongoIndexSpec spec)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return MakeInvalid(verr);
+    return impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        auto options    = BuildIndexOptions(spec);
+        (void)collection.create_index(spec.keys.view(), options.view());
+    });
+}
+
+MongoStatus MongoManager::SyncCreateIndexes(const std::string& db, const std::string& coll,
+                                            std::vector<MongoIndexSpec> specs)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return MakeInvalid(verr);
+    if (specs.empty())
+        return MakeInvalid("indexes must not be empty");
+    return impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        for (const auto& spec : specs)
+        {
+            auto options = BuildIndexOptions(spec);
+            (void)collection.create_index(spec.keys.view(), options.view());
+        }
+    });
+}
+
+MongoStatus MongoManager::SyncDropIndex(const std::string& db, const std::string& coll,
+                                        const std::string& name)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return MakeInvalid(verr);
+    if (name.empty())
+        return MakeInvalid("index name is empty");
+    return impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        collection.indexes().drop_one(name);
+    });
+}
+
+std::pair<MongoStatus, std::vector<bsoncxx::document::value>> MongoManager::SyncListIndexes(
+    const std::string& db, const std::string& coll)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), {}};
+    std::vector<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        auto cursor     = collection.list_indexes();
+        for (const auto& doc : cursor)
+            out.emplace_back(doc);
+    });
+    return {std::move(status), std::move(out)};
+}
+
+MongoStatus MongoManager::SyncDropCollection(const std::string& db, const std::string& coll)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return MakeInvalid(verr);
+    return impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        collection.drop();
+    });
+}
+
+std::pair<MongoStatus, MongoBulkResult> MongoManager::SyncBulkWrite(
+    const std::string& db, const std::string& coll, std::vector<MongoBulkOp> ops, bool ordered)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr) || !ValidateBulkOps(ops, verr))
+        return {MakeInvalid(verr), {}};
+    MongoBulkResult out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        std::string berr;
+        MongoBulkResult res = ExecuteBulkWrite(collection, ops, ordered, berr);
+        if (!berr.empty())
+            throw std::runtime_error(berr);
+        out = res;
+    });
+    return {std::move(status), std::move(out)};
+}
+
+std::pair<MongoStatus, std::optional<bsoncxx::document::value>> MongoManager::SyncFindOneAndUpdate(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::document::value update, MongoFindOneAndModifyOptions opts)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), std::nullopt};
+    std::optional<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::find_one_and_update o;
+        ApplyModifyOptions(o, opts);
+        auto res = collection.find_one_and_update(filter.view(), update.view(), o);
+        if (res.has_value())
+            out = std::move(*res);
+    });
+    return {std::move(status), std::move(out)};
+}
+
+std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+MongoManager::SyncFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                                           bsoncxx::document::value filter,
+                                           bsoncxx::array::value pipeline,
+                                           MongoFindOneAndModifyOptions opts)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), std::nullopt};
+    std::optional<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::find_one_and_update o;
+        ApplyModifyOptions(o, opts);
+        auto res = collection.find_one_and_update(filter.view(), MakePipeline(pipeline.view()), o);
+        if (res.has_value())
+            out = std::move(*res);
+    });
+    return {std::move(status), std::move(out)};
+}
+
+std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+MongoManager::SyncFindOneAndReplace(const std::string& db, const std::string& coll,
+                                    bsoncxx::document::value filter,
+                                    bsoncxx::document::value replacement,
+                                    MongoFindOneAndModifyOptions opts)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), std::nullopt};
+    std::optional<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::find_one_and_replace o;
+        ApplyModifyOptions(o, opts);
+        auto res = collection.find_one_and_replace(filter.view(), replacement.view(), o);
+        if (res.has_value())
+            out = std::move(*res);
+    });
+    return {std::move(status), std::move(out)};
+}
+
+std::pair<MongoStatus, std::optional<bsoncxx::document::value>> MongoManager::SyncFindOneAndDelete(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    MongoFindOneAndModifyOptions opts)
+{
+    std::string verr;
+    if (!ValidateTarget(db, coll, verr))
+        return {MakeInvalid(verr), std::nullopt};
+    std::optional<bsoncxx::document::value> out;
+    MongoStatus status = impl_->RunSync([&](mongocxx::client& client) {
+        auto collection = client[db][coll];
+        mongocxx::options::find_one_and_delete o;
+        ApplyModifyOptions(o, opts);
+        auto res = collection.find_one_and_delete(filter.view(), o);
+        if (res.has_value())
+            out = std::move(*res);
+    });
+    return {std::move(status), std::move(out)};
+}
+
 // ── C++ 协程接口 ──────────────────────────────────────────────────────────
 
 async_simple::coro::Lazy<MongoStatus> MongoManager::CoPing()
@@ -858,6 +1840,16 @@ async_simple::coro::Lazy<std::pair<MongoStatus, bool>> MongoManager::CoInsertOne
     return CoCall<bool>([this, db, coll, doc = std::move(doc)](auto cb) mutable {
         AsyncInsertOne(db, coll, std::move(doc), std::move(cb));
     });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoInsertManyResult>>
+MongoManager::CoInsertMany(const std::string& db, const std::string& coll,
+                           std::vector<bsoncxx::document::value> docs, bool ordered)
+{
+    return CoCall<MongoInsertManyResult>(
+        [this, db, coll, docs = std::move(docs), ordered](auto cb) mutable {
+            AsyncInsertMany(db, coll, std::move(docs), ordered, std::move(cb));
+        });
 }
 
 async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
@@ -880,6 +1872,16 @@ MongoManager::CoFind(const std::string& db, const std::string& coll,
         });
 }
 
+async_simple::coro::Lazy<std::pair<MongoStatus, std::vector<bsoncxx::document::value>>>
+MongoManager::CoAggregate(const std::string& db, const std::string& coll,
+                          bsoncxx::array::value pipeline, MongoAggregateOptions opts)
+{
+    return CoCall<std::vector<bsoncxx::document::value>>(
+        [this, db, coll, pipeline = std::move(pipeline), opts](auto cb) mutable {
+            AsyncAggregate(db, coll, std::move(pipeline), opts, std::move(cb));
+        });
+}
+
 async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>> MongoManager::CoCount(
     const std::string& db, const std::string& coll, bsoncxx::document::value filter)
 {
@@ -899,12 +1901,190 @@ async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>> MongoManager
         });
 }
 
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>> MongoManager::CoUpdateMany(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::document::value update, bool upsert)
+{
+    return CoCall<MongoUpdateResult>(
+        [this, db, coll, filter = std::move(filter), update = std::move(update), upsert](
+            auto cb) mutable {
+            AsyncUpdateMany(db, coll, std::move(filter), std::move(update), upsert, std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+MongoManager::CoUpdateOnePipeline(const std::string& db, const std::string& coll,
+                                  bsoncxx::document::value filter,
+                                  bsoncxx::array::value pipeline, bool upsert)
+{
+    return CoCall<MongoUpdateResult>(
+        [this, db, coll, filter = std::move(filter), pipeline = std::move(pipeline),
+         upsert](auto cb) mutable {
+            AsyncUpdateOnePipeline(db, coll, std::move(filter), std::move(pipeline), upsert,
+                                   std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+MongoManager::CoUpdateManyPipeline(const std::string& db, const std::string& coll,
+                                   bsoncxx::document::value filter,
+                                   bsoncxx::array::value pipeline, bool upsert)
+{
+    return CoCall<MongoUpdateResult>(
+        [this, db, coll, filter = std::move(filter), pipeline = std::move(pipeline),
+         upsert](auto cb) mutable {
+            AsyncUpdateManyPipeline(db, coll, std::move(filter), std::move(pipeline), upsert,
+                                    std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>> MongoManager::CoReplaceOne(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::document::value replacement, bool upsert)
+{
+    return CoCall<MongoUpdateResult>(
+        [this, db, coll, filter = std::move(filter), replacement = std::move(replacement),
+         upsert](auto cb) mutable {
+            AsyncReplaceOne(db, coll, std::move(filter), std::move(replacement), upsert,
+                            std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>> MongoManager::CoUpsert(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter,
+    bsoncxx::document::value update)
+{
+    return CoCall<MongoUpdateResult>(
+        [this, db, coll, filter = std::move(filter), update = std::move(update)](
+            auto cb) mutable {
+            AsyncUpsert(db, coll, std::move(filter), std::move(update), std::move(cb));
+        });
+}
+
 async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>> MongoManager::CoDeleteOne(
     const std::string& db, const std::string& coll, bsoncxx::document::value filter)
 {
     return CoCall<int64_t>([this, db, coll, filter = std::move(filter)](auto cb) mutable {
         AsyncDeleteOne(db, coll, std::move(filter), std::move(cb));
     });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>> MongoManager::CoDeleteMany(
+    const std::string& db, const std::string& coll, bsoncxx::document::value filter)
+{
+    return CoCall<int64_t>([this, db, coll, filter = std::move(filter)](auto cb) mutable {
+        AsyncDeleteMany(db, coll, std::move(filter), std::move(cb));
+    });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+MongoManager::CoRunCommand(const std::string& db, bsoncxx::document::value command)
+{
+    return CoCall<std::optional<bsoncxx::document::value>>(
+        [this, db, command = std::move(command)](auto cb) mutable {
+            AsyncRunCommand(db, std::move(command), std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<MongoStatus> MongoManager::CoCreateIndex(const std::string& db,
+                                                                   const std::string& coll,
+                                                                   MongoIndexSpec spec)
+{
+    return CoCallStatus([this, db, coll, spec = std::move(spec)](auto cb) mutable {
+        AsyncCreateIndex(db, coll, std::move(spec), std::move(cb));
+    });
+}
+
+async_simple::coro::Lazy<MongoStatus> MongoManager::CoCreateIndexes(
+    const std::string& db, const std::string& coll, std::vector<MongoIndexSpec> specs)
+{
+    return CoCallStatus([this, db, coll, specs = std::move(specs)](auto cb) mutable {
+        AsyncCreateIndexes(db, coll, std::move(specs), std::move(cb));
+    });
+}
+
+async_simple::coro::Lazy<MongoStatus> MongoManager::CoDropIndex(const std::string& db,
+                                                                 const std::string& coll,
+                                                                 const std::string& name)
+{
+    return CoCallStatus([this, db, coll, name](auto cb) mutable {
+        AsyncDropIndex(db, coll, name, std::move(cb));
+    });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::vector<bsoncxx::document::value>>>
+MongoManager::CoListIndexes(const std::string& db, const std::string& coll)
+{
+    return CoCall<std::vector<bsoncxx::document::value>>(
+        [this, db, coll](auto cb) mutable { AsyncListIndexes(db, coll, std::move(cb)); });
+}
+
+async_simple::coro::Lazy<MongoStatus> MongoManager::CoDropCollection(const std::string& db,
+                                                                      const std::string& coll)
+{
+    return CoCallStatus(
+        [this, db, coll](auto cb) mutable { AsyncDropCollection(db, coll, std::move(cb)); });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, MongoBulkResult>> MongoManager::CoBulkWrite(
+    const std::string& db, const std::string& coll, std::vector<MongoBulkOp> ops, bool ordered)
+{
+    return CoCall<MongoBulkResult>(
+        [this, db, coll, ops = std::move(ops), ordered](auto cb) mutable {
+            AsyncBulkWrite(db, coll, std::move(ops), ordered, std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+MongoManager::CoFindOneAndUpdate(const std::string& db, const std::string& coll,
+                                 bsoncxx::document::value filter, bsoncxx::document::value update,
+                                 MongoFindOneAndModifyOptions opts)
+{
+    return CoCall<std::optional<bsoncxx::document::value>>(
+        [this, db, coll, filter = std::move(filter), update = std::move(update),
+         opts = std::move(opts)](auto cb) mutable {
+            AsyncFindOneAndUpdate(db, coll, std::move(filter), std::move(update), std::move(opts),
+                                  std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+MongoManager::CoFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                                         bsoncxx::document::value filter,
+                                         bsoncxx::array::value pipeline,
+                                         MongoFindOneAndModifyOptions opts)
+{
+    return CoCall<std::optional<bsoncxx::document::value>>(
+        [this, db, coll, filter = std::move(filter), pipeline = std::move(pipeline),
+         opts = std::move(opts)](auto cb) mutable {
+            AsyncFindOneAndUpdatePipeline(db, coll, std::move(filter), std::move(pipeline),
+                                          std::move(opts), std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+MongoManager::CoFindOneAndReplace(const std::string& db, const std::string& coll,
+                                  bsoncxx::document::value filter,
+                                  bsoncxx::document::value replacement,
+                                  MongoFindOneAndModifyOptions opts)
+{
+    return CoCall<std::optional<bsoncxx::document::value>>(
+        [this, db, coll, filter = std::move(filter), replacement = std::move(replacement),
+         opts = std::move(opts)](auto cb) mutable {
+            AsyncFindOneAndReplace(db, coll, std::move(filter), std::move(replacement),
+                                   std::move(opts), std::move(cb));
+        });
+}
+
+async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+MongoManager::CoFindOneAndDelete(const std::string& db, const std::string& coll,
+                                 bsoncxx::document::value filter,
+                                 MongoFindOneAndModifyOptions opts)
+{
+    return CoCall<std::optional<bsoncxx::document::value>>(
+        [this, db, coll, filter = std::move(filter), opts = std::move(opts)](auto cb) mutable {
+            AsyncFindOneAndDelete(db, coll, std::move(filter), std::move(opts), std::move(cb));
+        });
 }
 
 } // namespace gb

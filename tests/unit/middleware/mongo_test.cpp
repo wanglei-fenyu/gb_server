@@ -7,6 +7,8 @@
 //   - Lua 表 ↔ BSON 转换（int64 精度、数组/文档判定、各 BSON 类型、错误输入）
 //   - MongoManager 未初始化时异步接口立即回调 NotInitialized
 //   - MongoManager 同步接口 Sync*：未初始化/非法参数直接返回；设 GB_TEST_MONGO_HOST 时实连读写
+//   - MongoManager C++ 协程 Co*：未初始化路径 + 实连更新/删除/批量插入/聚合/管道更新/索引管理
+//   - 批量写 BulkWrite（混合操作 / 空列表拒绝）与原子读改 findOneAndUpdate·Replace·Delete
 // ============================================================================
 #include "common/test_common.h"
 
@@ -20,6 +22,7 @@
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/types.hpp>
+#include <async_simple/coro/SyncAwait.h>
 #include <sol/sol.hpp>
 
 #include <cstdlib>
@@ -36,6 +39,18 @@ namespace
 bsoncxx::document::value MakeDoc(bsoncxx::document::view_or_value v)
 {
     return bsoncxx::document::value(v.view());
+}
+
+int64_t Num(const bsoncxx::document::view& v, const char* key)
+{
+    auto e = v[key];
+    switch (e.type())
+    {
+    case bsoncxx::type::k_int32:  return e.get_int32().value;
+    case bsoncxx::type::k_int64:  return e.get_int64().value;
+    case bsoncxx::type::k_double: return static_cast<int64_t>(e.get_double().value);
+    default:                      return -1;
+    }
 }
 
 } // namespace
@@ -625,6 +640,388 @@ TEST_CASE("mongo manager: 同步接口实连读写", "[unit][mongo]")
     CHECK(dup.first.code == gb::MongoError::DriverError);
     CHECK_FALSE(dup.second);
     CHECK_FALSE(dup.first.message.empty());
+
+    (void)mgr->SyncRunCommand(db, MakeDoc(make_document(kvp("dropDatabase", 1))));
+    mgr->Shutdown();
+}
+
+TEST_CASE("mongo manager: C++ 协程接口", "[unit][mongo]")
+{
+    auto* mgr = gb::MongoManager::Instance();
+    mgr->Shutdown();
+    CHECK_FALSE(mgr->IsInitialized());
+
+    // 未初始化 → 协程立即返回 NotInitialized
+    auto ping_st = async_simple::coro::syncAwait(mgr->CoPing());
+    CHECK(ping_st.code == gb::MongoError::NotInitialized);
+    auto upm = async_simple::coro::syncAwait(mgr->CoUpdateMany(
+        "game", "c", MakeDoc(make_document()),
+        MakeDoc(make_document(kvp("$set", make_document(kvp("a", 1)))))));
+    CHECK(upm.first.code == gb::MongoError::NotInitialized);
+    auto delm = async_simple::coro::syncAwait(
+        mgr->CoDeleteMany("game", "c", MakeDoc(make_document())));
+    CHECK(delm.first.code == gb::MongoError::NotInitialized);
+
+    const char* host = std::getenv("GB_TEST_MONGO_HOST");
+    if (!host || !*host)
+    {
+        WARN("GB_TEST_MONGO_HOST 未设置，跳过协程接口实连测试");
+        return;
+    }
+
+    gb::MongoConfig cfg;
+    cfg.host = host;
+    if (const char* v = std::getenv("GB_TEST_MONGO_PORT"); v && *v)
+        cfg.port = std::stoi(v);
+    if (const char* v = std::getenv("GB_TEST_MONGO_USER"); v && *v)
+        cfg.user = v;
+    if (const char* v = std::getenv("GB_TEST_MONGO_PASSWORD"); v && *v)
+        cfg.password = v;
+    if (const char* v = std::getenv("GB_TEST_MONGO_AUTH_SOURCE"); v && *v)
+        cfg.auth_source = v;
+
+    std::string err;
+    REQUIRE(mgr->Init(cfg, err));
+    const std::string db = "gb_coro_unit_test";
+    (void)mgr->SyncRunCommand(db, MakeDoc(make_document(kvp("dropDatabase", 1))));
+
+    for (int i = 1; i <= 3; ++i)
+    {
+        auto ins = async_simple::coro::syncAwait(mgr->CoInsertOne(
+            db, "items", MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{i}),
+                                               kvp("g", "x"), kvp("n", 0)))));
+        REQUIRE(ins.first.ok());
+        CHECK(ins.second);
+    }
+
+    auto upm2 = async_simple::coro::syncAwait(mgr->CoUpdateMany(
+        db, "items", MakeDoc(make_document(kvp("g", "x"))),
+        MakeDoc(make_document(kvp("$inc", make_document(kvp("n", 1)))))));
+    REQUIRE(upm2.first.ok());
+    CHECK(upm2.second.matched == 3);
+    CHECK(upm2.second.modified == 3);
+
+    auto delm2 = async_simple::coro::syncAwait(
+        mgr->CoDeleteMany(db, "items", MakeDoc(make_document(kvp("g", "x")))));
+    REQUIRE(delm2.first.ok());
+    CHECK(delm2.second == 3);
+
+    (void)mgr->SyncRunCommand(db, MakeDoc(make_document(kvp("dropDatabase", 1))));
+    mgr->Shutdown();
+}
+
+TEST_CASE("mongo manager: 批量插入/聚合/管道更新/索引管理", "[unit][mongo]")
+{
+    const char* host = std::getenv("GB_TEST_MONGO_HOST");
+    if (!host || !*host)
+    {
+        WARN("GB_TEST_MONGO_HOST 未设置，跳过扩展接口实连测试");
+        return;
+    }
+
+    gb::MongoConfig cfg;
+    cfg.host = host;
+    if (const char* v = std::getenv("GB_TEST_MONGO_PORT"); v && *v)
+        cfg.port = std::stoi(v);
+    if (const char* v = std::getenv("GB_TEST_MONGO_USER"); v && *v)
+        cfg.user = v;
+    if (const char* v = std::getenv("GB_TEST_MONGO_PASSWORD"); v && *v)
+        cfg.password = v;
+    if (const char* v = std::getenv("GB_TEST_MONGO_AUTH_SOURCE"); v && *v)
+        cfg.auth_source = v;
+
+    auto* mgr = gb::MongoManager::Instance();
+    mgr->Shutdown();
+    std::string err;
+    REQUIRE(mgr->Init(cfg, err));
+
+    const std::string db = "gb_ext_unit_test";
+    (void)mgr->SyncRunCommand(db, MakeDoc(make_document(kvp("dropDatabase", 1))));
+
+    // ── InsertMany ──────────────────────────────────────────────────────
+    std::vector<bsoncxx::document::value> docs;
+    for (int i = 1; i <= 4; ++i)
+        docs.push_back(MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{i}),
+                                             kvp("grp", "a"),
+                                             kvp("score", bsoncxx::types::b_int32{i * 10}))));
+    auto im = mgr->SyncInsertMany(db, "items", std::move(docs));
+    REQUIRE(im.first.ok());
+    CHECK(im.second.inserted == 4);
+    REQUIRE(im.second.ids.size() == 4);
+    CHECK(im.second.ids[0] == "1");
+
+    // 空列表在客户端校验阶段直接拒绝
+    auto im_empty = mgr->SyncInsertMany(db, "items", {});
+    CHECK(im_empty.first.code == gb::MongoError::InvalidArg);
+
+    // ── Aggregate（$match + $group）─────────────────────────────────────
+    auto pipeline = make_array(
+        make_document(kvp("$match", make_document(kvp("score", make_document(kvp("$gte", 20)))))),
+        make_document(kvp("$group", make_document(kvp("_id", "$grp"),
+                                                  kvp("total", make_document(kvp("$sum", "$score")))))));
+    auto agg = mgr->SyncAggregate(db, "items", std::move(pipeline));
+    REQUIRE(agg.first.ok());
+    REQUIRE(agg.second.size() == 1);
+    CHECK(Num(agg.second[0].view(), "total") == 90); // 20+30+40
+
+    // ── 管道更新（$set + $add）───────────────────────────────────────────
+    auto upd_pipe = make_array(make_document(
+        kvp("$set", make_document(kvp("score",
+                                      make_document(kvp("$add", make_array("$score", 1))))))));
+    auto upm = mgr->SyncUpdateManyPipeline(db, "items", MakeDoc(make_document(kvp("grp", "a"))),
+                                           std::move(upd_pipe));
+    REQUIRE(upm.first.ok());
+    CHECK(upm.second.matched == 4);
+    CHECK(upm.second.modified == 4);
+    auto check = mgr->SyncFindOne(db, "items",
+                                  MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{1}))));
+    REQUIRE(check.first.ok());
+    REQUIRE(check.second.has_value());
+    CHECK(Num(check.second->view(), "score") == 11);
+
+    // ── 索引管理：批量创建 / 列举 / 唯一约束 / 删除 / 删集合 ──────────────
+    std::vector<gb::MongoIndexSpec> specs;
+    specs.emplace_back(MakeDoc(make_document(kvp("score", -1))), "idx_score", true, false);
+    specs.emplace_back(MakeDoc(make_document(kvp("grp", 1))), "idx_grp");
+    CHECK(mgr->SyncCreateIndexes(db, "items", std::move(specs)).ok());
+
+    auto listed = mgr->SyncListIndexes(db, "items");
+    REQUIRE(listed.first.ok());
+    bool has_score = false, has_grp = false;
+    for (const auto& doc : listed.second)
+    {
+        const auto name = doc.view()["name"].get_string().value;
+        if (name == "idx_score")
+            has_score = true;
+        if (name == "idx_grp")
+            has_grp = true;
+    }
+    CHECK(has_score);
+    CHECK(has_grp);
+
+    // 唯一索引 idx_score 拦截重复 score（21 已存在）
+    auto dup = mgr->SyncInsertOne(db, "items",
+                                  MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{99}),
+                                                        kvp("score", bsoncxx::types::b_int32{21}))));
+    CHECK(dup.first.code == gb::MongoError::DriverError);
+
+    CHECK(mgr->SyncDropIndex(db, "items", "idx_score").ok());
+    listed = mgr->SyncListIndexes(db, "items");
+    REQUIRE(listed.first.ok());
+    for (const auto& doc : listed.second)
+        CHECK(doc.view()["name"].get_string().value != "idx_score");
+
+    // ── 协程接口：批量插入 / 聚合 / 管道更新 / 索引 / 命令 ────────────────
+    std::vector<bsoncxx::document::value> coro_docs;
+    for (int i = 1; i <= 2; ++i)
+        coro_docs.push_back(MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{i}),
+                                                  kvp("k", "v"))));
+    auto cim = async_simple::coro::syncAwait(mgr->CoInsertMany(db, "coro", std::move(coro_docs)));
+    REQUIRE(cim.first.ok());
+    CHECK(cim.second.inserted == 2);
+
+    auto cagg = async_simple::coro::syncAwait(mgr->CoAggregate(
+        db, "coro", make_array(make_document(kvp("$match", make_document()))), {}));
+    REQUIRE(cagg.first.ok());
+    CHECK(cagg.second.size() == 2);
+
+    auto cup = async_simple::coro::syncAwait(mgr->CoUpdateManyPipeline(
+        db, "coro", MakeDoc(make_document()),
+        make_array(make_document(kvp("$set", make_document(kvp("tag", "x")))))));
+    REQUIRE(cup.first.ok());
+    CHECK(cup.second.modified == 2);
+
+    auto cidx = async_simple::coro::syncAwait(mgr->CoCreateIndex(
+        db, "coro", gb::MongoIndexSpec(MakeDoc(make_document(kvp("tag", 1))), "idx_tag")));
+    CHECK(cidx.ok());
+    auto cli = async_simple::coro::syncAwait(mgr->CoListIndexes(db, "coro"));
+    REQUIRE(cli.first.ok());
+    CHECK(cli.second.size() >= 2);
+    CHECK(async_simple::coro::syncAwait(mgr->CoDropIndex(db, "coro", "idx_tag")).ok());
+
+    auto ccmd = async_simple::coro::syncAwait(
+        mgr->CoRunCommand(db, MakeDoc(make_document(kvp("ping", 1)))));
+    REQUIRE(ccmd.first.ok());
+    REQUIRE(ccmd.second.has_value());
+    CHECK(ccmd.second->view()["ok"].get_double().value == 1.0);
+
+    CHECK(async_simple::coro::syncAwait(mgr->CoDropCollection(db, "coro")).ok());
+    CHECK(async_simple::coro::syncAwait(mgr->CoDropCollection(db, "items")).ok());
+
+    // ── 批量写：insert/update/pipeline update/replace/delete 一次往返 ──────
+    std::vector<gb::MongoBulkOp> bops;
+    for (int i = 1; i <= 3; ++i)
+    {
+        gb::MongoBulkOp op;
+        op.kind = gb::MongoBulkOpKind::InsertOne;
+        op.doc  = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{i}),
+                                        kvp("v", bsoncxx::types::b_int32{i * 10})));
+        bops.push_back(std::move(op));
+    }
+    {
+        gb::MongoBulkOp op;
+        op.kind   = gb::MongoBulkOpKind::UpdateOne;
+        op.filter = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{1})));
+        op.update = MakeDoc(make_document(kvp("$set", make_document(kvp("tag", "a")))));
+        bops.push_back(std::move(op));
+    }
+    {
+        // pipeline 更新：所有文档 v 加 1
+        gb::MongoBulkOp op;
+        op.kind     = gb::MongoBulkOpKind::UpdateMany;
+        op.filter   = MakeDoc(make_document());
+        op.pipeline = make_array(make_document(
+            kvp("$set", make_document(kvp("v", make_document(kvp("$add", make_array("$v", 1))))))));
+        bops.push_back(std::move(op));
+    }
+    {
+        gb::MongoBulkOp op;
+        op.kind   = gb::MongoBulkOpKind::ReplaceOne;
+        op.filter = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{2})));
+        op.doc    = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{2}),
+                                          kvp("v", bsoncxx::types::b_int32{99})));
+        bops.push_back(std::move(op));
+    }
+    {
+        gb::MongoBulkOp op;
+        op.kind   = gb::MongoBulkOpKind::DeleteOne;
+        op.filter = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{3})));
+        bops.push_back(std::move(op));
+    }
+    auto bw = mgr->SyncBulkWrite(db, "bulk", std::move(bops));
+    REQUIRE(bw.first.ok());
+    CHECK(bw.second.inserted == 3);
+    CHECK(bw.second.matched == 5);  // updateOne(1) + updateMany(3) + replaceOne(1)
+    CHECK(bw.second.modified == 5);
+    CHECK(bw.second.deleted == 1);
+    CHECK(bw.second.upserted == 0);
+
+    auto bv1 = mgr->SyncFindOne(db, "bulk",
+                                MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{1}))));
+    REQUIRE(bv1.second.has_value());
+    CHECK(Num(bv1.second->view(), "v") == 11);
+    CHECK(std::string(bv1.second->view()["tag"].get_string().value) == "a");
+    auto bv2 = mgr->SyncFindOne(db, "bulk",
+                                MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{2}))));
+    REQUIRE(bv2.second.has_value());
+    CHECK(Num(bv2.second->view(), "v") == 99);
+    auto bcnt = mgr->SyncCount(db, "bulk", MakeDoc(make_document()));
+    CHECK(bcnt.second == 2);
+
+    // 空操作列表在客户端校验阶段拒绝
+    auto bw_empty = mgr->SyncBulkWrite(db, "bulk", {});
+    CHECK(bw_empty.first.code == gb::MongoError::InvalidArg);
+
+    // 协程批量写：upsert 插入 + deleteMany 清除
+    std::vector<gb::MongoBulkOp> cops;
+    {
+        gb::MongoBulkOp op;
+        op.kind   = gb::MongoBulkOpKind::UpdateOne;
+        op.filter = MakeDoc(make_document(kvp("_id", bsoncxx::types::b_int32{7})));
+        op.update = MakeDoc(make_document(kvp("$set", make_document(kvp("x", 1)))));
+        op.upsert = true;
+        cops.push_back(std::move(op));
+    }
+    {
+        gb::MongoBulkOp op;
+        op.kind   = gb::MongoBulkOpKind::DeleteMany;
+        op.filter = MakeDoc(make_document());
+        cops.push_back(std::move(op));
+    }
+    auto cbw = async_simple::coro::syncAwait(
+        mgr->CoBulkWrite(db, "bulk", std::move(cops), true));
+    REQUIRE(cbw.first.ok());
+    CHECK(cbw.second.upserted == 1);
+    CHECK(cbw.second.deleted == 3); // 2 条已有 + 本次 upsert 的 1 条
+    CHECK(async_simple::coro::syncAwait(mgr->CoDropCollection(db, "bulk")).ok());
+
+    // ── 原子读改：findOneAndUpdate / Replace / Delete ────────────────────
+    auto f1ins = mgr->SyncInsertOne(
+        db, "f1", MakeDoc(make_document(kvp("_id", "k"), kvp("n", bsoncxx::types::b_int32{5}))));
+    REQUIRE(f1ins.first.ok());
+
+    gb::MongoFindOneAndModifyOptions after_opts;
+    after_opts.return_after = true;
+    auto fou = mgr->SyncFindOneAndUpdate(
+        db, "f1", MakeDoc(make_document(kvp("_id", "k"))),
+        MakeDoc(make_document(kvp("$inc", make_document(kvp("n", 1))))), after_opts);
+    REQUIRE(fou.first.ok());
+    REQUIRE(fou.second.has_value());
+    CHECK(Num(fou.second->view(), "n") == 6);
+
+    // 默认返回改前文档（当前 n=6 → 改后 7）
+    auto fou_before = mgr->SyncFindOneAndUpdate(
+        db, "f1", MakeDoc(make_document(kvp("_id", "k"))),
+        MakeDoc(make_document(kvp("$inc", make_document(kvp("n", 1))))), {});
+    REQUIRE(fou_before.first.ok());
+    REQUIRE(fou_before.second.has_value());
+    CHECK(Num(fou_before.second->view(), "n") == 6);
+
+    // pipeline 更新（+10，改后返回 n=17）
+    auto foup = mgr->SyncFindOneAndUpdatePipeline(
+        db, "f1", MakeDoc(make_document(kvp("_id", "k"))),
+        make_array(make_document(kvp(
+            "$set", make_document(kvp("n", make_document(kvp("$add", make_array("$n", 10)))))))),
+        after_opts);
+    REQUIRE(foup.first.ok());
+    REQUIRE(foup.second.has_value());
+    CHECK(Num(foup.second->view(), "n") == 17);
+
+    // upsert 未命中时插入（改后返回）
+    gb::MongoFindOneAndModifyOptions up_opts;
+    up_opts.return_after = true;
+    up_opts.upsert       = true;
+    auto fou_up = mgr->SyncFindOneAndUpdate(
+        db, "f1", MakeDoc(make_document(kvp("_id", "missing"))),
+        MakeDoc(make_document(kvp("$set", make_document(kvp("n", 1))))), up_opts);
+    REQUIRE(fou_up.first.ok());
+    REQUIRE(fou_up.second.has_value());
+    CHECK(Num(fou_up.second->view(), "n") == 1);
+
+    // findOneAndReplace：默认返回替换前文档
+    auto frp = mgr->SyncFindOneAndReplace(
+        db, "f1", MakeDoc(make_document(kvp("_id", "missing"))),
+        MakeDoc(make_document(kvp("_id", "missing"), kvp("n", bsoncxx::types::b_int32{42}))), {});
+    REQUIRE(frp.first.ok());
+    REQUIRE(frp.second.has_value());
+    CHECK(Num(frp.second->view(), "n") == 1);
+    auto frp_check = mgr->SyncFindOne(db, "f1",
+                                      MakeDoc(make_document(kvp("_id", "missing"))));
+    REQUIRE(frp_check.second.has_value());
+    CHECK(Num(frp_check.second->view(), "n") == 42);
+
+    // findOneAndDelete：返回被删文档；再次删除无匹配返回 nullopt
+    auto fdel = mgr->SyncFindOneAndDelete(db, "f1", MakeDoc(make_document(kvp("_id", "k"))), {});
+    REQUIRE(fdel.first.ok());
+    REQUIRE(fdel.second.has_value());
+    CHECK(Num(fdel.second->view(), "n") == 17);
+    auto fdel_miss = mgr->SyncFindOneAndDelete(db, "f1",
+                                               MakeDoc(make_document(kvp("_id", "k"))), {});
+    REQUIRE(fdel_miss.first.ok());
+    CHECK(!fdel_miss.second.has_value());
+
+    // 协程原子读改
+    auto cf = async_simple::coro::syncAwait(mgr->CoFindOneAndUpdate(
+        db, "f1", MakeDoc(make_document(kvp("_id", "missing"))),
+        MakeDoc(make_document(kvp("$inc", make_document(kvp("n", 1))))), after_opts));
+    REQUIRE(cf.first.ok());
+    REQUIRE(cf.second.has_value());
+    CHECK(Num(cf.second->view(), "n") == 43);
+
+    auto cfrep = async_simple::coro::syncAwait(mgr->CoFindOneAndReplace(
+        db, "f1", MakeDoc(make_document(kvp("_id", "missing"))),
+        MakeDoc(make_document(kvp("_id", "missing"), kvp("n", bsoncxx::types::b_int32{7}))), {}));
+    REQUIRE(cfrep.first.ok());
+    REQUIRE(cfrep.second.has_value());
+    CHECK(Num(cfrep.second->view(), "n") == 43);
+
+    auto cfdel = async_simple::coro::syncAwait(
+        mgr->CoFindOneAndDelete(db, "f1", MakeDoc(make_document(kvp("_id", "missing"))), {}));
+    REQUIRE(cfdel.first.ok());
+    REQUIRE(cfdel.second.has_value());
+    CHECK(Num(cfdel.second->view(), "n") == 7);
+
+    CHECK(async_simple::coro::syncAwait(mgr->CoDropCollection(db, "f1")).ok());
 
     (void)mgr->SyncRunCommand(db, MakeDoc(make_document(kvp("dropDatabase", 1))));
     mgr->Shutdown();

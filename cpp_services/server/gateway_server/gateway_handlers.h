@@ -29,6 +29,10 @@ class MailSend;
 class ChatMessage;
 class EnterSceneReq;
 class EnterSceneResp;
+class PlayerDataGetReq;
+class PlayerDataGetResp;
+class PlayerDataSetReq;
+class PlayerDataSetResp;
 
 namespace gb::gateway
 {
@@ -73,6 +77,20 @@ private:
     void OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session, EnterSceneReq msg);
     void OnGameEnterSceneResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
                               EnterSceneResp resp);
+    void OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
+                         PlayerDataGetReq msg);
+    void OnGamePlayerDataGetResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
+                                 PlayerDataGetResp resp);
+    void OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
+                         PlayerDataSetReq msg);
+    void OnGamePlayerDataSetResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
+                                 PlayerDataSetResp resp);
+    template <typename Msg>
+    void ForwardToGame(uint32_t type, const gb::SessionPtr& session, Msg msg,
+                       const ClientSession& bound);
+    template <typename Resp>
+    void SendGameReply(uint32_t type, const gb::Meta& meta,
+                       const gb::SessionPtr& from_game, Resp resp);
     void OnMailSend(const gb::SessionPtr& session, MailSend msg);
     void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
 

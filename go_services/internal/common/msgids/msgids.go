@@ -61,6 +61,10 @@ const (
 	TypeGameClientEcho     = 40002
 	TypeGameEnterScene     = 40003
 	TypeGameEnterSceneResp = 40004
+	TypeGamePlayerDataGet     = 40005
+	TypeGamePlayerDataGetResp = 40006
+	TypeGamePlayerDataSet     = 40007
+	TypeGamePlayerDataSetResp = 40008
 	TypeSceneClientMsg     = 50001
 	TypeSceneReply         = 50002
 	TypeMailSend           = 60001

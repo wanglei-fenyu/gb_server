@@ -38,17 +38,68 @@ Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/Async
   未设置库且未用句柄时异步调用立即回调 `"database not set"` 错误；库名/集合名会校验合法性
   （库名 ≤63 字节且不含 `/\. "$*<>:|?`，集合名不含 `$`、不以 `system.` 开头），非法立即回调错误。
   C++ 侧 `MongoManager` 每个 `Async*` / `Co*` / `Sync*` 操作第一个参数就是 `db`（显式传入，无默认库）。
-  同步阻塞接口 `SyncPing / SyncInsertOne / SyncFindOne / SyncFind / SyncCount / SyncUpdateOne /
-  SyncUpdateMany / SyncReplaceOne / SyncUpsert / SyncDeleteOne / SyncDeleteMany / SyncRunCommand`
-  直接在调用线程取池连接执行（不经 op 线程池、不受 `queue_capacity` 限制，并发上限受 `pool_size` 约束），
-  **仅限离线工具 / 启动脚本 / 单测等非 Worker 线程**，禁止在 Worker 帧循环、Lua 协程或 op 线程回调中调用。
+  能力集合（`Async*` / `Sync*` / `Co*` 三套基本对齐）：
+  - 增删改查：`Ping / InsertOne / InsertMany(ordered) / FindOne / Find / Count / UpdateOne /
+    UpdateMany / UpdateOnePipeline / UpdateManyPipeline / ReplaceOne / Upsert / DeleteOne /
+    DeleteMany / BulkWrite(ops, ordered)`
+  - 原子读改：`FindOneAndUpdate / FindOneAndUpdatePipeline / FindOneAndReplace / FindOneAndDelete`
+    （选项 `{ return_after, upsert, sort, projection }`，返回改前/改后文档或 `nullopt`）
+  - 聚合：`Aggregate(pipeline, { allow_disk_use, batch_size })`
+  - 索引与集合：`CreateIndex(keys, { name, unique, sparse }) / CreateIndexes / DropIndex(name) /
+    ListIndexes / DropCollection`
+  - 原生逃生口：`RunCommand(command)` 可执行任意数据库命令（含聚合/管理类命令）
+  多文档更新/删除返回 `matched/modified` / `deleted`，`InsertMany` 返回 `inserted` 与各文档 `_id` 文本。
+  `BulkWrite` 单条操作为 `MongoBulkOp{kind, doc, filter, update, pipeline, upsert}`（`kind` 取
+  `InsertOne / UpdateOne / UpdateMany / ReplaceOne / DeleteOne / DeleteMany`，`update` 与 `pipeline`
+  二选一），返回聚合计数 `{inserted, matched, modified, deleted, upserted}`；`ordered=false` 时遇错继续。
+  `CoPing / CoInsertMany / CoFindOne / CoFind / CoAggregate / CoCount / CoUpdateOne / CoUpdateMany /
+  CoUpdateOnePipeline / CoUpdateManyPipeline / CoReplaceOne / CoUpsert / CoDeleteOne / CoDeleteMany /
+  CoRunCommand / CoCreateIndex / CoCreateIndexes / CoDropIndex / CoListIndexes / CoDropCollection /
+  CoBulkWrite / CoFindOneAndUpdate / CoFindOneAndUpdatePipeline / CoFindOneAndReplace / CoFindOneAndDelete`
+  用 `co_await` 直接拿 `{MongoStatus, 结果}`。
+  同步阻塞接口（`Sync*`）直接在调用线程取池连接执行（不经 op 线程池、不受 `queue_capacity` 限制，
+  并发上限受 `pool_size` 约束），**仅限离线工具 / 启动脚本 / 单测等非 Worker 线程**，
+  禁止在 Worker 帧循环、Lua 协程或 op 线程回调中调用。
   账号需在目标库上有权限（`root` 或 `readWriteAnyDatabase` 可访问任意库）。
 - **Lua 约定**：`callback(err, result)`，`err=""` 成功，回调在发起 Worker 线程执行；
   `mongo.Await(method, ...)` / `h.Await(method, ...)` 为纯 Lua 协程包装（与 `redis.Await` / `pg.Await` 同构）。
-  已注册：`Connect / IsConnected / Use / Database / Db / AsyncPing / AsyncInsertOne / AsyncFindOne /
-  AsyncFind / AsyncCount / AsyncUpdateOne / AsyncUpdateMany / AsyncReplaceOne / AsyncUpsert /
-  AsyncDeleteOne / AsyncDeleteMany / AsyncRunCommand / Await`，并按异步方法自动生成
-  `SyncPing / SyncInsertOne / SyncFindOne / ... / SyncRunCommand` 语法糖；句柄支持 `h:Sync<Name>`。
+  已注册：`Connect / IsConnected / Use / Database / Db / AsyncPing / AsyncInsertOne / AsyncInsertMany /
+  AsyncFindOne / AsyncFind / AsyncAggregate / AsyncCount / AsyncUpdateOne / AsyncUpdateMany /
+  AsyncReplaceOne / AsyncUpsert / AsyncDeleteOne / AsyncDeleteMany / AsyncRunCommand /
+  AsyncCreateIndex / AsyncCreateIndexes / AsyncDropIndex / AsyncListIndexes / AsyncDropCollection /
+  AsyncBulkWrite / AsyncFindOneAndUpdate / AsyncFindOneAndReplace / AsyncFindOneAndDelete / Await`，
+  并按异步方法自动生成 `SyncPing / SyncInsertOne / SyncInsertMany / SyncAggregate / ... /
+  SyncCreateIndex / SyncDropIndex / SyncListIndexes / SyncDropCollection / SyncBulkWrite /
+  SyncFindOneAndUpdate / SyncFindOneAndReplace / SyncFindOneAndDelete` 语法糖；句柄支持 `h:Sync<Name>`。
+  `AsyncUpdateOne` / `AsyncUpdateMany` 的 `update` 参数自动识别：文档形态（`{ ["$set"] = {...} }`）走普通更新，
+  数组形态（`{ { ["$set"] = {...} } }`）走 pipeline 更新；`AsyncAggregate(coll, pipeline, [opts], cb)`
+  的 pipeline 为阶段数组；`AsyncCreateIndex(coll, keys, { name, unique, sparse }, cb)` /
+  `AsyncCreateIndexes(coll, { { keys = ..., name = ..., unique = ... }, ... }, cb)`；
+  索引/集合管理回调签名为 `callback(err, ok)`，`AsyncListIndexes` 为 `callback(err, docs)`。
+  `AsyncBulkWrite(coll, operations, [opts], cb)`：`operations` 为操作数组，每条用 `op` 字段区分——
+  `{ op = "insertOne", doc = {...} }`、`{ op = "updateOne", filter = {...}, update = {...} | pipeline = {...}, upsert = true }`、
+  `{ op = "updateMany", ... }`、`{ op = "replaceOne", filter = {...}, doc = {...}, upsert = true }`、
+  `{ op = "deleteOne", filter = {...} }`、`{ op = "deleteMany", filter = {...} }`，`opts = { ordered = false }`；
+  结果为 `{ inserted, matched, modified, deleted, upserted }`。
+  `AsyncFindOneAndUpdate(coll, filter, update, [opts], cb)`（`update` 传数组自动走 pipeline）、
+  `AsyncFindOneAndReplace(coll, filter, replacement, [opts], cb)`、`AsyncFindOneAndDelete(coll, filter, [opts], cb)`；
+  `opts = { return_document = "before"|"after"|true|false（或 return_after = true）, upsert = true, sort = {...}, projection = {...} }`，
+  回调 `callback(err, doc)`，无匹配时 `doc = nil`。Lua 示例：
+
+  ```lua
+  local err, r = mongo.SyncBulkWrite("player_data", {
+      { op = "insertOne", doc = { player_id = "1001", level = 1, exp = 0 } },
+      { op = "updateOne", filter = { player_id = "1002" },
+        update = { ["$inc"] = { exp = 10 } }, upsert = true },
+      { op = "deleteMany", filter = { exp = { ["$lt"] = 0 } } },
+  }, { ordered = true })
+  -- r.inserted / r.matched / r.modified / r.deleted / r.upserted
+
+  local err, doc = mongo.SyncFindOneAndUpdate("player_data", { player_id = "1001" },
+      { { ["$set"] = { exp = { ["$add"] = { "$exp", 10 } } } } },
+      { return_document = "after" })
+  local err, deleted = mongo.SyncFindOneAndDelete("player_data", { player_id = "1001" })
+  ```
 - **BSON↔Lua**：Lua integer → BSON int64（雪花 ID 等大整数不丢精度）、浮点 number → double；
   键为连续 1..n 的表 → array，其余表 → document；ObjectId → 十六进制字符串、Date → 毫秒整数、
   Decimal128 → 字符串、Binary → 原始字节字符串、Regex/Timestamp → 小表。嵌套深度上限 64。

@@ -2,9 +2,11 @@
 -- tests/lua/integration/mongo_test.lua
 --
 -- MongoDB Lua 绑定集成测试（依赖外部 MongoDB，由 .env / GB_TEST_MONGO_* 提供）。
--- 覆盖：Connect/IsConnected、Ping、InsertOne/FindOne/Find/Count、
---       UpdateOne/UpdateMany/Upsert/ReplaceOne、DeleteOne/DeleteMany、
---       RunCommand、Await 协程风格、错误语义与 int64 精度。
+-- 覆盖：Connect/IsConnected、Ping、InsertOne/InsertMany/FindOne/Find/Count、Aggregate、
+--       UpdateOne/UpdateMany（含 pipeline）/Upsert/ReplaceOne、DeleteOne/DeleteMany、
+--       RunCommand、CreateIndexes/ListIndexes/DropIndex/DropCollection、
+--       BulkWrite、FindOneAndUpdate/Replace/Delete（原子读改）、
+--       Await 协程风格、错误语义与 int64 精度。
 --
 -- 约定：所有回调签名 callback(err, ...)，err == "" 表示成功。
 -- 所有用例幂等：集合名带进程运行后缀，执行前清理，结束后删除。
@@ -458,4 +460,195 @@ T.test("multi database and Db handle", function()
 
     delete_all(hA, "main")
     delete_all(hB, "alt")
+end, { timeout_ms = 30000 })
+
+-- ── 9. 批量插入 / 聚合 pipeline / 管道更新 / 索引与集合管理 ──────────────
+T.test("insert many, aggregate, pipeline update, index and collection management", function()
+    ensure_mongo()
+    clear_coll(COLL)
+
+    -- InsertMany（回调风格）
+    local docs = {}
+    for i = 1, 4 do
+        docs[i] = { _id = i, grp = "a", score = i * 10 }
+    end
+    local done, got_err, res = false, nil, nil
+    mongo.AsyncInsertMany(COLL, docs, function(err, r)
+        done, got_err, res = true, err, r
+    end)
+    T.wait_until(function() return done end, 5000, "InsertMany")
+    T.assert_eq(got_err, "")
+    T.assert_eq(res.inserted, 4)
+    T.assert_eq(#res.ids, 4)
+    T.assert_eq(res.ids[1], "1")
+
+    -- 空文档数组在客户端校验阶段直接报错
+    local done_bad, err_bad = false, nil
+    mongo.AsyncInsertMany(COLL, {}, function(err)
+        done_bad, err_bad = true, err
+    end)
+    T.wait_until(function() return done_bad end, 5000, "InsertMany empty")
+    T.assert_true(err_is_non_empty(err_bad), "empty docs should error")
+
+    -- Aggregate pipeline: $match + $group
+    local pipeline = {
+        { ["$match"] = { score = { ["$gte"] = 20 } } },
+        { ["$group"] = { _id = "$grp", total = { ["$sum"] = "$score" } } },
+    }
+    local aerr, adocs = mongo.Await("Aggregate", COLL, pipeline)
+    T.assert_eq(aerr, "")
+    T.assert_eq(#adocs, 1)
+    T.assert_eq(adocs[1].total, 90)
+
+    -- 管道更新：update 传数组形态自动走 pipeline（$set + $add）
+    local uerr, ures = mongo.Await("UpdateMany", COLL, { grp = "a" },
+        { { ["$set"] = { score = { ["$add"] = { "$score", 1 } } } } })
+    T.assert_eq(uerr, "")
+    T.assert_eq(ures.matched, 4)
+    T.assert_eq(ures.modified, 4)
+    local verr, doc1 = mongo.Await("FindOne", COLL, { _id = 1 })
+    T.assert_eq(verr, "")
+    T.assert_eq(doc1.score, 11)
+
+    -- 索引管理：批量创建 / 列举 / 唯一约束 / 删除
+    local cerr, cok = mongo.Await("CreateIndexes", COLL, {
+        { keys = { score = -1 }, name = "idx_score", unique = true },
+        { keys = { grp = 1 }, name = "idx_grp" },
+    })
+    T.assert_eq(cerr, "")
+    T.assert_true(cok)
+
+    local lerr, idxs = mongo.Await("ListIndexes", COLL)
+    T.assert_eq(lerr, "")
+    local names = {}
+    for _, idx in ipairs(idxs) do
+        names[idx.name] = true
+    end
+    T.assert_true(names["idx_score"] == true and names["idx_grp"] == true, "indexes listed")
+
+    -- 唯一索引 idx_score 拦截重复 score（21 已存在）
+    local derr, dok = mongo.Await("InsertOne", COLL, { _id = 99, score = 21 })
+    T.assert_true(err_is_non_empty(derr), "duplicate score should fail")
+    T.assert_false(dok)
+
+    local drerr, drok = mongo.Await("DropIndex", COLL, "idx_score")
+    T.assert_eq(drerr, "")
+    T.assert_true(drok)
+
+    -- 原生 RunCommand（collStats；签名 (cmd, callback)，无 coll 参数）
+    local rerr, rdoc = mongo.Await("RunCommand", { collStats = COLL })
+    T.assert_eq(rerr, "")
+    T.assert_true(rdoc ~= nil and rdoc.count == 4, "collStats count should be 4")
+
+    -- Sync 语法糖 + Db 句柄
+    local serr, sres = mongo.SyncInsertMany(COLL, {
+        { _id = 100, grp = "b" },
+        { _id = 101, grp = "b" },
+    })
+    T.assert_eq(serr, "")
+    T.assert_eq(sres.inserted, 2)
+    local h = mongo.Db(DB)
+    local serr2, sidx = h:SyncListIndexes(COLL)
+    T.assert_eq(serr2, "")
+    T.assert_true(#sidx >= 2)
+
+    -- 删除集合
+    local dc_err, dc_ok = h:SyncDropCollection(COLL)
+    T.assert_eq(dc_err, "")
+    T.assert_true(dc_ok)
+end, { timeout_ms = 30000 })
+
+-- ── 10. 批量写 bulkWrite 与原子读改 findOneAndUpdate / Replace / Delete ──
+T.test("bulk write and findOneAnd* atomic modify", function()
+    ensure_mongo()
+    clear_coll(COLL)
+
+    local done, ierr, ires = false, nil, nil
+    mongo.AsyncInsertMany(COLL, {
+        { _id = 1, v = 10 },
+        { _id = 2, v = 20 },
+        { _id = 3, v = 30 },
+    }, function(err, r)
+        done, ierr, ires = true, err, r
+    end)
+    T.wait_until(function() return done end, 5000, "insert docs for bulk")
+    T.assert_eq(ierr, "")
+    T.assert_eq(ires.inserted, 3)
+
+    -- 混合批量写：insertOne + updateOne + updateMany(pipeline) + replaceOne + deleteOne
+    local berr, bres = mongo.SyncBulkWrite(COLL, {
+        { op = "insertOne", doc = { _id = 4, v = 40 } },
+        { op = "updateOne", filter = { _id = 1 }, update = { ["$set"] = { tag = "a" } } },
+        { op = "updateMany", filter = {}, update = {
+            { ["$set"] = { v = { ["$add"] = { "$v", 1 } } } },
+        } },
+        { op = "replaceOne", filter = { _id = 2 }, doc = { _id = 2, v = 99 } },
+        { op = "deleteOne", filter = { _id = 3 } },
+    })
+    T.assert_eq(berr, "")
+    T.assert_eq(bres.inserted, 1)
+    T.assert_eq(bres.deleted, 1)
+    T.assert_eq(bres.upserted, 0)
+    -- updateOne(1) + updateMany(4，含本次插入的 _id=4) + replaceOne(1) = 6
+    T.assert_eq(bres.matched, 6)
+    T.assert_eq(bres.modified, 6)
+
+    local derr, docs = mongo.SyncFind(COLL, {}, { sort = { _id = 1 } })
+    T.assert_eq(derr, "")
+    T.assert_eq(#docs, 3)
+    T.assert_eq(docs[1].v, 11)
+    T.assert_eq(docs[1].tag, "a")
+    T.assert_eq(docs[2].v, 99)
+    T.assert_eq(docs[3].v, 41)
+
+    -- 空操作数组 / 未知 op 在客户端校验阶段报错
+    local empty_err = select(1, mongo.SyncBulkWrite(COLL, {}))
+    T.assert_true(err_is_non_empty(empty_err), "empty bulk ops should error")
+    local bad_err = select(1, mongo.SyncBulkWrite(COLL, { { op = "upsertOne", filter = {} } }))
+    T.assert_true(err_is_non_empty(bad_err), "unknown bulk op should error")
+
+    -- 原子读改：默认返回改前文档
+    local uerr, before = mongo.SyncFindOneAndUpdate(COLL, { _id = 1 },
+        { ["$inc"] = { v = 1 } })
+    T.assert_eq(uerr, "")
+    T.assert_eq(before.v, 11)
+
+    -- return_document = "after" 返回改后文档
+    local uerr2, after = mongo.SyncFindOneAndUpdate(COLL, { _id = 1 },
+        { ["$inc"] = { v = 1 } }, { return_document = "after" })
+    T.assert_eq(uerr2, "")
+    T.assert_eq(after.v, 13)
+
+    -- pipeline 更新 + 改后返回 + projection 投影
+    local perr, pafter = mongo.Await("FindOneAndUpdate", COLL, { _id = 1 },
+        { { ["$set"] = { v = { ["$add"] = { "$v", 10 } } } } },
+        { return_document = "after", projection = { v = 1, _id = 0 } })
+    T.assert_eq(perr, "")
+    T.assert_eq(pafter.v, 23)
+    T.assert_eq(pafter._id, nil)
+
+    -- upsert 未命中时插入并返回新文档
+    local uperr, updoc = mongo.SyncFindOneAndUpdate(COLL, { _id = 9 },
+        { ["$set"] = { v = 5 } }, { upsert = true, return_after = true })
+    T.assert_eq(uperr, "")
+    T.assert_eq(updoc.v, 5)
+
+    -- findOneAndReplace：默认返回替换前文档
+    local rerr, rold = mongo.SyncFindOneAndReplace(COLL, { _id = 9 },
+        { _id = 9, v = 77 })
+    T.assert_eq(rerr, "")
+    T.assert_eq(rold.v, 5)
+    local ferr_r, rnew = mongo.SyncFindOne(COLL, { _id = 9 })
+    T.assert_eq(ferr_r, "")
+    T.assert_eq(rnew.v, 77)
+
+    -- findOneAndDelete：返回被删文档；再次删除返回 nil
+    local ferr, fdel = mongo.Await("FindOneAndDelete", COLL, { _id = 9 })
+    T.assert_eq(ferr, "")
+    T.assert_eq(fdel.v, 77)
+    local ferr2, fdel2 = mongo.SyncFindOneAndDelete(COLL, { _id = 9 })
+    T.assert_eq(ferr2, "")
+    T.assert_eq(fdel2, nil)
+
+    clear_coll(COLL)
 end, { timeout_ms = 30000 })

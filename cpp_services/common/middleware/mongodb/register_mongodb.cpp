@@ -27,11 +27,19 @@
 namespace
 {
 
+using gb::MongoAggregateOptions;
+using gb::MongoBulkOp;
+using gb::MongoBulkOpKind;
+using gb::MongoBulkResult;
 using gb::MongoConfig;
+using gb::MongoFindOneAndModifyOptions;
 using gb::MongoFindOptions;
+using gb::MongoIndexSpec;
+using gb::MongoInsertManyResult;
 using gb::MongoUpdateResult;
 using gb::MongoStatus;
 using gb::mongo::BsonDocumentToLua;
+using gb::mongo::LuaToBsonArray;
 using gb::mongo::LuaToBsonDocument;
 
 /// Lua 回调桥：把 op 线程结果投回发起 Worker 线程执行。
@@ -109,7 +117,70 @@ struct ArgReader
             err = std::string(what) + ": " + err;
         return ok;
     }
+
+    /// 转 BSON array（聚合 pipeline / 更新 pipeline 等；空表 = 空数组）
+    bool ToArray(size_t i, const char* what, std::optional<bsoncxx::array::value>& out)
+    {
+        sol::object o = va[i];
+        if (o.get_type() != sol::type::table)
+        {
+            err = std::string(what) + " must be a table";
+            return false;
+        }
+        sol::stack::push(L, o);
+        const int idx = lua_gettop(L);
+        bool ok = LuaToBsonArray(L, idx, out, err);
+        lua_pop(L, 1);
+        if (!ok)
+            err = std::string(what) + ": " + err;
+        return ok;
+    }
+
+    /// update 参数：document 形态（$set/...）或数组形态（pipeline，如 { { $set = ... } }）
+    bool ToUpdate(size_t i, std::optional<bsoncxx::document::value>& doc,
+                  std::optional<bsoncxx::array::value>& pipeline)
+    {
+        sol::object o = va[i];
+        if (o.get_type() != sol::type::table)
+        {
+            err = "update must be a table";
+            return false;
+        }
+        sol::stack::push(L, o);
+        const int idx = lua_gettop(L);
+        std::string derr;
+        if (LuaToBsonDocument(L, idx, doc, derr))
+        {
+            lua_pop(L, 1);
+            return true;
+        }
+        if (!LuaToBsonArray(L, idx, pipeline, derr))
+        {
+            lua_pop(L, 1);
+            err = "update: " + derr;
+            return false;
+        }
+        lua_pop(L, 1);
+        return true;
+    }
 };
+
+/// 「查找单文档」结果回调：成功时返回文档表，无匹配返回 nil
+std::function<void(MongoStatus, std::optional<bsoncxx::document::value>)> MakeDocReply(
+    const std::shared_ptr<LuaMongoBridge>& bridge)
+{
+    return [bridge](MongoStatus st, std::optional<bsoncxx::document::value> doc) {
+        bridge->PostAndInvoke(
+            [st = std::move(st), doc = std::move(doc)](sol::main_function& cb) {
+                lua_State* L = cb.lua_state();
+                if (!st.ok())
+                    return cb(st.message, sol::lua_nil);
+                if (!doc)
+                    return cb("", sol::lua_nil);
+                return cb("", BsonDocumentToLua(L, doc->view()));
+            });
+    };
+}
 
 /// 校验传入的库名（raw 层）；空串表示业务未设置库。
 bool CheckDbName(const std::string& db, std::string& err)
@@ -322,6 +393,447 @@ sol::table UpdateResultToLua(lua_State* L, const MongoUpdateResult& r)
     return t;
 }
 
+sol::table InsertManyResultToLua(lua_State* L, const MongoInsertManyResult& r)
+{
+    sol::table t   = sol::state_view(L).create_table();
+    t["inserted"]  = r.inserted;
+    sol::table ids = sol::state_view(L).create_table();
+    for (size_t i = 0; i < r.ids.size(); ++i)
+        ids[i + 1] = r.ids[i];
+    t["ids"] = std::move(ids);
+    return t;
+}
+
+/// 解析可选的批量插入选项：{ ordered = false }（默认 ordered=true）
+bool ParseInsertManyOpts(const sol::object& obj, bool& ordered, std::string& err)
+{
+    if (obj == sol::lua_nil)
+        return true;
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "mongo opts must be a table";
+        return false;
+    }
+    sol::table  tbl = obj.as<sol::table>();
+    sol::object o   = tbl.get<sol::object>("ordered");
+    if (o == sol::lua_nil)
+        return true;
+    if (o.get_type() != sol::type::boolean)
+    {
+        err = "mongo opts.ordered must be boolean";
+        return false;
+    }
+    ordered = o.as<bool>();
+    return true;
+}
+
+/// 解析聚合选项：{ allow_disk_use = true, batch_size = 1000 }
+bool ParseAggregateOpts(const sol::object& obj, MongoAggregateOptions& opts, std::string& err)
+{
+    if (obj == sol::lua_nil)
+        return true;
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "mongo opts must be a table";
+        return false;
+    }
+    sol::table  tbl = obj.as<sol::table>();
+    sol::object du  = tbl.get<sol::object>("allow_disk_use");
+    if (du != sol::lua_nil)
+    {
+        if (du.get_type() != sol::type::boolean)
+        {
+            err = "mongo opts.allow_disk_use must be boolean";
+            return false;
+        }
+        opts.allow_disk_use = du.as<bool>();
+    }
+    sol::object bs = tbl.get<sol::object>("batch_size");
+    if (bs != sol::lua_nil)
+    {
+        int64_t v = 0;
+        if (bs.is<int64_t>())
+            v = bs.as<int64_t>();
+        else if (bs.is<double>() && bs.as<double>() == std::floor(bs.as<double>()))
+            v = static_cast<int64_t>(bs.as<double>());
+        else
+        {
+            err = "mongo opts.batch_size must be integer";
+            return false;
+        }
+        if (v < 0 || v > 2147483647LL)
+        {
+            err = "mongo opts.batch_size out of range";
+            return false;
+        }
+        opts.batch_size = static_cast<int32_t>(v);
+    }
+    return true;
+}
+
+/// 解析索引选项：{ name = "...", unique = true, sparse = true }
+bool ParseIndexOptions(const sol::table& tbl, std::string& name, bool& unique, bool& sparse,
+                       std::string& err)
+{
+    sol::object n = tbl.get<sol::object>("name");
+    if (n != sol::lua_nil)
+    {
+        if (n.get_type() != sol::type::string)
+        {
+            err = "index opts.name must be string";
+            return false;
+        }
+        name = n.as<std::string>();
+    }
+    auto read_bool = [&](const char* key, bool& out) -> bool {
+        sol::object o = tbl.get<sol::object>(key);
+        if (o == sol::lua_nil)
+            return true;
+        if (o.get_type() != sol::type::boolean)
+        {
+            err = std::string("index opts.") + key + " must be boolean";
+            return false;
+        }
+        out = o.as<bool>();
+        return true;
+    };
+    return read_bool("unique", unique) && read_bool("sparse", sparse);
+}
+
+/// 解析文档数组：[ { ... }, { ... } ]（批量插入）
+bool ParseDocList(const sol::object& obj, std::vector<bsoncxx::document::value>& out,
+                  std::string& err)
+{
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "documents must be a table";
+        return false;
+    }
+    lua_State*   L   = obj.lua_state();
+    sol::table   arr = obj.as<sol::table>();
+    sol::stack::push(L, arr);
+    const size_t len = lua_rawlen(L, -1);
+    lua_pop(L, 1);
+    if (len == 0)
+    {
+        err = "documents must be a non-empty array";
+        return false;
+    }
+    for (size_t i = 1; i <= len; ++i)
+    {
+        sol::object item = arr.get<sol::object>(i);
+        if (item.get_type() != sol::type::table)
+        {
+            err = "documents[" + std::to_string(i) + "] must be a table";
+            return false;
+        }
+        sol::stack::push(L, item);
+        std::optional<bsoncxx::document::value> d;
+        std::string derr;
+        bool ok = LuaToBsonDocument(L, lua_gettop(L), d, derr);
+        lua_pop(L, 1);
+        if (!ok)
+        {
+            err = "documents[" + std::to_string(i) + "]: " + derr;
+            return false;
+        }
+        out.push_back(std::move(*d));
+    }
+    return true;
+}
+
+/// 解析索引定义数组：[ { keys = {...}, name = "...", unique = true }, ... ]
+bool ParseIndexSpecList(const sol::object& obj, std::vector<MongoIndexSpec>& out,
+                        std::string& err)
+{
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "indexes must be a table";
+        return false;
+    }
+    lua_State*   L   = obj.lua_state();
+    sol::table   arr = obj.as<sol::table>();
+    sol::stack::push(L, arr);
+    const size_t len = lua_rawlen(L, -1);
+    lua_pop(L, 1);
+    if (len == 0)
+    {
+        err = "indexes must be a non-empty array";
+        return false;
+    }
+    for (size_t i = 1; i <= len; ++i)
+    {
+        sol::object item = arr.get<sol::object>(i);
+        if (item.get_type() != sol::type::table)
+        {
+            err = "indexes[" + std::to_string(i) + "] must be a table";
+            return false;
+        }
+        sol::table  spec_tbl = item.as<sol::table>();
+        sol::object keys_obj = spec_tbl.get<sol::object>("keys");
+        if (keys_obj.get_type() != sol::type::table)
+        {
+            err = "indexes[" + std::to_string(i) + "].keys must be a table";
+            return false;
+        }
+        sol::stack::push(L, keys_obj);
+        std::optional<bsoncxx::document::value> keys;
+        std::string kerr;
+        bool ok = LuaToBsonDocument(L, lua_gettop(L), keys, kerr);
+        lua_pop(L, 1);
+        if (!ok)
+        {
+            err = "indexes[" + std::to_string(i) + "].keys: " + kerr;
+            return false;
+        }
+        std::string name;
+        bool        unique = false, sparse = false;
+        if (!ParseIndexOptions(spec_tbl, name, unique, sparse, err))
+        {
+            err = "indexes[" + std::to_string(i) + "]: " + err;
+            return false;
+        }
+        out.emplace_back(std::move(*keys), std::move(name), unique, sparse);
+    }
+    return true;
+}
+
+/// 解析 findOneAndUpdate / findOneAndReplace / findOneAndDelete 选项：
+/// { return_document = "before"|"after"|true|false, return_after = true,
+///   upsert = true, sort = {...}, projection = {...} }
+bool ParseModifyOpts(const sol::object& obj, MongoFindOneAndModifyOptions& opts, std::string& err)
+{
+    if (obj == sol::lua_nil)
+        return true;
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "mongo opts must be a table";
+        return false;
+    }
+    sol::table tbl = obj.as<sol::table>();
+
+    auto read_bool = [&](const char* key, bool& out) -> bool {
+        sol::object o = tbl.get<sol::object>(key);
+        if (o == sol::lua_nil)
+            return true;
+        if (o.get_type() != sol::type::boolean)
+        {
+            err = std::string("mongo opts.") + key + " must be boolean";
+            return false;
+        }
+        out = o.as<bool>();
+        return true;
+    };
+    if (!read_bool("upsert", opts.upsert) || !read_bool("return_after", opts.return_after))
+        return false;
+
+    sol::object rd = tbl.get<sol::object>("return_document");
+    if (rd != sol::lua_nil)
+    {
+        if (rd.get_type() == sol::type::boolean)
+        {
+            opts.return_after = rd.as<bool>();
+        }
+        else if (rd.get_type() == sol::type::string)
+        {
+            const std::string v = rd.as<std::string>();
+            if (v == "after" || v == "new")
+                opts.return_after = true;
+            else if (v == "before" || v == "old")
+                opts.return_after = false;
+            else
+            {
+                err = "mongo opts.return_document must be 'before' or 'after'";
+                return false;
+            }
+        }
+        else
+        {
+            err = "mongo opts.return_document must be string or boolean";
+            return false;
+        }
+    }
+
+    lua_State* L = tbl.lua_state();
+    auto read_doc = [&](const char* key, std::optional<bsoncxx::document::value>& out) -> bool {
+        sol::object o = tbl.get<sol::object>(key);
+        if (o == sol::lua_nil)
+            return true;
+        if (o.get_type() != sol::type::table)
+        {
+            err = std::string("mongo opts.") + key + " must be a table";
+            return false;
+        }
+        sol::stack::push(L, o);
+        const int idx = lua_gettop(L);
+        bool ok = LuaToBsonDocument(L, idx, out, err);
+        lua_pop(L, 1);
+        if (!ok)
+            err = std::string("mongo opts.") + key + ": " + err;
+        return ok;
+    };
+    return read_doc("sort", opts.sort) && read_doc("projection", opts.projection);
+}
+
+/// 解析批量写操作数组：
+///   { { op = "insertOne", doc = {...} },
+///     { op = "updateOne", filter = {...}, update = {...} | pipeline = {...}, upsert = true },
+///     { op = "updateMany", ... },
+///     { op = "replaceOne", filter = {...}, doc = {...}, upsert = true },
+///     { op = "deleteOne", filter = {...} },
+///     { op = "deleteMany", filter = {...} } }
+bool ParseBulkOps(const sol::object& obj, std::vector<MongoBulkOp>& out, std::string& err)
+{
+    if (obj.get_type() != sol::type::table)
+    {
+        err = "operations must be a table";
+        return false;
+    }
+    lua_State* L   = obj.lua_state();
+    sol::table arr = obj.as<sol::table>();
+    sol::stack::push(L, arr);
+    const size_t len = lua_rawlen(L, -1);
+    lua_pop(L, 1);
+    if (len == 0)
+    {
+        err = "operations must be a non-empty array";
+        return false;
+    }
+
+    auto to_doc = [&](const sol::object& o, const std::string& what,
+                      std::optional<bsoncxx::document::value>& doc) -> bool {
+        if (o.get_type() != sol::type::table)
+        {
+            err = what + " must be a table";
+            return false;
+        }
+        sol::stack::push(L, o);
+        std::string derr;
+        bool ok = LuaToBsonDocument(L, lua_gettop(L), doc, derr);
+        lua_pop(L, 1);
+        if (!ok)
+            err = what + ": " + derr;
+        return ok;
+    };
+
+    auto read_upsert = [&](const sol::table& tbl, bool& upsert, const std::string& at) -> bool {
+        sol::object u = tbl.get<sol::object>("upsert");
+        if (u == sol::lua_nil)
+            return true;
+        if (u.get_type() != sol::type::boolean)
+        {
+            err = at + ".upsert must be boolean";
+            return false;
+        }
+        upsert = u.as<bool>();
+        return true;
+    };
+
+    for (size_t i = 1; i <= len; ++i)
+    {
+        const std::string at = "operations[" + std::to_string(i) + "]";
+        sol::object item     = arr.get<sol::object>(static_cast<int>(i));
+        if (item.get_type() != sol::type::table)
+        {
+            err = at + " must be a table";
+            return false;
+        }
+        sol::table  op_tbl   = item.as<sol::table>();
+        sol::object kind_obj = op_tbl.get<sol::object>("op");
+        if (kind_obj.get_type() != sol::type::string)
+        {
+            err = at + ".op must be string";
+            return false;
+        }
+        const std::string kind = kind_obj.as<std::string>();
+        MongoBulkOp       op;
+        if (kind == "insertOne")
+        {
+            op.kind            = MongoBulkOpKind::InsertOne;
+            sol::object docobj = op_tbl.get<sol::object>("doc");
+            if (docobj == sol::lua_nil)
+                docobj = op_tbl.get<sol::object>("document");
+            if (!to_doc(docobj, at + ".doc", op.doc))
+                return false;
+        }
+        else if (kind == "updateOne" || kind == "updateMany")
+        {
+            op.kind = kind == "updateOne" ? MongoBulkOpKind::UpdateOne
+                                          : MongoBulkOpKind::UpdateMany;
+            if (!to_doc(op_tbl.get<sol::object>("filter"), at + ".filter", op.filter))
+                return false;
+            sol::object uobj = op_tbl.get<sol::object>("update");
+            if (uobj == sol::lua_nil)
+                uobj = op_tbl.get<sol::object>("pipeline");
+            if (uobj.get_type() != sol::type::table)
+            {
+                err = at + ".update must be a table";
+                return false;
+            }
+            sol::stack::push(L, uobj);
+            const int   idx = lua_gettop(L);
+            std::string derr;
+            std::optional<bsoncxx::document::value> udoc;
+            if (LuaToBsonDocument(L, idx, udoc, derr))
+                op.update = std::move(udoc);
+            else
+            {
+                std::optional<bsoncxx::array::value> upipe;
+                if (!LuaToBsonArray(L, idx, upipe, derr))
+                {
+                    lua_pop(L, 1);
+                    err = at + ".update: " + derr;
+                    return false;
+                }
+                op.pipeline = std::move(upipe);
+            }
+            lua_pop(L, 1);
+            if (!read_upsert(op_tbl, op.upsert, at))
+                return false;
+        }
+        else if (kind == "replaceOne")
+        {
+            op.kind = MongoBulkOpKind::ReplaceOne;
+            if (!to_doc(op_tbl.get<sol::object>("filter"), at + ".filter", op.filter))
+                return false;
+            sol::object docobj = op_tbl.get<sol::object>("doc");
+            if (docobj == sol::lua_nil)
+                docobj = op_tbl.get<sol::object>("replacement");
+            if (!to_doc(docobj, at + ".doc", op.doc))
+                return false;
+            if (!read_upsert(op_tbl, op.upsert, at))
+                return false;
+        }
+        else if (kind == "deleteOne" || kind == "deleteMany")
+        {
+            op.kind = kind == "deleteOne" ? MongoBulkOpKind::DeleteOne
+                                          : MongoBulkOpKind::DeleteMany;
+            if (!to_doc(op_tbl.get<sol::object>("filter"), at + ".filter", op.filter))
+                return false;
+        }
+        else
+        {
+            err = at + ".op '" + kind +
+                  "' is not supported (expected insertOne/updateOne/updateMany/replaceOne/"
+                  "deleteOne/deleteMany)";
+            return false;
+        }
+        out.push_back(std::move(op));
+    }
+    return true;
+}
+
+sol::table BulkResultToLua(lua_State* L, const MongoBulkResult& r)
+{
+    sol::table t  = sol::state_view(L).create_table();
+    t["inserted"] = r.inserted;
+    t["matched"]  = r.matched;
+    t["modified"] = r.modified;
+    t["deleted"]  = r.deleted;
+    t["upserted"] = r.upserted;
+    return t;
+}
+
 } // namespace
 
 void register_mongodb(std::shared_ptr<Script>& scriptPtr)
@@ -415,6 +927,62 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
                 return cb(st.ok() ? "" : st.message, ok);
             });
         });
+    };
+
+    /// raw.AsyncInsertMany(db, coll, docs, [opts], callback(err, { inserted = n, ids = {...} }))
+    /// docs 为文档数组；opts = { ordered = false }（默认 true）
+    raw["AsyncInsertMany"] = [mgr](const std::string& db, const std::string& coll,
+                                   sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncInsertMany expects (coll, docs, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::vector<bsoncxx::document::value> docs;
+        if (!ParseDocList(a.ObjectAt(0), docs, a.err))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        bool ordered = true;
+        if (n >= 3)
+        {
+            std::string perr;
+            if (!ParseInsertManyOpts(a.ObjectAt(1), ordered, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        mgr->AsyncInsertMany(
+            db, coll, std::move(docs), ordered,
+            [bridge](MongoStatus st, MongoInsertManyResult r) {
+                bridge->PostAndInvoke(
+                    [st = std::move(st), r = std::move(r)](sol::main_function& cb) {
+                        if (!st.ok())
+                            return cb(st.message, sol::lua_nil);
+                        lua_State* L = cb.lua_state();
+                        return cb("", InsertManyResultToLua(L, r));
+                    });
+            });
     };
 
     /// raw.AsyncFindOne(db, coll, filter, [opts], callback(err, doc))
@@ -544,6 +1112,67 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
             });
     };
 
+    /// raw.AsyncAggregate(db, coll, pipeline, [opts], callback(err, docs))
+    /// pipeline 为阶段数组：[ { ["$match"] = {...} }, { ["$group"] = {...} } ]
+    /// opts = { allow_disk_use = true, batch_size = 1000 }
+    raw["AsyncAggregate"] = [mgr](const std::string& db, const std::string& coll,
+                                  sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncAggregate expects (coll, pipeline, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::optional<bsoncxx::array::value> pipeline;
+        if (!a.ToArray(0, "pipeline", pipeline))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        MongoAggregateOptions opts;
+        if (n >= 3)
+        {
+            std::string perr;
+            if (!ParseAggregateOpts(a.ObjectAt(1), opts, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        mgr->AsyncAggregate(
+            db, coll, std::move(*pipeline), opts,
+            [bridge](MongoStatus st, std::vector<bsoncxx::document::value> docs) {
+                bridge->PostAndInvoke(
+                    [st = std::move(st), docs = std::move(docs)](sol::main_function& cb) {
+                        lua_State* L = cb.lua_state();
+                        if (!st.ok())
+                            return cb(st.message, sol::lua_nil);
+                        sol::table out = sol::state_view(L).create_table();
+                        size_t i       = 1;
+                        for (const auto& d : docs)
+                            out[i++] = BsonDocumentToLua(L, d.view());
+                        return cb("", std::move(out));
+                    });
+            });
+    };
+
     /// raw.AsyncCount(db, coll, filter, callback(err, n))
     raw["AsyncCount"] = [mgr](const std::string& db, const std::string& coll,
                               sol::this_state ts, sol::variadic_args va) {
@@ -610,8 +1239,9 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
             ReplyError(bridge, "collection name is empty", sol::lua_nil);
             return;
         }
-        std::optional<bsoncxx::document::value> filter, update;
-        if (!a.ToDoc(0, "filter", filter) || !a.ToDoc(1, "update", update))
+        std::optional<bsoncxx::document::value> filter, update_doc;
+        std::optional<bsoncxx::array::value>    update_pipeline;
+        if (!a.ToDoc(0, "filter", filter) || !a.ToUpdate(1, update_doc, update_pipeline))
         {
             ReplyError(bridge, a.err, sol::lua_nil);
             return;
@@ -626,17 +1256,20 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
                 return;
             }
         }
-        mgr->AsyncUpdateOne(
-            db, coll, std::move(*filter), std::move(*update), upsert,
-            [bridge](MongoStatus st, MongoUpdateResult r) {
-                bridge->PostAndInvoke(
-                    [st = std::move(st), r](sol::main_function& cb) {
-                        if (!st.ok())
-                            return cb(st.message, sol::lua_nil);
-                        lua_State* L = cb.lua_state();
-                        return cb("", UpdateResultToLua(L, r));
-                    });
+        auto on_result = [bridge](MongoStatus st, MongoUpdateResult r) {
+            bridge->PostAndInvoke([st = std::move(st), r](sol::main_function& cb) {
+                if (!st.ok())
+                    return cb(st.message, sol::lua_nil);
+                lua_State* L = cb.lua_state();
+                return cb("", UpdateResultToLua(L, r));
             });
+        };
+        if (update_pipeline)
+            mgr->AsyncUpdateOnePipeline(db, coll, std::move(*filter), std::move(*update_pipeline),
+                                        upsert, std::move(on_result));
+        else
+            mgr->AsyncUpdateOne(db, coll, std::move(*filter), std::move(*update_doc), upsert,
+                                std::move(on_result));
     };
 
     /// raw.AsyncUpdateMany(db, coll, filter, update, [opts], callback(err, res))
@@ -665,8 +1298,9 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
             ReplyError(bridge, "collection name is empty", sol::lua_nil);
             return;
         }
-        std::optional<bsoncxx::document::value> filter, update;
-        if (!a.ToDoc(0, "filter", filter) || !a.ToDoc(1, "update", update))
+        std::optional<bsoncxx::document::value> filter, update_doc;
+        std::optional<bsoncxx::array::value>    update_pipeline;
+        if (!a.ToDoc(0, "filter", filter) || !a.ToUpdate(1, update_doc, update_pipeline))
         {
             ReplyError(bridge, a.err, sol::lua_nil);
             return;
@@ -681,16 +1315,20 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
                 return;
             }
         }
-        mgr->AsyncUpdateMany(
-            db, coll, std::move(*filter), std::move(*update), upsert,
-            [bridge](MongoStatus st, MongoUpdateResult r) {
-                bridge->PostAndInvoke([st = std::move(st), r](sol::main_function& cb) {
-                    if (!st.ok())
-                        return cb(st.message, sol::lua_nil);
-                    lua_State* L = cb.lua_state();
-                    return cb("", UpdateResultToLua(L, r));
-                });
+        auto on_result = [bridge](MongoStatus st, MongoUpdateResult r) {
+            bridge->PostAndInvoke([st = std::move(st), r](sol::main_function& cb) {
+                if (!st.ok())
+                    return cb(st.message, sol::lua_nil);
+                lua_State* L = cb.lua_state();
+                return cb("", UpdateResultToLua(L, r));
             });
+        };
+        if (update_pipeline)
+            mgr->AsyncUpdateManyPipeline(db, coll, std::move(*filter), std::move(*update_pipeline),
+                                         upsert, std::move(on_result));
+        else
+            mgr->AsyncUpdateMany(db, coll, std::move(*filter), std::move(*update_doc), upsert,
+                                 std::move(on_result));
     };
 
     /// raw.AsyncReplaceOne(db, coll, filter, replacement, [opts], callback(err, res))
@@ -913,6 +1551,438 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
             });
     };
 
+    // ── 索引与集合管理 ─────────────────────────────────────────────────────
+
+    /// raw.AsyncCreateIndex(db, coll, keys, [opts], callback(err, ok))
+    /// keys = { player_id = 1 }；opts = { name = "...", unique = true, sparse = true }
+    raw["AsyncCreateIndex"] = [mgr](const std::string& db, const std::string& coll,
+                                    sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncCreateIndex expects (coll, keys, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, false);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", false);
+            return;
+        }
+        std::optional<bsoncxx::document::value> keys;
+        if (!a.ToDoc(0, "keys", keys))
+        {
+            ReplyError(bridge, a.err, false);
+            return;
+        }
+        std::string iname;
+        bool        unique = false, sparse = false;
+        if (n >= 3)
+        {
+            sol::object o = a.ObjectAt(1);
+            if (o.get_type() != sol::type::table)
+            {
+                ReplyError(bridge, "opts must be a table", false);
+                return;
+            }
+            std::string perr;
+            if (!ParseIndexOptions(o.as<sol::table>(), iname, unique, sparse, perr))
+            {
+                ReplyError(bridge, perr, false);
+                return;
+            }
+        }
+        MongoIndexSpec spec(std::move(*keys), std::move(iname), unique, sparse);
+        mgr->AsyncCreateIndex(
+            db, coll, std::move(spec),
+            [bridge](MongoStatus st) {
+                bridge->PostAndInvoke([st = std::move(st)](sol::main_function& cb) {
+                    const bool ok = st.ok();
+                    return cb(ok ? "" : st.message, ok);
+                });
+            });
+    };
+
+    /// raw.AsyncCreateIndexes(db, coll, specs, callback(err, ok))
+    /// specs = { { keys = { a = 1 }, name = "idx_a", unique = true }, ... }
+    raw["AsyncCreateIndexes"] = [mgr](const std::string& db, const std::string& coll,
+                                      sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncCreateIndexes expects (coll, specs, callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, false);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", false);
+            return;
+        }
+        std::vector<MongoIndexSpec> specs;
+        if (!ParseIndexSpecList(a.ObjectAt(0), specs, a.err))
+        {
+            ReplyError(bridge, a.err, false);
+            return;
+        }
+        mgr->AsyncCreateIndexes(
+            db, coll, std::move(specs),
+            [bridge](MongoStatus st) {
+                bridge->PostAndInvoke([st = std::move(st)](sol::main_function& cb) {
+                    const bool ok = st.ok();
+                    return cb(ok ? "" : st.message, ok);
+                });
+            });
+    };
+
+    /// raw.AsyncDropIndex(db, coll, name, callback(err, ok))
+    raw["AsyncDropIndex"] = [mgr](const std::string& db, const std::string& coll,
+                                  sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncDropIndex expects (coll, name, callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, false);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", false);
+            return;
+        }
+        if (!a.IsType(0, sol::type::string))
+        {
+            ReplyError(bridge, "index name must be string", false);
+            return;
+        }
+        std::string name = a.ObjectAt(0).as<std::string>();
+        mgr->AsyncDropIndex(
+            db, coll, name,
+            [bridge](MongoStatus st) {
+                bridge->PostAndInvoke([st = std::move(st)](sol::main_function& cb) {
+                    const bool ok = st.ok();
+                    return cb(ok ? "" : st.message, ok);
+                });
+            });
+    };
+
+    /// raw.AsyncListIndexes(db, coll, callback(err, docs))
+    raw["AsyncListIndexes"] = [mgr](const std::string& db, const std::string& coll,
+                                    sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 1 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncListIndexes expects (coll, callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        mgr->AsyncListIndexes(
+            db, coll,
+            [bridge](MongoStatus st, std::vector<bsoncxx::document::value> docs) {
+                bridge->PostAndInvoke(
+                    [st = std::move(st), docs = std::move(docs)](sol::main_function& cb) {
+                        lua_State* L = cb.lua_state();
+                        if (!st.ok())
+                            return cb(st.message, sol::lua_nil);
+                        sol::table out = sol::state_view(L).create_table();
+                        size_t i       = 1;
+                        for (const auto& d : docs)
+                            out[i++] = BsonDocumentToLua(L, d.view());
+                        return cb("", std::move(out));
+                    });
+            });
+    };
+
+    /// raw.AsyncDropCollection(db, coll, callback(err, ok))
+    raw["AsyncDropCollection"] = [mgr](const std::string& db, const std::string& coll,
+                                       sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 1 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncDropCollection expects (coll, callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, false);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", false);
+            return;
+        }
+        mgr->AsyncDropCollection(
+            db, coll,
+            [bridge](MongoStatus st) {
+                bridge->PostAndInvoke([st = std::move(st)](sol::main_function& cb) {
+                    const bool ok = st.ok();
+                    return cb(ok ? "" : st.message, ok);
+                });
+            });
+    };
+
+    // ── 批量写与原子读改 ────────────────────────────────────────────────────
+
+    /// raw.AsyncBulkWrite(db, coll, operations, [opts], callback(err, res))
+    /// opts = { ordered = true }（默认 true）；res = { inserted, matched, modified, deleted, upserted }
+    raw["AsyncBulkWrite"] = [mgr](const std::string& db, const std::string& coll,
+                                  sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncBulkWrite expects (coll, operations, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::vector<MongoBulkOp> ops;
+        if (!ParseBulkOps(a.ObjectAt(0), ops, a.err))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        bool ordered = true;
+        if (n >= 3)
+        {
+            std::string perr;
+            if (!ParseInsertManyOpts(a.ObjectAt(1), ordered, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        mgr->AsyncBulkWrite(db, coll, std::move(ops), ordered,
+                            [bridge](MongoStatus st, MongoBulkResult r) {
+                                bridge->PostAndInvoke(
+                                    [st = std::move(st), r](sol::main_function& cb) {
+                                        lua_State* L = cb.lua_state();
+                                        if (!st.ok())
+                                            return cb(st.message, sol::lua_nil);
+                                        return cb("", BulkResultToLua(L, r));
+                                    });
+                            });
+    };
+
+    /// raw.AsyncFindOneAndUpdate(db, coll, filter, update, [opts], callback(err, doc))
+    /// update 传文档走普通更新，传数组走 pipeline；opts 见 ParseModifyOpts
+    raw["AsyncFindOneAndUpdate"] = [mgr](const std::string& db, const std::string& coll,
+                                         sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 3 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR(
+                "[MongoDB] AsyncFindOneAndUpdate expects (coll, filter, update, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::optional<bsoncxx::document::value> filter, update_doc;
+        std::optional<bsoncxx::array::value>    update_pipeline;
+        if (!a.ToDoc(0, "filter", filter) || !a.ToUpdate(1, update_doc, update_pipeline))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        MongoFindOneAndModifyOptions opts;
+        if (n >= 4)
+        {
+            std::string perr;
+            if (!ParseModifyOpts(a.ObjectAt(2), opts, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        auto on_result = MakeDocReply(bridge);
+        if (update_pipeline)
+            mgr->AsyncFindOneAndUpdatePipeline(db, coll, std::move(*filter),
+                                               std::move(*update_pipeline), std::move(opts),
+                                               std::move(on_result));
+        else
+            mgr->AsyncFindOneAndUpdate(db, coll, std::move(*filter), std::move(*update_doc),
+                                       std::move(opts), std::move(on_result));
+    };
+
+    /// raw.AsyncFindOneAndReplace(db, coll, filter, replacement, [opts], callback(err, doc))
+    raw["AsyncFindOneAndReplace"] = [mgr](const std::string& db, const std::string& coll,
+                                          sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 3 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncFindOneAndReplace expects (coll, filter, replacement, "
+                      "[opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::optional<bsoncxx::document::value> filter, replacement;
+        if (!a.ToDoc(0, "filter", filter) || !a.ToDoc(1, "replacement", replacement))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        MongoFindOneAndModifyOptions opts;
+        if (n >= 4)
+        {
+            std::string perr;
+            if (!ParseModifyOpts(a.ObjectAt(2), opts, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        mgr->AsyncFindOneAndReplace(db, coll, std::move(*filter), std::move(*replacement),
+                                    std::move(opts), MakeDocReply(bridge));
+    };
+
+    /// raw.AsyncFindOneAndDelete(db, coll, filter, [opts], callback(err, doc))
+    raw["AsyncFindOneAndDelete"] = [mgr](const std::string& db, const std::string& coll,
+                                         sol::this_state ts, sol::variadic_args va) {
+        lua_State* L = ts;
+        auto w       = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!w)
+            return;
+        ArgReader a{L, va, {}};
+        const size_t n = va.size();
+        if (n < 2 || !a.IsType(n - 1, sol::type::function))
+        {
+            LOG_ERROR("[MongoDB] AsyncFindOneAndDelete expects (coll, filter, [opts], callback)");
+            return;
+        }
+        auto bridge = LuaMongoBridge::Create(w, a.CbAt(n - 1));
+        std::string derr;
+        if (!CheckDbName(db, derr))
+        {
+            ReplyError(bridge, derr, sol::lua_nil);
+            return;
+        }
+        if (coll.empty())
+        {
+            ReplyError(bridge, "collection name is empty", sol::lua_nil);
+            return;
+        }
+        std::optional<bsoncxx::document::value> filter;
+        if (!a.ToDoc(0, "filter", filter))
+        {
+            ReplyError(bridge, a.err, sol::lua_nil);
+            return;
+        }
+        MongoFindOneAndModifyOptions opts;
+        if (n >= 3)
+        {
+            std::string perr;
+            if (!ParseModifyOpts(a.ObjectAt(1), opts, perr))
+            {
+                ReplyError(bridge, perr, sol::lua_nil);
+                return;
+            }
+        }
+        mgr->AsyncFindOneAndDelete(db, coll, std::move(*filter), std::move(opts),
+                                   MakeDocReply(bridge));
+    };
+
     // ── Lua 包装：当前库状态、Use/Database/Db 句柄、Await 协程桥 ────────────
     // 当前库存在该 Worker 自己的 Lua 状态里（mongo._current_db），不同 Worker 互不影响。
     if (luaL_dostring(L, R"(
@@ -920,9 +1990,14 @@ void register_mongodb(std::shared_ptr<Script>& scriptPtr)
             mongo._current_db = nil
             local raw = mongo._raw
             local methods = {
-                "AsyncInsertOne", "AsyncFindOne", "AsyncFind", "AsyncCount",
+                "AsyncInsertOne", "AsyncInsertMany", "AsyncFindOne", "AsyncFind",
+                "AsyncAggregate", "AsyncCount",
                 "AsyncUpdateOne", "AsyncUpdateMany", "AsyncReplaceOne", "AsyncUpsert",
                 "AsyncDeleteOne", "AsyncDeleteMany", "AsyncRunCommand",
+                "AsyncCreateIndex", "AsyncCreateIndexes", "AsyncDropIndex",
+                "AsyncListIndexes", "AsyncDropCollection",
+                "AsyncBulkWrite", "AsyncFindOneAndUpdate", "AsyncFindOneAndReplace",
+                "AsyncFindOneAndDelete",
             }
 
             for _, name in ipairs(methods) do

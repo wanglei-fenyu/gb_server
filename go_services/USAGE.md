@@ -360,6 +360,8 @@ go_services/bin/robot -login http://127.0.0.1:18500 -config resource/config/robo
 | 9 | `scene_enter` | 8 | 直连首包 `SceneClientMessage(op=0, scene_id=slice_id)` → `SceneReply(entered)` |
 | 10 | `scene_action` | 9 | 片内动作广播，校验 `payload` 原样回包 |
 | 11 | `scene_leave` | 9 | `op=1` 离开片并关闭 KCP，scene 删除玩家实体路由 |
+| 12 | `player_data_get` | 3 | `PlayerDataGetReq(40005)` 经 gate 转 game → `PlayerDataGetResp(40006)`，读取 MongoDB `gb_game.player_data`；同一会话刚执行过 set 时校验读回值一致 |
+| 13 | `player_data_set` | 3 | `PlayerDataSetReq(40007)` → `PlayerDataSetResp(40008)`，按 `player_id` upsert 等级/经验（没有文档则创建）；`cases_params[13].level/exp` 可配，默认 5/100 |
 
 ### 场景片 KCP 直连用例（7..11）
 
@@ -379,6 +381,21 @@ go_services/bin/robot.exe -keep-alive=false -cases 1,2,3,7,8,9,10,11 \
 `cases_params[7]` 的 `slice_id` 缺省时按 VU 号分配片（VU1→片1 …），用于验证「一台 scene 托管多片」；
 显式指定则所有 VU 进同一片，验证同片多玩家。`DialKCP` 可注入，单测用 `net.Pipe` 覆盖
 请求/回包编解码、错误分类与依赖关系，不需要真实 UDP。
+
+### 玩家业务数据用例（12/13）
+
+登录后客户端经 gate 请求 game 读写 MongoDB（库 `gb_game`，集合 `player_data`，`player_id` 字符串 + 唯一索引；
+雪花 ID 超过 int64 也不丢精度）。集合与唯一索引不存在时 game 启动会自动创建。
+`player_data_set` 是 upsert：文档不存在则创建、存在则更新 `level/exp/updated_at`。
+
+```bash
+# 先写后读并校验读回一致（robot.yml 场景 @player_data_set_get）
+go_services/bin/robot.exe -config resource/config/robot.yml -keep-alive=false \
+        -cases @player_data_set_get -iterations 1 -concurrency 1 -u robot_pd -p robot_pass
+
+# 单独拉取 / 单独设置（robot.yml 场景 @player_data_get / @player_data_set）
+go_services/bin/robot.exe -keep-alive=false -cases @player_data_get -iterations 1 -u robot_pd -p robot_pass
+```
 
 新增用例只需在 `internal/modules/robot/cases/` 新建文件，实现 `robot.Case`（`ID/Name/Requires/Run`）
 并在 `init()` 调用 `robot.Register`；编号登记在 `cases/ids.go`，配置层、调度器与报告无需改动。

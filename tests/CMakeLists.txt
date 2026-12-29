@@ -74,6 +74,7 @@ target_sources(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_state.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_protocol.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_login_service.cpp
+    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_player_data.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_state.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_route.cpp
     ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server/scene_shard.cpp

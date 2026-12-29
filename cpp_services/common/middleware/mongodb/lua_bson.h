@@ -30,6 +30,11 @@ namespace gb::mongo
 bool LuaToBsonDocument(lua_State* L, int index,
                        std::optional<bsoncxx::document::value>& out, std::string& err);
 
+/// Lua 表（数组形态：键为连续 1..n；空表按空数组处理）→ BSON array。
+/// 用于聚合 pipeline、更新 pipeline、批量插入文档列表等。
+bool LuaToBsonArray(lua_State* L, int index,
+                    std::optional<bsoncxx::array::value>& out, std::string& err);
+
 /// BSON 值 / 文档 / 数组 → Lua 对象（返回 sol::object 会提升到 Lua 栈顶）。
 sol::object BsonValueToLua(lua_State* L, const bsoncxx::types::bson_value::view& value);
 sol::object BsonDocumentToLua(lua_State* L, bsoncxx::document::view view);

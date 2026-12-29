@@ -7,6 +7,7 @@
 #include "network/manager/network_manager.h"
 #include "network/router/message_type.h"
 #include "middleware/redis/slice_directory.h"
+#include "worker/worker_manager.h"
 
 #include <algorithm>
 #include <string>
@@ -38,10 +39,25 @@ void GameTcpHandlers::Register()
             OnEnterScene(meta, session, msg);
         },
         "EnterSceneReq");
-    LOG_INFO("GameTcpHandlers: listening types={} (client_msg) / {} (player_offline) / {} (enter_scene)",
+    net->Listen(
+        gb::MT_Game_PlayerDataGet,
+        [this](const gb::Meta& meta, gb::SessionPtr session, PlayerDataGetReq msg) {
+            OnPlayerDataGet(meta, session, msg);
+        },
+        "PlayerDataGetReq");
+    net->Listen(
+        gb::MT_Game_PlayerDataSet,
+        [this](const gb::Meta& meta, gb::SessionPtr session, PlayerDataSetReq msg) {
+            OnPlayerDataSet(meta, session, msg);
+        },
+        "PlayerDataSetReq");
+    LOG_INFO("GameTcpHandlers: listening types={} (client_msg) / {} (player_offline) / {} (enter_scene) "
+             "/ {} (player_data_get) / {} (player_data_set)",
              static_cast<uint32_t>(gb::MT_Game_ClientMsg),
              static_cast<uint32_t>(gb::MT_Game_PlayerOffline),
-             static_cast<uint32_t>(gb::MT_Game_EnterScene));
+             static_cast<uint32_t>(gb::MT_Game_EnterScene),
+             static_cast<uint32_t>(gb::MT_Game_PlayerDataGet),
+             static_cast<uint32_t>(gb::MT_Game_PlayerDataSet));
 }
 
 void GameTcpHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
@@ -231,6 +247,147 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
             send(0, "ok", route.kcp_addr, route.scene_instance, epoch, "ok");
             LOG_INFO("GameTcpHandlers: enter_scene player={} slice={} -> scene[{}] kcp={} epoch={}",
                      pid, slice_id, route.scene_instance, route.kcp_addr, epoch);
+        });
+}
+
+void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
+                                      const PlayerDataGetReq& msg)
+{
+    const uint64_t pid = msg.player_id();
+    const uint64_t seq = msg.sequence();
+    auto send = [session, pid, seq](int code, std::string message, bool exists,
+                                    int level, int64_t exp) {
+        PlayerDataGetResp resp;
+        resp.set_code(code);
+        resp.set_message(std::move(message));
+        resp.set_player_id(pid);
+        resp.set_sequence(seq);
+        resp.set_exists(exists);
+        resp.set_level(level);
+        resp.set_exp(exp);
+        gb::Meta out;
+        out.mode           = gb::MsgMode::Msg;
+        out.user_unique_id = pid;
+        out.type           = static_cast<uint32_t>(gb::MT_Game_PlayerDataGetResp);
+        out.sequence       = seq;
+        gb::NetworkManager::Instance()->Send(session, out, resp);
+    };
+
+    if (pid == 0 || meta.user_unique_id != pid)
+    {
+        LOG_WARN("GameTcpHandlers: player_data_get id mismatch meta={} body={}",
+                 meta.user_unique_id, pid);
+        metrics_.OnPlayerDataGet("id_mismatch");
+        send(2, "player_id_mismatch", false, 0, 0);
+        return;
+    }
+    if (!deps_.players || !deps_.players->IsBound(pid))
+    {
+        LOG_WARN("GameTcpHandlers: player_data_get unbound player={}", pid);
+        metrics_.OnPlayerDataGet("unbound_player");
+        send(3, "unbound_player", false, 0, 0);
+        return;
+    }
+    if (!deps_.player_data)
+    {
+        metrics_.OnPlayerDataGet("store_unavailable");
+        send(4, "player_data store unavailable", false, 0, 0);
+        return;
+    }
+
+    auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+    if (!worker)
+        return;
+
+    deps_.player_data->Load(
+        pid, [this, worker, send = std::move(send)](const PlayerDataResult& r) mutable {
+            worker->Post([this, send = std::move(send), r]() mutable {
+                if (r.code != 0)
+                {
+                    metrics_.OnPlayerDataGet("error");
+                    send(6, r.message.empty() ? "mongodb error" : r.message, false, 0, 0);
+                    return;
+                }
+                metrics_.OnPlayerDataGet(r.exists ? "ok" : "not_found");
+                send(0, "", r.exists, r.level, r.exp);
+            });
+        });
+}
+
+void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
+                                      const PlayerDataSetReq& msg)
+{
+    const uint64_t pid = msg.player_id();
+    const uint64_t seq = msg.sequence();
+    auto send = [session, pid, seq](int code, std::string message, int level,
+                                    int64_t exp, bool created) {
+        PlayerDataSetResp resp;
+        resp.set_code(code);
+        resp.set_message(std::move(message));
+        resp.set_player_id(pid);
+        resp.set_sequence(seq);
+        resp.set_level(level);
+        resp.set_exp(exp);
+        resp.set_created(created);
+        gb::Meta out;
+        out.mode           = gb::MsgMode::Msg;
+        out.user_unique_id = pid;
+        out.type           = static_cast<uint32_t>(gb::MT_Game_PlayerDataSetResp);
+        out.sequence       = seq;
+        gb::NetworkManager::Instance()->Send(session, out, resp);
+    };
+
+    if (pid == 0 || meta.user_unique_id != pid)
+    {
+        LOG_WARN("GameTcpHandlers: player_data_set id mismatch meta={} body={}",
+                 meta.user_unique_id, pid);
+        metrics_.OnPlayerDataSet("id_mismatch");
+        send(2, "player_id_mismatch", 0, 0, false);
+        return;
+    }
+    if (!deps_.players || !deps_.players->IsBound(pid))
+    {
+        LOG_WARN("GameTcpHandlers: player_data_set unbound player={}", pid);
+        metrics_.OnPlayerDataSet("unbound_player");
+        send(3, "unbound_player", 0, 0, false);
+        return;
+    }
+    std::string verr;
+    if (!ValidatePlayerData(msg.level(), msg.exp(), verr))
+    {
+        metrics_.OnPlayerDataSet("invalid");
+        send(5, verr, 0, 0, false);
+        return;
+    }
+    if (!deps_.player_data)
+    {
+        metrics_.OnPlayerDataSet("store_unavailable");
+        send(4, "player_data store unavailable", 0, 0, false);
+        return;
+    }
+
+    auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+    if (!worker)
+        return;
+
+    const int     level = msg.level();
+    const int64_t exp   = msg.exp();
+    deps_.player_data->Save(
+        pid, level, exp,
+        [this, worker, send = std::move(send), pid, level, exp](
+            const PlayerDataResult& r) mutable {
+            worker->Post([this, send = std::move(send), r, pid, level, exp]() mutable {
+                if (r.code != 0)
+                {
+                    metrics_.OnPlayerDataSet("error");
+                    send(6, r.message.empty() ? "mongodb error" : r.message, 0, 0, false);
+                    return;
+                }
+                metrics_.OnPlayerDataSet(r.created ? "created" : "updated");
+                LOG_INFO("GameTcpHandlers: player_data saved player={} level={} exp={} created={}",
+                         pid, level, exp, r.created);
+                send(0, "", r.level, r.exp, r.created);
+            });
         });
 }
 

@@ -40,14 +40,20 @@ end, { timeout_ms = 15000 })
 T.test("mongo API registered and rejects invalid config", function()
     local api = {
         "Connect", "IsConnected", "Use", "Database", "Db",
-        "AsyncPing", "AsyncInsertOne", "AsyncFindOne",
-        "AsyncFind", "AsyncCount", "AsyncUpdateOne", "AsyncUpdateMany",
+        "AsyncPing", "AsyncInsertOne", "AsyncInsertMany", "AsyncFindOne",
+        "AsyncFind", "AsyncAggregate", "AsyncCount", "AsyncUpdateOne", "AsyncUpdateMany",
         "AsyncReplaceOne", "AsyncUpsert", "AsyncDeleteOne", "AsyncDeleteMany",
-        "AsyncRunCommand", "Await",
-        "SyncPing", "SyncInsertOne", "SyncFindOne",
-        "SyncFind", "SyncCount", "SyncUpdateOne", "SyncUpdateMany",
+        "AsyncRunCommand", "AsyncCreateIndex", "AsyncCreateIndexes",
+        "AsyncDropIndex", "AsyncListIndexes", "AsyncDropCollection",
+        "AsyncBulkWrite", "AsyncFindOneAndUpdate", "AsyncFindOneAndReplace",
+        "AsyncFindOneAndDelete", "Await",
+        "SyncPing", "SyncInsertOne", "SyncInsertMany", "SyncFindOne",
+        "SyncFind", "SyncAggregate", "SyncCount", "SyncUpdateOne", "SyncUpdateMany",
         "SyncReplaceOne", "SyncUpsert", "SyncDeleteOne", "SyncDeleteMany",
-        "SyncRunCommand",
+        "SyncRunCommand", "SyncCreateIndex", "SyncCreateIndexes",
+        "SyncDropIndex", "SyncListIndexes", "SyncDropCollection",
+        "SyncBulkWrite", "SyncFindOneAndUpdate", "SyncFindOneAndReplace",
+        "SyncFindOneAndDelete",
     }
     for _, name in ipairs(api) do
         T.assert_eq(type(mongo[name]), "function", "mongo." .. name .. " should be function")
@@ -101,6 +107,32 @@ T.test("mongo API registered and rejects invalid config", function()
     end)
     T.wait_until(function() return done3 end, 2000, "mongo invalid filter callback")
     T.assert_true(type(err3) == "string" and err3 ~= "", "expected invalid filter error")
+
+    -- 批量写入参在客户端校验阶段直接拒绝（不进入 op 线程）
+    local reject_cases = {
+        { {}, "empty operations" },
+        { { { op = "bogus", filter = {} } }, "unsupported op" },
+        { { { op = "updateOne", update = { ["$set"] = { a = 1 } } } }, "update without filter" },
+        { { { op = "insertOne" } }, "insertOne without doc" },
+    }
+    for i, case in ipairs(reject_cases) do
+        local done_b, err_b = false, nil
+        mongo.AsyncBulkWrite("c", case[1], function(e)
+            done_b, err_b = true, e
+        end)
+        T.wait_until(function() return done_b end, 2000, "bulk reject " .. i)
+        T.assert_true(type(err_b) == "string" and err_b ~= "",
+            "bulk case " .. i .. " should error: " .. case[2])
+    end
+
+    -- findOneAndUpdate 选项校验
+    local done4, err4 = false, nil
+    mongo.AsyncFindOneAndUpdate("c", {}, { ["$set"] = { a = 1 } },
+        { return_document = "sideways" }, function(e)
+            done4, err4 = true, e
+        end)
+    T.wait_until(function() return done4 end, 2000, "modify opts invalid")
+    T.assert_true(type(err4) == "string" and err4 ~= "", "expected invalid return_document error")
 end, { timeout_ms = 10000 })
 
 -- ── 多库契约：Use / Database / Db（不连 Mongo，纯注册层行为）──────────────
@@ -131,12 +163,22 @@ T.test("mongo Use / Database / Db handle contract", function()
     T.assert_eq(h.db, "gameplay")
     T.assert_eq(mongo.Database(), "activity", "mongo.Db must not change current db")
     for _, name in ipairs({
-        "AsyncPing", "AsyncInsertOne", "AsyncFindOne", "AsyncFind", "AsyncCount",
+        "AsyncPing", "AsyncInsertOne", "AsyncInsertMany", "AsyncFindOne", "AsyncFind",
+        "AsyncAggregate", "AsyncCount",
         "AsyncUpdateOne", "AsyncUpdateMany", "AsyncReplaceOne", "AsyncUpsert",
-        "AsyncDeleteOne", "AsyncDeleteMany", "AsyncRunCommand", "Await",
-        "SyncPing", "SyncInsertOne", "SyncFindOne", "SyncFind", "SyncCount",
+        "AsyncDeleteOne", "AsyncDeleteMany", "AsyncRunCommand",
+        "AsyncCreateIndex", "AsyncCreateIndexes", "AsyncDropIndex",
+        "AsyncListIndexes", "AsyncDropCollection",
+        "AsyncBulkWrite", "AsyncFindOneAndUpdate", "AsyncFindOneAndReplace",
+        "AsyncFindOneAndDelete", "Await",
+        "SyncPing", "SyncInsertOne", "SyncInsertMany", "SyncFindOne", "SyncFind",
+        "SyncAggregate", "SyncCount",
         "SyncUpdateOne", "SyncUpdateMany", "SyncReplaceOne", "SyncUpsert",
         "SyncDeleteOne", "SyncDeleteMany", "SyncRunCommand",
+        "SyncCreateIndex", "SyncCreateIndexes", "SyncDropIndex",
+        "SyncListIndexes", "SyncDropCollection",
+        "SyncBulkWrite", "SyncFindOneAndUpdate", "SyncFindOneAndReplace",
+        "SyncFindOneAndDelete",
     }) do
         T.assert_eq(type(h[name]), "function", "handle." .. name .. " should be function")
     end

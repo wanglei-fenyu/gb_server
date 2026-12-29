@@ -21,6 +21,7 @@
 #include "misc/singleton.h"
 
 #include <async_simple/coro/Lazy.h>
+#include <bsoncxx/array/value.hpp>
 #include <bsoncxx/document/value.hpp>
 #include <cstdint>
 #include <functional>
@@ -58,6 +59,81 @@ struct MongoUpdateResult
     bool    upserted{false};
 };
 
+/// InsertMany 结果：inserted=写入条数；ids=每个文档的 _id 文本（ObjectId→hex，
+/// 字符串/整数/浮点→文本，其它类型为空串）
+struct MongoInsertManyResult
+{
+    int64_t                  inserted{0};
+    std::vector<std::string> ids;
+};
+
+/// 批量写结果（bulkWrite 聚合计数）
+struct MongoBulkResult
+{
+    int64_t inserted{0};
+    int64_t matched{0};
+    int64_t modified{0};
+    int64_t deleted{0};
+    int64_t upserted{0};
+};
+
+/// 批量写单条操作类型
+enum class MongoBulkOpKind
+{
+    InsertOne,
+    UpdateOne,
+    UpdateMany,
+    ReplaceOne,
+    DeleteOne,
+    DeleteMany,
+};
+
+/// 批量写单条操作；按 kind 取用字段：
+///   InsertOne      → doc
+///   UpdateOne/Many → filter + (update 或 pipeline 二选一) + upsert
+///   ReplaceOne     → filter + doc + upsert
+///   DeleteOne/Many → filter
+struct MongoBulkOp
+{
+    MongoBulkOpKind                         kind{MongoBulkOpKind::InsertOne};
+    std::optional<bsoncxx::document::value> doc;
+    std::optional<bsoncxx::document::value> filter;
+    std::optional<bsoncxx::document::value> update;
+    std::optional<bsoncxx::array::value>    pipeline;
+    bool                                    upsert{false};
+};
+
+/// findOneAndUpdate / findOneAndReplace / findOneAndDelete 选项
+struct MongoFindOneAndModifyOptions
+{
+    bool                                    return_after{false}; // false=改前，true=改后
+    bool                                    upsert{false};
+    std::optional<bsoncxx::document::value> sort;
+    std::optional<bsoncxx::document::value> projection;
+};
+
+/// Aggregation 选项（Lua 表 { allow_disk_use = true, batch_size = 1000 }）
+struct MongoAggregateOptions
+{
+    bool    allow_disk_use{false};
+    int32_t batch_size{0}; // 0 = 驱动默认
+};
+
+/// 索引定义（Lua createIndex 的 keys + { name, unique, sparse }）
+struct MongoIndexSpec
+{
+    bsoncxx::document::value keys;
+    std::string              name; // 空 = 服务端按 keys 自动命名
+    bool                     unique{false};
+    bool                     sparse{false};
+
+    MongoIndexSpec(bsoncxx::document::value k, std::string n = {}, bool u = false,
+                   bool s = false)
+        : keys(std::move(k)), name(std::move(n)), unique(u), sparse(s)
+    {
+    }
+};
+
 /// Find 选项（Lua 表 { limit=, skip=, sort={...}, projection={...} }）
 struct MongoFindOptions
 {
@@ -70,11 +146,14 @@ struct MongoFindOptions
 class MongoManager : public Singleton<MongoManager>
 {
 public:
-    using InsertCb  = std::function<void(MongoStatus, bool)>;
-    using DocCb     = std::function<void(MongoStatus, std::optional<bsoncxx::document::value>)>;
-    using DocsCb    = std::function<void(MongoStatus, std::vector<bsoncxx::document::value>)>;
-    using CountCb   = std::function<void(MongoStatus, int64_t)>;
-    using UpdateCb  = std::function<void(MongoStatus, MongoUpdateResult)>;
+    using InsertCb     = std::function<void(MongoStatus, bool)>;
+    using DocCb        = std::function<void(MongoStatus, std::optional<bsoncxx::document::value>)>;
+    using DocsCb       = std::function<void(MongoStatus, std::vector<bsoncxx::document::value>)>;
+    using CountCb      = std::function<void(MongoStatus, int64_t)>;
+    using UpdateCb     = std::function<void(MongoStatus, MongoUpdateResult)>;
+    using InsertManyCb = std::function<void(MongoStatus, MongoInsertManyResult)>;
+    using BulkWriteCb  = std::function<void(MongoStatus, MongoBulkResult)>;
+    using StatusCb     = std::function<void(MongoStatus)>;
 
     MongoManager();
     ~MongoManager();
@@ -102,10 +181,17 @@ public:
 
     void AsyncInsertOne(const std::string& db, const std::string& coll,
                         bsoncxx::document::value doc, InsertCb cb);
+    /// 一次插入多条；ordered=false 时遇错继续写入其余文档（错误/部分结果由驱动异常返回）
+    void AsyncInsertMany(const std::string& db, const std::string& coll,
+                         std::vector<bsoncxx::document::value> docs, bool ordered,
+                         InsertManyCb cb);
     void AsyncFindOne(const std::string& db, const std::string& coll,
                       bsoncxx::document::value filter, MongoFindOptions opts, DocCb cb);
     void AsyncFind(const std::string& db, const std::string& coll,
                    bsoncxx::document::value filter, MongoFindOptions opts, DocsCb cb);
+    /// 聚合管道：pipeline 为阶段数组，如 [ { $match: {...} }, { $group: {...} } ]
+    void AsyncAggregate(const std::string& db, const std::string& coll,
+                        bsoncxx::array::value pipeline, MongoAggregateOptions opts, DocsCb cb);
     void AsyncCount(const std::string& db, const std::string& coll,
                     bsoncxx::document::value filter, CountCb cb);
 
@@ -116,6 +202,13 @@ public:
     void AsyncUpdateMany(const std::string& db, const std::string& coll,
                          bsoncxx::document::value filter, bsoncxx::document::value update,
                          bool upsert, UpdateCb cb);
+    /// pipeline 更新（MongoDB 4.2+）：pipeline 为阶段数组，如 [ { $set: { ... } } ]
+    void AsyncUpdateOnePipeline(const std::string& db, const std::string& coll,
+                                bsoncxx::document::value filter,
+                                bsoncxx::array::value pipeline, bool upsert, UpdateCb cb);
+    void AsyncUpdateManyPipeline(const std::string& db, const std::string& coll,
+                                 bsoncxx::document::value filter,
+                                 bsoncxx::array::value pipeline, bool upsert, UpdateCb cb);
     void AsyncReplaceOne(const std::string& db, const std::string& coll,
                          bsoncxx::document::value filter, bsoncxx::document::value replacement,
                          bool upsert, UpdateCb cb);
@@ -129,8 +222,46 @@ public:
     void AsyncDeleteMany(const std::string& db, const std::string& coll,
                          bsoncxx::document::value filter, CountCb cb);
 
-    /// 在指定 database 上执行任意命令（事务/管理类逃生口）；结果文档原样返回。
+    /// 批量写（混合 insert/update/replace/delete，一次往返）。
+    /// ordered=true 遇首个错误即停止；false 继续执行其余操作（有错误时返回首个错误）。
+    void AsyncBulkWrite(const std::string& db, const std::string& coll,
+                        std::vector<MongoBulkOp> ops, bool ordered, BulkWriteCb cb);
+
+    // ── 原子读改（findOneAndUpdate / findOneAndReplace / findOneAndDelete）──
+    /// 原子查找并更新单文档；返回改前或改后文档（opts.return_after），无匹配返回 nullopt。
+    void AsyncFindOneAndUpdate(const std::string& db, const std::string& coll,
+                               bsoncxx::document::value filter,
+                               bsoncxx::document::value update,
+                               MongoFindOneAndModifyOptions opts, DocCb cb);
+    /// 管道版原子查找并更新（MongoDB 4.2+）
+    void AsyncFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                                       bsoncxx::document::value filter,
+                                       bsoncxx::array::value pipeline,
+                                       MongoFindOneAndModifyOptions opts, DocCb cb);
+    void AsyncFindOneAndReplace(const std::string& db, const std::string& coll,
+                                bsoncxx::document::value filter,
+                                bsoncxx::document::value replacement,
+                                MongoFindOneAndModifyOptions opts, DocCb cb);
+    /// 原子查找并删除单文档；返回被删文档，无匹配返回 nullopt。
+    void AsyncFindOneAndDelete(const std::string& db, const std::string& coll,
+                               bsoncxx::document::value filter,
+                               MongoFindOneAndModifyOptions opts, DocCb cb);
+
+    /// 在指定 database 上执行任意原生命令（事务/管理/聚合命令逃生口）；结果文档原样返回。
     void AsyncRunCommand(const std::string& db, bsoncxx::document::value command, DocCb cb);
+
+    // ── 索引与集合管理 ──────────────────────────────────────────────────────
+
+    /// 创建索引（集合不存在时服务端会一并创建集合）；name 为空由服务端自动命名。
+    void AsyncCreateIndex(const std::string& db, const std::string& coll,
+                          MongoIndexSpec spec, StatusCb cb);
+    /// 批量创建索引（一次往返）
+    void AsyncCreateIndexes(const std::string& db, const std::string& coll,
+                            std::vector<MongoIndexSpec> specs, StatusCb cb);
+    void AsyncDropIndex(const std::string& db, const std::string& coll,
+                        const std::string& name, StatusCb cb);
+    void AsyncListIndexes(const std::string& db, const std::string& coll, DocsCb cb);
+    void AsyncDropCollection(const std::string& db, const std::string& coll, StatusCb cb);
 
     // ── 同步接口（阻塞调用线程）────────────────────────────────────────────
     // 供离线工具、启动脚本、单测等非 Worker 线程使用：直接在调用线程取池连接
@@ -146,12 +277,18 @@ public:
     std::pair<MongoStatus, bool>
     SyncInsertOne(const std::string& db, const std::string& coll,
                   bsoncxx::document::value doc);
+    std::pair<MongoStatus, MongoInsertManyResult>
+    SyncInsertMany(const std::string& db, const std::string& coll,
+                   std::vector<bsoncxx::document::value> docs, bool ordered = true);
     std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
     SyncFindOne(const std::string& db, const std::string& coll,
                 bsoncxx::document::value filter, MongoFindOptions opts = {});
     std::pair<MongoStatus, std::vector<bsoncxx::document::value>>
     SyncFind(const std::string& db, const std::string& coll,
              bsoncxx::document::value filter, MongoFindOptions opts = {});
+    std::pair<MongoStatus, std::vector<bsoncxx::document::value>>
+    SyncAggregate(const std::string& db, const std::string& coll,
+                  bsoncxx::array::value pipeline, MongoAggregateOptions opts = {});
     std::pair<MongoStatus, int64_t>
     SyncCount(const std::string& db, const std::string& coll,
               bsoncxx::document::value filter);
@@ -164,6 +301,14 @@ public:
     SyncUpdateMany(const std::string& db, const std::string& coll,
                    bsoncxx::document::value filter, bsoncxx::document::value update,
                    bool upsert = false);
+    std::pair<MongoStatus, MongoUpdateResult>
+    SyncUpdateOnePipeline(const std::string& db, const std::string& coll,
+                          bsoncxx::document::value filter, bsoncxx::array::value pipeline,
+                          bool upsert = false);
+    std::pair<MongoStatus, MongoUpdateResult>
+    SyncUpdateManyPipeline(const std::string& db, const std::string& coll,
+                           bsoncxx::document::value filter, bsoncxx::array::value pipeline,
+                           bool upsert = false);
     std::pair<MongoStatus, MongoUpdateResult>
     SyncReplaceOne(const std::string& db, const std::string& coll,
                    bsoncxx::document::value filter, bsoncxx::document::value replacement,
@@ -183,6 +328,40 @@ public:
     std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
     SyncRunCommand(const std::string& db, bsoncxx::document::value command);
 
+    MongoStatus SyncCreateIndex(const std::string& db, const std::string& coll,
+                                MongoIndexSpec spec);
+    MongoStatus SyncCreateIndexes(const std::string& db, const std::string& coll,
+                                  std::vector<MongoIndexSpec> specs);
+    MongoStatus SyncDropIndex(const std::string& db, const std::string& coll,
+                              const std::string& name);
+    std::pair<MongoStatus, std::vector<bsoncxx::document::value>>
+    SyncListIndexes(const std::string& db, const std::string& coll);
+    MongoStatus SyncDropCollection(const std::string& db, const std::string& coll);
+
+    std::pair<MongoStatus, MongoBulkResult>
+    SyncBulkWrite(const std::string& db, const std::string& coll,
+                  std::vector<MongoBulkOp> ops, bool ordered = true);
+
+    std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+    SyncFindOneAndUpdate(const std::string& db, const std::string& coll,
+                         bsoncxx::document::value filter,
+                         bsoncxx::document::value update,
+                         MongoFindOneAndModifyOptions opts = {});
+    std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+    SyncFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                                 bsoncxx::document::value filter,
+                                 bsoncxx::array::value pipeline,
+                                 MongoFindOneAndModifyOptions opts = {});
+    std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+    SyncFindOneAndReplace(const std::string& db, const std::string& coll,
+                          bsoncxx::document::value filter,
+                          bsoncxx::document::value replacement,
+                          MongoFindOneAndModifyOptions opts = {});
+    std::pair<MongoStatus, std::optional<bsoncxx::document::value>>
+    SyncFindOneAndDelete(const std::string& db, const std::string& coll,
+                         bsoncxx::document::value filter,
+                         MongoFindOneAndModifyOptions opts = {});
+
     // ── C++ 协程接口（与 Redis CoXxx 对称，co_await 后返回 {状态, 值}） ─────
 
     async_simple::coro::Lazy<MongoStatus>
@@ -190,22 +369,85 @@ public:
     async_simple::coro::Lazy<std::pair<MongoStatus, bool>>
     CoInsertOne(const std::string& db, const std::string& coll,
                 bsoncxx::document::value doc);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoInsertManyResult>>
+    CoInsertMany(const std::string& db, const std::string& coll,
+                 std::vector<bsoncxx::document::value> docs, bool ordered = true);
     async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
     CoFindOne(const std::string& db, const std::string& coll,
               bsoncxx::document::value filter, MongoFindOptions opts);
     async_simple::coro::Lazy<std::pair<MongoStatus, std::vector<bsoncxx::document::value>>>
     CoFind(const std::string& db, const std::string& coll,
            bsoncxx::document::value filter, MongoFindOptions opts);
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::vector<bsoncxx::document::value>>>
+    CoAggregate(const std::string& db, const std::string& coll,
+                bsoncxx::array::value pipeline, MongoAggregateOptions opts = {});
     async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>>
     CoCount(const std::string& db, const std::string& coll,
             bsoncxx::document::value filter);
     async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
     CoUpdateOne(const std::string& db, const std::string& coll,
                 bsoncxx::document::value filter, bsoncxx::document::value update,
-                bool upsert);
+                bool upsert = false);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+    CoUpdateMany(const std::string& db, const std::string& coll,
+                 bsoncxx::document::value filter, bsoncxx::document::value update,
+                 bool upsert = false);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+    CoUpdateOnePipeline(const std::string& db, const std::string& coll,
+                        bsoncxx::document::value filter, bsoncxx::array::value pipeline,
+                        bool upsert = false);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+    CoUpdateManyPipeline(const std::string& db, const std::string& coll,
+                         bsoncxx::document::value filter, bsoncxx::array::value pipeline,
+                         bool upsert = false);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+    CoReplaceOne(const std::string& db, const std::string& coll,
+                 bsoncxx::document::value filter, bsoncxx::document::value replacement,
+                 bool upsert = false);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoUpdateResult>>
+    CoUpsert(const std::string& db, const std::string& coll,
+             bsoncxx::document::value filter, bsoncxx::document::value update);
     async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>>
     CoDeleteOne(const std::string& db, const std::string& coll,
                 bsoncxx::document::value filter);
+    async_simple::coro::Lazy<std::pair<MongoStatus, int64_t>>
+    CoDeleteMany(const std::string& db, const std::string& coll,
+                 bsoncxx::document::value filter);
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+    CoRunCommand(const std::string& db, bsoncxx::document::value command);
+    async_simple::coro::Lazy<MongoStatus>
+    CoCreateIndex(const std::string& db, const std::string& coll, MongoIndexSpec spec);
+    async_simple::coro::Lazy<MongoStatus>
+    CoCreateIndexes(const std::string& db, const std::string& coll,
+                    std::vector<MongoIndexSpec> specs);
+    async_simple::coro::Lazy<MongoStatus>
+    CoDropIndex(const std::string& db, const std::string& coll, const std::string& name);
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::vector<bsoncxx::document::value>>>
+    CoListIndexes(const std::string& db, const std::string& coll);
+    async_simple::coro::Lazy<MongoStatus>
+    CoDropCollection(const std::string& db, const std::string& coll);
+    async_simple::coro::Lazy<std::pair<MongoStatus, MongoBulkResult>>
+    CoBulkWrite(const std::string& db, const std::string& coll,
+                std::vector<MongoBulkOp> ops, bool ordered = true);
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+    CoFindOneAndUpdate(const std::string& db, const std::string& coll,
+                       bsoncxx::document::value filter,
+                       bsoncxx::document::value update,
+                       MongoFindOneAndModifyOptions opts = {});
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+    CoFindOneAndUpdatePipeline(const std::string& db, const std::string& coll,
+                               bsoncxx::document::value filter,
+                               bsoncxx::array::value pipeline,
+                               MongoFindOneAndModifyOptions opts = {});
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+    CoFindOneAndReplace(const std::string& db, const std::string& coll,
+                        bsoncxx::document::value filter,
+                        bsoncxx::document::value replacement,
+                        MongoFindOneAndModifyOptions opts = {});
+    async_simple::coro::Lazy<std::pair<MongoStatus, std::optional<bsoncxx::document::value>>>
+    CoFindOneAndDelete(const std::string& db, const std::string& coll,
+                       bsoncxx::document::value filter,
+                       MongoFindOneAndModifyOptions opts = {});
 
 private:
     struct Impl;

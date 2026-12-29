@@ -160,6 +160,38 @@ message EnterSceneResp {
     int32  scene_instance = 10;
 }
 
+// ---- 玩家业务数据（game <-> MongoDB player_data 集合）----
+// 客户端经 gate 转发到 game；game 以 player_id 为索引读写 MongoDB。
+// 集合不存在时由 game 启动/首次写自动创建，player_id 建唯一索引。
+message PlayerDataGetReq {
+    uint64 player_id = 1;
+    uint64 sequence  = 2;
+}
+message PlayerDataGetResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 sequence  = 4;
+    bool   exists    = 5;
+    int32  level     = 6;
+    int64  exp       = 7;
+}
+message PlayerDataSetReq {
+    uint64 player_id = 1;
+    uint64 sequence  = 2;
+    int32  level     = 3;
+    int64  exp       = 4;
+}
+message PlayerDataSetResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 sequence  = 4;
+    int32  level     = 5;
+    int64  exp       = 6;
+    bool   created   = 7; // true=本次 upsert 新建了玩家文档
+}
+
 // ---- scene 客户端消息与回包 ----
 // 场景片固定归属一个逻辑 Worker（同片玩家同线程）：
 //   scene_id 是片 ID，Owner Worker 由 SliceWorkerTable 查表得到（首次登记、之后查表），

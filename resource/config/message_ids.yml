@@ -58,6 +58,11 @@ messages:
   # 进入场景片：客户端经 gate 转发到 game，game 查片归属表后回 scene KCP 直连地址
   - { segment: 4, index: 3,  name: game_enter_scene,      proto: EnterSceneReq,  transport: tcp, app: game,  group_scoped: true }
   - { segment: 4, index: 4,  name: game_enter_scene_resp, proto: EnterSceneResp, transport: tcp, app: game,  group_scoped: true }
+  # 玩家业务数据：客户端经 gate 转发到 game，game 读写 MongoDB player_data
+  - { segment: 4, index: 5,  name: game_player_data_get,      proto: PlayerDataGetReq,  transport: tcp, app: game, group_scoped: true }
+  - { segment: 4, index: 6,  name: game_player_data_get_resp, proto: PlayerDataGetResp, transport: tcp, app: game, group_scoped: true }
+  - { segment: 4, index: 7,  name: game_player_data_set,      proto: PlayerDataSetReq,  transport: tcp, app: game, group_scoped: true }
+  - { segment: 4, index: 8,  name: game_player_data_set_resp, proto: PlayerDataSetResp, transport: tcp, app: game, group_scoped: true }
 
   # ---- 段 5：scene（客户端 KCP 直连，gate 不转发） ----
   # gate 与 scene 之间只有 NATS（玩家离线组广播，见段 0 的 scene_player_offline）。

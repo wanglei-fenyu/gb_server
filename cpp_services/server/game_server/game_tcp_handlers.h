@@ -10,6 +10,7 @@
 //           收到 gate 的离线通知时按 epoch 校验后移出本片 PlayerTable。
 // 玩家状态规则在 game_state，协议转换在 game_protocol。
 // ============================================================================
+#include "game_player_data.h"
 #include "game_state.h"
 #include "slice_resolver.h"
 #include "middleware/etcd/service_directory.h"
@@ -25,6 +26,10 @@ class ClientMessage;
 class PlayerOfflineNotify;
 class EnterSceneReq;
 class EnterSceneResp;
+class PlayerDataGetReq;
+class PlayerDataGetResp;
+class PlayerDataSetReq;
+class PlayerDataSetResp;
 
 namespace gb::game
 {
@@ -39,6 +44,8 @@ public:
         /// 片归属解析（经 db 查 Redis gb:slices）与在线 scene 实例目录（etcd）。
         std::shared_ptr<ISliceResolver>          resolver;
         std::shared_ptr<gb::ServiceDirectory>    scenes;
+        /// 玩家业务数据存储（MongoDB player_data）；未注入/未初始化时回错误。
+        std::shared_ptr<IPlayerDataStore>        player_data;
         int                                     group{0};
         int                                     instance{0};
     };
@@ -56,6 +63,11 @@ private:
     /// 进入场景片：按客户端带来的片 ID 查归属，返回托管该片的 scene KCP 地址。
     void OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session,
                       const EnterSceneReq& msg);
+    /// 玩家业务数据：读 / 写 MongoDB player_data（按 player_id upsert）。
+    void OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
+                         const PlayerDataGetReq& msg);
+    void OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
+                         const PlayerDataSetReq& msg);
 
     Deps deps_;
     gb::metrics::GameMetrics metrics_;

@@ -11,4 +11,8 @@ TEST_CASE("router enums: 进场景协议编号落在 game 段", "[unit][router][
     REQUIRE(gb::MT_Game_EnterSceneResp == 40004);
     REQUIRE(gb::MT_Game_EnterScene / 10000 == 4);
     REQUIRE(gb::MT_Game_EnterSceneResp / 10000 == 4);
+    REQUIRE(gb::MT_Game_PlayerDataGet == 40005);
+    REQUIRE(gb::MT_Game_PlayerDataGetResp == 40006);
+    REQUIRE(gb::MT_Game_PlayerDataSet == 40007);
+    REQUIRE(gb::MT_Game_PlayerDataSetResp == 40008);
 }

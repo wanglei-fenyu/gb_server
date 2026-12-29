@@ -234,6 +234,34 @@ bool LuaToBsonDocument(lua_State* L, int index,
     return BuildLuaDocument(L, index, 0, out, err);
 }
 
+bool LuaToBsonArray(lua_State* L, int index,
+                    std::optional<bsoncxx::array::value>& out, std::string& err)
+{
+    if (!lua_istable(L, index))
+    {
+        err = "bson array must be a lua table";
+        return false;
+    }
+    const int abs = lua_absindex(L, index);
+    size_t len = 0;
+    if (IsLuaArray(L, abs, len))
+        return BuildLuaArray(L, abs, 0, out, err);
+
+    // 空表按空数组处理（pipeline = {} 等场景）；带字符串键的表拒绝
+    if (lua_rawlen(L, abs) == 0)
+    {
+        lua_pushnil(L);
+        if (lua_next(L, abs) == 0)
+        {
+            out = bsoncxx::builder::basic::array{}.extract();
+            return true;
+        }
+        lua_pop(L, 2);
+    }
+    err = "bson array expected, got document-like table";
+    return false;
+}
+
 sol::object BsonDocumentToLua(lua_State* L, bsoncxx::document::view view)
 {
     sol::table t = sol::state_view(L).create_table();

@@ -17,6 +17,10 @@ scenarios:
   gate_echo: [3, 4, 5]
   register_only: [1]
   login_only: [2]
+  # 玩家业务数据：拉取（12）/ 设置（13）/ 先写后读校验（13→12）
+  player_data_get: [1, 2, 3, 12]
+  player_data_set: [1, 2, 3, 13]
+  player_data_set_get: [1, 2, 3, 13, 12]
 
 keep_alive:
   enabled: true                              # true=常驻在线；false=按 load 跑轮次
@@ -66,3 +70,6 @@ cases_params:
     payload: "hello from robot"              # 消息前缀
     payload_size: 128                        # 固定包体大小，0=不补齐
     trace: true                              # true=消息里带 run_id / vu / seq
+  13:                                        # 用例 13 player_data_set 参数
+    level: 12                                # 写入等级
+    exp: 3456                                # 写入经验

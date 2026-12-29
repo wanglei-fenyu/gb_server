@@ -14,6 +14,7 @@ func TestDefaultRegistryContainsAllCases(t *testing.T) {
 		IDHeartbeat: "heartbeat", IDClientEcho: "client_echo", IDDisconnect: "disconnect",
 		IDEnterScene: "enter_scene", IDConnectScene: "connect_scene",
 		IDSceneEnter: "scene_enter", IDSceneAction: "scene_action", IDSceneLeave: "scene_leave",
+		IDPlayerDataGet: "player_data_get", IDPlayerDataSet: "player_data_set",
 	}
 	if len(robot.DefaultRegistry.Sorted()) != len(want) {
 		t.Errorf("注册用例数 = %d, want %d", len(robot.DefaultRegistry.Sorted()), len(want))
@@ -80,7 +81,7 @@ func TestSceneCaseDependencies(t *testing.T) {
 func TestSceneCasesRejectMissingSession(t *testing.T) {
 	// 未登录 / 未连 gate / 未拿到 kcp_addr 时，用例必须给出明确断言错误而不是 panic。
 	s := &robot.Session{}
-	for _, c := range []robot.Case{connectSceneCase{}, sceneEnterCase{}, sceneActionCase{}, sceneLeaveCase{}} {
+	for _, c := range []robot.Case{connectSceneCase{}, sceneEnterCase{}, sceneActionCase{}, sceneLeaveCase{}, playerDataGetCase{}, playerDataSetCase{}} {
 		err := c.Run(context.Background(), s, nil)
 		var se *robot.StepError
 		if !errors.As(err, &se) || se.Kind != robot.ErrKindAssert {
@@ -123,5 +124,16 @@ func TestCaseParamsDecode(t *testing.T) {
 	if err := robot.DecodeParams(map[string]any{"messages": 4, "payload": "act"}, &sa); err != nil ||
 		sa.Messages != 4 || sa.Payload != "act" {
 		t.Errorf("SceneActionParams = %+v, err = %v", sa, err)
+	}
+	var pds PlayerDataSetParams
+	if err := robot.DecodeParams(map[string]any{"level": 12, "exp": 3456}, &pds); err != nil ||
+		pds.Level == nil || *pds.Level != 12 || pds.Exp == nil || *pds.Exp != 3456 {
+		t.Errorf("PlayerDataSetParams = %+v, err = %v", pds, err)
+	}
+	var pdg PlayerDataGetParams
+	if err := robot.DecodeParams(map[string]any{"expect_exists": true, "expect_level": 12, "expect_exp": 3456}, &pdg); err != nil ||
+		pdg.ExpectExists == nil || !*pdg.ExpectExists || pdg.ExpectLevel != 12 ||
+		pdg.ExpectExp == nil || *pdg.ExpectExp != 3456 {
+		t.Errorf("PlayerDataGetParams = %+v, err = %v", pdg, err)
 	}
 }

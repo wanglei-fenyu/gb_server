@@ -60,6 +60,13 @@ type Session struct {
 	SceneConn     net.Conn
 	SceneEntered  bool
 	SceneActions  []string
+
+	// 玩家业务数据（MongoDB）：set 用例成功后记下期望值，后续 get 校验持久化。
+	PlayerDataKnown   bool
+	PlayerDataExists  bool
+	PlayerDataLevel   int32
+	PlayerDataExp     int64
+	PlayerDataCreated bool
 }
 
 // NextSeq 返回本会话内递增的业务序号（从 1 开始）。

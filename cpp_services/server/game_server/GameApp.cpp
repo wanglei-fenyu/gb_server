@@ -1,5 +1,6 @@
 #include "GameApp.h"
 
+#include "game_player_data.h"
 #include "game_protocol.h"
 
 #include "app/types.h"
@@ -8,6 +9,7 @@
 #include "misc/runtime_config.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
+#include "middleware/mongodb/mongo_manager.h"
 #include "network/io/io_service_pool.h"
 
 #include <string>
@@ -77,15 +79,32 @@ int GameApp::OnServerInit()
         state->nats_handlers = std::make_shared<gb::game::GameNatsHandlers>(std::move(nd));
 
         gb::game::GameTcpHandlers::Deps td;
-        td.players  = state->players;
-        td.catalog  = Catalog();
-        td.resolver = slice_resolver_;
-        td.scenes   = scene_directory_;
-        td.group    = group;
-        td.instance = instance;
+        td.players     = state->players;
+        td.catalog     = Catalog();
+        td.resolver    = slice_resolver_;
+        td.scenes      = scene_directory_;
+        td.player_data = std::make_shared<gb::game::MongoPlayerDataStore>();
+        td.group       = group;
+        td.instance    = instance;
         state->tcp_handlers = std::make_shared<gb::game::GameTcpHandlers>(std::move(td));
         return state;
     });
+
+    // 玩家业务数据：集合/索引不存在则创建（player_id 唯一索引）。Mongo 未配置时
+    // 服务仍可启动，数据请求会返回明确错误；配置后启动时失败只告警不阻塞其他玩法。
+    if (gb::MongoManager::Instance()->IsInitialized())
+    {
+        std::string err;
+        if (!gb::game::EnsurePlayerDataSchema(err))
+            LOG_ERROR("GameApp: ensure player_data schema failed: {}", err);
+        else
+            LOG_INFO("GameApp: player_data schema ready (db={} coll={} index=player_id)",
+                     gb::game::kPlayerDataDb, gb::game::kPlayerDataCollection);
+    }
+    else
+    {
+        LOG_WARN("GameApp: mongodb not initialized; player_data requests will return error");
+    }
 
     // ---- 周期负载上报（etcd，供 db 的 route.pick 挑最闲 game）----
     // 汇总全部分片玩家数：各分片 PlayerTable::Size() 为原子计数，可跨线程安全读取。
