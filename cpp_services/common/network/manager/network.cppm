@@ -35,7 +35,7 @@ export import gb.net.io;
 export import gb.runtime.router;
 export import gb.runtime.worker;
 export import gb.script.core;
-export namespace google::protobuf { class Message; }
+export import gb.base.proto_fwd;
 export {
 namespace gb
 {

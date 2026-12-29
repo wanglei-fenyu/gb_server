@@ -56,6 +56,7 @@ gb_add_library(gb_base
     buffer/buffer.cppm
     ctrl/ctrl.cppm
     define/define.cppm
+    define/proto_fwd.cppm
     log/log.cppm
     log/net_log_help.cppm
     misc/config.cppm

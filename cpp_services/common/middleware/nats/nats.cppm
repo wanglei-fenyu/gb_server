@@ -30,17 +30,8 @@ export import gb.base.msgpack;
 export import gb.base.timer;
 export import gb.base.trace;
 export import gb.net.io;
-export namespace google::protobuf { class Message; }
+export import gb.base.proto_fwd;
 export {
-struct __natsConnection;
-struct __natsOptions;
-struct __natsSubscription;
-struct __natsMsg;
-typedef struct __natsConnection natsConnection;
-typedef struct __natsOptions natsOptions;
-typedef struct __natsSubscription natsSubscription;
-typedef struct __natsMsg natsMsg;
-
 namespace gb {
 namespace detail
 {

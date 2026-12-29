@@ -22,7 +22,7 @@ export import gb.net.io;
 export import gb.runtime.app;
 export import gb.runtime.worker;
 export import gb.server.db.core;
-export namespace google::protobuf { class Message; }
+export import gb.base.proto_fwd;
 export {
 // ============================================================================
 // server/db_server/db_nats_handlers.h — db 侧 NATS 订阅适配层（薄）

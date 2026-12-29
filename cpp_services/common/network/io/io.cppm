@@ -31,7 +31,7 @@ export import gb.base.log;
 export import gb.base.msgpack;
 export import gb.net.base;
 export import gb.net.stream;
-export namespace google::protobuf { class Message; }
+export import gb.base.proto_fwd;
 export {
 namespace gb
 {

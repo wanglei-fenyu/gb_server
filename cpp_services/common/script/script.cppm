@@ -9,7 +9,7 @@ module;
 
 export module gb.script.core;
 export import gb.base.buffer;
-export namespace google::protobuf { class Message; }
+export import gb.base.proto_fwd;
 export {
 
 namespace gb
