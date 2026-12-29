@@ -38,6 +38,9 @@ cp resource/config/.env.example resource/config/.env
 ```
 
 `.env` 里 `GB_ADMIN_TOKEN` 为空或短于 16 字符时进程启动失败；`db_server` 还要求 PG / Redis 口令非空。
+`GB_CLUSTER` 为必填集群标识（`^[a-z][a-z0-9_]{0,30}$`，不得为 NATS 保留词 `broadcast/group/all`，如 `win_dev` / `linux_dev`），
+被 `config.yml` 的 `cluster: "${GB_CLUSTER}"` 引用并校验；它统一决定 NATS subject `<cluster>.*` 与队列组 `<cluster>-<svc>-svc`、
+etcd `/<cluster>/services|groups/...`、Redis `<cluster>:*`、MongoDB 库 `<cluster>_<库名>`、PostgreSQL schema `<cluster>`。
 `GB_BIND_IP` 只用于 socket 监听（可填 `0.0.0.0`）；`GB_ADVERTISE_IP` 是其他进程连接、etcd 注册、
 下发给客户端的 gate 地址，必须是具体可达 IP，填通配地址会在配置校验阶段直接 fail-fast。
 `start_process.bat/.sh` 启动前会检查 `.env` 是否存在。
@@ -45,6 +48,7 @@ cp resource/config/.env.example resource/config/.env
 ## config.yml 主要段落速查
 
 ```yaml
+cluster: "${GB_CLUSTER}"          # 集群标识（必填）：Windows / Linux 各用各的集群名，隔离五件套顶层前缀
 bind_ip: "${GB_BIND_IP}"          # 监听地址，可为 0.0.0.0（不再区分 Windows / Linux）
 advertise_ip: "${GB_ADVERTISE_IP}" # 对外宣告地址：互连 / etcd 注册 / 下发给客户端，必须具体可达
 port_stride: 100                  # 每类服务预留 100 个端口
@@ -72,7 +76,7 @@ worker:                           # 每个 C++ 服务的逻辑 Worker 数量（1
 thread_pool: {}                   # 抢占式线程池（重度计算），按服务名配置；未列出/0 = 该服务不启动
                                   # 例：thread_pool: { scene: 2 }（只给 scene 配 2 条，gateway 不写则不启动）
 admin:    { token: "${GB_ADMIN_TOKEN}" }
-pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", schema: "${GB_PG_SCHEMA}", ... }
+pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", ... }   # schema 统一取顶层 cluster（GB_CLUSTER）
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
 mongodb:  { host: "${GB_MONGO_HOST}", password: "${GB_MONGO_PASSWORD}", ... }  # 可选：host 为空 = 不启用
 nats:     { url: "${GB_NATS_URL}", ... }
@@ -83,7 +87,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 ```
 
 > 每一项的**可选值、取值范围、默认值和例子**都写在 `config.yml` 的段注释里（例如 `log.level`、
-> `pgsql.schema`、`thread_pool`、`worker`）；`...` 表示此处省略，完整键以 `config.yml` 为准。
+> `thread_pool`、`worker`）；`...` 表示此处省略，完整键以 `config.yml` 为准。
 > `.env.example` 列出了全部 `GB_*` / `SVC_*` 键及可选覆盖项。
 
 ### 各段详细说明去哪查

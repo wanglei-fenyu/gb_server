@@ -8,6 +8,16 @@
 # 完整取值规则、端口总表见 resource/config/README.md
 # ============================================================================
 
+# 集群标识（必填）：由单一环境变量 GB_CLUSTER 驱动，Windows / Linux 各用各的集群名即可
+# 共用同一套 NATS / etcd / Redis / MongoDB / PostgreSQL 而互不干扰：
+#   NATS     wire subject 前缀 `<cluster>.`，队列组 `<cluster>-<svc>-svc`，_INBOX 不加前缀
+#   etcd     键前缀 /<cluster>/services/ 与 /<cluster>/groups/
+#   Redis    所有键前缀 `<cluster>:`（<cluster>:slices、<cluster>:player_route:<id> 等）
+#   MongoDB  库名 `<cluster>_<库名>`（如 <cluster>_game，集合名不变）
+#   PG       schema = <cluster>（不再单独配置 pgsql.schema）
+# 规则：^[a-z][a-z0-9_]{0,30}$（纯数字/大写/含 . * > 与空白非法），不得为 broadcast/group/all
+cluster: "${GB_CLUSTER}"
+
 # 监听地址：0.0.0.0 / :: / 具体 IP，只用于 socket bind
 bind_ip: "${GB_BIND_IP}"
 # 对外宣告地址：其他进程互连、etcd 注册、下发给客户端的 gate 地址
@@ -77,22 +87,23 @@ admin:
 # ---- PostgreSQL ----
 # 一个 PG 实例、多个 database：业务库与建表脚本由 sql_dir 下的 SQL 文件决定
 # 脚本名 V<序号>__<描述>.sql，子目录名 = database 名；例：sql/user/V001__init.sql
-# schema：环境隔离 dev / test / prod，格式 ^[a-z_][a-z0-9_]*$ 且 ≤63 字符
+# schema 统一取集群名 cluster（GB_CLUSTER），连接串带 options=-csearch_path=<cluster>
 pgsql:
   host: "${GB_PG_HOST}"
   port: "${GB_PG_PORT}"              # 1..65535，缺省 5432
   user: "${GB_PG_USER}"
   password: "${GB_PG_PASSWORD}"      # 非空；也支持 file:PATH / env:VAR
   database: "${GB_PG_DATABASE}"      # 维护库：启动时 SELECT pg_database / CREATE DATABASE，通常 postgres
-  schema: "${GB_PG_SCHEMA}"          # 连接串带 options=-csearch_path=<schema>
   pool_size: "${GB_PG_POOL_SIZE}"    # 每个 database 的连接数 1..32，>1 时按 round-robin 分发 SQL
   sql_dir: "sql"                     # 相对 <resource> 根
   use_ssl: false                     # true | false
   connect_timeout: 5                 # 秒，1..600
 
 # ---- Redis ----
-# 会话/花名册/玩家场景位置带 TTL；片归属表 gb:slices 为持久状态，需开启 AOF（appendonly yes）
-# player_scene:<player_id> 存玩家当前场景位置（进入/切图覆盖写，离开/离线条件删，TTL 7 天兜底）
+# 所有键统一以 cluster 前缀隔离（<cluster>:...）：
+#   片归属表 <cluster>:slices 为持久状态，需开启 AOF（appendonly yes）
+#   <cluster>:player_scene:<player_id> 存玩家当前场景位置（进入/切图覆盖写，离开/离线条件删，TTL 7 天兜底）
+#   <cluster>:session:<hash> / <cluster>:session_user:<username> / <cluster>:gateway:<username>
 # 非本机地址（非 127.0.0.1 / localhost / ::1）时 password 必须非空
 redis:
   host: "${GB_REDIS_HOST}"
@@ -106,7 +117,9 @@ redis:
 # 活动/玩法/游戏存档等业务数据直连 MongoDB；账号/订单等核心交易数据仍走 PostgreSQL
 # 非本机地址（非 127.0.0.1 / localhost / ::1）时 password 必须非空；也支持 file:PATH / env:VAR
 # 服务启动时若 host 非空会同步建池并 ping，失败即启动失败；Lua 侧也可用 mongo.Connect 自行连接
-# 库名与集合名不写进配置，由业务代码调用时定义（mongo.Use / mongo.Db / 每次操作的 coll 参数）
+# 库名与集合名不写进配置，由业务代码调用时定义；集群隔离下库名为 `<cluster>_<库名>`
+#   （如 game 的 player_data 集合落在 `<cluster>_game`；集合名不变），
+#   Lua 侧 mongo.Use 同样按集群名拼库名（mongo.Use / mongo.Db / 每次操作的 coll 参数）
 # 相关 .env 键（均可省略）：GB_MONGO_HOST / GB_MONGO_PORT / GB_MONGO_USER /
 #   GB_MONGO_PASSWORD / GB_MONGO_AUTH_SOURCE
 mongodb:
@@ -187,7 +200,7 @@ virtual_nodes: 64
 # ---- 黑名单 ----
 # types：消息编号列表；segments：段位列表；空列表 = 不拉黑
 #   例：types: [40001, 40002]  或  segments: [6]（整段 mail 消息）
-# protected 编号（见 message_ids.yml）禁止拉黑；运行时热更新走 etcd /gb/config/blacklist
+# protected 编号（见 message_ids.yml）禁止拉黑；运行时热更新走 etcd /<cluster>/config/blacklist
 blacklist:
   types: []
   segments: []
@@ -204,13 +217,12 @@ heartbeat:
     tcp_keepalive_interval_sec: 10
     tcp_keepalive_count: 3
 
-# ---- 玩家路由花名册（Redis，db 的 gb.player.route.* 统一读写）----
-# pick_strategy 当前唯一可选值 consistent_hash；key_prefix 非空，ttl_sec ≥1，capacity_per_game ≥1
+# ---- 玩家路由花名册（Redis，db 按集群前缀 <cluster>:player_route:<player_id> 读写）----
+# pick_strategy 当前唯一可选值 consistent_hash；ttl_sec ≥1，capacity_per_game ≥1
 # 有效容量 = capacity_per_game * weight；load_report_interval_sec 为负载上报间隔（秒）
 # 路由主清理：gateway 下线时发 MT_Route_Del（带 epoch 条件删除）；ttl_sec 只是删除丢失时的兜底，
 # 建议远大于 session.ttl_sec（默认 7 天），避免在线玩家跨会话时长后路由自然过期。
 player_route:
-  key_prefix: "player_route:"
   ttl_sec: 604800                  # 秒，兜底 TTL，默认 604800（7 天）
   pick_strategy: "consistent_hash"
   load_report_interval_sec: 5

@@ -147,13 +147,15 @@ def main() -> int:
         if "GB_ADVERTISE_IP" not in changed:
             changed.append("GB_ADVERTISE_IP")
 
+    # 集群标识：Windows 与 Linux 共用同一套中间件时各用各的命名空间
+    default_cluster = "win_dev" if os.name == "nt" else "linux_dev"
     defaults = {
+        "GB_CLUSTER": default_cluster,
         "GB_BIND_IP": "0.0.0.0",
         "GB_PG_HOST": host_ip,
         "GB_PG_PORT": "5432",
         "GB_PG_USER": "fys",
         "GB_PG_DATABASE": "postgres",
-        "GB_PG_SCHEMA": "dev",
         "GB_PG_POOL_SIZE": "1",
         "GB_REDIS_HOST": host_ip,
         "GB_REDIS_PORT": "6379",
@@ -183,9 +185,10 @@ def main() -> int:
         values["GB_ADMIN_TOKEN"] = token
         changed.append("GB_ADMIN_TOKEN" if args.force_token else "GB_ADMIN_TOKEN(随机生成)")
 
-    # 模板遗留：共用 .env 里写死服务名/队列组会让 Go 的 login/mail/chat 串名，交由各服务默认推导
+    # 模板遗留：共用 .env 里写死服务名/队列组会让 Go 的 login/mail/chat 串名，交由各服务默认推导；
+    # GB_PG_SCHEMA 已废弃（PG schema 统一取 GB_CLUSTER）
     removed: list[str] = []
-    for key in ("SVC_NAME", "SVC_NATS_QUEUE"):
+    for key in ("SVC_NAME", "SVC_NATS_QUEUE", "GB_PG_SCHEMA"):
         if key in values:
             values.pop(key)
             removed.append(key)

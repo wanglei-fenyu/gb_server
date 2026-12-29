@@ -188,6 +188,76 @@ const char* EndpointKindName(EndpointKind kind)
     return ToString(kind);
 }
 
+bool IsValidClusterName(std::string_view name, std::string& err)
+{
+    err.clear();
+    if (name.empty())
+    {
+        err = "为空（应引用 .env 中的 GB_CLUSTER，如 win_dev / linux_dev）";
+        return false;
+    }
+    if (name.size() > 31)
+    {
+        err = "过长: \"" + std::string(name) + "\"（最多 31 字符）";
+        return false;
+    }
+    if (name[0] < 'a' || name[0] > 'z')
+    {
+        err = "非法: \"" + std::string(name) + "\"（首字符须为小写字母 a-z）";
+        return false;
+    }
+    for (char c : name)
+    {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        if (!ok)
+        {
+            err = "非法: \"" + std::string(name) +
+                  "\"（只允许小写字母、数字、下划线，且不能含 . * > 与空白）";
+            return false;
+        }
+    }
+    if (name == "broadcast" || name == "group" || name == "all")
+    {
+        err = "非法: \"" + std::string(name) + "\"（不得使用 NATS 保留词 broadcast/group/all）";
+        return false;
+    }
+    return true;
+}
+
+std::string ClusterName()
+{
+    auto* loader = ConfigLoader::Instance();
+    if (loader)
+    {
+        const std::string& c = loader->Cluster();
+        if (!c.empty())
+            return c;
+    }
+    const char* env = std::getenv("GB_CLUSTER");
+    if (env && *env)
+        return env;
+    return "default";
+}
+
+std::string ClusterSubject(const std::string& subject)
+{
+    if (subject.empty() || subject[0] == '_')
+        return subject;
+    return ClusterName() + "." + subject;
+}
+
+std::string ClusterQueue(const std::string& queue)
+{
+    if (queue.empty())
+        return queue;
+    return ClusterName() + "-" + queue;
+}
+
+std::string ClusterScoped(const std::string& suffix, char sep)
+{
+    return ClusterName() + sep + suffix;
+}
+
 void ConfigLoader::SetPaths(std::string yml_path, std::string env_path)
 {
     Reset();
@@ -205,6 +275,7 @@ void ConfigLoader::Reset()
 {
     env_file_.clear();
     flat_.clear();
+    cluster_.clear();
     endpoints_.clear();
     bind_ip_.clear();
     advertise_ip_.clear();
@@ -369,10 +440,29 @@ bool ConfigLoader::LoadInternal(std::string& err)
         flat_[path] = std::move(value);
     }
 
+    // ---- 4b. 集群标识：必填，统一驱动 NATS / etcd / Redis / Mongo / PG 的集群隔离 ----
+    {
+        std::string raw_cluster;
+        if (!GetString("cluster", raw_cluster, err))
+        {
+            flat_.clear();
+            return false;
+        }
+        std::string cluster_err;
+        if (!IsValidClusterName(raw_cluster, cluster_err))
+        {
+            err = "config.yml: cluster " + cluster_err;
+            flat_.clear();
+            return false;
+        }
+        cluster_ = raw_cluster;
+    }
+
     // ---- 5. 端口表与校验 ----
     if (!BuildEndpoints(err))
     {
         flat_.clear();
+        cluster_.clear();
         endpoints_.clear();
         return false;
     }
