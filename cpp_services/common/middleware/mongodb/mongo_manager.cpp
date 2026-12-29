@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+
 #include "middleware/mongodb/mongo_manager.h"
 
-#include "define/define.h"
 #include "network/asio_def.h"
-#include "log/log.h"
-#include "observability/metric_middleware.h"
 
 #include <asio/thread_pool.hpp>
 #include <asio/post.hpp>

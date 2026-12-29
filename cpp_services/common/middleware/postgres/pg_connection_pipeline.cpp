@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+
 // 异步管道：AsyncOp 结构、libpq 非阻塞发送 + Boost.Asio reactor 状态机。
 #include "pg_connection.h"
-#include "define/define.h"
 #include "network/asio_def.h"
-#include "log/log.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
 #include <algorithm>

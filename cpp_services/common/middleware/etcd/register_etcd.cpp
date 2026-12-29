@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "script/register_script.h"
-#include "log/log.h"
 #include "middleware/etcd/etcd_manager.h"
 
 #include <memory>

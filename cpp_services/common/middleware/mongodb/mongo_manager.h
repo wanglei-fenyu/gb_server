@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 #pragma once
 // ============================================================================
 // common/middleware/mongodb/mongo_manager.h — MongoDB 异步管理器
@@ -18,7 +21,6 @@
 // 模式，而不是 IO 线程异步收发；Lua 侧仍保持同样的回调与 Await 写法。
 // ============================================================================
 #include "middleware/mongodb/mongo_config.h"
-#include "misc/singleton.h"
 
 #include <async_simple/coro/Lazy.h>
 #include <bsoncxx/array/value.hpp>

@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -6,7 +9,6 @@
 #include <cassert>
 #include <memory>
 #include <thread>
-#include "log/log.h"
 
 namespace gb {
 

@@ -1,12 +1,16 @@
-#include "misc/config_value.h"
-#include "misc/config_loader.h"
-#include "misc/util_string.h"
-
+module;
+#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
-#include <string>
-#include <string_view>
+
+module gb.base.config;
+import gb.base.misc;
 
 namespace gb::config
 {

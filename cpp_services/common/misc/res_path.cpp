@@ -1,15 +1,34 @@
-#include "res_path.h"
+module;
+#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <ostream>
-#include "util_string.h"
-
+#include <string>
 #ifdef _WIN32
-#   define WIN32_LEAN_AND_MEAN
-#    include <stdlib.h>
+#include <stdlib.h>
 #else
-#    include <unistd.h>
-#    include <limits.h>
+#include <unistd.h>
+#include <limits.h>
 #endif
-#include "define/def.h"
+#ifndef PATH_MAX
+#define PATH_MAX 1024
+#endif
+
+module gb.base.misc;
+import gb.base.define;
 
 ResPath::ResPath()
 {

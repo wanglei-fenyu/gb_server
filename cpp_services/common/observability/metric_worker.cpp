@@ -1,7 +1,16 @@
-#include "observability/metric_worker.h"
-
+module;
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <utility>
-
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -13,6 +22,8 @@
 #else
 #include <time.h>
 #endif
+
+module gb.base.metrics;
 
 namespace gb::metrics
 {

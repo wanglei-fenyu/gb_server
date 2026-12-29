@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/middleware/nats_shard_dispatch_test.cpp — NATS 分片订阅分发骨架单测
 //
@@ -16,7 +19,6 @@
 #include "middleware/nats/nats_shard_dispatch.h"
 #include "contracts/message_type.h"
 #include "network/router/router.h"
-#include "observability/metrics.h"
 #include "worker/sharding.h"
 #include "worker/worker.h"
 

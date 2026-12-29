@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // Redis Lua API 注册入口：按命令组调用各注册函数。
-#include "log/log.h"
 #include "register_redis_internal.h"
 
 // ═════════════════════════════════════════════════════════════════════════════

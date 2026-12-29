@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.ctrl;
+
 // ============================================================================
 // tests/unit/ctrl/shutdown_test.cpp — ShutdownManager 阶段推进与回调测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "ctrl/shutdown.h"
 
 #include <atomic>
 #include <thread>

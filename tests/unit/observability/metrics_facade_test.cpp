@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/observability/metrics_facade_test.cpp — 门面渲染与构建信息
 // ============================================================================
 #include "common/test_common.h"
 
-#include "observability/metrics_facade.h"
 
 TEST_CASE("metrics_facade: 单例唯一且注入独立 Registry 可隔离", "[unit][facade]")
 {

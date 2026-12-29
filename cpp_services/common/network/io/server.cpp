@@ -1,7 +1,9 @@
-#include "log/net_log_help.h"
+#include "gb_base_prelude.h"
+import gb.base.log.net;
+import gb.base.metrics;
+
 #include "server.h"
 #include "misc/endpoint_help.h"
-#include "observability/metrics_facade.h"
 
 namespace gb
 {
@@ -309,9 +311,9 @@ void ServerImpl::OnAccepted(const SessionPtr& session)
         return;
     }
     
-    size_t read_base_block_factor = std::min(_options.read_buffer_base_block_factor,(size_t)TRAN_BUF_BLOCK_MAX_FACTOR);
+    size_t read_base_block_factor = std::min(_options.read_buffer_base_block_factor,(size_t)gb::kTranBufBlockMaxFactor);
     session->set_read_buffer_base_block_factor(read_base_block_factor);
-    size_t write_base_block_factor = std::min(_options.write_buffer_base_block_factor,(size_t)TRAN_BUF_BLOCK_MAX_FACTOR);
+    size_t write_base_block_factor = std::min(_options.write_buffer_base_block_factor,(size_t)gb::kTranBufBlockMaxFactor);
     session->set_write_buffer_base_block_factor(write_base_block_factor);
 
     session->set_no_delay(_options.no_delay);

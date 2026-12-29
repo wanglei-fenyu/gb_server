@@ -1,8 +1,10 @@
-﻿#pragma once
+﻿#include "gb_base_prelude.h"
+import gb.base.define;
+
+#pragma once
 
 #include "network/io/session.h"
 #include "network/io/io_service_pool.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 namespace gb
 {

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 生命周期与连接：构造/析构、Connect/Disconnect、连接状态回调、Inbox 辅助。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {// ── Inbox 辅助 ────────────────────────────────────────────────────

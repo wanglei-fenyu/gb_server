@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 连接与 KV/Hash/List 异步命令注册。
-#include "log/log.h"
 #include "register_redis_internal.h"
 // ═══════════════════════════════════════════════════════════════════════
     // 异步回调接口

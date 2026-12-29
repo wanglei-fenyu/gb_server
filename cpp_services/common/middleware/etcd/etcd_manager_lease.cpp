@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 租约：授予、撤销与 KeepAlive 自动续约。
-#include "log/log.h"
 #include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────

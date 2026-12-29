@@ -1,6 +1,8 @@
-﻿#include "rpc_reply.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+
+#include "rpc_reply.h"
 #include "rpc_call.h"
-#include "log/log.h"
 namespace gb
 {
 

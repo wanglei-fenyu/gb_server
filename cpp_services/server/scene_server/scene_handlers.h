@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 #pragma once
 // ============================================================================
 // server/scene_server/scene_handlers.h — scene 消息适配层
@@ -35,7 +38,6 @@
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
 #include "scene_shard.h"
-#include "observability/metric_scene.h"
 #include "worker/sharding.h"
 
 class SceneClientMessage;

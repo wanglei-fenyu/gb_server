@@ -151,6 +151,19 @@ common 侧 10 个库 + 1 个 proto 生成库：
 - 与 §5.3 的差异：`io_service_pool` 归 `gb_net` 而非 `gb_runtime`（net 公共头暴露 `IoServicePoolPtr`，放 runtime 会保留环）；`MessageCatalog` 仍由 `ServerApp::BootstrapConfig()` 加载（runtime → contracts，而非上移 assembly）。
 - 依赖方向：`base ← contracts / script / net ← runtime ← mw(nats/etcd 临时) ← assembly`，target 级依赖图无环。
 
+
+**S4 实际落点**（`gb_base` 全模块化，12 个模块）：
+
+- 模块与源码对应：`gb.base.define` ← `define/define.h`；`gb.base.log` ← `log/log.h`；`gb.base.log.net` ← `log/net_log_help.h`；`gb.base.misc` ← `misc/{atomic,singleton,timer_help,util_string,md5.hpp,env_file,res_path,snowflake}.h`；`gb.base.config` ← `misc/{config_loader,config_value}.h`；`gb.base.buffer` ← `buffer/*.h`；`gb.base.ctrl` ← `ctrl/*.h`；`gb.base.msgpack` ← `msgpack/msgpack.hpp`；`gb.base.metrics` ← `observability/{metrics,metrics_facade,metric_group,metric_help,metric_worker,metric_*}.h`；`gb.base.trace` ← `observability/trace.h`；`gb.base.security` ← `security/*.h`；`gb.base.timer` ← `timer/*.h`。
+- 每个模块一个接口单元 `.cppm`（`module;` GMF 只含标准库/第三方头 → `export module gb.base.X;` → `export { ... }`），原 `.cpp` 改为模块实现单元（`module gb.base.X;`）；`gb_base` 的 50 个第一方头已删除（`misc/endpoint_help.h` 归 `gb_net`，保留至 S9）。
+- 消费方改造：common 其余 target、4 个服务、`tests/` 共 200 余文件、321 处 `import gb.base.*`；`include` 路径保留（不再用于第一方头）。`tests/unit/network/route_test.cpp` 等适配 `uint32_t` 的用例不变。
+- **MSVC 19.52 的 GMF 混合约束与 `gb_base_prelude.h`**（实测结论）：
+  - 同一翻译单元先 `import` 了 GMF 含标准库/第三方头的模块、之后再 `#include` 同一头，MSVC 会报 C2572/C2011/C2953（重复默认参数/重复定义）；反之所有文本包含放在 import 之前则正常。
+  - `import std;` 方案在本轮被否决：需开启 CMake 4.3 实验开关（`CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` 固定 UUID）并在工程内先构建 `std` 模块；且 `import std;` 与任何后续文本标准库包含（asio/spdlog 等第三方头内部必含）冲突，迁移期无法落地。
+  - 因此引入 `cpp_services/common/gb_base_prelude.h`：内容 = 12 个 `.cppm` GMF 的标准库/第三方头并集（含 winsock2/Windows、spdlog、sol、protobuf coded_stream/zero_copy_stream、zlib）。所有含 `import` 的第一方文件都在最前面（模块实现单元放在 `module;` 后的 GMF 里）包含它；之后任何 `#include` 被 include guard 挡掉，不再冲突。**该头是过渡机制，S9 删除第一方头后一并移除**；维护规则：某模块 GMF 新增标准库/第三方头时必须同步加入 prelude（文件头注释已写明）。
+- 另外两处必要调整：`misc.cppm` 中导出在全局命名空间的 `namespace MD5` 改为 `gb::md5`（避免与 OpenSSL `MD5` 符号冲突，仅 8 个调用点改名）；`buffer.cppm` 删除从未有实现、也无人使用的 `SnappyOutputStream` 声明（导出类 vtable 触发 LNK2001，原 include 模式因未 odr-use 而未暴露）。
+- 与 §3.3 的差异：`metrics` 与 `trace` 保持两个模块（trace 被 log.net/misc/worker 广泛使用，合并会拉大依赖）；`config`（`ConfigLoader`/`ConfigValue`）单独成模块，与 `misc` 分离；`define.cppm` 的 GMF 仍保留平台头，但不再定义函数式宏。
+- 验证（Windows MSVC 19.52 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出挂起/0xC0000374 仍为 S1 记录的既有 Windows 问题）；4 个 server `--help`/`-h` 退出码均为 1；`gb_base` 内已无第一方 `#include`；Clang/Linux 端待验证。
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 泛型异步命令（AsyncCall/AsyncEval）与 Lua 协程桥接（Await）注册。
-#include "log/log.h"
 #include "register_redis_internal.h"
 
 void RegisterRedisGeneric(sol::table& redis)

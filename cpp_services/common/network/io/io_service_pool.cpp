@@ -1,6 +1,8 @@
-﻿#include "io_service_pool.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+
+#include "io_service_pool.h"
 #include "network/asio_def.h"
-#include "log/log.h"
 #include <memory>
 
 namespace gb

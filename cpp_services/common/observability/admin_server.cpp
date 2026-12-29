@@ -1,12 +1,13 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+
 #include "network/asio_def.h"
 #include "observability/admin_server.h"
 
-#include "log/log.h"
-#include "log/log_config.h"
-#include "misc/util_string.h"
 #include "network/http/json_response.h"
 #include "network/http/server_http.hpp"
-#include "observability/metrics_facade.h"
 #include "script/lua_reload.h"
 
 #include <glaze/glaze.hpp>

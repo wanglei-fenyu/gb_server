@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once
 // ============================================================================
 // common/middleware/postgres/pg_connection_group.h — 单个 database 的连接组
@@ -13,7 +16,6 @@
 // 连接串统一由调用方用带 schema 的 DbConfig 传入，dev/test/prod 隔离不因
 // 连接数变化而改变。
 // ============================================================================
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "middleware/postgres/db_config.h"
 #include "middleware/postgres/db_result.h"

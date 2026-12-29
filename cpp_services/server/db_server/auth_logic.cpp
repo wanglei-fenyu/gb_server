@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.security;
+
 #include "auth_logic.h"
 
-#include "security/credentials.h"
 
 namespace gb::db
 {

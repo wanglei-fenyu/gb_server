@@ -1,10 +1,16 @@
-﻿#include "log.h"
-#include "log/log_config.h"
+﻿module;
+#include "gb_base_prelude.h"
+#include <spdlog/spdlog.h>
+#include <cstddef>
+#include <memory>
+#include <source_location>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <string>
-#include <spdlog/async.h> //支持异步日志
+#include <spdlog/async.h>
 #include <spdlog/async_logger.h>
 #include <spdlog/details/thread_pool.h>
 #include <spdlog/sinks/basic_file_sink.h>
@@ -12,7 +18,9 @@
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
-#include "log/net_log_help.h"
+module gb.base.log;
+import gb.base.log.net;
+
 using namespace std;
 
 
@@ -161,4 +169,3 @@ void GbLog::UnInit()
 	spdlog::drop_all();
 	spdlog::shutdown();
 }
-

@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.msgpack;
+
 // ============================================================================
 // tests/unit/msgpack/msgpack_test.cpp — msgpack 编码/解码与健壮性测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "msgpack/msgpack.hpp"
 
 #include <cstdint>
 #include <map>

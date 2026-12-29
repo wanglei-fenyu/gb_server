@@ -1,6 +1,8 @@
-﻿#pragma once 
+﻿#include "gb_base_prelude.h"
+import gb.base.msgpack;
+
+#pragma once 
 #include <sol/sol.hpp>
-#include "msgpack/msgpack.hpp"
 #include "network/io/session.h"
 
 namespace gb

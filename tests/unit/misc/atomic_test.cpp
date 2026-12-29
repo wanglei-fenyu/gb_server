@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/atomic_test.cpp — misc/atomic.h 原子工具全量契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/atomic.h"
 
 #include <atomic>
 #include <cstdint>

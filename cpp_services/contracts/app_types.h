@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.misc;
+
 #pragma once
 #include <map>
 #include <string>
 #include <utility>
-#include "misc/config_loader.h"
-#include "misc/singleton.h"
 
 // 连续枚举：数值即端口分块槽位，port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 enum APP_TYPE

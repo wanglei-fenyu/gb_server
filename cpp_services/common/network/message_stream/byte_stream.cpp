@@ -1,9 +1,10 @@
-#include "log/net_log_help.h"
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.log.net;
+import gb.base.misc;
+
 #include "network/asio_def.h"
 #include "byte_stream.h"
-#include "buffer/buffer.h"
-#include "buffer/tran_buf_pool.h"
-#include "misc/atomic.h"
 #include "misc/endpoint_help.h"
 #include "network/message_stream/transport/kcp_transport.h"
 #include "network/message_stream/transport/tcp_transport.h"
@@ -20,7 +21,7 @@ namespace gb
 	 , _ticks(0)
 	 , _last_rw_ticks(0)
 	 , _no_delay(true)
-	 , _read_buffer_base_block_factor(TRAN_BUF_BLOCK_MAX_FACTOR)
+	 , _read_buffer_base_block_factor(gb::kTranBufBlockMaxFactor)
 	 , _write_buffer_base_block_factor(4)
 	 , _timer(ios)
 	 , _connect_timeout(std::chrono::duration<int64_t, std::ratio<1>>(-1))

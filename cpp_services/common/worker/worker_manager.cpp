@@ -1,5 +1,7 @@
-﻿#include "worker_manager.h"
-#include "log/log.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+
+#include "worker_manager.h"
 #include "network/manager/network_manager.h"
 
 namespace gb

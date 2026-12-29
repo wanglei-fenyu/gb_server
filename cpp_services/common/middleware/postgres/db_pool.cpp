@@ -1,8 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+
 #include "db_pool.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "pg_connection.h"
-#include "log/log.h"
 #include <async_simple/coro/FutureAwaiter.h>
 
 namespace gb

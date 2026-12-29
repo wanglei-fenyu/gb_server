@@ -1,6 +1,17 @@
-#include "timer.h"
-
+module;
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <memory_resource>
+#include <queue>
+#include <unordered_map>
+#include <vector>
 #include <iostream>
+
+module gb.base.timer;
+
 namespace gb
 {
 Timer::Timer(int64_t id, bool is_loop, std::chrono::milliseconds duration, TimerCallBack func, uint64_t owner) 

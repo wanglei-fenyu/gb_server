@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "group_ring.h"
 
-#include "log/log.h"
 
 #include <sstream>
 #include <utility>

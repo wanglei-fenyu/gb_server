@@ -1,12 +1,13 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.timer;
+
 #pragma once
-#include "define/def.h"
-#include "define/define.h"
-#include "observability/metric_worker.h"
 #include <functional>
 #include "script/script.h"
-#include "misc/singleton.h"
 #include <concurrentqueue.h>
-#include "timer/timer_manager.h"
 #include <atomic>
 #include <condition_variable>
 #include <mutex>

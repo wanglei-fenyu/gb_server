@@ -1,11 +1,13 @@
-﻿
-#include "log/net_log_help.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.log.net;
+import gb.base.metrics;
+import gb.base.misc;
+
+
 #include "network/asio_def.h"
 #include "session.h"
 #include "network/io/buffer_pack.hpp"
-#include "misc/timer_help.h"
-#include "buffer/compressed_stream.h"
-#include "observability/metrics_facade.h"
 namespace gb
 {
 

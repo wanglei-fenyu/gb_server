@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/worker/sharding_test.cpp — 多逻辑 Worker 框架能力单测
 //   ShardIndexOf/ShardWorkerIndex/ShardSet、Router::ResolveWorkerIndex、
@@ -8,7 +11,6 @@
 #include "network/manager/network_manager.h"
 #include "contracts/message_type.h"
 #include "network/router/router.h"
-#include "misc/md5.hpp"
 #include "worker/sharding.h"
 #include "worker/worker.h"
 
@@ -176,17 +178,17 @@ TEST_CASE("network_manager: 处理器按目标 Worker 槽位查找并回退槽�
     CHECK(static_cast<bool>(net->FindListenFunction(64, kMainType)));
     // 越界 Worker 下标按槽位 0 处理
     CHECK(static_cast<bool>(net->FindListenFunction(999, kMainType)));
-    CHECK(static_cast<bool>(net->FindRpcFunction(MD5::MD5Hash64(kMethod.c_str()))));
-    CHECK(static_cast<bool>(net->FindRpcFunction(3, MD5::MD5Hash64(kMethod.c_str()))));
+    CHECK(static_cast<bool>(net->FindRpcFunction(gb::md5::MD5Hash64(kMethod.c_str()))));
+    CHECK(static_cast<bool>(net->FindRpcFunction(3, gb::md5::MD5Hash64(kMethod.c_str()))));
     // 未注册的类型/方法返回空
     CHECK_FALSE(static_cast<bool>(net->FindListenFunction(2, kOtherType)));
-    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(2, MD5::MD5Hash64("no.such.method"))));
+    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(2, gb::md5::MD5Hash64("no.such.method"))));
 
     net->UnListen(kMainType, "test");
     net->UnRegister(kMethod);
     CHECK_FALSE(static_cast<bool>(net->FindListenFunction(kMainType)));
     CHECK_FALSE(static_cast<bool>(net->FindListenFunction(2, kMainType)));
-    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(MD5::MD5Hash64(kMethod.c_str()))));
+    CHECK_FALSE(static_cast<bool>(net->FindRpcFunction(gb::md5::MD5Hash64(kMethod.c_str()))));
 }
 
 TEST_CASE("router: 运行期 SubmitBindSingle/Unbind 在冻结后生效并回调", "[unit][router][sharding]")

@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once 
 
 #include <deque>
 #include <memory>
 #include <string>
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "network/message_stream/transport/itransport.h"
 

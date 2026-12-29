@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/unit/buffer/lz4_raw_test.cpp — 原始 LZ4 API 边界与往返
 // ============================================================================
 #include "common/test_common.h"
 
-#include "buffer/lz4.h"
 
 #include <string>
 #include <vector>

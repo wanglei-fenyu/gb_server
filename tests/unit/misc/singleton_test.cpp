@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/singleton_test.cpp — Meyer's Singleton 唯一性与线程安全
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/singleton.h"
 
 #include <thread>
 #include <type_traits>

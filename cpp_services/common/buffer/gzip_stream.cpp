@@ -1,3 +1,22 @@
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <google/protobuf/stubs/common.h>
+
+module gb.base.buffer;
+import gb.base.log.net;
+
 // Copyright (c) 2014 Baidu.com, Inc. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -41,9 +60,6 @@
 
 //#include <google/protobuf/io/gzip_stream.h>
 
-#include <google/protobuf/stubs/common.h>
-#include "log/net_log_help.h"
-#include "gzip_stream.h"
 
 
 namespace gb {
@@ -373,4 +389,3 @@ bool GzipOutputStream::Close() {
 }
 
 } // namespace gb
-

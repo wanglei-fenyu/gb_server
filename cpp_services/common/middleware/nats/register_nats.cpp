@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "script/register_script.h"
-#include "log/log.h"
 #include "middleware/nats/nats_manager.h"
 #include "worker/worker_manager.h"
 

@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "middleware/etcd/service_directory.h"
 
-#include "log/log.h"
 #include "middleware/etcd/etcd_manager.h"
 
 #include <algorithm>

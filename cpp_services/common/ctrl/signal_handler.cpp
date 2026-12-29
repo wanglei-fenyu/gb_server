@@ -1,4 +1,17 @@
-#include "signal_handler.h"
+module;
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <csignal>
+#include <functional>
+#include <memory>
+#include <mutex>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+#endif
+
+module gb.base.ctrl;
 
 namespace gb
 {

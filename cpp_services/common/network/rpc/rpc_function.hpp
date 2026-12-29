@@ -1,4 +1,8 @@
-﻿#pragma once 
+﻿#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.msgpack;
+
+#pragma once 
 #include <functional>
 #include <type_traits>
 #include "network/io/session.h"
@@ -7,8 +11,6 @@
 #include "script/script.h"
 #include "network/io/message_meta.h"
 #include "rpc_reply.h"
-#include "msgpack/msgpack.hpp"
-#include "buffer/compressed_stream.h"
 #include "rpc_function_help.h"
 #include "register_rpc.h"
 

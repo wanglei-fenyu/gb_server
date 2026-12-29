@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.security;
+
 #include "common/test_common.h"
-#include "security/rate_limiter.h"
 #include <string>
 
 using gb::security::FixedWindowLimiter;

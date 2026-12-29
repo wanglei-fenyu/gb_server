@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 #pragma once
-#include "misc/singleton.h"
 #include "worker.h"
 #include "sharding.h"
 #include <functional>

@@ -1,7 +1,9 @@
-﻿#include "network_manager.h"
-#include "log/log.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.metrics;
+
+#include "network_manager.h"
 #include "network/io/server.h"
-#include "observability/metrics_facade.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 
@@ -127,7 +129,7 @@ void NetworkManager::CallImpl(RpcCallPtr call, std::string method, uint64_t id, 
 	if (!call)
 		return;
 	gb::Meta meta;
-	uint64_t method_key = MD5::MD5Hash64(method.c_str());
+	uint64_t method_key = gb::md5::MD5Hash64(method.c_str());
 	meta.method = method_key;
 	meta.mode = MsgMode::Request;
 	meta.user_unique_id = id;
@@ -188,7 +190,7 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 
 void NetworkManager::RegisterOption(std::string method, rpc_listen_fun fn)
 {
-	uint64_t key = MD5::MD5Hash64(method.c_str());
+	uint64_t key = gb::md5::MD5Hash64(method.c_str());
     const size_t slot = CurrentWorkerSlot();
     // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新快照并覆盖旧处理器
     if (auto* old = frozen_rpc_tables_.load(std::memory_order_acquire))
@@ -206,7 +208,7 @@ void NetworkManager::RegisterOption(std::string method, rpc_listen_fun fn)
 
 void NetworkManager::UnRegister(std::string method)
 {
-	uint64_t key = MD5::MD5Hash64(method.c_str());
+	uint64_t key = gb::md5::MD5Hash64(method.c_str());
     const size_t slot = CurrentWorkerSlot();
     {
         std::lock_guard<std::mutex> lock(rpc_interface_mutex_);

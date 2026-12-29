@@ -1,5 +1,7 @@
-﻿#include "script.h"
-#include "log/log.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+
+#include "script.h"
 #include "lua_pb_parse.h"
 
 void Script::StackDump()

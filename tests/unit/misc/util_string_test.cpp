@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/util_string_test.cpp — strutil 字符串工具边界
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/util_string.h"
 
 #include <string>
 #include <vector>

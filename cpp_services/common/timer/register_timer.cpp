@@ -1,8 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.timer;
+
 #include "script/script.h"
-#include "timer/timer_manager.h"
 #include "worker/worker_manager.h"
 #include "worker/worker.h"
-#include "log/log.h"
 
 using namespace gb;
 

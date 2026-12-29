@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.timer;
+
 // ============================================================================
 // tests/unit/timer/timer_test.cpp — TimerManager 调度 / 循环 / 取消 / 异常隔离测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "timer/timer_manager.h"
 
 #include <atomic>
 #include <chrono>

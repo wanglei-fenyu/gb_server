@@ -1,3 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/observability/admin_server_test.cpp — 运维管理面（admin HTTP）单元测试
 //
@@ -11,11 +16,8 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "define/define.h"
 #include "network/asio_def.h"
-#include "log/log_config.h"
 #include "observability/admin_server.h"
-#include "observability/metrics.h"
 
 #include <cctype>
 #include <cstdio>

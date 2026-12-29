@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "redis_value.h"
-#include "log/log.h"
 #include <cstdlib>
 
 namespace

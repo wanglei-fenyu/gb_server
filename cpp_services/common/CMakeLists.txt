@@ -22,6 +22,8 @@
 # ============================================================================
 
 # ---------------------------------------------------------------- gb_base
+# S4：gb_base 已全部模块化（12 个模块，接口单元 .cppm + 实现单元 .cpp）。
+# 原头文件已删除；target 内不再 include 任何第一方头。
 gb_add_library(gb_base
     buffer/block_wrappers.cpp
     buffer/buffer.cpp
@@ -34,7 +36,6 @@ gb_add_library(gb_base
     log/log_config.cpp
     misc/config_loader.cpp
     misc/config_value.cpp
-    misc/endpoint_help.cpp
     misc/env_file.cpp
     misc/res_path.cpp
     misc/snowflake.cpp
@@ -51,10 +52,24 @@ gb_add_library(gb_base
     security/token.cpp
     timer/timer.cpp
     timer/timer_manager.cpp
+    CXX_MODULES
+    buffer/buffer.cppm
+    ctrl/ctrl.cppm
+    define/define.cppm
+    log/log.cppm
+    log/net_log_help.cppm
+    misc/config.cppm
+    misc/misc.cppm
+    msgpack/msgpack.cppm
+    observability/metrics.cppm
+    observability/trace.cppm
+    security/security.cppm
+    timer/timer.cppm
 )
 
 # ---------------------------------------------------------------- gb_net
 gb_add_library(gb_net
+    misc/endpoint_help.cpp
     network/io/client.cpp
     network/io/io_service_pool.cpp
     network/io/kcp_listener.cpp

@@ -1,4 +1,20 @@
-#pragma once
+// ============================================================================
+// gb.base.log.net — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：log/net_log_help.h
+// ============================================================================
+module;
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <format>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+
+export module gb.base.log.net;
+export {
 // ============================================================================
 // common/log/net_log_help.h — 网络层轻量日志（可注入 Sink）
 //
@@ -7,15 +23,6 @@
 //     netlog::check(a == b, "a == b");
 // 行为与原宏一致：格式化正文交给进程级 Sink；Fatal 级别记录后抛异常。
 // ============================================================================
-#include <string>
-#include <string_view>
-#include <chrono>
-#include <format>
-#include <stdexcept>
-#include <cstdint>
-#include <ctime>
-#include <utility>
-#include <cstdio>
 
 namespace netlog
 {
@@ -173,3 +180,4 @@ inline void check(bool cond, std::string_view expr)
 }
 
 } // namespace netlog
+} // export

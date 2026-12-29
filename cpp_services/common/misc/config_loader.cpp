@@ -1,14 +1,18 @@
-#include "misc/config_loader.h"
-
-#include "misc/res_path.h"
-#include "misc/util_string.h"
-
+module;
+#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <yaml-cpp/yaml.h>
-
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+
+module gb.base.config;
+import gb.base.misc;
 
 namespace gb::config
 {

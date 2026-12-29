@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once 
-#include "define/define.h"
 #include <atomic>
 #include <memory>
 

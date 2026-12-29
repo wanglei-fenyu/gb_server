@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 #pragma once
 #include <sol/sol.hpp>
 #include <google/protobuf/message.h>
-#include "buffer/buffer.h"
 
 void OnScriptError(sol::error&& err);
 class Script : public sol::state

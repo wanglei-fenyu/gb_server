@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // Sorted Set 与 Key 管理异步命令注册。
-#include "log/log.h"
 #include "register_redis_internal.h"
 
 void RegisterRedisZSet(sol::table& redis)

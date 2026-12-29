@@ -1,4 +1,6 @@
-#include "log/net_log_help.h"
+#include "gb_base_prelude.h"
+import gb.base.log.net;
+
 #include "network/asio_def.h"
 #include "listener.h"
 #include "misc/endpoint_help.h"

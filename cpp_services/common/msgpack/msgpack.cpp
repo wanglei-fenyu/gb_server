@@ -1,4 +1,25 @@
-﻿#include "msgpack.hpp"
+﻿module;
+#include <sol/sol.hpp>
+#include <math.h>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <list>
+#include <map>
+#include <set>
+#include <string>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+module gb.base.msgpack;
+
 namespace gb::msgpack {std::vector<uint8_t> pack(sol::variadic_args& args)
 {
 	auto packer = Packer{};

@@ -1,7 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+
 #include "middleware/mongodb/mongo_config_loader.h"
 
-#include "misc/config_loader.h"
-#include "misc/config_value.h"
 
 #include <stdexcept>
 #include <string>

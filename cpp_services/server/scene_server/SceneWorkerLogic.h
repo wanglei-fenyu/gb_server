@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 #pragma once
 // ============================================================================
 // server/scene_server/SceneWorkerLogic.h — scene 的逻辑 Worker（生命周期编排）
@@ -7,7 +10,6 @@
 // ============================================================================
 #include "scene_handlers.h"
 #include "scene_shard.h"
-#include "observability/metric_scene.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 

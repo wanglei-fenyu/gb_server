@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "GameWorkerLogic.h"
 
-#include "log/log.h"
 
 int GameWorkerLogic::OnStartup()
 {

@@ -1,11 +1,13 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+import gb.base.msgpack;
+
 // ============================================================================
 // tests/microbench/route_hash_msgpack_bench.cpp — 路由 / 哈希 / msgpack 微基准
 // ============================================================================
 #include "common/test_common.h"
 #include "common/bench_util.h"
 
-#include "misc/md5.hpp"
-#include "msgpack/msgpack.hpp"
 #include "network/router/lock_free_route_table.h"
 
 #include <map>
@@ -47,7 +49,7 @@ TEST_CASE("microbench: MD5 哈希吞吐", "[microbench][hash]")
         const std::string data = PatternBytes(len);
         const std::string label = "MD5Hash64 " + std::to_string(len) + "B";
         Measure(label.c_str(), static_cast<int64_t>(len), 100, len > 4096 ? 2000 : 100000, [&]() {
-            g_bench_sink += MD5::MD5Hash64(data.c_str());
+            g_bench_sink += gb::md5::MD5Hash64(data.c_str());
         });
     }
     SUCCEED("hash microbench done");

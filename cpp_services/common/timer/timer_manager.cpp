@@ -1,6 +1,17 @@
-﻿
-#include "timer_manager.h"
-#include "log/log.h"
+﻿module;
+#include "gb_base_prelude.h"
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <memory_resource>
+#include <queue>
+#include <unordered_map>
+#include <vector>
+
+module gb.base.timer;
+import gb.base.log;
 
 namespace gb
 {

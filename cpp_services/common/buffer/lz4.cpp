@@ -1,3 +1,25 @@
+module;
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+module gb.base.buffer;
+
 // Copyright (c) 2014 Baidu.com, Inc. All rights reserved.
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
@@ -122,8 +144,6 @@
 //#endif
 
 #ifdef _MSC_VER  // 检查编译器是否为 Microsoft Visual Studio
-#include <intrin.h>
-#  define inline __forceinline           // 使用 __forceinline 内联函数
 #  if defined(_M_X64) || defined(_M_ARM64)    // 检查是否为 64 位架构
 #    pragma intrinsic(_BitScanForward64) // 启用 64 位 BitScanForward 内建函数
 #    pragma intrinsic(_BitScanReverse64) // 启用 64 位 BitScanReverse 内建函数
@@ -152,9 +172,6 @@
 //**************************************
 // 头文件
 //**************************************
-#include <stdlib.h>   // 供 malloc 使用
-#include <string.h>   // 供 memset 使用
-#include "lz4.h"
 
 
 //**************************************
@@ -167,7 +184,6 @@
 #  define S32		__int32
 #  define U64		unsigned __int64
 #else
-#  include <stdint.h>
 #  define BYTE	uint8_t
 #  define U16		uint16_t
 #  define U32		uint32_t

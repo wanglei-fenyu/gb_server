@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "middleware/etcd/service_registry.h"
 
 #include "middleware/etcd/etcd_manager.h"
-#include "log/log.h"
 
 #include <glaze/glaze.hpp>
 

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 请求-响应：AsyncRequest 回调版与 RequestRaw 协程版。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {void NatsManager::AsyncRequest(const std::string&          subject,

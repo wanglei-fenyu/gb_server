@@ -1,4 +1,17 @@
-#pragma once
+// ============================================================================
+// gb.base.trace — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：observability/trace.h
+// ============================================================================
+module;
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+export module gb.base.trace;
+export {
 // 请求级 trace_id 上下文（线程本地）与日志前缀辅助。
 //
 // 设计：
@@ -10,12 +23,6 @@
 //       异步  通过 WrapCallback 在提交时捕获、回调执行时还原（Redis/PG 中间件内置）。
 //   - 日志：LOG_* 宏在 trace 上下文非空时自动加 "tid=<id>| " 前缀；
 //           无上下文时不加前缀，保持历史日志格式不变。
-#include <cstddef>
-#include <functional>
-#include <string>
-#include <string_view>
-#include <type_traits>
-#include <utility>
 
 namespace gb::trace
 {
@@ -107,3 +114,4 @@ auto WrapCallback(Fn&& fn)
 }
 
 } // namespace gb::trace
+} // export

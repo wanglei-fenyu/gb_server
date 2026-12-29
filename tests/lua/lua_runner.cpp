@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.misc;
+
 #include "lua/lua_runner.h"
 
-#include "log/log.h"
-#include "misc/env_file.h"
 #include "network/io/process_io_context.h"
 #include "middleware/etcd/etcd_manager.h"
 #include "middleware/nats/nats_manager.h"

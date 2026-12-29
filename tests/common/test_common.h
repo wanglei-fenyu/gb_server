@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once
 // ============================================================================
 // tests/common/test_common.h — 测试公共基础
@@ -11,7 +14,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "network/message_stream/message_header.h"
 #include "network/io/message_meta.h"

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 私有工具与连接管理：客户端访问、阻塞调用封装、错误映射、Connect/Disconnect。
-#include "log/log.h"
 #include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────

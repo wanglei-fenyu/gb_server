@@ -1,15 +1,15 @@
-#include "log/log.h"
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+
 #include "server_app.h"
 #include "worker/worker_manager.h"
-#include "misc/res_path.h"
-#include "misc/config_loader.h"
 #include "contracts/runtime_config.h"
 #include "network/io/process_io_context.h"
-#include "misc/util_string.h"
 #include "contracts/message_catalog.h"
-#include "log/log_config.h"
 #include "observability/admin_config.h"
-#include "observability/metrics_facade.h"
 #include "worker/thread_pool_scheduler.h"
 #include "script/lua_reload.h"
 #include <cxxopts.hpp>

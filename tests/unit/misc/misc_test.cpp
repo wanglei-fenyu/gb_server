@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/misc_test.cpp — MD5 / 端点工具 / 字符串工具 / ResPath 测试
 // ============================================================================
@@ -5,9 +8,6 @@
 #include "common/test_common.h"
 
 #include "misc/endpoint_help.h"
-#include "misc/md5.hpp"
-#include "misc/res_path.h"
-#include "misc/util_string.h"
 
 #include <string>
 #include <vector>
@@ -18,25 +18,25 @@ TEST_CASE("misc: MD5 已知向量与确定性", "[unit][misc]")
 {
     // 标准 MD5("abc") = 900150983cd24fb0d6963f7d28e17f72
     // Hash32 返回摘要前 4 字节按大端解释的值，Hash64 返回前 8 字节
-    REQUIRE(MD5::MD5Hash32("abc") == 0x90015098u);
-    REQUIRE(MD5::MD5Hash32("abc", 3) == 0x90015098u);
-    REQUIRE(MD5::MD5Hash64("abc") == 0x900150983cd24fb0ULL);
+    REQUIRE(gb::md5::MD5Hash32("abc") == 0x90015098u);
+    REQUIRE(gb::md5::MD5Hash32("abc", 3) == 0x90015098u);
+    REQUIRE(gb::md5::MD5Hash64("abc") == 0x900150983cd24fb0ULL);
 
     // 与长度版本一致
     const std::string text = "The quick brown fox jumps over the lazy dog";
-    REQUIRE(MD5::MD5Hash32(text.c_str(), static_cast<uint32_t>(text.size()))
-            == MD5::MD5Hash32(text.c_str()));
+    REQUIRE(gb::md5::MD5Hash32(text.c_str(), static_cast<uint32_t>(text.size()))
+            == gb::md5::MD5Hash32(text.c_str()));
 
     // 长输入（跨多个 64 字节块）与标准值一致
     // md5("a" * 640) = 944fb8598e9fdd6ef1a6d446a56b4685
     const std::string long_input(640, 'a');
-    REQUIRE(MD5::MD5Hash32(long_input.c_str()) == 0x944fb859u);
-    REQUIRE(MD5::MD5Hash64(long_input.c_str()) == 0x944fb8598e9fdd6eULL);
+    REQUIRE(gb::md5::MD5Hash32(long_input.c_str()) == 0x944fb859u);
+    REQUIRE(gb::md5::MD5Hash64(long_input.c_str()) == 0x944fb8598e9fdd6eULL);
 
     // 不同输入结果不同，重复计算结果相同
-    REQUIRE(MD5::MD5Hash32("abc") != MD5::MD5Hash32("abd"));
-    REQUIRE(MD5::MD5Hash64("abc") != MD5::MD5Hash64("abcd"));
-    REQUIRE(MD5::MD5Hash64("abc") == MD5::MD5Hash64("abc"));
+    REQUIRE(gb::md5::MD5Hash32("abc") != gb::md5::MD5Hash32("abd"));
+    REQUIRE(gb::md5::MD5Hash64("abc") != gb::md5::MD5Hash64("abcd"));
+    REQUIRE(gb::md5::MD5Hash64("abc") == gb::md5::MD5Hash64("abc"));
 }
 
 TEST_CASE("misc: 端点格式化与解析", "[unit][misc]")

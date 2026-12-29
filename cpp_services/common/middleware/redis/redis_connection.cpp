@@ -1,11 +1,13 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+
 // 生命周期 / 自动重连：RedisConnection 核心状态机。
 #include "redis_connection.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "redis_value.h"
-#include "log/log.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>
 #include <chrono>

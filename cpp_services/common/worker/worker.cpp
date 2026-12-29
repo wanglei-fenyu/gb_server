@@ -1,15 +1,23 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.misc;
+
 #include "worker.h"
-#include "log/log.h"
 #include "script/register_script.h"
 #include "script/lua_sandbox.h"
 #include "script/lua_reload.h"
-#include "misc/res_path.h"
 #include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
 #include "worker/worker_executor.h"
 #include "worker/worker_manager.h"
+
+// OnTick(elapsed) 语义选择：固定步长（默认）。原 define/def.h 的 TICK_FIXED_STEP / TICK_REAL_INTERVAL
+// 宏不可跨模块导出，改为本实现单元内的本地开关；定义 TICK_REAL_INTERVAL 则改用真实间隔。
+#ifndef TICK_REAL_INTERVAL
+#define TICK_FIXED_STEP
+#endif
 
 namespace gb
 {
@@ -398,7 +406,7 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
         std::string lua_socket = gb::kMyDebugMode
             ? ResPath::Instance()->GetCurrentExeDirectory()
             : ResPath::Instance()->FindResPath("../Release/bin/");
-#if ENGINE_PLATFORM != PLATFORM_WIN32
+#ifndef _WIN32
         lua_socket += "?.so";
 #else
         lua_socket += "?.dll";

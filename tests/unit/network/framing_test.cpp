@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/unit/network/framing_test.cpp — 真实 TCP 栈端到端帧解析测试
 //
@@ -6,7 +9,6 @@
 // ============================================================================
 #include "common/test_common.h"
 #include "common/loopback_server.h"
-#include "buffer/buffer.h"
 #include "network/io/message_meta.h"
 
 #include <atomic>

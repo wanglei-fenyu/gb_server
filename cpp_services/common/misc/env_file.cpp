@@ -1,8 +1,23 @@
-#include "misc/env_file.h"
-
+module;
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <fstream>
 #include <sstream>
+
+module gb.base.misc;
 
 namespace gb::config
 {

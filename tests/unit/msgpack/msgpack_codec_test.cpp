@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.msgpack;
+
 // tests/unit/msgpack/msgpack_codec_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
 // msgpack_test.cpp — comprehensive msgpack pack/unpack unit tests
 //
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
-#include "msgpack/msgpack.hpp"
 
 #include <array>
 #include <list>

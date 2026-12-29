@@ -1,8 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+
 #include "app/server_assembly_default.h"
 #include "app/server_app.h"
 #include "contracts/app_types.h"
-#include "log/log.h"
-#include "misc/config_loader.h"
 #include "middleware/mongodb/mongo_config_loader.h"
 #include "middleware/mongodb/mongo_manager.h"
 #include "middleware/nats/nats_manager.h"

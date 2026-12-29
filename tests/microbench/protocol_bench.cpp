@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/microbench/protocol_bench.cpp — 协议层微基准
 // ============================================================================
 #include "common/test_common.h"
 #include "common/bench_util.h"
 
-#include "buffer/buffer.h"
 #include "network/io/message_meta.h"
 
 #include <memory>

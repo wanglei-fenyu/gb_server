@@ -1,9 +1,14 @@
-#include "security/password_hasher.h"
-#include "misc/md5.hpp"
-#include "security/crypto_util.h"
-#include <argon2.h>
+module;
+#include "gb_base_prelude.h"
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <argon2.h>
+
+module gb.base.security;
+import gb.base.misc;
 
 namespace gb::security
 {
@@ -61,9 +66,9 @@ PasswordVerifyResult PasswordHasher::Verify(std::string_view password, std::stri
 
     if (IsLegacyMd5(stored))
     {
-        // 历史实现：std::to_string(MD5::MD5Hash64(password.c_str()))，保持 C 字符串截断语义一致
+        // 历史实现：std::to_string(gb::md5::MD5Hash64(password.c_str()))，保持 C 字符串截断语义一致
         const std::string pwd(password);
-        const std::string legacy = std::to_string(MD5::MD5Hash64(pwd.c_str()));
+        const std::string legacy = std::to_string(gb::md5::MD5Hash64(pwd.c_str()));
         if (ConstantTimeEquals(legacy, stored))
             return PasswordVerifyResult::OkNeedsRehash;
         return PasswordVerifyResult::Failed;

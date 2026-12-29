@@ -1,15 +1,17 @@
-﻿#include "lua_reload.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.security;
 
-#include "define/def.h"
-#include "log/log.h"
-#include "misc/res_path.h"
-#include "observability/metrics_facade.h"
+#include "lua_reload.h"
+
 #include "script/lua_sandbox.h"
-#include "security/crypto_util.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 
-#include "misc/config_loader.h"
 
 #include <algorithm>
 #include <atomic>

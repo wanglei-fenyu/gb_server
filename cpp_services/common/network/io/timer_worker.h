@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once 
 #include "network/asio_def.h"
-#include <define/define.h>
 
 namespace gb
 {

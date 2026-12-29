@@ -1,5 +1,7 @@
-﻿#pragma once 
-#include "buffer/buffer.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.buffer;
+
+#pragma once 
 #include "network/io/message_meta.h"
 #include <tuple>
 #include <type_traits>

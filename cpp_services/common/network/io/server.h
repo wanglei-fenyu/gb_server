@@ -1,7 +1,9 @@
-﻿#pragma once 
+﻿#include "gb_base_prelude.h"
+import gb.base.define;
+
+#pragma once 
 #include "listener.h"
 #include "kcp_listener.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "network/io/timer_worker.h"
 #include "handle_interface.h"

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 #include "flow_controller.h"
-#include "misc/atomic.h"
 
 namespace gb
 {

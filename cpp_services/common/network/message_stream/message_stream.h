@@ -1,9 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 #pragma once
 #include "network/asio_def.h"
 
 #include "byte_stream.h"
-#include "buffer/buffer.h"
-#include "buffer/tran_buf_pool.h"
 #include "flow_controller.h"
 #include "message_header.h"
 

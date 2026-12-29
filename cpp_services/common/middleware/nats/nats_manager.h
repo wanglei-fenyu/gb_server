@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+import gb.base.msgpack;
+
 #pragma once
-#include "misc/singleton.h"
-#include "msgpack/msgpack.hpp"
 #include "network/io/message_meta.h"
 #include "worker/sharding.h"
 #include <array>

@@ -1,8 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+
 #pragma once
-#include "misc/singleton.h"
 #include <concurrentqueue.h>
-#include "log/log.h"
-#include "observability/metric_thread_pool.h"
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

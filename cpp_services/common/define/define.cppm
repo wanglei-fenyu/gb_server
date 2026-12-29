@@ -1,4 +1,42 @@
-#pragma once
+// ============================================================================
+// gb.base.define — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：define/define.h
+// ============================================================================
+module;
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#ifdef max
+#undef max
+#endif
+#ifdef min
+#undef min
+#endif
+#else
+#include <limits.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+#endif
+#if defined(_WIN32)
+#include <Ws2tcpip.h>
+#else
+#include <string.h>
+#include <stdint.h>
+#endif
+#include <climits>
+#include <string>
+#include <map>
+#include <vector>
+#include <iostream>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+
+export module gb.base.define;
+export {
 // ============================================================================
 // common/define/define.h — 网络通用枚举/连接标识与资源计数器
 //
@@ -7,10 +45,6 @@
 //   - 日志改为 log/log.h、log/net_log_help.h 中的函数模板
 //   - 资源计数器改为 gb::ResourceCounter<tag>() 模板（tag 定义在本文件）
 // ============================================================================
-#include <atomic>
-#include <chrono>
-#include <cstdint>
-#include "def.h"
 
 namespace gb
 {
@@ -140,3 +174,22 @@ using time_point_t = std::chrono::steady_clock::time_point;
 using duration_t = std::chrono::steady_clock::duration;
 
 } // namespace gb
+
+namespace gb
+{
+#if (defined(_MSC_VER) && defined(_DEBUG)) || (defined(__GNUC__) && !defined(__OPTIMIZE__))
+inline constexpr bool kMyDebugMode = true;
+#else
+inline constexpr bool kMyDebugMode = false;
+#endif
+} // namespace gb
+
+#if defined(_WIN32)
+typedef unsigned __int64 uint64;
+typedef unsigned __int32 uint32;
+#else
+typedef uint64_t uint64;
+typedef uint32_t uint32;
+#endif
+
+} // export

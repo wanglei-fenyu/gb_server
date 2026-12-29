@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+
 #include "SceneApp.h"
 #include "app/server_assembly_default.h"
 #include <memory>
@@ -5,8 +9,6 @@
 #include "SceneWorkerLogic.h"
 
 #include "contracts/app_types.h"
-#include "log/log.h"
-#include "misc/config_loader.h"
 #include "contracts/runtime_config.h"
 #include "network/manager/network_manager.h"
 #include "contracts/message_type.h"

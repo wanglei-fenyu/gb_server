@@ -1,4 +1,39 @@
-#pragma once
+// ============================================================================
+// gb.base.config — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：misc/config_value.h, misc/config_loader.h
+// ============================================================================
+module;
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+export module gb.base.config;
+export import gb.base.misc;
+export {
+// 配置值解析：支持从环境变量或密钥文件注入敏感配置，避免口令/token 明文入库。
+//
+// 支持的写法：
+//   env:NAME        → 读取环境变量 NAME（非空）
+//   file:PATH       → 读取文件内容（去掉末尾 CR/LF，非空）
+//   其他            → 字面量（去掉首尾空白）
+//
+// 例如 server_config.xml：
+//   <password>env:GB_PG_PASSWORD</password>
+//   <password>file:/run/secrets/pg_password</password>
+
+namespace gb::config
+{
+
+/// 解析普通配置值（允许字面量为空；env:/file: 解析失败或为空返回 false）。
+bool ResolveValue(std::string_view raw, std::string& out, std::string& err);
+
+/// 解析密钥类配置值（密码、token 等）：在 ResolveValue 基础上，结果为空也视为失败。
+bool ResolveSecret(std::string_view raw, std::string& out, std::string& err);
+
+} // namespace gb::config
+
 // ============================================================================
 // common/misc/config_loader.h — 统一配置加载器
 //
@@ -16,13 +51,7 @@
 //      展开后仍校验端口全局唯一、app_type 必须是已知键
 //   5. 单例缓存，进程内只解析一次；Reset() 供测试重载
 // ============================================================================
-#include "misc/env_file.h"
-#include "misc/singleton.h"
 
-#include <cstdint>
-#include <map>
-#include <string>
-#include <vector>
 
 namespace gb::config
 {
@@ -127,3 +156,4 @@ private:
 };
 
 } // namespace gb::config
+} // export

@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.msgpack;
+
 #include "register_rpc.h"
 #include "network/manager/network_manager.h"
 #include "network/rpc/rpc_call.h"
 #include "network/rpc/rpc_reply.h"
 #include "network/io/session.h"
 #include "network/io/message_meta.h"
-#include "msgpack/msgpack.hpp"
 
 namespace gb {void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
 {

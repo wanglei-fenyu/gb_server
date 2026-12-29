@@ -1,13 +1,26 @@
 include_guard()
 
 # ============================================================================
-# S1：C++ 库级 target 辅助函数
+# C++ 库级 target 辅助函数（S1 建立，S4 起支持 CXX_MODULES 文件集）
 #
-# 只负责把源文件打包成静态库、提供统一的 include 目录与第三方链接接口，
-# 不改变任何源文件与编译选项。后续模块化阶段会按需收敛第三方链接依赖。
+# 用法：
+#   gb_add_library(gb_x a.cpp b.cpp
+#       CXX_MODULES
+#       a.cppm b.cppm)
+#
+# 普通 .cpp 列在 CXX_MODULES 关键字之前；接口单元 / 分区接口单元列在后面。
+# 模块接口单元以 PUBLIC FILE_SET CXX_MODULES 声明，BMI 随链接关系传递给消费方。
 # ============================================================================
 function(gb_add_library target_name)
-    add_library(${target_name} STATIC ${ARGN})
+    cmake_parse_arguments(ARG "" "" "CXX_MODULES" ${ARGN})
+    add_library(${target_name} STATIC ${ARG_UNPARSED_ARGUMENTS})
+
+    if(ARG_CXX_MODULES)
+        target_sources(${target_name} PUBLIC FILE_SET CXX_MODULES
+            BASE_DIRS ${CMAKE_SOURCE_DIR}/cpp_services/common
+            FILES ${ARG_CXX_MODULES}
+        )
+    endif()
 
     target_include_directories(${target_name} PUBLIC
         ${CMAKE_SOURCE_DIR}/cpp_services/common

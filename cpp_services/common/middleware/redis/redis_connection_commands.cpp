@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+
 // 异步回调命令：RESP 值转换辅助 + KV/Hash/List/ZSet/Key/泛型命令。
 #include "redis_connection.h"
-#include "define/define.h"
 #include "redis_value.h"
-#include "log/log.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>
 #include <chrono>

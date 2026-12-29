@@ -1,8 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.misc;
+
 #include "middleware/redis/redis_config_loader.h"
 
-#include "misc/config_loader.h"
-#include "misc/config_value.h"
-#include "misc/util_string.h"
 
 namespace gb
 {

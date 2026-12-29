@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // ============================================================================
 // tests/unit/log/log_config_test.cpp — 日志配置解析与运行时级别单元测试
 //
@@ -10,8 +13,6 @@
 
 #include "common/config_fixture.h"
 
-#include "log/log.h"
-#include "log/log_config.h"
 
 #include <chrono>
 #include <filesystem>

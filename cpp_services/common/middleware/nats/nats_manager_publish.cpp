@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 发布与回复：原始字节 / protobuf 载荷。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {// ── 发布 ──────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+import gb.base.security;
+
 #include "common/test_common.h"
-#include "misc/md5.hpp"
-#include "security/credentials.h"
-#include "security/password_hasher.h"
 #include <argon2.h>
 #include <string>
 
@@ -35,7 +36,7 @@ TEST_CASE("password_hasher: 同一密码两次哈希因随机盐不同", "[unit]
 TEST_CASE("password_hasher: 兼容历史 MD5 并标记需要升级", "[unit][security]")
 {
     const std::string pwd    = "legacy-pass-1";
-    const std::string legacy = std::to_string(MD5::MD5Hash64(pwd.c_str()));
+    const std::string legacy = std::to_string(gb::md5::MD5Hash64(pwd.c_str()));
     REQUIRE(PasswordHasher::IsLegacyMd5(legacy));
     REQUIRE_FALSE(PasswordHasher::IsCurrentFormat(legacy));
 

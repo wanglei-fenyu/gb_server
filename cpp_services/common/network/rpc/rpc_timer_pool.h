@@ -1,10 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once
 #include <memory>
 #include <vector>
 #include <functional>
 #include <atomic>
-#include "define/def.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 
 namespace gb

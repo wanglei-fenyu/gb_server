@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.trace;
+
 #pragma once
 #include "network/asio_def.h"
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
@@ -10,7 +13,6 @@
 //   - ssl::rfc2818_verification   -> ssl::host_name_verification
 
 #include "utility.hpp"
-#include "observability/trace.h"
 #include <atomic>
 #include <functional>
 #include <iostream>

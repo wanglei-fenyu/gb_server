@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+
 #include "GameApp.h"
 #include "app/server_assembly_default.h"
 #include <memory>
@@ -6,8 +10,6 @@
 #include "game_protocol.h"
 
 #include "contracts/app_types.h"
-#include "log/log.h"
-#include "misc/config_loader.h"
 #include "contracts/runtime_config.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"

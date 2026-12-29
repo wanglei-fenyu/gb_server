@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "network/asio_def.h"
 #include "redis_pool.h"
 #include "network/io/process_io_context.h"
-#include "log/log.h"
 #include <mutex>
 
 RedisConnectionPool::RedisConnectionPool(Asio::io_context& io_ctx)

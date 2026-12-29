@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "game_nats_client.h"
 
 #include "game_protocol.h"
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "log/log.h"
 #include "middleware/nats/nats_manager.h"
 #include "contracts/nats_subject.h"
 #include "contracts/message_type.h"

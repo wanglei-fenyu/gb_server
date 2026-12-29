@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+
 // ============================================================================
 // tests/unit/config/config_value_test.cpp — 配置密钥注入解析单元测试
 //
@@ -8,7 +11,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/config_value.h"
 
 #include <chrono>
 #include <cstdlib>

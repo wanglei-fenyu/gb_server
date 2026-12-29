@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+import gb.base.misc;
+
 #pragma once
 // ============================================================================
 // server/db_server/auth_service.h — 账号/会话/玩家数据的业务逻辑（无 HTTP 依赖）
@@ -9,8 +13,6 @@
 #include "gateway_directory.h"
 #include "middleware/postgres/pg_connection_group.h"
 #include "middleware/redis/redis_pool.h"
-#include "misc/snowflake.h"
-#include "observability/metric_auth.h"
 
 #include <cstdint>
 #include <functional>

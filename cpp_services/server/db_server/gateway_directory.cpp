@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "gateway_directory.h"
 
 #include "group_ring.h"
-#include "log/log.h"
 #include "middleware/etcd/service_directory.h"
 #include "player_picker.h"
 

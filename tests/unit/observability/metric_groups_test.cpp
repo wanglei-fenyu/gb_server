@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/observability/metric_groups_test.cpp — 指标分组类单元测试
 //
@@ -8,10 +11,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "observability/metric_game.h"
-#include "observability/metric_gateway.h"
-#include "observability/metric_scene.h"
-#include "observability/metrics_facade.h"
 
 #include <string>
 #include <thread>

@@ -1,7 +1,20 @@
-#include "buffer.h"
-#include "tran_buf_pool.h"
-#include "log/net_log_help.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
 
+module gb.base.buffer;
+import gb.base.log.net;
 
 namespace gb
 {
@@ -318,7 +331,7 @@ bool WriteBuffer::Extend()
 {
 #undef min
     unsigned int current_factor = _buf_list.size() + _base_block_factor;
-    char*        block          = static_cast<char*>(TranBufPool::malloc(std::min(TRAN_BUF_BLOCK_MAX_FACTOR, current_factor)));
+    char*        block          = static_cast<char*>(TranBufPool::malloc(std::min(kTranBufBlockMaxFactor, current_factor)));
     if (block == NULL) return false;
     _buf_list.push_back(BufferHandle(block, TranBufPool::capacity(block)));
     _total_block_size += TranBufPool::block_size(block);

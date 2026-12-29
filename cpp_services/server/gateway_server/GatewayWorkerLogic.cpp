@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+
 #include "GatewayWorkerLogic.h"
 
 #include "gateway_state.h"
 
-#include "define/define.h"
 #include "network/asio_def.h"
-#include "log/log.h"
 
 namespace
 {

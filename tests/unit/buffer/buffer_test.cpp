@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/unit/buffer/buffer_test.cpp — ReadBuffer / WriteBuffer 单元测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "buffer/buffer.h"
 
 #include <memory>
 #include <string>

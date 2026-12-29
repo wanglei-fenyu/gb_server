@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 持久订阅：普通订阅、队列组订阅与统一入口。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {// ── 订阅 ────────────────────────────────────────────────────────

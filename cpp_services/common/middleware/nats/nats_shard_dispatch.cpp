@@ -1,7 +1,9 @@
-﻿#include "middleware/nats/nats_shard_dispatch.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.metrics;
 
-#include "log/log.h"
-#include "observability/metrics_facade.h"
+#include "middleware/nats/nats_shard_dispatch.h"
+
 
 namespace gb {void NatsShardHandlerTable::RegisterType(size_t   worker_index,
                                          uint32_t message_type,

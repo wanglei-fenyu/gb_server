@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+
 #pragma once
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "redis_config.h"
 #include "redis_value.h"
-#include "log/log.h"
 #include <hiredis/hiredis.h>
 #include <hiredis/async.h>
 #include <memory>

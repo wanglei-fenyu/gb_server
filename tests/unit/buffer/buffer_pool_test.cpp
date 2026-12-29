@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/unit/buffer/buffer_pool_test.cpp — TranBufPool 块布局与引用计数
 // ============================================================================
 #include "common/test_common.h"
 
-#include "buffer/tran_buf_pool.h"
 
 #include <cstring>
 #include <thread>

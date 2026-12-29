@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.log.net;
+
 #define CATCH_CONFIG_RUNNER
 
 // Catch2 必须先包含以识别 CATCH_CONFIG_RUNNER
 #include <catch2/catch_all.hpp>
 
-#include "log/log.h"
-#include "log/net_log_help.h"
 #include "lua/lua_runner.h"
 
 #include <spdlog/spdlog.h>

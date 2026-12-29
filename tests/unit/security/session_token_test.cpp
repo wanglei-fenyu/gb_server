@@ -1,6 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.security;
+
 #include "common/test_common.h"
-#include "security/crypto_util.h"
-#include "security/token.h"
 #include <string>
 
 using namespace gb::security;

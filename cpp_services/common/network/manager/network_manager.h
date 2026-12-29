@@ -1,19 +1,19 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
+import gb.base.misc;
+
 #pragma once 
-#include "define/def.h"
-#include "define/define.h"
 #include "network/io/session.h"
 #include "network/rpc/function.hpp"
-#include "log/log.h"
 #include "network/rpc/rpc_call.h"
 #include "network/rpc/rpc_reply.h"
 #include "network/rpc/rpc_function.hpp"
 #include "network/io/message_meta.h"
 #include "network/io/io_service_pool.h"
 #include "network/io/server.h"
-#include "buffer/buffer.h"
-#include "misc/md5.hpp"
 #include "worker/worker_executor.h"
-#include "misc/singleton.h"
 #include "network/router/router.h"
 #include "worker/sharding.h"
 #include <array>
@@ -70,7 +70,7 @@ public:
 		if (!call)
 			return;
 		Meta meta;
-		uint64_t method_key = MD5::MD5Hash64(method.c_str());
+		uint64_t method_key = gb::md5::MD5Hash64(method.c_str());
 		meta.method = method_key;
 		meta.mode = MsgMode::Request;
 		meta.user_unique_id = id;

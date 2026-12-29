@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #pragma once
-#include "log/log.h"
 #include "worker/thread_pool.h"
 #include <async_simple/coro/Lazy.h>
 #include "worker/worker_manager.h"

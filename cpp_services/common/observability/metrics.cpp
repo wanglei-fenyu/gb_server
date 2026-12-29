@@ -1,9 +1,19 @@
-#include "observability/metrics.h"
-
+module;
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <cstdio>
 #include <utility>
-#include <vector>
+
+module gb.base.metrics;
 
 namespace gb::metrics
 {

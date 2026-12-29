@@ -1,4 +1,7 @@
-﻿#pragma once
+﻿#include "gb_base_prelude.h"
+import gb.base.metrics;
+
+#pragma once
 // ============================================================================
 // server/game_server/game_tcp_handlers.h — gate↔game 专线 TCP 适配层（薄）
 //
@@ -14,7 +17,6 @@
 #include "game_state.h"
 #include "slice_resolver.h"
 #include "middleware/etcd/service_directory.h"
-#include "observability/metric_game.h"
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
 #include "contracts/message_catalog.h"

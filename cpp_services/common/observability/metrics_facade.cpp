@@ -1,7 +1,19 @@
-#include "observability/metrics_facade.h"
-
+module;
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <cstdio>
 #include <utility>
+
+module gb.base.metrics;
 
 namespace gb::metrics
 {

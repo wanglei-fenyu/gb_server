@@ -1,7 +1,20 @@
-#include "log/net_log_help.h"
-#include "compressed_stream.h"
-#include "gzip_stream.h"
-#include "block_wrappers.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+module gb.base.buffer;
+import gb.base.log.net;
 
 namespace gb
 {

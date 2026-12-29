@@ -1,13 +1,15 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.log;
+import gb.base.msgpack;
+
 #include "script.h"
 #include "register_script.h"
-#include "msgpack/msgpack.hpp"
 #include "network/io/session.h"
 #include "network/manager/network_manager.h"
-#include "log/log.h"
 #include "script/lua_log_source.h"
 #include "network/io/message_meta.h"
 #include <filesystem>
-#include "buffer/compressed_def.h"
 #include "network/rpc/register_rpc.h"
 using namespace gb;
 

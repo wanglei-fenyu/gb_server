@@ -1,16 +1,21 @@
-#include "log/log.h"
-#include "log/log_config.h"
-#include "misc/util_string.h"
-
-#include "misc/config_loader.h"
-
+module;
+#include "gb_base_prelude.h"
+#include <spdlog/spdlog.h>
+#include <cstddef>
+#include <memory>
+#include <source_location>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
-#include <string>
-#include <string_view>
+
+module gb.base.log;
+import gb.base.config;
+import gb.base.misc;
 
 namespace gb::logcfg
 {

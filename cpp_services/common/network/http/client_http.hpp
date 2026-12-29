@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.trace;
+
 #pragma once
 #include "network/asio_def.h"
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
@@ -5,7 +8,6 @@
 
 #include "utility.hpp"
 #include "http_coro.h"
-#include "observability/trace.h"
 #include <limits>
 #include <mutex>
 #include <random>

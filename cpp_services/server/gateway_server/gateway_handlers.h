@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/gateway_handlers.h — gate 消息适配层（薄）
@@ -9,7 +12,6 @@
 // 回 pong 只做一次 Send，不查库、不查花名册，走最轻量路径。
 // ============================================================================
 #include "game_link_manager.h"
-#include "observability/metric_gateway.h"
 #include "gateway_route.h"
 #include "gateway_state.h"
 

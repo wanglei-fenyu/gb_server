@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // Watch 监听：注册、前缀监听、取消与事件填充。
-#include "log/log.h"
 #include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 注册辅助：全局 IO 上下文、连接池、配置解析与 Lua 值转换。
-#include "log/log.h"
 #include "network/asio_def.h"
 #include "register_redis_internal.h"
 

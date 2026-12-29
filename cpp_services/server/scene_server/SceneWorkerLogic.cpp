@@ -1,6 +1,8 @@
-﻿#include "SceneWorkerLogic.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
 
-#include "log/log.h"
+#include "SceneWorkerLogic.h"
+
 
 #include <utility>
 

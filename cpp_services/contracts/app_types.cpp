@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+
 #include "contracts/app_types.h"
-#include "misc/config_loader.h"
-#include "log/log.h"
 
 AppTypeMgr::AppTypeMgr()
 {

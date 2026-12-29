@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/env_file_test.cpp — .env 文本解析细粒度边界
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/env_file.h"
 
 #include <fstream>
 #include <string>

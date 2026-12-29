@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+
 // 协程接口：查询/执行与事务（基于异步管道）。
 #include "pg_connection.h"
-#include "define/define.h"
 #include "network/asio_def.h"
-#include "log/log.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
 #include <algorithm>

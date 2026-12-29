@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+import gb.base.log;
+
 #include "GatewayApp.h"
 #include "app/server_assembly_default.h"
 #include <memory>
 
 #include "contracts/app_types.h"
-#include "log/log.h"
-#include "misc/config_loader.h"
 #include "contracts/runtime_config.h"
 #include "worker/worker_manager.h"
 

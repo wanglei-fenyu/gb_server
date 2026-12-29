@@ -1,14 +1,16 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.timer;
+import gb.base.trace;
+
 // NatsManager 内部实现共享定义（仅 nats_manager*.cpp 使用，不对外暴露）。
 #pragma once
 #include "middleware/nats/nats_manager.h"
 #include "middleware/nats/nats_shard_dispatch.h"
-#include "log/log.h"
 #include "network/manager/network_manager.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include "worker/worker_manager.h"
 #include "worker/worker.h"
-#include "timer/timer_manager.h"
 #include <nats/nats.h>
 #include <async_simple/coro/FutureAwaiter.h>
 #include <cstring>

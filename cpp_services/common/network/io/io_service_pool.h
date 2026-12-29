@@ -1,6 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once 
-#include "define/def.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 #include <functional>
 #include <concurrentqueue.h>

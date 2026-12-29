@@ -1,6 +1,8 @@
-﻿#include "router.h"
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+
+#include "router.h"
 #include "worker/worker_manager.h"
-#include "log/log.h"
 
 namespace gb
 {

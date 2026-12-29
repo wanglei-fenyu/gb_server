@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // 进程级分片订阅：槽位登记、编号登记与统一激活。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {// ── 进程级分片订阅 ───────────────────────────────────────────────

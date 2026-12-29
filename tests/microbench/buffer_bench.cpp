@@ -1,12 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/microbench/buffer_bench.cpp — 缓冲与压缩微基准
 // ============================================================================
 #include "common/test_common.h"
 #include "common/bench_util.h"
 
-#include "buffer/buffer.h"
-#include "buffer/block_wrappers.h"
-#include "buffer/compressed_stream.h"
 
 #include <memory>
 #include <string>

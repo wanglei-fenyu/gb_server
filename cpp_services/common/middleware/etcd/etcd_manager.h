@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.misc;
+
 #pragma once
-#include "misc/singleton.h"
 #include "worker/worker_executor.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 #include <async_simple/coro/Lazy.h>
 #include <atomic>

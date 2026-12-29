@@ -1,12 +1,13 @@
-﻿#pragma once
+﻿#include "gb_base_prelude.h"
+import gb.base.ctrl;
+import gb.base.log;
+
+#pragma once
 #include "contracts/app_types.h"
 #include <memory>
 #include <chrono>
 #include <atomic>
 #include <functional>
-#include "ctrl/shutdown.h"
-#include "ctrl/signal_handler.h"
-#include "log/log.h"
 
 namespace gb
 {

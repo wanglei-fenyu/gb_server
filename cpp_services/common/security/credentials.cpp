@@ -1,4 +1,11 @@
-#include "security/credentials.h"
+module;
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+
+module gb.base.security;
 
 namespace gb::security
 {

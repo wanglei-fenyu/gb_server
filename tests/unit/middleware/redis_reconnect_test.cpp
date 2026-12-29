@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/middleware/redis_reconnect_test.cpp — Redis 连接级自动重连测试
 //
@@ -9,10 +13,8 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "middleware/redis/redis_connection.h"
-#include "observability/metrics.h"
 
 #include <atomic>
 #include <condition_variable>

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 #pragma once
-#include "define/define.h"
 #include "network/asio_def.h"
 #include "db_connection.h"
 #include "db_config.h"

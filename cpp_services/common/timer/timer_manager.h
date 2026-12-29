@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.timer;
+
 #pragma once
-#include "timer.h"
 #include <queue>
 #include <unordered_map>
 #include <memory>

@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "network/asio_def.h"
 #include "rpc_timer_pool.h"
-#include "log/log.h"
 
 namespace gb
 {

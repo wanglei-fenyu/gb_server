@@ -1,4 +1,8 @@
-﻿// ============================================================================
+﻿#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.trace;
+
+// ============================================================================
 // tests/unit/observability/trace_test.cpp — trace_id 上下文、日志前缀与传播单元测试
 //
 // 覆盖：
@@ -12,10 +16,8 @@
 #include "network/asio_def.h"
 #include "common/test_common.h"
 
-#include "log/log.h"
 #include "network/http/server_http.hpp"
 #include "network/http/client_http.hpp"
-#include "observability/trace.h"
 
 #include <spdlog/sinks/base_sink.h>
 

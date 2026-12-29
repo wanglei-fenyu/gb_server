@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+
 // 协程接口：回调到 Lazy<T> 的桥接 + 各 CoXxx 命令。
 #include "redis_connection.h"
-#include "define/define.h"
 #include "redis_value.h"
-#include "log/log.h"
-#include "observability/metrics_facade.h"
-#include "observability/trace.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>
 #include <chrono>

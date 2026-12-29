@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "game_login_service.h"
 
-#include "log/log.h"
 
 namespace gb::game
 {

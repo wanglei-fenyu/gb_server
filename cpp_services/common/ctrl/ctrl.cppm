@@ -1,11 +1,22 @@
-#pragma once
+// ============================================================================
+// gb.base.ctrl — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：ctrl/shutdown.h, ctrl/signal_handler.h
+// ============================================================================
+module;
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <chrono>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+#endif
 
+export module gb.base.ctrl;
+export {
 namespace gb
 {
 
@@ -84,3 +95,46 @@ private:
 using ShutdownManagerPtr = std::shared_ptr<ShutdownManager>;
 
 } // namespace gb
+
+#ifdef _WIN32
+#else
+#endif
+
+namespace gb
+{
+
+class SignalHandler
+{
+public:
+    enum class SignalType
+    {
+        SigInt,
+        SigTerm,
+    };
+
+    using SignalCallback = std::function<void(SignalType)>;
+
+public:
+    SignalHandler() = default;
+    ~SignalHandler();
+
+    bool Initialize(SignalCallback callback);
+    void Cleanup();
+
+    static bool IsSignalReceived();
+
+private:
+#ifdef _WIN32
+    static BOOL WINAPI ConsoleCtrlHandler(DWORD ctrl_type);
+#else
+    static void HandleSignal(int signal_num);
+#endif
+
+private:
+    static std::atomic<bool> signal_received_;
+    static std::atomic<bool> initialized_;
+    static SignalCallback callback_;
+};
+
+}
+} // export

@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 // ============================================================================
 // tests/unit/buffer/buffer_handle_test.cpp — BufferHandle 联合字段布局
 // ============================================================================
 #include "common/test_common.h"
 
-#include "buffer/buffer_handle.h"
 
 #include <cstring>
 

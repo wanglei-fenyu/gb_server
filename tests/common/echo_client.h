@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+
 #pragma once
 #include "network/asio_def.h"
 // ============================================================================
@@ -10,7 +13,6 @@
 
 #include "common/test_common.h"
 
-#include "buffer/buffer.h"
 #include "network/io/message_meta.h"
 #include "network/message_stream/message_stream.h"
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "gb_base_prelude.h"
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
 
@@ -9,10 +10,11 @@
 #include <string>
 #include <vector>
 
-#include <openssl/buffer.h>
 #include <openssl/evp.h>
 #include <openssl/md5.h>
 #include <openssl/sha.h>
+
+import gb.base.buffer;
 
 namespace gb::http {
 

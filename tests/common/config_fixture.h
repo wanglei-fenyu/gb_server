@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.config;
+
 #pragma once
 // ============================================================================
 // tests/common/config_fixture.h — 统一配置体系的测试夹具
@@ -7,7 +10,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/config_loader.h"
 
 #include <chrono>
 #include <filesystem>

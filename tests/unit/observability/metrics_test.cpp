@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+
 // ============================================================================
 // tests/unit/observability/metrics_test.cpp — 轻量指标注册表单元测试
 //
@@ -6,7 +9,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "observability/metrics.h"
 
 #include <string>
 #include <thread>

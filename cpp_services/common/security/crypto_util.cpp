@@ -1,9 +1,16 @@
-#include "security/crypto_util.h"
+module;
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <unordered_map>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <array>
 #include <cstdio>
+
+module gb.base.security;
 
 namespace gb::security
 {

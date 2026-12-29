@@ -1,22 +1,29 @@
-#pragma once
-
-#include <vector>
-#include <string>
-#include <set>
-#include <map>
-#include <list>
+// ============================================================================
+// gb.base.msgpack — 由 gb_base 原头文件合并而来（S4 模块化）
+// 源：msgpack/msgpack.hpp
+// ============================================================================
+module;
+#include <sol/sol.hpp>
+#include <math.h>
 #include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <list>
+#include <map>
+#include <set>
+#include <string>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
-#include <math.h>
-#include <chrono>
-#include <type_traits>
-#include <cstring>   // 用于 memcpy
+#include <utility>
+#include <vector>
 
-#include <sol/sol.hpp>
-#include "define/def.h"
-#include "define/define.h"
-
+export module gb.base.msgpack;
+export {
 #ifdef WIN32
 #ifdef max
 #undef max
@@ -60,7 +67,7 @@ struct UnpackerErrorCategory : public std::error_category
     }
 };
 
-static const UnpackerErrorCategory sUnpackerErrorCategory{};
+inline const UnpackerErrorCategory sUnpackerErrorCategory{};
 
 inline std::error_code make_error_code(UnPackErrorType error_type)
 {
@@ -68,14 +75,6 @@ inline std::error_code make_error_code(UnPackErrorType error_type)
     return ec;
 }
 
-}
-
-namespace std
-{
-    template <>
-    struct is_error_code_enum<gb::msgpack::UnPackErrorType> : public true_type
-    {
-    };
 }
 
 namespace gb::msgpack {enum class format_t : uint8_t
@@ -1289,7 +1288,7 @@ private:
                 }
                 else
                 {
-                    ec = UnPackErrorType::eOutRange;
+                    ec = make_error_code(UnPackErrorType::eOutRange);
                 }
             }
             else
@@ -1777,3 +1776,4 @@ sol::variadic_args unpack(sol::state_view &state, const std::vector<uint8_t> &da
 sol::variadic_args unpack(sol::state_view &state, const std::vector<uint8_t> &data);
 
 }
+} // export

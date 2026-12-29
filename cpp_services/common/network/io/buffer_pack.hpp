@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.msgpack;
+
 #pragma once
-#include "buffer/buffer.h"
-#include "msgpack/msgpack.hpp"
 #include <google/protobuf/message.h>
 namespace gb
 {

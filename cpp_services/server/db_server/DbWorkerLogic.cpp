@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "DbWorkerLogic.h"
 
-#include "log/log.h"
 
 int DbWorkerLogic::OnStartup()
 {

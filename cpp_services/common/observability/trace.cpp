@@ -1,8 +1,16 @@
-#include "observability/trace.h"
-#include "security/crypto_util.h"
-
+module;
+#include "gb_base_prelude.h"
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 #include <cctype>
 #include <random>
+
+module gb.base.trace;
+import gb.base.security;
 
 namespace gb::trace
 {

@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.define;
+
 // 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
 #include "redis_connection.h"
-#include "define/define.h"
 #include "network/asio_def.h"
 
 #include <algorithm>

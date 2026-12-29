@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.base.misc;
+
 // ============================================================================
 // tests/unit/misc/snowflake_test.cpp — 雪花 ID 位域 / 唯一性 / 时钟回拨
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/snowflake.h"
 
 #include <cstdint>
 #include <mutex>

@@ -1,11 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+import gb.base.security;
+
 #include "auth_service.h"
 
 #include "contracts/app_types.h"
 #include "middleware/postgres/db_result.h"
 #include "middleware/postgres/db_value.h"
-#include "security/password_hasher.h"
-#include "security/token.h"
-#include "log/log.h"
 
 #include <utility>
 #include <vector>

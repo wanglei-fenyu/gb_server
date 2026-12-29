@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 #include "GatewayApp.h"
-#include "log/log.h"
 
 int main(int argc, char* argv[])
 {

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.base.log;
+
 // nats.c 回调：订阅消息与 inbox 响应（在 nats.c IO 线程触发）。
-#include "log/log.h"
 #include "nats_manager_internal.h"
 
 namespace gb {// ══════════════════════════════════════════════════════════════════════

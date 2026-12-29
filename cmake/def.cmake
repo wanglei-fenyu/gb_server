@@ -6,6 +6,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)  # 防止使用c++20之下的编译器
 set(CMAKE_CXX_EXTENSIONS OFF)        # 禁止使用编译器的扩展
 
+# C++20 Modules（S4 起 gb_base 使用 CXX_MODULES 文件集；其余 target 的 import 也需扫描）
+cmake_policy(SET CMP0155 NEW)
+set(CMAKE_CXX_SCAN_FOR_MODULES ON)
+
 set(CMAKE_VERBOSE_MAKEFILE ON)
 set(CMAKE_CONFIGURATION_TYPES "debug;release") # 限定构建模式 统一跨平台大小写
 set(CMAKE_POSITION_INDEPENDENT_CODE OFF)

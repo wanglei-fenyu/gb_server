@@ -1,12 +1,14 @@
+#include "gb_base_prelude.h"
+import gb.base.metrics;
+import gb.base.security;
+
 #pragma once
 #include "app/server_app.h"
 #include "network/http/server_http.hpp"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/redis/redis_pool.h"
 #include "pg_cluster.h"
-#include "security/rate_limiter.h"
 #include "auth_service.h"
-#include "observability/metric_auth.h"
 #include "gateway_directory.h"
 #include "group_ring.h"
 #include "route_store.h"

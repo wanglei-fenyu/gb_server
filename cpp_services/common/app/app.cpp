@@ -1,16 +1,16 @@
-#include "log/log.h"
+#include "gb_base_prelude.h"
+import gb.base.ctrl;
+import gb.base.define;
+import gb.base.log;
+import gb.base.misc;
+
 #include "app.h"
-#include "define/def.h"
 #include "worker/worker_manager.h"
-#include "ctrl/signal_handler.h"
-#include "ctrl/shutdown.h"
 #include "network/io/io_service_pool.h"
 #include "network/manager/network_manager.h"
 #include "worker/thread_pool_scheduler.h"
 #include <thread>
 #include <cstdio>
-#include "misc/res_path.h"
-#include "log/log_config.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN

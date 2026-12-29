@@ -1,5 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.base.buffer;
+import gb.base.log;
+
 #pragma once
-#include "buffer/compressed_def.h"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -7,7 +10,6 @@
 #include <string>
 #include <string_view>
 #include <google/protobuf/io/zero_copy_stream_impl.h>
-#include "log/log.h"
 
 namespace gb
 {
