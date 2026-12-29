@@ -1,7 +1,7 @@
 #include "game_protocol.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 
 namespace gb::game
 {

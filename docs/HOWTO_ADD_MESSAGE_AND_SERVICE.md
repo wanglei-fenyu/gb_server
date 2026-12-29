@@ -43,7 +43,7 @@
 - 填错了服务**直接启动失败**，不会静默出错，这是好事；
 - 规矩只有一条：**编号只增不改、不复用**。废弃的消息别删掉，标 `deprecated: true` 留着当墓碑，不然老客户端发来的旧编号会被新代码错解。
 
-> 顺带一提：`cpp_services/common/network/router/message_type.h` 里还能看到 `10000 / 20000 / 30000` 这些老编号（AI、寻路、HTTP），那是早期预留，现在新加消息**别往那几个数字上填**，按总账本的段位公式来。
+> 顺带一提：`cpp_services/contracts/message_type.h` 里还能看到 `10000 / 20000 / 30000` 这些老编号（AI、寻路、HTTP），那是早期预留，现在新加消息**别往那几个数字上填**，按总账本的段位公式来。
 
 ---
 
@@ -70,7 +70,7 @@
 
 **第 2 步：C++ 枚举同步加一行**
 
-打开 `cpp_services/common/network/router/message_type.h`：
+打开 `cpp_services/contracts/message_type.h`：
 
 ```cpp
 MT_Player_Bag_Get = 31,
@@ -141,7 +141,7 @@ bash resource/proto/proto.sh
 | 文件 | 改什么 | 什么时候必须改 |
 |---|---|---|
 | `resource/config/message_ids.yml` | 加一行编号 + 路由规则 | **每次都要** |
-| `cpp_services/common/network/router/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
+| `cpp_services/contracts/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
 | `go_services/internal/common/msgids/msgids.go` | 加 `TypeXxx = 编号` | Go 用到就要 |
 | `go_services/internal/common/msgids/msgids_test.go` | 清单对照表补一条 | 加了 Go 常量时 |
 | `resource/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
@@ -180,7 +180,7 @@ bash resource/proto/proto.sh
 
 **第 1 步：登记 APP_TYPE 编号**
 
-- `cpp_services/common/app/types.h`：加 `APP_PAY = 8`（假设新服务叫 pay），并把 `APP_MAX = APP_PAY`；
+- `cpp_services/contracts/app_types.h`：加 `APP_PAY = 8`（假设新服务叫 pay），并把 `APP_MAX = APP_PAY`；
 - `cpp_services/common/app/types.cpp`：在 `AppTypeMgr` 构造函数里加 `_names.insert(std::make_pair(APP_PAY, "pay"));`；
 - `go_services/internal/common/appconst/app_type.go`：加 `AppPay = 8`，并把 `AppMax = AppPay`。
 
@@ -233,7 +233,7 @@ worker:
   - { segment: 8, index: 1, name: pay_create_order, proto: PayCreateOrderReq, transport: nats, app: pay, subject: gb.pay.cmd.create_order }
   ```
   同段位的 `transport / app / subject / group_scoped` 要保持一致；
-- `cpp_services/common/network/router/message_type.h` 加 `MT_Segment_Pay_Begin = 80000` 和 `MT_Pay_CreateOrder = 80001`；
+- `cpp_services/contracts/message_type.h` 加 `MT_Segment_Pay_Begin = 80000` 和 `MT_Pay_CreateOrder = 80001`；
 - `go_services/internal/common/msgids/msgids.go` 加 `SegmentPay = 8`、`TypePayCreateOrder = 80001`，以及主题常量 `SubjectPayCreateOrder = "gb.pay.cmd.create_order"`；
 - 如果使用新的 subject 命名形态，同步 `tests/fixtures/nats_subjects.yml`。
 

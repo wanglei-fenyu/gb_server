@@ -1,12 +1,14 @@
 #include "GameApp.h"
+#include "app/server_assembly_default.h"
+#include <memory>
 
 #include "game_player_data.h"
 #include "game_protocol.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "log/log.h"
 #include "misc/config_loader.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
 #include "middleware/mongodb/mongo_manager.h"
@@ -19,6 +21,9 @@
 GameApp::GameApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {
+    // 显式装配中间件连接/注册/释放（实现位于 gb_assembly）：
+    // ServerApp 本身不再隐式依赖任何 middleware。
+    SetAssembly(std::make_unique<gb::assembly::DefaultServerAssembly>());
 }
 
 std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,

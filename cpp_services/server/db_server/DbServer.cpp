@@ -1,7 +1,9 @@
 #include "log/log.h"
+#include "app/server_assembly_default.h"
+#include <memory>
 #include "network/asio_def.h"
 #include "DbServer.h"
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "misc/config_value.h"
 #include "misc/res_path.h"
 #include "misc/util_string.h"
@@ -193,6 +195,9 @@ bool LoadDbConfig(gb::DbConfig& cfg, std::string& schema, std::string& sql_dir,
 DbServer::DbServer(int argc, char* argv[])
     : ServerApp(argc, argv)
 {
+    // 显式装配中间件连接/注册/释放（实现位于 gb_assembly）：
+    // ServerApp 本身不再隐式依赖任何 middleware。
+    SetAssembly(std::make_unique<gb::assembly::DefaultServerAssembly>());
 }
 
 int DbServer::OnServerInit()

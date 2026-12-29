@@ -8,7 +8,7 @@
 #include "network/router/lock_free_route_table.h"
 #include "network/router/route_table.h"
 #include "network/router/router.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 #include "network/io/message_meta.h"
 #include "network/rpc/rpc_call.h"
 #include "worker/worker_manager.h"
@@ -151,22 +151,22 @@ TEST_CASE("route: 默认 resolver 返回 SWT_Normal", "[unit][route][routetable]
     RouteTable table;
     // 未设置 resolver → 默认返回 SWT_Normal
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10000)) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(99999)) == SWT_Normal);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<uint32_t>(10000)) == SWT_Normal);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<uint32_t>(99999)) == SWT_Normal);
 }
 
 TEST_CASE("route: 自定义 resolver 映射消息类型", "[unit][route][routetable]")
 {
     RouteTable table;
-    table.SetServiceTypeResolver([](MessageType type) -> ServiceWorkerType {
+    table.SetServiceTypeResolver([](uint32_t type) -> ServiceWorkerType {
         if (type >= 10000 && type < 20000) return SWT_AI;
         if (type >= 20000 && type < 30000) return SWT_Navigation;
         return SWT_Normal;
     });
 
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10001)) == SWT_AI);
-    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(20001)) == SWT_Navigation);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<uint32_t>(10001)) == SWT_AI);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<uint32_t>(20001)) == SWT_Navigation);
 }
 
 TEST_CASE("route: RegisterWorker + GetWorker 一对一", "[unit][route][routetable]")
@@ -221,14 +221,14 @@ TEST_CASE("route: GetWorkerRef zero-copy after freeze", "[unit][route][routetabl
 TEST_CASE("route: ResolveServiceWorkerType frozen path", "[unit][route][routetable]")
 {
     RouteTable table;
-    table.SetServiceTypeResolver([](MessageType type) -> ServiceWorkerType {
+    table.SetServiceTypeResolver([](uint32_t type) -> ServiceWorkerType {
         if (type >= 10000 && type < 20000) return SWT_AI;
         return SWT_Normal;
     });
     table.Freeze();
 
     REQUIRE(table.ResolveServiceWorkerType(MT_Login) == SWT_Normal);
-    REQUIRE(table.ResolveServiceWorkerType(static_cast<MessageType>(10001)) == SWT_AI);
+    REQUIRE(table.ResolveServiceWorkerType(static_cast<uint32_t>(10001)) == SWT_AI);
 }
 
 // ============================================================

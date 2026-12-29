@@ -17,7 +17,7 @@
 #include "observability/metric_game.h"
 #include "network/io/message_meta.h"
 #include "network/io/session.h"
-#include "network/router/message_catalog.h"
+#include "contracts/message_catalog.h"
 
 #include <cstdint>
 #include <memory>

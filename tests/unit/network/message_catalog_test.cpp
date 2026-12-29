@@ -6,7 +6,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/router/message_catalog.h"
+#include "contracts/message_catalog.h"
 
 #include <filesystem>
 #include <fstream>

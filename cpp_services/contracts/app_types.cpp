@@ -1,4 +1,4 @@
-#include "types.h"
+#include "contracts/app_types.h"
 #include "misc/config_loader.h"
 #include "log/log.h"
 

@@ -138,7 +138,7 @@ Stateless 走 `key % N`、Stateful 查实体路由表、`player_id == 0` 落主�
 带类型的 `Subscribe<Proto>` / `QueueSubscribe<Proto>` 只是多了一步自动解码，规则一样。
 subject 构造器在：
 
-- C++：`cpp_services/common/misc/nats_subject.h/.cpp`（命名空间 `gb::nats`）
+- C++：`cpp_services/contracts/nats_subject.h/.cpp`（命名空间 `gb::nats`）
 - Go：`go_services/internal/common/msgids/nats_subject.go`
 
 ## 4. 两个容易踩的变化
@@ -279,7 +279,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
    - Go NATS：`Dispatcher.Register(type, handler)`（一个主题多个编号）；
    - Go HTTP：按路径注册 handler，调用 `Call` 时带上 `msgids.TypeXxx`，不要传 0。
 4. 对应的 C++ / Go 常量表若由清单生成则不用手改；当前仍需同步
-   `cpp_services/common/network/router/message_type.h` 与 `go_services/internal/common/msgids/msgids.go`。
+   `cpp_services/contracts/message_type.h` 与 `go_services/internal/common/msgids/msgids.go`。
 
 `message_ids.yml` 是编号与段位路由的唯一事实源：`message_stride` 只在它一份，
 `virtual_nodes` 只在 `config.yml` 一份（一致性 hash 的静态精度系数，不随 etcd 在线实例变化）。
@@ -287,7 +287,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 
 ## 9. 相关文件与测试
 
-- `cpp_services/common/misc/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
+- `cpp_services/contracts/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
 - 共享契约：`tests/fixtures/nats_subjects.yml`（`subjects` / `queues` / `subscribes` / `invalid` 四段，订阅端通配形态也在其中）
 - 多 Worker：`cpp_services/common/worker/sharding.h`、`cpp_services/common/network/router/router.*`、`cpp_services/common/network/manager/network_manager.cpp`、

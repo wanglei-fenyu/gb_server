@@ -1,5 +1,5 @@
-#include "misc/runtime_config.h"
-#include "misc/nats_subject.h"
+#include "contracts/runtime_config.h"
+#include "contracts/nats_subject.h"
 
 #include <yaml-cpp/yaml.h>
 

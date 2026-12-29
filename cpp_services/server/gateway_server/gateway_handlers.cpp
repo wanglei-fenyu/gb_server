@@ -4,9 +4,9 @@
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
-#include "misc/nats_subject.h"
+#include "contracts/nats_subject.h"
 #include "network/manager/network_manager.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 
 #include <utility>
 #include <vector>

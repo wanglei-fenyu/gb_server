@@ -8,8 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
-#include "network/rpc/executor.h"
-#include "network/rpc/rpc_call.h"
+#include "worker/worker_executor.h"
 #include "worker/worker_manager.h"
 
 namespace gb
@@ -297,12 +296,12 @@ uint32_t Worker::AllocRpcSeq()
     return rpc_seq_counter_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void Worker::StorePendingRpc(uint32_t local_seq, RpcCallPtr call)
+void Worker::StorePendingRpc(uint32_t local_seq, std::shared_ptr<void> call)
 {
     pending_rpcs_[local_seq] = std::move(call);
 }
 
-RpcCallPtr Worker::TakePendingRpc(uint32_t local_seq)
+std::shared_ptr<void> Worker::TakePendingRpc(uint32_t local_seq)
 {
     auto it = pending_rpcs_.find(local_seq);
     if (it == pending_rpcs_.end())

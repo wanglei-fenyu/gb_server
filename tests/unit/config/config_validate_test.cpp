@@ -7,7 +7,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "common/config_fixture.h"
 #include "misc/util_string.h"
 

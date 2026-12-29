@@ -1,6 +1,6 @@
 #include "auth_service.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "middleware/postgres/db_result.h"
 #include "middleware/postgres/db_value.h"
 #include "security/password_hasher.h"

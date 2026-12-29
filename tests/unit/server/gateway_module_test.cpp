@@ -15,9 +15,9 @@
 
 #include "middleware/etcd/service_registry.h"
 
-#include "network/router/message_catalog.h"
-#include "misc/runtime_config.h"
-#include "app/types.h"
+#include "contracts/message_catalog.h"
+#include "contracts/runtime_config.h"
+#include "contracts/app_types.h"
 
 #include <filesystem>
 #include <fstream>

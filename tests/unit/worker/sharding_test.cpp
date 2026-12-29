@@ -6,7 +6,7 @@
 #include "common/test_common.h"
 
 #include "network/manager/network_manager.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 #include "network/router/router.h"
 #include "misc/md5.hpp"
 #include "worker/sharding.h"

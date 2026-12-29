@@ -137,6 +137,20 @@ common 侧 10 个库 + 1 个 proto 生成库：
 - 其他宏：`NAMESPACE_BEGIN/END` → 直接写 `namespace`；`NON_COPYABLE(T)` → 类内显式 `= delete`；`MY_DEBUG_MODE` → `gb::kMyDebugMode`；`asio_bind`/`_(N)` → `std::bind`/`std::placeholders::_N`；`REGISTER_PACKER`/`PACKER_BASE`（msgpack 自定义类型）→ 显式实现 `MsgPackBase::pack/unpack`；`CHRONO_*` → `gb::time_detail::ToSeconds/ToMicroseconds`（`misc/timer_help.h`）；`engine_*` 平台宏（未使用）删除。
 - 宏治理暴露的既有测试失效（见 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) S2 行）：修复 `PendingReplyTable::Expire` TTL 边界与 `ServiceDirectory::Stop` 快照清理两个实现问题，并修正 4 处过时测试断言。
 
+**S3 实际落点**（契约外迁、ServerApp 去装配、三组环解除）：
+
+- 新增 `cpp_services/contracts/` 与 `gb_contracts` target（只依赖 `gb_base`）：`message_type.h`、`message_catalog.*`、`nats_subject.*`、`runtime_config.*`（原 `misc/`）、`app_types.*`（原 `app/types.*`）。仓库内第一方 include 统一改为 `contracts/...`；`gb_base` 不再引用契约或上层头，`gb_net`/`gb_script` 也不引用 contracts。
+- `Router`/`RouteTable` 接口中的消息编号统一为 `uint32_t`（`SetServiceTypeResolver`、`SetRouteKeySelector`、`SetWorkerIndexSelector`、`GetServiceExecutor` 等），`router.h`/`route_table.h` 不再 include `message_type.h`；`MessageType` 枚举作为协议常量保留在 `contracts/message_type.h` 供服务/测试直接使用；`register_http.h` 仅在实现内部引用 `MT_Http`。
+- 破环：
+  - `network/router/service_worker_type.h` → `worker/service_worker_type.h`，`worker` 不再 include `network/router/*`（router → worker 单向）。
+  - `network/rpc/executor.h` → `worker/worker_executor.h`（`WorkerExecutor`/`GbAsyncExecutor` 本就是 Worker 执行抽象）；`Worker` 的挂起 RPC 表改为 `std::shared_ptr<void>` 类型擦除（`network_manager.cpp`/`rpc_call.cpp` 在 rpc 侧转回 `RpcCall`），`worker.cpp` 不再 include rpc 头（rpc → worker 单向）。
+  - `io_service_pool.h/.cpp` 删除未使用的 `script/script.h`/`script/register_script.h` 包含；`io_service_pool.*` 与 `process_io_context.*`（从 `misc/` 移到 `network/io/`）归 `gb_net`，`gb_net` 只链接 `gb_base`，`net ↔ runtime` 静态库环消除。
+  - `gb_mw_redis`/`gb_mw_postgres` 仅依赖 `base + net`（`ProcessIoContext` 在 net）；`gb_mw_nats`/`gb_mw_etcd` 仍依赖 `gb_runtime`（分片调度/回调投递直接使用 `WorkerManager`/`WorkerExecutor`），留待 S6 改为注入异步执行器，当前 target 图无环。
+- `ServerApp` 去装配：`app/server_assembly.h` 定义 `gb::ServerAssembly` 生命周期钩子（`OnPreInit`/`OnServicesReady`/`OnWorkersStarted`/`OnStopEndpoints`/`OnRelease`/`Registry`）；`server_app.cpp` 归 `gb_runtime`，不再 include 任何 middleware；原中间件代码原样移到 `gb_assembly` 的 `app/server_assembly_default.{h,cpp}`；4 个服务 App 构造函数显式 `SetAssembly(std::make_unique<gb::assembly::DefaultServerAssembly>())`；`ServerApp::Registry()` 委托装配钩子（`GameApp` 的 etcd 负载上报调用方式不变）。
+- `observability/admin_server.*`、`admin_config.*` 从 `gb_assembly` 归 `gb_runtime`（只依赖 base/net/runtime）；`script/lua_reload` 与消息清单加载仍在 runtime。
+- 与 §5.3 的差异：`io_service_pool` 归 `gb_net` 而非 `gb_runtime`（net 公共头暴露 `IoServicePoolPtr`，放 runtime 会保留环）；`MessageCatalog` 仍由 `ServerApp::BootstrapConfig()` 加载（runtime → contracts，而非上移 assembly）。
+- 依赖方向：`base ← contracts / script / net ← runtime ← mw(nats/etcd 临时) ← assembly`，target 级依赖图无环。
+
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：

@@ -3,7 +3,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 
 TEST_CASE("app types: APP_TYPE 连续且与端口分块槽位一致", "[unit][app]")
 {

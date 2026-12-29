@@ -3,8 +3,8 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/router/service_worker_type.h"
-#include "network/router/message_type.h"
+#include "worker/service_worker_type.h"
+#include "contracts/message_type.h"
 
 #include <cstdint>
 

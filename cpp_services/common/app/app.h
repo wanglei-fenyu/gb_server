@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "types.h"
+#include "contracts/app_types.h"
 #include <memory>
 #include <chrono>
 #include <atomic>

@@ -9,8 +9,8 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/runtime_config.h"
-#include "network/router/message_catalog.h"
+#include "contracts/runtime_config.h"
+#include "contracts/message_catalog.h"
 
 #include <filesystem>
 #include <fstream>

@@ -1,4 +1,4 @@
-#include "misc/nats_subject.h"
+#include "contracts/nats_subject.h"
 
 #include <charconv>
 #include <string_view>

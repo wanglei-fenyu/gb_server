@@ -3,7 +3,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/process_io_context.h"
+#include "network/io/process_io_context.h"
 
 TEST_CASE("process_io_context: 未注册时 HasPool/TryGet 与 Clear 幂等", "[unit][ioctx]")
 {

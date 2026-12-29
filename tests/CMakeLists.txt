@@ -53,6 +53,7 @@ target_sources(${TARGET_NAME} PRIVATE
 # ========== 包含目录 ==========
 target_include_directories(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/cpp_services/common
+    ${CMAKE_SOURCE_DIR}/cpp_services
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server

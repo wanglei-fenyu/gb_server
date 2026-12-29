@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// common/network/router/message_catalog.h — 消息编号清单（唯一事实来源的 C++ 视图）
+// contracts/message_catalog.h — 消息编号清单（唯一事实来源的 C++ 视图）
 //
 // 与 resource/config/message_ids.yml、Go 侧 internal/common/msgids 语义一致：
 //   type = segment * message_stride + index

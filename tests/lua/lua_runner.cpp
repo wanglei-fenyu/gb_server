@@ -2,7 +2,7 @@
 
 #include "log/log.h"
 #include "misc/env_file.h"
-#include "misc/process_io_context.h"
+#include "network/io/process_io_context.h"
 #include "middleware/etcd/etcd_manager.h"
 #include "middleware/nats/nats_manager.h"
 #include "middleware/postgres/register_postgresql.h"

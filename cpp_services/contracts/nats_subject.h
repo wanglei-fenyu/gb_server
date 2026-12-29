@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// common/misc/nats_subject.h — NATS subject 命名规范（纯逻辑，无 IO）
+// contracts/nats_subject.h — NATS subject 命名规范（纯逻辑，无 IO）
 //
 // 投递语义由订阅方式决定，subject 只表达"消息给谁"：
 //   固定实例   gb.<svc>.<group>.<instance>.<action>    例 gb.game.1.3.player.login

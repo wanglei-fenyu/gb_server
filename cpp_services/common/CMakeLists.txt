@@ -1,22 +1,24 @@
 # ============================================================================
-# cpp_services/common — 公共能力库（S1：仅建立库级链接边界，源码仍为 include 模式）
+# cpp_services/common — 公共能力库（源码仍为 include 模式，模块化在 S4-S7）
 #
 # 分层（依赖只能向下，具体以 target_link_libraries 声明为准）：
-#   gb_base       稳定基础能力
-#   gb_net        消息流 / io / http 基础
+#   gb_base       稳定基础能力（不依赖任何第一方 target）
+#   gb_contracts  契约/协议层（独立目录 cpp_services/contracts）
+#   gb_net        消息流 / io / http 基础 / 共享 IO 池（不认识 Script / Worker）
 #   gb_script     Lua 执行与沙箱
 #   gb_mw_*       五个中间件，各自独立 target
-#   gb_runtime    Worker / 路由 / RPC / 网络管理 / 应用生命周期
-#   gb_assembly   注册胶水 / Lua 绑定 / proto 适配 / admin（最上层）
+#   gb_runtime    Worker / 路由 / RPC / 网络管理 / 应用生命周期（含 admin）
+#   gb_assembly   注册胶水 / Lua 绑定 / proto 适配 / 中间件装配（最上层）
 #
-# 说明（S1 临时归属，待 S3/S7 解耦后迁回计划表）：
-#   - app/server_app.cpp 目前直接 include 并调用中间件与 NatsManager，
-#     暂放在 gb_assembly，避免 gb_runtime 反向依赖中间件；S3 去装配后回归 runtime。
-#   - io_service_pool.*、script/register_script.*、script/lua_reload.*、
-#     misc/process_io_context.* 目前与 Worker/Script/io 互相引用，
-#     暂放在 gb_runtime；S3/S7 解耦后再归位（register_script 目标是 assembly）。
-#   - nats_shard_dispatch.* 依赖 Router/Worker，暂随 gb_mw_nats 放置，避免头文件反向引用。
-#   - 仅建 target、不动源码：文件位置与 include 路径保持原样。
+# S3 落点：
+#   - 契约文件已迁到 cpp_services/contracts（gb_contracts）。
+#   - io_service_pool.* 与 process_io_context.* 归 gb_net：gb_net 不再依赖 gb_runtime，
+#     net ↔ runtime 静态库环消除。
+#   - server_app.cpp 归 gb_runtime；中间件生命周期经 app/server_assembly.h 注入，
+#     默认实现 server_assembly_default.cpp 在 gb_assembly。
+#   - observability/admin_{server,config} 归 gb_runtime（只依赖 base/net/runtime）。
+#   - 中间件中对 Worker/Executor 的依赖（nats 分片、etcd 回调投递）仍存在，
+#     S6 模块化中间件时改为注入异步执行器；当前 target 图无环。
 # ============================================================================
 
 # ---------------------------------------------------------------- gb_base
@@ -34,9 +36,7 @@ gb_add_library(gb_base
     misc/config_value.cpp
     misc/endpoint_help.cpp
     misc/env_file.cpp
-    misc/nats_subject.cpp
     misc/res_path.cpp
-    misc/runtime_config.cpp
     misc/snowflake.cpp
     msgpack/msgpack.cpp
     observability/metric_help.cpp
@@ -56,8 +56,10 @@ gb_add_library(gb_base
 # ---------------------------------------------------------------- gb_net
 gb_add_library(gb_net
     network/io/client.cpp
+    network/io/io_service_pool.cpp
     network/io/kcp_listener.cpp
     network/io/listener.cpp
+    network/io/process_io_context.cpp
     network/io/server.cpp
     network/io/session.cpp
     network/io/timer_worker.cpp
@@ -131,18 +133,17 @@ gb_add_library(gb_mw_mongodb
 # ---------------------------------------------------------------- gb_runtime
 gb_add_library(gb_runtime
     app/app.cpp
-    app/types.cpp
-    misc/process_io_context.cpp
+    app/server_app.cpp
     network/http/register_http.cpp
-    network/io/io_service_pool.cpp
     network/manager/network_manager.cpp
-    network/router/message_catalog.cpp
     network/router/router.cpp
     network/rpc/register_rpc.cpp
     network/rpc/rpc_call.cpp
     network/rpc/rpc_function_help.cpp
     network/rpc/rpc_reply.cpp
     network/rpc/rpc_timer_pool.cpp
+    observability/admin_config.cpp
+    observability/admin_server.cpp
     script/lua_reload.cpp
     script/register_script.cpp
     worker/worker.cpp
@@ -151,7 +152,7 @@ gb_add_library(gb_runtime
 
 # ---------------------------------------------------------------- gb_assembly
 gb_add_library(gb_assembly
-    app/server_app.cpp
+    app/server_assembly_default.cpp
     middleware/etcd/register_etcd.cpp
     middleware/mongodb/lua_bson.cpp
     middleware/mongodb/register_mongodb.cpp
@@ -162,8 +163,6 @@ gb_add_library(gb_assembly
     middleware/redis/register_redis_helpers.cpp
     middleware/redis/register_redis_kv.cpp
     middleware/redis/register_redis_zset.cpp
-    observability/admin_config.cpp
-    observability/admin_server.cpp
     script/register_proto_msg.cpp
     timer/register_timer.cpp
 )
@@ -172,16 +171,12 @@ gb_add_library(gb_assembly
 # 第一方 target 依赖（全部在 target 定义之后声明）
 # ============================================================================
 
-target_link_libraries(gb_net PUBLIC
-    gb_base
-    # io_service_pool.h 当前在 gb_runtime（见文件头说明），net 与 runtime 存在真实循环；
-    # 两者均为 STATIC 库，CMake 对静态库环路会自动重复归档。S3 解耦后消除。
-    gb_runtime
-)
+target_link_libraries(gb_net PUBLIC gb_base)
 target_link_libraries(gb_script PUBLIC gb_base)
 
-target_link_libraries(gb_mw_redis PUBLIC gb_base gb_runtime)
-target_link_libraries(gb_mw_postgres PUBLIC gb_base)
+target_link_libraries(gb_mw_redis PUBLIC gb_base gb_net)
+target_link_libraries(gb_mw_postgres PUBLIC gb_base gb_net)
+# nats 分片调度 / etcd 回调投递当前仍使用 Worker/Executor，S6 解耦后移除 gb_runtime
 target_link_libraries(gb_mw_nats PUBLIC gb_base gb_net gb_runtime)
 target_link_libraries(gb_mw_etcd PUBLIC gb_base gb_runtime)
 target_link_libraries(gb_mw_mongodb PUBLIC gb_base)
@@ -190,6 +185,7 @@ target_link_libraries(gb_runtime PUBLIC
     gb_base
     gb_net
     gb_script
+    gb_contracts
 )
 
 target_link_libraries(gb_assembly PUBLIC
@@ -197,6 +193,7 @@ target_link_libraries(gb_assembly PUBLIC
     gb_net
     gb_script
     gb_runtime
+    gb_contracts
     gb_mw_redis
     gb_mw_postgres
     gb_mw_nats

@@ -5,8 +5,8 @@
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"
 #include "misc/config_loader.h"
-#include "misc/nats_subject.h"
-#include "network/router/message_type.h"
+#include "contracts/nats_subject.h"
+#include "contracts/message_type.h"
 #include "player_picker.h"
 #include "worker/worker_manager.h"
 

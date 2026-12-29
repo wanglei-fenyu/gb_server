@@ -1,4 +1,4 @@
-#include "network/router/message_catalog.h"
+#include "contracts/message_catalog.h"
 
 #include <yaml-cpp/yaml.h>
 

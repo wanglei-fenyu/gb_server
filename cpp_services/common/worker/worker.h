@@ -18,13 +18,7 @@
 #include <vector>
 
 #include "worker_logic_interface.h"
-#include "network/router/service_worker_type.h"
-
-// 前置声明
-namespace gb
-{
-class RpcCall;
-}
+#include "worker/service_worker_type.h"
 
 namespace async_simple
 {
@@ -129,8 +123,10 @@ public:
 public:
     /// 每个worker的RPC序列计数器——无锁，线程本地所有权
     uint32_t AllocRpcSeq();
-    void     StorePendingRpc(uint32_t local_seq, std::shared_ptr<RpcCall> call);
-    std::shared_ptr<RpcCall> TakePendingRpc(uint32_t local_seq);
+    /// 挂起 RPC 表按类型擦除存储（shared_ptr<void>），避免 worker 反向依赖 rpc 模块；
+    /// 调用方在 rpc 侧转回 RpcCallPtr。
+    void     StorePendingRpc(uint32_t local_seq, std::shared_ptr<void> call);
+    std::shared_ptr<void> TakePendingRpc(uint32_t local_seq);
 
 private:
     void InitLua();
@@ -182,9 +178,9 @@ private:
     /// 帧时长（默认 33ms ≈ 30fps）
     std::chrono::milliseconds frame_duration_{33};
 
-    /// 当前 Worker 的待处理 RPC 调用映射
+    /// 当前 Worker 的待处理 RPC 调用映射（类型擦除，见 StorePendingRpc）
     /// 从 thread_local 迁移为成员变量，为线程池做准备
-    std::unordered_map<uint32_t, std::shared_ptr<RpcCall>> pending_rpcs_;
+    std::unordered_map<uint32_t, std::shared_ptr<void>> pending_rpcs_;
 
     /// tick 累计器（毫秒，浮点避免整数截断误差）：恒定帧时长节拍，不受事件唤醒影响
     float tick_accum_ms_ = 0.0f;

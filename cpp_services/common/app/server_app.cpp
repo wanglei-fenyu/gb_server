@@ -3,20 +3,15 @@
 #include "worker/worker_manager.h"
 #include "misc/res_path.h"
 #include "misc/config_loader.h"
-#include "misc/runtime_config.h"
-#include "misc/process_io_context.h"
+#include "contracts/runtime_config.h"
+#include "network/io/process_io_context.h"
 #include "misc/util_string.h"
-#include "network/router/message_catalog.h"
-#include "middleware/nats/nats_manager.h"
+#include "contracts/message_catalog.h"
 #include "log/log_config.h"
 #include "observability/admin_config.h"
 #include "observability/metrics_facade.h"
 #include "worker/thread_pool_scheduler.h"
 #include "script/lua_reload.h"
-#include "middleware/redis/register_redis.h"
-#include "middleware/postgres/register_postgresql.h"
-#include "middleware/mongodb/mongo_manager.h"
-#include "middleware/mongodb/mongo_config_loader.h"
 #include <cxxopts.hpp>
 #include <charconv>
 #include <filesystem>
@@ -54,6 +49,11 @@ std::shared_ptr<gb::IWorkerLogic> ServerApp::CreateWorkerLogic(size_t /*shard_in
     return std::make_shared<DefaultWorkerLogic>();
 }
 
+void ServerApp::SetAssembly(std::unique_ptr<gb::ServerAssembly> assembly)
+{
+    assembly_ = std::move(assembly);
+}
+
 bool ServerApp::BootstrapConfig()
 {
     std::string err;
@@ -89,76 +89,8 @@ bool ServerApp::BootstrapConfig()
 
 void ServerApp::BootstrapServices()
 {
-    auto* loader = gb::config::ConfigLoader::Instance();
-    std::string err;
-
-    // NATS：所有 C++ 服务统一连接（外部依赖不可达只告警，不阻断启动）
-    std::string nats_url;
-    if (loader->GetString("nats.url", nats_url, err, false) && !nats_url.empty())
-    {
-        if (const int rc = gb::NatsManager::Instance()->Connect(nats_url); rc != 0)
-            gb::log::Warn(std::source_location::current(), "ServerApp: NATS 连接失败 url={} code={}", nats_url, rc);
-        else
-            gb::log::Info(std::source_location::current(), "ServerApp: NATS connected url={}", nats_url);
-    }
-    else
-    {
-        gb::log::Warn(std::source_location::current(), "ServerApp: nats.url 未配置，跳过 NATS 连接");
-    }
-
-    // etcd：结构化注册（lease + keepalive + 组键），失败只告警
-    std::string etcd_url;
-    if (!loader->GetString("etcd.url", etcd_url, err, false) || etcd_url.empty())
-    {
-        gb::log::Warn(std::source_location::current(), "ServerApp: etcd.url 未配置，跳过服务注册");
-        return;
-    }
-    gb::ServiceRegistry::Options opts;
-    opts.etcd_url = etcd_url;
-    opts.ttl_sec  = 10;
-    if (!registry_.Start(opts, err))
-    {
-        gb::log::Warn(std::source_location::current(), "ServerApp: {}", err);
-        return;
-    }
-
-    gb::ServiceInstance inst;
-    inst.service  = AppTypeMgr::Instance()->GetAppName(appType_);
-    inst.app_type = appType_;
-    inst.instance = loader->InstanceId();
-    // 分组与权重由启动参数声明：只有 game / gateway 参与分组；权重只有 game 生效。
-    const bool grouped = (appType_ == APP_GAME || appType_ == APP_GATEWAY);
-    inst.group = grouped ? group_ : -1;
-
-    // 每个服务按 service_types.kinds 填齐自己的地址字段（统一为 host:port，
-    // 与 Go 侧一致）；没有该类端点就留空串，不写假地址。
-    auto fill_addr = [&](gb::config::EndpointKind kind, std::string& out) {
-        // 未在 service_types.kinds 声明的端点直接留空（如 game 无 http），
-        // 不做可选探测以免把「未声明」误报成配置错误日志。
-        if (!loader->HasEndpointKind(static_cast<int>(appType_), kind))
-            return;
-        std::pair<std::string, std::string> ep;
-        std::string ep_err;
-        if (AppTypeMgr::Instance()->TryGetServerIpPort(appType_, kind, ep, ep_err))
-            out = ep.first + ":" + ep.second;
-    };
-    fill_addr(gb::config::EndpointKind::Tcp, inst.tcp_addr);
-    fill_addr(gb::config::EndpointKind::Kcp, inst.kcp_addr);
-    fill_addr(gb::config::EndpointKind::Http, inst.http_addr);
-    fill_addr(gb::config::EndpointKind::Admin, inst.admin_addr);
-    // capacity 只对 game 有意义（玩家容量选址），其它服务保持 0，避免把
-    // capacity_per_game 撒到 db / scene / gateway 上造成语义不一致。
-    if (appType_ == APP_GAME)
-    {
-        inst.capacity = runtime_.player_route.capacity_per_game;
-        inst.weight   = weight_;
-    }
-    if (!registry_.Register(inst, err))
-        gb::log::Warn(std::source_location::current(), "ServerApp: {}", err);
-    else
-        gb::log::Info(std::source_location::current(), "ServerApp: etcd registered {}[{}] group={} weight={} tcp={} kcp={} http={} admin={}",
-                 inst.service, inst.instance, inst.group, inst.weight,
-                 inst.tcp_addr, inst.kcp_addr, inst.http_addr, inst.admin_addr);
+    if (assembly_)
+        assembly_->OnServicesReady(*this);
 }
 
 // ---------------------------------------------------------------------------
@@ -339,26 +271,14 @@ int ServerApp::OnInit()
     if (!BootstrapConfig())
         return -1;
 
-    // --- MongoDB（可选）：配置了 mongodb.host 才建连；活动/玩法/存档数据直连 ---
-    // 未配置（host 为空）时不建连，Lua 侧仍可自行 mongo.Connect；连接失败则启动失败。
+    // --- 装配钩子：MongoDB 等需要 fail-fast 的中间件初始化（实现在 gb_assembly）---
+    if (assembly_)
     {
-        std::string mongo_host;
-        std::string mongo_err;
-        if (gb::config::ConfigLoader::Instance()->GetString("mongodb.host", mongo_host, mongo_err,
-                                                            false) &&
-            !mongo_host.empty())
+        std::string asm_err;
+        if (!assembly_->OnPreInit(*this, asm_err))
         {
-            gb::MongoConfig mongo_cfg;
-            if (!gb::LoadMongoConfig(mongo_cfg, mongo_err))
-            {
-                gb::log::Error(std::source_location::current(), "ServerApp: invalid mongodb config: {}", mongo_err);
-                return -1;
-            }
-            if (!gb::MongoManager::Instance()->Init(mongo_cfg, mongo_err))
-            {
-                gb::log::Error(std::source_location::current(), "ServerApp: mongodb init failed: {}", mongo_err);
-                return -1;
-            }
+            gb::log::Error(std::source_location::current(), "ServerApp: {}", asm_err);
+            return -1;
         }
     }
 
@@ -525,8 +445,9 @@ int ServerApp::OnStartup()
         if (!w->InvokeSync([w]() { w->OnStartup(); }))
             gb::log::Error(std::source_location::current(), "ServerApp: worker[{}] OnStartup dispatch failed", w->GetIndex());
     }
-    // 所有 shard 槽位登记完毕后再建立进程级 NATS 分片订阅，避免启动窗口丢消息。
-    gb::NatsManager::Instance()->ActivateSharded();
+    // 所有 shard 槽位登记完毕后再建立进程级分片订阅（由装配层执行）。
+    if (assembly_)
+        assembly_->OnWorkersStarted(*this);
     // Lua watcher：仅配置 <lua watch="true"/>（debug 默认开启）时启动；release 默认关闭，
     // 改脚本后由 GM 命令 POST /admin/lua/reload 手动触发生效
     gb::lua_reload::LuaReloadManager::Instance().StartWatcher();
@@ -559,9 +480,8 @@ void ServerApp::StopRuntimeEndpoints()
 
     // 阶段 1：先取消中间件在共享 IO 池上的异步连接/定时器等常驻工作，
     // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
-    ::CloseRedisPool();
-    ::ClosePgConnection();
-    ::CloseMongo();
+    if (assembly_)
+        assembly_->OnStopEndpoints(*this);
     // 阶段 2：停止监听/会话/网络 IO 线程
     if (server_)
         server_->Stop();
@@ -575,9 +495,9 @@ void ServerApp::ReleaseRuntimeResources()
         return;
 
     admin_server_.reset();
-    registry_.Stop();
-    // 释放 NATS 订阅/处理器引用（此时各 Worker 已退出、Lua 状态仍存活）
-    gb::NatsManager::Instance()->Disconnect();
+    // 释放中间件资源：etcd 注销、NATS 订阅/处理器引用（此时各 Worker 已退出、Lua 状态仍存活）
+    if (assembly_)
+        assembly_->OnRelease(*this);
     gb::ProcessIoContext::Clear();
 }
 

@@ -99,6 +99,7 @@ add_subdirectory(tools/luasocket)
 
 # C++ 公共库 target（S1：只建库与链接边界，源码仍为 include 模式）
 add_subdirectory(cpp_services/common)
+add_subdirectory(cpp_services/contracts)
 add_subdirectory(cpp_services/protobuf)
 
 # 独立测试与基准目录（单元测试 / 微基准 / 宏基准 / Lua 绑定测试）

@@ -11,7 +11,7 @@
 #include "common/test_common.h"
 
 #include "common/config_fixture.h"
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "misc/config_loader.h"
 #include "misc/env_file.h"
 

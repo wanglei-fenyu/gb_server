@@ -3,9 +3,9 @@
 #include "worker/worker_logic_interface.h"
 #include "network/io/server.h"
 #include "network/manager/network_manager.h"
-#include "network/router/message_catalog.h"
-#include "misc/runtime_config.h"
-#include "middleware/etcd/service_registry.h"
+#include "contracts/message_catalog.h"
+#include "contracts/runtime_config.h"
+#include "app/server_assembly.h"
 #include "observability/admin_server.h"
 #include <atomic>
 #include <memory>
@@ -34,6 +34,10 @@ public:
     /// @param argc,argv  来自 main()。期望 -t <type_value> -r <res_path> [-i 实例] [-g 组号] [-w 权重]
     ServerApp(int argc, char* argv[]);
     virtual ~ServerApp() = default;
+
+    /// 注入上层装配（中间件连接/注册等）；服务 App 构造函数里显式调用。
+    /// 未注入时所有装配钩子为空实现（测试/无中间件场景）。
+    void SetAssembly(std::unique_ptr<gb::ServerAssembly> assembly);
 
 protected:
     // App 生命周期覆写
@@ -68,6 +72,7 @@ protected:
     /// 本服务当前创建的逻辑 Worker 数（>=1）。
     size_t WorkerShardCount() const { return worker_shard_count_; }
 
+public:
     /// 启动参数声明的组号（-g，默认 1）。仅 game/gateway 会据此写 etcd 组键。
     int Group() const { return group_; }
     /// 启动参数声明的机器权重（-w，默认 1）。仅 game 上报并参与 db 动态选组/选闲。
@@ -81,7 +86,8 @@ protected:
     /// 新增配置段、编号清单、etcd 注册器（供子类 WorkerLogic 读取/注入）。
     const gb::config::RuntimeConfig&         Runtime() const { return runtime_; }
     std::shared_ptr<gb::net::MessageCatalog> Catalog() const { return catalog_; }
-    gb::ServiceRegistry*                     Registry() { return &registry_; }
+    /// etcd 服务注册器（由装配层提供；未装配时为空）。
+    gb::ServiceRegistry*                     Registry() { return assembly_ ? assembly_->Registry() : nullptr; }
 
 protected:
     /// ── 停止序列（均可重复调用，内部用阶段标志保证只执行一次）──
@@ -116,8 +122,8 @@ protected:
     gb::config::RuntimeConfig runtime_;
     /// 消息编号清单（message_ids.yml，C++ / Go 共用）
     std::shared_ptr<gb::net::MessageCatalog> catalog_;
-    /// etcd 结构化注册器（lease + keepalive + 组键）
-    gb::ServiceRegistry registry_;
+    /// 上层装配钩子（中间件连接/注册/释放）；由 gb_assembly 注入，未注入时为空
+    std::unique_ptr<gb::ServerAssembly> assembly_;
     /// 本服务的逻辑 Worker 数（config.yml worker.<service>，启动时固定）
     size_t worker_shard_count_{1};
     /// 启动参数 -g / -w（分组与权重不再写 config.yml）

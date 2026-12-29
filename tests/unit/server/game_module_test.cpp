@@ -13,7 +13,7 @@
 #include "game_state.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 
 #include <cstdint>
 #include <memory>

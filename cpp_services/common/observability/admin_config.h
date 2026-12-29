@@ -28,7 +28,7 @@ struct AdminEndpointConfig
 
 /// 从统一 ConfigLoader 读取并校验 admin 配置；失败返回 false 并把原因写入 err
 ///（同时记录错误日志）。app_type 为 APP_TYPE 的数值（int），避免 observability
-/// 层反向依赖 app/types.h。
+/// 层反向依赖 contracts/app_types.h。
 bool LoadAdminConfig(int app_type,
                      AdminEndpointConfig& out,
                      std::string& err);

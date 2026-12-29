@@ -13,7 +13,7 @@
 #include "middleware/etcd/service_directory.h"
 #include "middleware/nats/nats_manager.h"
 #include "player_picker.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 #include "network/io/message_meta.h"
 
 #include <google/protobuf/message.h>

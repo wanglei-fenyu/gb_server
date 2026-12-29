@@ -2,9 +2,8 @@
 
 #include "worker/worker.h"
 #include "route_table.h"
-#include "message_type.h"
 #include "lock_free_route_table.h"
-#include "network/rpc/executor.h"
+#include "worker/worker_executor.h"
 #include <functional>
 #include <atomic>
 #include <memory>
@@ -28,9 +27,9 @@ namespace gb
 		Policy GetPolicy() const { return policy_; }
 
 		void RegisterWorker(ServiceWorkerType service_worker_type, WorkerWeakPtr worker);
-		void SetServiceTypeResolver(std::function<ServiceWorkerType(MessageType)> resolver);
-		void SetRouteKeySelector(std::function<uint64_t(MessageType, uint64_t)> selector);
-		void SetWorkerIndexSelector(std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)> selector);
+		void SetServiceTypeResolver(std::function<ServiceWorkerType(uint32_t)> resolver);
+		void SetRouteKeySelector(std::function<uint64_t(uint32_t, uint64_t)> selector);
+		void SetWorkerIndexSelector(std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> selector);
 
 		/// Stateful 下「尚未绑定实体」也允许按 Stateless hash 落片的入口消息类型
 		/// （如进场景请求：先落到任意 Worker，由处理器按消息体 scene_id 转给场景 Owner）。
@@ -57,7 +56,7 @@ namespace gb
 		size_t ResolveWorkerIndex(uint32_t message_type, uint64_t user_unique_id) const;
 
 		/// 兼容旧接口，内部转发到 GetExecutor
-		WorkerExecutor GetServiceExecutor(MessageType message_type, uint64_t route_id) const;
+		WorkerExecutor GetServiceExecutor(uint32_t message_type, uint64_t route_id) const;
 
 		// ── 实体路由（Stateful 策略专用） ──────────────────────
 
@@ -83,7 +82,7 @@ namespace gb
 		const LockFreeRouteTable& GetEntityRouteTable() const { return entity_route_table_; }
 
 	private:
-		WorkerWeakPtr PickWorker(const std::vector<WorkerWeakPtr>& workers, MessageType message_type, uint64_t route_id) const;
+		WorkerWeakPtr PickWorker(const std::vector<WorkerWeakPtr>& workers, uint32_t message_type, uint64_t route_id) const;
 		/// Stateless 路径选 Worker（Stateful 未绑定兜底也复用它）；失败返回空。
 		WorkerWeakPtr PickStatelessWorker(uint32_t message_type, uint64_t route_id) const;
 
@@ -96,8 +95,8 @@ namespace gb
 		};
 
 		struct FrozenStrategy {
-			std::function<uint64_t(MessageType, uint64_t)> route_key_selector;
-			std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)> worker_index_selector;
+			std::function<uint64_t(uint32_t, uint64_t)> route_key_selector;
+			std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> worker_index_selector;
 			std::unordered_set<uint32_t> unbound_types;
 		};
 
@@ -106,8 +105,8 @@ namespace gb
 
 		RouteTable route_table_;
 		mutable std::shared_mutex                       strategy_mutex_;
-		std::function<uint64_t(MessageType, uint64_t)>  route_key_selector_;
-		std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)> worker_index_selector_;
+		std::function<uint64_t(uint32_t, uint64_t)>  route_key_selector_;
+		std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> worker_index_selector_;
 		std::vector<uint32_t>                           unbound_types_;
 
 		LockFreeRouteTable entity_route_table_;

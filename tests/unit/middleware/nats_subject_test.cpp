@@ -8,7 +8,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "misc/nats_subject.h"
+#include "contracts/nats_subject.h"
 
 #include <yaml-cpp/yaml.h>
 

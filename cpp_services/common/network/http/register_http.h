@@ -12,7 +12,7 @@
 #include "server_http.hpp"
 #include "log/log.h"
 #include "network/manager/network_manager.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 #include "worker/worker_manager.h"
 #include <sol/sol.hpp>
 #include <cstdint>

@@ -3,7 +3,7 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 
 TEST_CASE("router enums: 进场景协议编号落在 game 段", "[unit][router][enum]")
 {

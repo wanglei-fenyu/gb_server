@@ -1,9 +1,11 @@
 #include "GatewayApp.h"
+#include "app/server_assembly_default.h"
+#include <memory>
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "log/log.h"
 #include "misc/config_loader.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 #include "worker/worker_manager.h"
 
 #include <string>
@@ -12,6 +14,9 @@
 GatewayApp::GatewayApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {
+    // 显式装配中间件连接/注册/释放（实现位于 gb_assembly）：
+    // ServerApp 本身不再隐式依赖任何 middleware。
+    SetAssembly(std::make_unique<gb::assembly::DefaultServerAssembly>());
 }
 
 gb::gateway::HeartbeatPolicy GatewayApp::Heartbeat() const

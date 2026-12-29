@@ -334,7 +334,7 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
                     if (worker->IsOverloaded())
                         return false;
                     return worker->Post([session, buffer, meta, meta_size, data_size, local_seq, worker]() mutable {
-                        auto call = worker->TakePendingRpc(local_seq);
+                        auto call = std::static_pointer_cast<RpcCall>(worker->TakePendingRpc(local_seq));
                         if (call)
                             call->Done(session, buffer, meta, meta_size, data_size);
                     });

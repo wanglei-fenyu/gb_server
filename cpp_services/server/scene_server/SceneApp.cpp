@@ -1,13 +1,15 @@
 #include "SceneApp.h"
+#include "app/server_assembly_default.h"
+#include <memory>
 
 #include "SceneWorkerLogic.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 #include "log/log.h"
 #include "misc/config_loader.h"
-#include "misc/runtime_config.h"
+#include "contracts/runtime_config.h"
 #include "network/manager/network_manager.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 #include "network/router/router.h"
 #include "slice_worker_table.h"
 
@@ -16,6 +18,9 @@
 SceneApp::SceneApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {
+    // 显式装配中间件连接/注册/释放（实现位于 gb_assembly）：
+    // ServerApp 本身不再隐式依赖任何 middleware。
+    SetAssembly(std::make_unique<gb::assembly::DefaultServerAssembly>());
 }
 
 int SceneApp::OnInit()

@@ -1,6 +1,5 @@
 ﻿#pragma once
-#include "message_type.h"
-#include "service_worker_type.h"
+#include "worker/service_worker_type.h"
 #include "worker/worker.h"
 #include <array>
 #include <atomic>
@@ -30,7 +29,7 @@ namespace gb
         }
 
 
-		void SetServiceTypeResolver(std::function<ServiceWorkerType(MessageType)> resolver)
+		void SetServiceTypeResolver(std::function<ServiceWorkerType(uint32_t)> resolver)
 		{
             std::lock_guard<std::mutex> lock(mutex_);
             service_type_resolver_ = std::move(resolver);
@@ -86,12 +85,12 @@ namespace gb
 			return nullptr;
 		}
 
-		ServiceWorkerType ResolveServiceWorkerType(MessageType message_type) const
+		ServiceWorkerType ResolveServiceWorkerType(uint32_t message_type) const
 		{
 			auto frozen = frozen_.load(std::memory_order_acquire);
 			if (frozen && frozen->resolver)
 				return frozen->resolver(message_type);
-            std::function<ServiceWorkerType(MessageType)> resolver;
+            std::function<ServiceWorkerType(uint32_t)> resolver;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 resolver = service_type_resolver_;
@@ -107,13 +106,13 @@ namespace gb
 		/// 不可变快照 —— Freeze() 后通过 atomic 指针发布，生命周期为进程级别（永不释放）
 		struct FrozenSnapshot
 		{
-			std::function<ServiceWorkerType(MessageType)> resolver;
+			std::function<ServiceWorkerType(uint32_t)> resolver;
 			std::array<std::shared_ptr<const std::vector<WorkerWeakPtr>>, SWT_Count> workers;
 		};
 
 	private:
         mutable std::mutex                               mutex_;
-        std::function<ServiceWorkerType(MessageType)>    service_type_resolver_;
+        std::function<ServiceWorkerType(uint32_t)>    service_type_resolver_;
         std::array<std::vector<WorkerWeakPtr>, SWT_Count> workers_;
 
 		/// 冻结后的只读快照（冻结前为 nullptr）

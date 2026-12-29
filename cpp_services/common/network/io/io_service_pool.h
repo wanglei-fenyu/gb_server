@@ -3,7 +3,6 @@
 #include "define/define.h"
 #include "network/asio_def.h"
 #include <functional>
-#include "script/script.h"
 #include <concurrentqueue.h>
 #include <map>
 #include <atomic>
@@ -20,7 +19,6 @@ concept FUNC = requires () { std::is_function<F>::value; };
 class IoWorker : public std::enable_shared_from_this<IoWorker>
 {
 	using ThreadPtr = std::unique_ptr<std::thread>;
-	using ScriptPtr = std::shared_ptr<Script>;
 public:
 	IoWorker();
 	virtual ~IoWorker();

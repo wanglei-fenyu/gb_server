@@ -10,18 +10,18 @@ namespace gb
 		route_table_.RegisterWorker(service_worker_type, worker);
 	}
 
-    void Router::SetServiceTypeResolver(std::function<ServiceWorkerType(MessageType)> resolver)
+    void Router::SetServiceTypeResolver(std::function<ServiceWorkerType(uint32_t)> resolver)
     {
         route_table_.SetServiceTypeResolver(std::move(resolver));
     }
 
-    void Router::SetRouteKeySelector(std::function<uint64_t(MessageType, uint64_t)> selector)
+    void Router::SetRouteKeySelector(std::function<uint64_t(uint32_t, uint64_t)> selector)
     {
         std::lock_guard<std::shared_mutex> lock(strategy_mutex_);
         route_key_selector_ = std::move(selector);
     }
 
-    void Router::SetWorkerIndexSelector(std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)> selector)
+    void Router::SetWorkerIndexSelector(std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> selector)
     {
         std::lock_guard<std::shared_mutex> lock(strategy_mutex_);
         worker_index_selector_ = std::move(selector);
@@ -63,13 +63,13 @@ namespace gb
 
     WorkerWeakPtr Router::PickStatelessWorker(uint32_t message_type, uint64_t route_id) const
     {
-        auto* workers = route_table_.GetWorkerRef(route_table_.ResolveServiceWorkerType((MessageType)message_type));
+        auto* workers = route_table_.GetWorkerRef(route_table_.ResolveServiceWorkerType(message_type));
         if (!workers || workers->empty())
             return {};
-        return PickWorker(*workers, (MessageType)message_type, route_id);
+        return PickWorker(*workers, message_type, route_id);
     }
 
-    WorkerWeakPtr Router::PickWorker(const std::vector<WorkerWeakPtr>& workers, MessageType message_type, uint64 route_id) const
+    WorkerWeakPtr Router::PickWorker(const std::vector<WorkerWeakPtr>& workers, uint32_t message_type, uint64 route_id) const
     {
         if (workers.empty())
             return {};
@@ -90,8 +90,8 @@ namespace gb
             return workers[route_key % workers.size()];
         }
 
-        std::function<size_t(const std::vector<WorkerWeakPtr>&, MessageType, uint64_t)> worker_index_selector;
-        std::function<uint64_t(MessageType, uint64_t)> route_key_selector;
+        std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> worker_index_selector;
+        std::function<uint64_t(uint32_t, uint64_t)> route_key_selector;
         {
             std::shared_lock<std::shared_mutex> lock(strategy_mutex_);
             worker_index_selector = worker_index_selector_;
@@ -113,9 +113,9 @@ namespace gb
         return workers[index];
     }
 
-	WorkerExecutor Router::GetServiceExecutor(MessageType message_type, uint64_t route_id) const
+	WorkerExecutor Router::GetServiceExecutor(uint32_t message_type, uint64_t route_id) const
 	{
-		return GetExecutor(static_cast<uint32_t>(message_type), route_id);
+		return GetExecutor(message_type, route_id);
 	}
 
 	WorkerExecutor Router::GetExecutor(uint32_t message_type, uint64_t user_unique_id) const

@@ -14,7 +14,7 @@
 #include "common/test_common.h"
 
 #include "middleware/nats/nats_shard_dispatch.h"
-#include "network/router/message_type.h"
+#include "contracts/message_type.h"
 #include "network/router/router.h"
 #include "observability/metrics.h"
 #include "worker/sharding.h"

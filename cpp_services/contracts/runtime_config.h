@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-// common/misc/runtime_config.h — 新增配置段的结构化读取（C++ 侧）
+// contracts/runtime_config.h — 新增配置段的结构化读取（C++ 侧）
 //
 // 只解析 config.yml 里的纯结构段（service_types / blacklist /
 // heartbeat / player_route / worker / thread_pool / virtual_nodes），不做 ${KEY} 展开：这些段不含敏感信息，

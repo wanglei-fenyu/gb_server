@@ -1,6 +1,6 @@
 #include "gateway_route.h"
 
-#include "app/types.h"
+#include "contracts/app_types.h"
 
 #include <utility>
 

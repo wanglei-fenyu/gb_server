@@ -15,7 +15,7 @@
 
 #include "worker/thread_pool_scheduler.h"
 #include "worker/thread_pool.h"
-#include "network/rpc/executor.h"
+#include "worker/worker_executor.h"
 
 #include <atomic>
 #include <chrono>

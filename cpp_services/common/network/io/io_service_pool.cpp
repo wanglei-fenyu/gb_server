@@ -1,7 +1,6 @@
 ﻿#include "io_service_pool.h"
 #include "network/asio_def.h"
 #include "log/log.h"
-#include "script/register_script.h"
 #include <memory>
 
 namespace gb

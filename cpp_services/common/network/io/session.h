@@ -4,6 +4,7 @@
 #include "network/asio_def.h"
 #include "network/io/message_meta.h"
 #include "network/io/io_service_pool.h"
+#include <google/protobuf/message.h>
 namespace gb
 {
 class Session : public MessageStream 
