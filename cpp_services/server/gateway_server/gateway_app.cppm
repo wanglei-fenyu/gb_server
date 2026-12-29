@@ -26,7 +26,6 @@ class PlayerDataSetReq;
 class PlayerDataSetResp;
 
 export module gb.server.gateway.app;
-export namespace google::protobuf { class Message; }
 export import gb.base.metrics;
 export import gb.contracts;
 export import gb.middleware.etcd;
@@ -34,6 +33,7 @@ export import gb.net.io;
 export import gb.runtime.app;
 export import gb.runtime.worker;
 export import gb.server.gateway.core;
+export namespace google::protobuf { class Message; }
 export {
 // ============================================================================
 // server/gateway_server/game_link_manager.h — gate → 同组 game 的 TCP 专线管理

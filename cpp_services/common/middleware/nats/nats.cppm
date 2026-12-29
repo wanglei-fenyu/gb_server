@@ -23,7 +23,6 @@ module;
 #include <cstring>
 
 export module gb.middleware.nats;
-export namespace google::protobuf { class Message; }
 export import gb.base.log;
 export import gb.base.metrics;
 export import gb.base.misc;
@@ -31,6 +30,7 @@ export import gb.base.msgpack;
 export import gb.base.timer;
 export import gb.base.trace;
 export import gb.net.io;
+export namespace google::protobuf { class Message; }
 export {
 struct __natsConnection;
 struct __natsOptions;

@@ -25,13 +25,13 @@ module;
 #include <unordered_map>
 
 export module gb.net.io;
-export namespace google::protobuf { class Message; }
 export import gb.base.buffer;
 export import gb.base.define;
 export import gb.base.log;
 export import gb.base.msgpack;
 export import gb.net.base;
 export import gb.net.stream;
+export namespace google::protobuf { class Message; }
 export {
 namespace gb
 {

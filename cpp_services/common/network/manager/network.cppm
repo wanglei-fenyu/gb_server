@@ -25,7 +25,6 @@ module;
 #include <optional>
 
 export module gb.runtime.network;
-export namespace google::protobuf { class Message; }
 export import gb.base.buffer;
 export import gb.base.define;
 export import gb.base.log;
@@ -36,6 +35,7 @@ export import gb.net.io;
 export import gb.runtime.router;
 export import gb.runtime.worker;
 export import gb.script.core;
+export namespace google::protobuf { class Message; }
 export {
 namespace gb
 {

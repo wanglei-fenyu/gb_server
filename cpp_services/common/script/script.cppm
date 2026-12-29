@@ -3,17 +3,14 @@
 // 源：script/lua_log_source.h, script/lua_pb_parse.h, script/lua_sandbox.h, script/script.h
 // ============================================================================
 module;
-#include <string>
 #include <lua.hpp>
 #include <sol/sol.hpp>
 #include <string>
-#include <sol/sol.hpp>
 
 export module gb.script.core;
-export namespace google::protobuf { class Message; }
 export import gb.base.buffer;
+export namespace google::protobuf { class Message; }
 export {
-struct lua_State;
 
 namespace gb
 {
