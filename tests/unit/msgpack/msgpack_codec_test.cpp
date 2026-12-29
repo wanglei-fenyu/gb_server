@@ -1,13 +1,14 @@
-#include "gb_base_prelude.h"
-import gb.base.msgpack;
-
-// tests/unit/msgpack/msgpack_codec_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
-// msgpack_test.cpp — comprehensive msgpack pack/unpack unit tests
-//
+#include <sol/sol.hpp>
+#include <math.h>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <utility>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
-
-
 #include <array>
 #include <list>
 #include <map>
@@ -17,6 +18,14 @@ import gb.base.msgpack;
 #include <vector>
 #include <chrono>
 #include <cstring>
+
+import gb.base.msgpack;
+
+// tests/unit/msgpack/msgpack_codec_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
+// msgpack_test.cpp — comprehensive msgpack pack/unpack unit tests
+//
+
+
 
 // ============================================================
 // Test helper

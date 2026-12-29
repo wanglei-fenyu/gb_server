@@ -1,14 +1,75 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <string>
+#include <string.h>
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <functional>
+#include <vector>
+#include <atomic>
+#include <chrono>
+#include <unordered_map>
+#include <array>
+#include <mutex>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <algorithm>
+#include <cassert>
+#include <shared_mutex>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <deque>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <ikcp.h>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <thread>
+#include <memory>
+
 import gb.net.base;
 import gb.runtime.network;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/rpc/rpc_timer_pool_test.cpp — IO 线程 timer 池
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <thread>
 
 TEST_CASE("rpc_timer_pool: Acquire/Release/PreWarm 计数", "[unit][rpc][timerpool]")
 {

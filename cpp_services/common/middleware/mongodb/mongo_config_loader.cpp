@@ -1,8 +1,19 @@
 module;
-#include "gb_base_prelude.h"
 #include <stdexcept>
 #include <string>
 
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 module gb.middleware.mongodb;
 import gb.base.config;
 import gb.base.misc;

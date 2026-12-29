@@ -1,8 +1,32 @@
 module;
-#include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
 #include <algorithm>
 
+#include <string>
+#include <vector>
+#include <utility>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/Promise.h>
+#include <coroutine>
+#include <exception>
+#include <optional>
 module gb.middleware.etcd;
 import gb.base.define;
 import gb.base.log;

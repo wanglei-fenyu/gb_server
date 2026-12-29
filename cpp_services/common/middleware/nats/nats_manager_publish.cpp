@@ -1,6 +1,28 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <nats/nats.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <array>
+#include <unordered_map>
+#include <memory>
+#include <mutex>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <tuple>
+#include <type_traits>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <cstring>
 module gb.middleware.nats;
 import gb.base.log;
 import gb.base.metrics;

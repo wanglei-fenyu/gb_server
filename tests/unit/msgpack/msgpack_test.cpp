@@ -1,17 +1,63 @@
-#include "gb_base_prelude.h"
-import gb.base.msgpack;
-
-// ============================================================================
-// tests/unit/msgpack/msgpack_test.cpp — msgpack 编码/解码与健壮性测试
-// ============================================================================
-#include "common/test_common.h"
-
-
+#include <sol/sol.hpp>
+#include <math.h>
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <list>
+#include <set>
+#include <system_error>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <asio.hpp>
+#include <atomic>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <map>
 #include <string>
 #include <tuple>
 #include <vector>
+#include <cstddef>
+
+import gb.base.msgpack;
+import gb.test.common;
+
+// ============================================================================
+// tests/unit/msgpack/msgpack_test.cpp — msgpack 编码/解码与健壮性测试
+// ============================================================================
+
+
 
 using namespace testutil;
 

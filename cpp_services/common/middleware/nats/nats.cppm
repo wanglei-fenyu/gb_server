@@ -679,11 +679,9 @@ struct TLS_Nats
     uint64_t inbox_seq{0};
 };
 
-inline TLS_Nats& tlsNats()
-{
-    static thread_local TLS_Nats tls;
-    return tls;
-}
+// 定义位于实现单元 nats_manager.cpp（避免模块接口内 thread_local 非平凡析构
+// 触发 MSVC 以 C++ 修饰名引用 CRT 的 C 符号 __tlregdtor 导致 LNK2019）。
+TLS_Nats& tlsNats();
 
 struct NatsShardSub
 {

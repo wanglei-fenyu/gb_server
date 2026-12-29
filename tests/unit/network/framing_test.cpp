@@ -1,6 +1,58 @@
-#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <map>
+#include <optional>
+#include <unordered_map>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <climits>
+#include <iostream>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <string.h>
+#include <ikcp.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <string>
+#include <thread>
+#include <vector>
+#include <chrono>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.buffer;
 import gb.net.io;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/framing_test.cpp — 真实 TCP 栈端到端帧解析测试
@@ -8,13 +60,7 @@ import gb.net.io;
 // 使用 LoopbackServer（真实 Server/Listener/Session 栈）与 RawTcpClient
 // 验证：合法帧投递、分片重组、粘包、畸形断链、半帧断开、并发连接。
 // ============================================================================
-#include "common/test_common.h"
-#include "common/loopback_server.h"
 
-#include <atomic>
-#include <string>
-#include <thread>
-#include <vector>
 
 using namespace testutil;
 

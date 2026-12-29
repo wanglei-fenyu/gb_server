@@ -1,5 +1,58 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <asio.hpp>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
 import gb.base.metrics;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/metrics_test.cpp — 轻量指标注册表单元测试
@@ -7,12 +60,8 @@ import gb.base.metrics;
 // 覆盖 gb::metrics::Registry：Counter 累加、Gauge 赋值、负值/空名忽略、
 // Prometheus 文本格式、并发递增正确性。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <string>
-#include <thread>
-#include <vector>
 
 TEST_CASE("metrics: Counter/Gauge 读写与渲染格式", "[unit][metrics]")
 {

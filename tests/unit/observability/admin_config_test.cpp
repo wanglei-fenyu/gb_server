@@ -1,6 +1,58 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <utility>
+#include <set>
+#include <vector>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string_view>
+#include <asio.hpp>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <fstream>
+#include <string>
+#include <filesystem>
+
 import gb.contracts;
 import gb.runtime.admin;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/admin_config_test.cpp — admin HTTP 配置加载与校验单元测试
@@ -11,12 +63,8 @@ import gb.runtime.admin;
 //   - token 缺失 / 过短 / file:PATH secrets 通道
 //   - bind_ip 为空
 // ============================================================================
-#include "common/test_common.h"
 
-#include "common/config_fixture.h"
 
-#include <fstream>
-#include <string>
 
 using namespace testutil;
 

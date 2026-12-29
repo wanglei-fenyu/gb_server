@@ -1,10 +1,25 @@
 module;
-#include "gb_base_prelude.h"
 #include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
 
+#include <vector>
+#include <functional>
+#include <cstdint>
+#include <cstddef>
+#include <optional>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <bsoncxx/array/view.hpp>
+#include <bsoncxx/document/view.hpp>
+#include <bsoncxx/types/bson_value/view.hpp>
+#include <mutex>
+#include <thread>
 module gb.assembly.middleware;
 import gb.base.define;
 import gb.base.log;

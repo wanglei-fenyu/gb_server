@@ -1,7 +1,29 @@
 module;
-#include "gb_base_prelude.h"
 #include <utility>
 
+#include <string>
+#include <vector>
+#include <chrono>
+#include <memory>
+#include <cstring>
+#include <cstdint>
+#include <cstddef>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <optional>
+#include <bsoncxx/array/view.hpp>
+#include <bsoncxx/document/view.hpp>
+#include <bsoncxx/types/bson_value/view.hpp>
+#include <mutex>
+#include <thread>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
 module gb.assembly.middleware;
 import gb.base.define;
 import gb.base.log;

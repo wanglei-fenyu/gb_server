@@ -1,17 +1,83 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <cstdint>
+#include <memory>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <set>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+#include <thread>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/Promise.h>
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <asio/steady_timer.hpp>
+#include <libpq-fe.h>
+#include <async_simple/Future.h>
+#include <concurrentqueue.h>
+#include <queue>
+#include <string.h>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <cmath>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <asio/ssl.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <condition_variable>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <cstddef>
+
 import gb.server.db.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/server/pg_catalog_test.cpp — SQL 目录契约（纯逻辑，不连 PG）
 // 覆盖：标识符白名单、migration 文件名解析、目录扫描、版本排序与连续性校验。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <filesystem>
-#include <fstream>
-#include <string>
-#include <vector>
 
 namespace fs = std::filesystem;
 using gb::db::PgCatalog;

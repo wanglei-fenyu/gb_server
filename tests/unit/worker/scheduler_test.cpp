@@ -1,4 +1,49 @@
-#include "gb_base_prelude.h"
+#include <functional>
+#include <memory>
+#include <cstdint>
+#include <cstddef>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_set>
+#include <future>
+#include <string>
+#include <unordered_map>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <utility>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
+#include <lua.hpp>
+#include <sol/sol.hpp>
+#include <climits>
+#include <iostream>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <string_view>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <cstdio>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <deque>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <chrono>
+#include <thread>
+#include <vector>
+
 import gb.runtime.worker;
 
 // tests/unit/worker/scheduler_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
@@ -14,13 +59,8 @@ import gb.runtime.worker;
 // 需要真实 Worker 上下文的集成测试见 app_test.cpp 的调度器子菜单。
 //
 
-#include <catch2/catch_test_macros.hpp>
 
 
-#include <atomic>
-#include <chrono>
-#include <thread>
-#include <vector>
 
 using namespace gb;
 

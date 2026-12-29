@@ -1,6 +1,27 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <chrono>
+#include <memory>
+#include <utility>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <functional>
+#include <vector>
+#include <atomic>
+#include <string>
+#include <unordered_map>
+#include <array>
+#include <mutex>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
 module gb.runtime.network;
 import gb.base.buffer;
 import gb.base.define;
@@ -40,12 +61,9 @@ RpcTimerPool::TimerHandlePtr RpcTimerPool::Acquire(IoService& ios)
     }
     else
     {
-        // 重置 timer 到新的 io_service（使用宏获取真实类型名）
-#ifdef USE_STANDALONE_ASIO
-        handle->timer.~basic_waitable_timer<std::chrono::steady_clock>();
-#else
-        handle->timer.~basic_waitable_timer<Asio::steady_timer::clock_type>();
-#endif
+        // 重置 timer 到新的 io_service（显式析构后原位重建）
+        using TimerType = Asio::steady_timer;
+        handle->timer.~TimerType();
         new (&handle->timer) Asio::steady_timer(ios);
         handle->ios = &ios;
         handle->id = next_id_++;

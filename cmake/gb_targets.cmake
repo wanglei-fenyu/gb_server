@@ -2,6 +2,8 @@ include_guard()
 
 # ============================================================================
 # C++ 库级 target 辅助函数（S1 建立，S4 起支持 CXX_MODULES 文件集）
+# S9：不再设置任何第一方 include 目录；protobuf/msg.pb.h 的 include 路径由
+#     gb_proto 的 PUBLIC include 目录（cpp_services）传递。
 #
 # 用法：
 #   gb_add_library(gb_x a.cpp b.cpp
@@ -27,12 +29,6 @@ function(gb_add_library target_name)
             FILES ${ARG_CXX_MODULES}
         )
     endif()
-
-    target_include_directories(${target_name} PUBLIC
-        ${CMAKE_SOURCE_DIR}/cpp_services/common
-        ${CMAKE_SOURCE_DIR}/cpp_services
-        ${CMAKE_SOURCE_DIR}
-    )
 
     if(MSVC)
         target_compile_options(${target_name} PRIVATE /bigobj)

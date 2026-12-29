@@ -1,4 +1,63 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <set>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <memory>
+#include <unordered_map>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <chrono>
+#include <array>
+#include <unordered_set>
+#include <coroutine>
+#include <cassert>
+#include <shared_mutex>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <cstdio>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <catch2/catch_test_macros.hpp>
+#include <thread>
+#include <vector>
+
 import gb.contracts;
 import gb.net.io;
 import gb.runtime.network;
@@ -10,11 +69,8 @@ import gb.runtime.worker;
 //
 // 所有测试不依赖 App/Worker/Lua 初始化，可在 UNIT_TEST_HEADLESS 子进程中独立运行。
 //
-#include <catch2/catch_test_macros.hpp>
 
 
-#include <thread>
-#include <vector>
 
 using namespace gb;
 

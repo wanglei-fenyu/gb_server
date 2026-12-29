@@ -1,6 +1,13 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <functional>
+#include <utility>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <unordered_map>
+#include <mutex>
 module gb.server.scene.core;
 import gb.net.io;
 import gb.runtime.worker;

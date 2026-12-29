@@ -3,15 +3,9 @@
 // 源：network/asio_def.h, misc/endpoint_help.h
 // ============================================================================
 module;
-#ifdef USE_STANDALONE_ASIO
-#    include <functional>
-#    include <asio.hpp>
-#    include <asio/ssl.hpp>
-#else
-#    include <boost/asio.hpp>
-#    include <boost/asio/ssl.hpp>
-#    include <boost/bind.hpp>
-#endif
+#include <functional>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
 #include <cstdint>
 #include <string>
 #include <string.h>
@@ -20,20 +14,15 @@ export module gb.net.base;
 export import gb.base.define;
 export {
 // ============================================================================
-// common/network/asio_def.h — asio / boost.asio 适配层（S2 从 define.h 迁出）
+// common/network/asio_def.h — asio 适配层（S2 从 define.h 迁出；S9 移除 boost 双路径）
 //
 // define.h 不再承担第三方 asio 头与别名的引入职责；只有真正使用 asio 类型的
-// 翻译单元/头文件显式包含本文件。命名与别名与原 define.h 保持一致，
+// 翻译单元/头文件显式包含本模块。命名与别名与原 define.h 保持一致，
 // 消费方源码无需改动。
 // ============================================================================
 
-#ifdef USE_STANDALONE_ASIO
 namespace Asio = asio;
 namespace ec   = asio;
-#else
-namespace Asio = boost::asio;
-namespace ec   = boost::system;
-#endif
 
 namespace gb
 {

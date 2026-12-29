@@ -139,36 +139,16 @@ private:
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
 
 
-#ifdef USE_STANDALONE_ASIO
 namespace gb::http {
   using error_code = std::error_code;
   using errc = std::errc;
   using system_error = std::system_error;
   namespace make_error_code = std;
 } // namespace gb::http
-#else
-namespace gb::http {
-  namespace asio = boost::asio;
-  using error_code = boost::system::error_code;
-  namespace errc = boost::system::errc;
-  using system_error = boost::system::system_error;
-  namespace make_error_code = boost::system::errc;
-} // namespace gb::http
-#endif
 
-#if __cplusplus > 201402L || (defined(_MSC_VER) && _MSC_VER >= 1910)
 namespace gb::http {
   using string_view = std::string_view;
 }
-#elif !defined(USE_STANDALONE_ASIO)
-namespace gb::http {
-  using string_view = boost::string_ref;
-}
-#else
-namespace gb::http {
-  using string_view = const std::string &;
-}
-#endif
 
 namespace gb::http {
   template <class socket_type>
@@ -856,10 +836,6 @@ namespace gb::http {
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
 
-
-#ifdef USE_STANDALONE_ASIO
-#else
-#endif
 
 namespace gb::http {
   using HTTPS = asio::ssl::stream<asio::ip::tcp::socket>;

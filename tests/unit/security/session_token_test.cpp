@@ -1,8 +1,57 @@
-#include "gb_base_prelude.h"
-import gb.base.security;
-
-#include "common/test_common.h"
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+#include <unordered_map>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <string>
+
+import gb.base.security;
+import gb.test.common;
 
 using namespace gb::security;
 

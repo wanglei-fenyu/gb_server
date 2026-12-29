@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/types.hpp>
@@ -9,6 +8,17 @@ module;
 #include <string>
 #include <utility>
 
+#include <stdexcept>
+#include <optional>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <atomic>
+#include <map>
+#include <vector>
+#include <functional>
+#include <memory>
 module gb.server.game.core;
 import gb.middleware.etcd;
 import gb.middleware.mongodb;

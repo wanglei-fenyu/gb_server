@@ -1,14 +1,74 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <utility>
+#include <functional>
+#include <vector>
+#include <atomic>
+#include <chrono>
+#include <unordered_map>
+#include <array>
+#include <mutex>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <thread>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <climits>
+#include <iostream>
+#include <algorithm>
+#include <cassert>
+#include <shared_mutex>
+#include <string.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <deque>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <ikcp.h>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <tuple>
+#include <type_traits>
+#include <string>
+#include <memory>
+
 import gb.runtime.network;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/rpc/rpc_function_help_test.cpp — 函数特征与载荷提取
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <tuple>
-#include <type_traits>
 
 namespace
 {

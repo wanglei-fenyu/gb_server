@@ -11,6 +11,9 @@ module;
 #include <windows.h>
 #endif
 
+#include <utility>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.ctrl;
 
 namespace gb

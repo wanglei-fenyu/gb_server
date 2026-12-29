@@ -24,6 +24,7 @@
 # S1：不再自行全量编译 common/protobuf 与服务纯逻辑源码，
 #     改为链接公共库 target 与 4 个服务的 core 库（测试仍为 include 模式）。
 # S8：测试改为 import 服务 core 模块（gb.server.<svc>.core），移除 4 个服务 include 路径。
+# S9：测试辅助头合并为 gb.test.common / gb.test.lua 模块并删除，取消全部 include 路径。
 # ============================================================================
 
 set(TARGET_NAME gb_tests)
@@ -51,13 +52,15 @@ target_sources(${TARGET_NAME} PRIVATE
     ${MY_INC_SRC_MAIN}
 )
 
-# ========== 包含目录 ==========
-# S8：服务 core/app 全部改为模块 import，不再需要 4 个服务源码目录作为 include 路径。
-target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/cpp_services/common
-    ${CMAKE_SOURCE_DIR}/cpp_services
-    ${CMAKE_SOURCE_DIR}
-    ${CMAKE_CURRENT_LIST_DIR}
+# ========== 模块文件集 ==========
+# S9：测试辅助头全部改为模块；不再设置任何测试/库 include 目录
+#     （protobuf/msg.pb.h 路径经 gb_proto 的 PUBLIC include 传递）。
+target_sources(${TARGET_NAME} PRIVATE
+    FILE_SET CXX_MODULES
+    BASE_DIRS ${CMAKE_CURRENT_LIST_DIR}
+    FILES
+        common/test_common.cppm
+        lua/lua_runner.cppm
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

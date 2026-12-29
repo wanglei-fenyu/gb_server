@@ -1,5 +1,58 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <utility>
+#include <set>
+#include <vector>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <yaml-cpp/yaml.h>
+#include <filesystem>
+#include <string>
+
 import gb.contracts;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/middleware/nats_subject_test.cpp — NATS subject 命名规范单测
@@ -9,13 +62,9 @@ import gb.contracts;
 //   - 队列名：<svc>-svc 与 Go SVC_NATS_QUEUE 默认值对齐
 //   - 非法用例：构造器返回空串（不产生歧义 subject）
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <yaml-cpp/yaml.h>
 
-#include <filesystem>
-#include <string>
 
 using namespace gb::nats;
 

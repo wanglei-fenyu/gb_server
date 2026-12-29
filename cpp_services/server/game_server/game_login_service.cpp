@@ -1,6 +1,15 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <utility>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <vector>
+#include <functional>
+#include <memory>
 module gb.server.game.core;
 import gb.base.log;
 import gb.middleware.etcd;

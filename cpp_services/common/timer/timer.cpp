@@ -10,6 +10,9 @@ module;
 #include <vector>
 #include <iostream>
 
+#include <utility>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.timer;
 
 namespace gb

@@ -1,3 +1,11 @@
+#include <vector>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+
+import gb.test.lua;
+
 // ============================================================================
 // tests/lua/lua_test_cases.cpp — Lua 测试的 Catch2 入口
 //
@@ -7,13 +15,8 @@
 //
 // 每个 Lua 文件的每个用例都会单独打印 [PASS]/[FAIL] 及失败详情。
 // ============================================================================
-#include <catch2/catch_test_macros.hpp>
 
-#include "lua/lua_runner.h"
 
-#include <cstdio>
-#include <filesystem>
-#include <string>
 
 namespace
 {

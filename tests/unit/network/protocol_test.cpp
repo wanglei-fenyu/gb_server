@@ -1,16 +1,64 @@
-#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <vector>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <map>
+#include <atomic>
+#include <optional>
+#include <unordered_map>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <climits>
+#include <iostream>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <string.h>
+#include <ikcp.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <cstring>
+#include <cstdint>
+
 import gb.base.buffer;
 import gb.net.io;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/protocol_test.cpp — 协议头校验 / ReadMeta 边界测试
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstddef>
-#include <memory>
-#include <string>
 
 using namespace testutil;
 

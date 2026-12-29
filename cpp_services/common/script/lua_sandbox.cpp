@@ -1,7 +1,14 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/message.h>
 
+#include <string>
+#include <string_view>
+#include <atomic>
+#include <stdexcept>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.script.core;
 import gb.base.buffer;
 namespace gb::lua_sandbox

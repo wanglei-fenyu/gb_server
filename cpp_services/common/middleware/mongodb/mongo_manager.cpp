@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <asio/thread_pool.hpp>
 #include <asio/post.hpp>
 #include <bsoncxx/builder/basic/document.hpp>
@@ -39,6 +38,19 @@ module;
 #include <stdexcept>
 #include <utility>
 
+#include <string>
+#include <vector>
+#include <memory>
+#include <functional>
+#include <cstdint>
+#include <cstddef>
+#include <optional>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <async_simple/Future.h>
+#include <async_simple/coro/Lazy.h>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
 module gb.middleware.mongodb;
 import gb.base.define;
 import gb.base.log;

@@ -1,7 +1,15 @@
 module;
-#include "gb_base_prelude.h"
-#include "cpp_services/protobuf/msg.pb.h"
+#include "protobuf/msg.pb.h"
 
+#include <string>
+#include <memory>
+#include <sol/sol.hpp>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.assembly.script;
 import gb.script.core;
 void register_proto_msg(std::shared_ptr<Script>& scriptPtr) {

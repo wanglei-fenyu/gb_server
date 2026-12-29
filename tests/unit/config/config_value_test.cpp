@@ -1,5 +1,57 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <string_view>
+#include <vector>
+#include <asio.hpp>
+#include <atomic>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <filesystem>
+#include <utility>
+
 import gb.base.config;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/config/config_value_test.cpp — 配置密钥注入解析单元测试
@@ -9,13 +61,8 @@ import gb.base.config;
 //   - env:VAR 注入（存在/未设置/为空/缺少变量名）
 //   - file:PATH 注入（去尾部 CR/LF/空文件/文件不存在/缺少路径）
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <chrono>
-#include <cstdlib>
-#include <fstream>
-#include <string>
 
 using namespace testutil;
 

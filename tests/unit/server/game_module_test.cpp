@@ -1,4 +1,48 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <set>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <atomic>
+#include <functional>
+#include <string_view>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdio>
+#include <mutex>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/Promise.h>
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <initializer_list>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <catch2/catch_test_macros.hpp>
+#include "protobuf/msg.pb.h"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+#include <utility>
+
 import gb.contracts;
 import gb.server.game.core;
 
@@ -9,15 +53,9 @@ import gb.server.game.core;
 //       GameLoginService（登录编排，用 fake loader / reporter 隔离 IO）。
 // 不启动 NATS / etcd / TCP，全部同步 fake 回调。
 // ============================================================================
-#include <catch2/catch_test_macros.hpp>
 
 
-#include "cpp_services/protobuf/msg.pb.h"
 
-#include <cstdint>
-#include <memory>
-#include <string>
-#include <vector>
 
 using namespace gb::game;
 

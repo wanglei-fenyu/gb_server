@@ -39,21 +39,10 @@ module;
 #include <sstream>
 #include <thread>
 #include <unordered_set>
-#ifdef USE_STANDALONE_ASIO
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
-#else
-#include <boost/asio.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/asio/query.hpp>
-#include <boost/asio/execution/context.hpp>
-#endif
 #include <regex>
-#ifdef USE_STANDALONE_ASIO
 #include <asio/ssl.hpp>
-#else
-#include <boost/asio/ssl.hpp>
-#endif
 #include <algorithm>
 #include <openssl/ssl.h>
 
@@ -831,20 +820,11 @@ void SendJson(const std::shared_ptr<Response>& res, StatusCode status, const Bod
 //   - ssl::rfc2818_verification   -> ssl::host_name_verification
 
 
-#ifdef USE_STANDALONE_ASIO
 namespace gb::http {
   using error_code = std::error_code;
   using errc = std::errc;
   namespace make_error_code = std;
 } // namespace gb::http
-#else
-namespace gb::http {
-  namespace asio = boost::asio;
-  using error_code = boost::system::error_code;
-  namespace errc = boost::system::errc;
-  namespace make_error_code = boost::system::errc;
-} // namespace gb::http
-#endif
 
 // 2017 年末 TODO：移除以下检查，始终使用 std::regex
 namespace gb::http {
@@ -1618,11 +1598,6 @@ namespace gb::http {
 
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
-
-
-#ifdef USE_STANDALONE_ASIO
-#else
-#endif
 
 
 namespace gb::http {

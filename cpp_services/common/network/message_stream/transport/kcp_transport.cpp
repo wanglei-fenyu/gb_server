@@ -1,6 +1,20 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <vector>
+#include <chrono>
+#include <memory>
+#include <algorithm>
+#include <cstring>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <ikcp.h>
+#include <asio/error.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <atomic>
+#include <string>
+#include <deque>
 module gb.net.stream;
 import gb.base.buffer;
 import gb.base.define;

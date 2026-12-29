@@ -1,6 +1,26 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstring>
+#include <cstdint>
+#include <cstddef>
+#include <nats/nats.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <array>
+#include <unordered_map>
+#include <memory>
+#include <mutex>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <tuple>
+#include <type_traits>
+#include <async_simple/coro/FutureAwaiter.h>
 module gb.middleware.nats;
 import gb.base.log;
 import gb.base.metrics;

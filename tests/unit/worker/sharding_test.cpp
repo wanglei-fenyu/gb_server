@@ -1,19 +1,80 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <vector>
+#include <utility>
+#include <set>
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
+#include <cassert>
+#include <thread>
+#include <shared_mutex>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <deque>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <ikcp.h>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <memory>
+#include <string>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.misc;
 import gb.contracts;
 import gb.runtime.network;
 import gb.runtime.router;
 import gb.runtime.worker;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/worker/sharding_test.cpp — 多逻辑 Worker 框架能力单测
 //   ShardIndexOf/ShardWorkerIndex/ShardSet、Router::ResolveWorkerIndex、
 //   NetworkManager 按 Worker 槽位查找（未注册回退槽位 0）
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <memory>
 
 using gb::ShardIndexOf;
 using gb::ShardSet;

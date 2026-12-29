@@ -1,7 +1,17 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/message.h>
 
+#include <string>
+#include <string_view>
+#include <utility>
+#include <cstdio>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.script.core;
 import gb.base.buffer;
 import gb.base.log;

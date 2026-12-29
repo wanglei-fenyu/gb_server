@@ -1,19 +1,64 @@
-// ============================================================================
-// tests/macrobench/echo_bench.cpp — 宏基准：真实 TCP 回环延迟 / 吞吐 / 并发
-//
-// 使用 LoopbackServer（真实 Server/Listener/Session + 回显）与同步 RawTcpClient，
-// 覆盖：单连接 ping-pong 延迟分布、流水线吞吐、帧大小扫描、多连接并发。
-// ============================================================================
-#include "common/test_common.h"
-#include "common/bench_util.h"
-#include "common/loopback_server.h"
-
+#include <asio.hpp>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <string>
 #include <thread>
 #include <vector>
+#include <chrono>
+#include <cstring>
+#include <cstdint>
+#include <cstddef>
+
+import gb.test.common;
+
+// ============================================================================
+// tests/macrobench/echo_bench.cpp — 宏基准：真实 TCP 回环延迟 / 吞吐 / 并发
+//
+// 使用 LoopbackServer（真实 Server/Listener/Session + 回显）与同步 RawTcpClient，
+// 覆盖：单连接 ping-pong 延迟分布、流水线吞吐、帧大小扫描、多连接并发。
+// ============================================================================
+
 
 using namespace testutil;
 

@@ -1,7 +1,11 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/message.h>
 
+#include <lua.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <string>
+#include <sol/sol.hpp>
 module gb.script.core;
 import gb.base.buffer;
 namespace gb

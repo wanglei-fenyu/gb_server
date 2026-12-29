@@ -1,6 +1,10 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <memory>
+#include <cstdint>
+#include <sol/sol.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.assembly.script;
 import gb.base.log;
 import gb.base.timer;

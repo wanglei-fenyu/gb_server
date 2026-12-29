@@ -1,6 +1,77 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/Promise.h>
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <utility>
+#include <asio/error.hpp>
+#include <set>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <thread>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <asio/steady_timer.hpp>
+#include <libpq-fe.h>
+#include <async_simple/Future.h>
+#include <concurrentqueue.h>
+#include <queue>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <cmath>
+#include <asio/ssl.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <condition_variable>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+
 import gb.middleware.etcd;
 import gb.server.db.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/server/gateway_directory_test.cpp — db 侧在线 gateway 目录单测
@@ -9,13 +80,8 @@ import gb.server.db.core;
 //       从 etcd 快照挑同组在线 gateway；地址上下线即时反映；IsOnline 判断。
 // 纯内存快照，不启动网络 / etcd。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstdint>
-#include <map>
-#include <memory>
-#include <string>
 
 using gb::PlayerPicker;
 using gb::ServiceDirectory;

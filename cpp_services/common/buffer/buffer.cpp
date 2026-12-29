@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream.h>
 #include <zlib.h>
@@ -13,6 +12,10 @@ module;
 #include <string>
 #include <vector>
 
+#include <algorithm>
+#include <cstring>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.buffer;
 import gb.base.log.net;
 

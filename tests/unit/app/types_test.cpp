@@ -1,10 +1,61 @@
-#include "gb_base_prelude.h"
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <set>
+#include <vector>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
 import gb.contracts;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/app/types_test.cpp — APP_TYPE 枚举与名称表契约
 // ============================================================================
-#include "common/test_common.h"
 
 
 TEST_CASE("app types: APP_TYPE 连续且与端口分块槽位一致", "[unit][app]")

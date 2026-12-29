@@ -1,4 +1,17 @@
-#include "gb_base_prelude.h"
+module;
+#include <sol/sol.hpp>
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <thread>
+
+#include <string>
+#include <vector>
+module gb.test.lua;
 import gb.assembly;
 import gb.assembly.middleware;
 import gb.base.log;
@@ -9,20 +22,6 @@ import gb.net.io;
 import gb.runtime.http;
 import gb.runtime.worker;
 import gb.script.core;
-
-#include "lua/lua_runner.h"
-
-
-#include <sol/sol.hpp>
-
-#include <algorithm>
-#include <cerrno>
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
-#include <thread>
 
 namespace luatest
 {

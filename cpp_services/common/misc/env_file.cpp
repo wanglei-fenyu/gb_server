@@ -17,6 +17,8 @@ module;
 #include <fstream>
 #include <sstream>
 
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.misc;
 
 namespace gb::config

@@ -1,5 +1,67 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <functional>
+#include <unordered_map>
+#include <cstddef>
+#include <mutex>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <unordered_set>
+#include <future>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <utility>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <lua.hpp>
+#include <sol/sol.hpp>
+#include <array>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <vector>
+#include <cstdint>
+
 import gb.server.scene.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/server/scene_shard_test.cpp — scene 分片状态纯逻辑单测
@@ -10,11 +72,8 @@ import gb.server.scene.core;
 // slice_worker_table_test.cpp），本文件只测 scene 分片的状态机。
 // 不启动网络 / Worker 线程。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <algorithm>
-#include <vector>
 
 using gb::scene::SceneShard;
 

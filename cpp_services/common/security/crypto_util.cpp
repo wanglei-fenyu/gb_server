@@ -10,6 +10,8 @@ module;
 #include <array>
 #include <cstdio>
 
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.security;
 
 namespace gb::security

@@ -1,7 +1,59 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <string_view>
+#include <vector>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdio>
+#include <mutex>
+#include <set>
+#include <asio.hpp>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdlib>
+#include <string>
+#include <utility>
+#include <cstdint>
+
 import gb.base.config;
 import gb.base.misc;
 import gb.contracts;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/config/config_loader_test.cpp — 统一配置加载器单元测试
@@ -13,12 +65,8 @@ import gb.contracts;
 //   - 端口全局唯一、未知 app_type 的 fail-fast
 //   - 类型化读取（GetString / GetInt / GetBool / GetPort）
 // ============================================================================
-#include "common/test_common.h"
 
-#include "common/config_fixture.h"
 
-#include <cstdlib>
-#include <string>
 
 using namespace testutil;
 

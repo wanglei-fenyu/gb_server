@@ -13,10 +13,7 @@
 tests/
 ├── CMakeLists.txt             # gb_tests 目标（根 CMakeLists 已 add_subdirectory(tests)）
 ├── common/                    # 公共测试设施
-│   ├── test_common.h          # 断言宏兼容、等待工具、报文构造、RawTcpClient
-│   ├── loopback_server.h      # 真实 Server/Listener/Session 栈的回环服务器（echo）
-│   ├── echo_client.h          # 基于真实 MessageStream 的客户端
-│   ├── bench_util.h           # 微基准计时与输出工具
+│   ├── test_common.cppm       # 模块 gb.test.common：等待工具、报文构造、RawTcpClient、回环服务器、echo 客户端、微基准计时（S9 合并原 5 个头）
 │   └── test_main.cpp          # Catch2 入口：静默日志（GB_TEST_LOG_LEVEL 可开启）
 ├── unit/                      # 单元测试（tag: [unit]），按 common 模块分目录
 │   ├── app/ config/ ctrl/ log/ misc/ msgpack/ security/ timer/ worker/
@@ -26,7 +23,7 @@ tests/
 ├── macrobench/                # 宏基准   （tag: [macrobench]）
 ├── lua/                       # Lua 绑定测试
 │   ├── framework.lua          # 极简 Lua 测试框架（断言 / wait_until / 协程驱动）
-│   ├── lua_runner.h/.cpp      # C++ 驱动：初始化 Worker+Lua、加载脚本、泵帧循环、超时中止
+│   ├── lua_runner.cppm/.cpp   # 模块 gb.test.lua：C++ 驱动，初始化 Worker+Lua、加载脚本、泵帧循环、超时中止
 │   ├── lua_test_cases.cpp     # Catch2 入口：[lua-unit] / [lua-integration]
 │   ├── lib/env.lua            # 集成测试连接配置（环境变量可覆盖）与 key 生成
 │   ├── unit/                  # Lua 单元测试（tag: [lua-unit]）
@@ -263,10 +260,11 @@ Release 构建请重新运行基准获取数值。
 
 ## 约定与注意事项
 
-- 用例文件必须先 `#include "common/test_common.h"`（内部先引入 Catch2 再引入项目头）。
+- 用例文件必须先 `import gb.test.common;`（需要 Lua 驱动时再 `import gb.test.lua;`）；
+  Catch2 断言宏不能跨模块导出，因此每个测试 `.cpp` 仍按需 `#include <catch2/...>`（以及各自用到的标准库/第三方头）。
   S2 起项目日志改为 `gb::log::*` 函数模板，不再定义 `CHECK` 宏，直接使用 Catch2 的
   `CHECK` 即可（原 `#ifdef CHECK / #undef CHECK` 写法已全部删除）；
-  新增用例请统一用 `test_common.h`。
+  新增用例统一 `import gb.test.common;`（S9 起不再有 `common/test_common.h`）。
 - `RawTcpClient` 用于精确控制字节流（逐字节分片、粘包、畸形包）；`EchoClient` 使用真实
   `MessageStream` 收发。
 - `LoopbackServer` 使用真实网络栈与随机空闲端口，每个用例结束后必须 `Stop()`；端口探测存在

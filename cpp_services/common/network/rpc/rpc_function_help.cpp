@@ -1,7 +1,32 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
 
+#include <string>
+#include <memory>
+#include <cstdint>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <functional>
+#include <vector>
+#include <atomic>
+#include <chrono>
+#include <unordered_map>
+#include <array>
+#include <mutex>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
 module gb.runtime.network;
 import gb.base.buffer;
 import gb.base.define;

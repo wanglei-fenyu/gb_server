@@ -1,15 +1,63 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <cstdint>
+#include <memory>
+#include <cstddef>
+#include <string>
+#include <deque>
+#include <chrono>
+#include <ikcp.h>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <mutex>
+#include <string_view>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdlib>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <unordered_map>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <thread>
+#include <vector>
+
 import gb.net.stream;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/flow_controller_test.cpp — FlowController 配额与背压暂停测试
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <atomic>
-#include <thread>
-#include <vector>
 
 using namespace testutil;
 

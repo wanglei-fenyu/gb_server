@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <spdlog/spdlog.h>
 #include <cstddef>
 #include <memory>
@@ -13,6 +12,8 @@ module;
 #include <ctime>
 #include <filesystem>
 
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.log;
 import gb.base.config;
 import gb.base.misc;

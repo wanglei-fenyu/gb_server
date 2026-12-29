@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -12,6 +11,28 @@ module;
 #include <sstream>
 #include <thread>
 
+#include <string>
+#include <vector>
+#include <memory>
+#include <map>
+#include <utility>
+#include <cstdint>
+#include <cstddef>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <functional>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <unordered_set>
+#include <unordered_map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
 module gb.runtime.worker;
 import gb.base.config;
 import gb.base.define;

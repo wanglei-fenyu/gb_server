@@ -1,15 +1,74 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <unordered_map>
+#include <iostream>
+#include <memory>
+#include <cmath>
+#include <iomanip>
+#include <istream>
+#include <sstream>
+#include <openssl/evp.h>
+#include <openssl/md5.h>
+#include <openssl/sha.h>
+#include <glaze/glaze.hpp>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <unordered_set>
+#include <regex>
+#include <algorithm>
+#include <openssl/ssl.h>
+#include <asio.hpp>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <deque>
+#include <type_traits>
+#include <utility>
+#include <string.h>
+#include <climits>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <string>
+#include <cstdlib>
+
 import gb.net.http;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/http/utility_test.cpp — HTTP 工具（大小写/百分号/查询串/作用域）
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <atomic>
-#include <thread>
-#include <vector>
 
 using namespace gb::http;
 

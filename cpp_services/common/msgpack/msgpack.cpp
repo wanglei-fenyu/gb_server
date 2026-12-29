@@ -1,4 +1,4 @@
-﻿module;
+module;
 #include <sol/sol.hpp>
 #include <math.h>
 #include <array>
@@ -18,6 +18,9 @@
 #include <utility>
 #include <vector>
 
+#include <lua.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.msgpack;
 
 namespace gb::msgpack {std::vector<uint8_t> pack(sol::variadic_args& args)

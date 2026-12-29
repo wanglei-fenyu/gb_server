@@ -1,15 +1,74 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <cassert>
+#include <memory>
+#include <array>
+#include <functional>
+#include <mutex>
+#include <shared_mutex>
+#include <unordered_set>
+#include <asio.hpp>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <unordered_map>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <lua.hpp>
+#include <sol/sol.hpp>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <thread>
+#include <vector>
+#include <cstdint>
+
 import gb.runtime.router;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/route_table_test.cpp — LockFreeRouteTable 功能与并发快照测试
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <atomic>
-#include <thread>
-#include <vector>
 
 using namespace testutil;
 

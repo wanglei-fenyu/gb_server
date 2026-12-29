@@ -1,6 +1,11 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <cstdint>
+#include <sstream>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <string.h>
 module gb.net.base;
 import gb.base.define;
 import gb.base.log.net;

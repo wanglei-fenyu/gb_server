@@ -1,6 +1,83 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <memory>
+#include <bsoncxx/array/view.hpp>
+#include <bsoncxx/document/view.hpp>
+#include <bsoncxx/types/bson_value/view.hpp>
+#include <mutex>
+#include <thread>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <functional>
+#include <atomic>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <lua.hpp>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <unordered_set>
+#include <future>
+#include <unordered_map>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <coroutine>
+#include <type_traits>
+#include <climits>
+#include <iostream>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <cmath>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <bsoncxx/builder/basic/array.hpp>
+#include <bsoncxx/builder/basic/document.hpp>
+#include <bsoncxx/builder/basic/kvp.hpp>
+#include <bsoncxx/types.hpp>
+#include <async_simple/coro/SyncAwait.h>
+#include <sol/sol.hpp>
+#include <cstdlib>
+#include <optional>
+#include <string>
+#include <vector>
+#include <chrono>
+#include <utility>
+#include <cstdint>
+
 import gb.assembly.middleware;
 import gb.middleware.mongodb;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/middleware/mongo_test.cpp — MongoDB 中间件纯逻辑单测
@@ -14,21 +91,9 @@ import gb.middleware.mongodb;
 //   - MongoManager C++ 协程 Co*：未初始化路径 + 实连更新/删除/批量插入/聚合/管道更新/索引管理
 //   - 批量写 BulkWrite（混合操作 / 空列表拒绝）与原子读改 findOneAndUpdate·Replace·Delete
 // ============================================================================
-#include "common/test_common.h"
 
-#include "common/config_fixture.h"
 
-#include <bsoncxx/builder/basic/array.hpp>
-#include <bsoncxx/builder/basic/document.hpp>
-#include <bsoncxx/builder/basic/kvp.hpp>
-#include <bsoncxx/types.hpp>
-#include <async_simple/coro/SyncAwait.h>
-#include <sol/sol.hpp>
 
-#include <cstdlib>
-#include <optional>
-#include <string>
-#include <vector>
 
 using namespace testutil;
 using namespace bsoncxx::builder::basic;

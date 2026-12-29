@@ -1,15 +1,63 @@
-#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string_view>
+#include <thread>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <unordered_map>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <memory>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <cstring>
+#include <cstddef>
+
 import gb.base.buffer;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/buffer/compression_test.cpp — LZ4 / Gzip / Zlib 压缩往返与边界
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <memory>
-#include <string>
-#include <vector>
 
 using namespace testutil;
 

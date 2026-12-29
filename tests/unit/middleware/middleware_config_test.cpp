@@ -1,11 +1,70 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <libpq-fe.h>
+#include <vector>
+#include <string_view>
+#include <memory>
+#include <async_simple/coro/Lazy.h>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <concurrentqueue.h>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <queue>
+#include <cstddef>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <utility>
+#include <cmath>
+#include <unordered_map>
+#include <mutex>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <condition_variable>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <cstdint>
+#include <type_traits>
+
 import gb.middleware.postgres;
 import gb.middleware.redis;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/middleware/middleware_config_test.cpp — DB/Redis 配置默认值契约
 // ============================================================================
-#include "common/test_common.h"
 
 
 TEST_CASE("middleware config: DbConfig 缺省值与默认端口", "[unit][mwconfig]")

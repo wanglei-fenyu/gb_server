@@ -1,16 +1,64 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <cstring>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <map>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <vector>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <array>
+#include <list>
+#include <set>
+#include <system_error>
+#include <unordered_set>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include "protobuf/msg.pb.h"
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <memory>
+#include <cstdint>
+
 import gb.net.io;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/io/buffer_pack_test.cpp — PackBuffer 各分支
 // ============================================================================
-#include "common/test_common.h"
 
-#include "cpp_services/protobuf/msg.pb.h"
 
-#include <string>
-#include <tuple>
-#include <type_traits>
 
 TEST_CASE("buffer_pack: 单参数 msgpack 编码可解回", "[unit][bufferpack]")
 {

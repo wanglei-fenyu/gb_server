@@ -23,6 +23,9 @@ module;
 #include <time.h>
 #endif
 
+#include <cstdlib>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.metrics;
 
 namespace gb::metrics

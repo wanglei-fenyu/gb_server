@@ -1,8 +1,13 @@
 module;
-#include "gb_base_prelude.h"
 #include <memory>
 #include <utility>
 
+#include <string>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <vector>
 module gb.server.scene.app;
 import gb.assembly;
 import gb.base.config;

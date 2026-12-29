@@ -1,5 +1,58 @@
-#include "gb_base_prelude.h"
+#include <lua.hpp>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <vector>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <unordered_map>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <sol/sol.hpp>
+#include <string>
+
 import gb.script.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/script/lua_log_source_test.cpp — Lua 日志调用点（文件名 + 行号）单元测试
@@ -7,12 +60,9 @@ import gb.script.core;
 // 回归点：生产沙箱把 debug 标准库置 nil 后，旧实现用 debug.getinfo 取不到来源，
 // log.Info/Error 全变成无文件名、无行号的日志。现改为 Lua 核心 API。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <sol/sol.hpp>
 
-#include <string>
 
 TEST_CASE("lua 日志来源: 生产沙箱下仍能取到脚本文件与行号", "[unit][lua][log]")
 {

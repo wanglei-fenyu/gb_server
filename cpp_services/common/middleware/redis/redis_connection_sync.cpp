@@ -1,5 +1,4 @@
 module;
-#include "gb_base_prelude.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -7,6 +6,21 @@ module;
 #include <mutex>
 #include <utility>
 
+#include <string>
+#include <vector>
+#include <functional>
+#include <cstdint>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <asio/steady_timer.hpp>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <atomic>
+#include <cmath>
+#include <unordered_map>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
 module gb.middleware.redis;
 import gb.base.define;
 import gb.base.log;

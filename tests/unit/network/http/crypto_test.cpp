@@ -1,14 +1,74 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <unordered_map>
+#include <vector>
+#include <atomic>
+#include <iostream>
+#include <memory>
+#include <cmath>
+#include <iomanip>
+#include <istream>
+#include <openssl/evp.h>
+#include <openssl/md5.h>
+#include <openssl/sha.h>
+#include <glaze/glaze.hpp>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <regex>
+#include <algorithm>
+#include <openssl/ssl.h>
+#include <asio.hpp>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
+#include <type_traits>
+#include <utility>
+#include <string.h>
+#include <climits>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <sstream>
+#include <string>
+#include <cstdint>
+#include <cstddef>
+
 import gb.net.http;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/http/crypto_test.cpp — Base64 / hex / 摘要算法
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <sstream>
-#include <string>
 
 using gb::http::Crypto;
 

@@ -1,15 +1,63 @@
-#include "gb_base_prelude.h"
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string_view>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <unordered_map>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstring>
+#include <thread>
+#include <vector>
+#include <cstddef>
+#include <cstdlib>
+
 import gb.base.buffer;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/buffer/buffer_pool_test.cpp — TranBufPool 块布局与引用计数
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstring>
-#include <thread>
-#include <vector>
 
 TEST_CASE("tran_buf_pool: 块大小/容量随 factor 指数增长", "[unit][bufpool]")
 {

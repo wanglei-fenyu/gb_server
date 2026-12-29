@@ -1,6 +1,26 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <atomic>
+#include <mutex>
+#include <utility>
+#include <cstdint>
+#include <sol/sol.hpp>
+#include <nats/nats.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <array>
+#include <unordered_map>
+#include <memory>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <chrono>
+#include <functional>
+#include <tuple>
+#include <type_traits>
+#include <vector>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <cstring>
 module gb.middleware.nats;
 import gb.base.log;
 import gb.base.metrics;
@@ -30,6 +50,13 @@ void SetNatsRuntimeHooks(NatsRuntimeHooks hooks)
     // 进程启动时注入一次；对象常驻到进程结束（避免并发读取期间释放竞争）。
     auto* p = new NatsRuntimeHooks(std::move(hooks));
     g_nats_hooks.store(p, std::memory_order_release);
+}
+
+// 每 Worker 的 NATS 上下文（定义从接口单元移入实现单元，见 nats.cppm 注释）。
+TLS_Nats& tlsNats()
+{
+    static thread_local TLS_Nats tls;
+    return tls;
 }
 
 // ── Inbox 辅助 ────────────────────────────────────────────────────

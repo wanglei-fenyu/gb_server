@@ -1,10 +1,15 @@
 module;
-#include "gb_base_prelude.h"
-#include "cpp_services/protobuf/msg.pb.h"
+#include "protobuf/msg.pb.h"
 #include <chrono>
 #include <string>
 #include <utility>
 
+#include <vector>
+#include <memory>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.server.scene.app;
 import gb.base.config;
 import gb.base.log;

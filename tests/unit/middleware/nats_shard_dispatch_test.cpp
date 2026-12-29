@@ -1,9 +1,76 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <set>
+#include <asio.hpp>
+#include <nats/nats.h>
+#include <unordered_map>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <functional>
+#include <tuple>
+#include <type_traits>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <cstring>
+#include <cassert>
+#include <thread>
+#include <shared_mutex>
+#include <unordered_set>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <coroutine>
+#include <optional>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <lua.hpp>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+#include <utility>
+#include <cstddef>
+
 import gb.base.metrics;
 import gb.contracts;
 import gb.middleware.nats;
 import gb.runtime.router;
 import gb.runtime.worker;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/middleware/nats_shard_dispatch_test.cpp — NATS 分片订阅分发骨架单测
@@ -18,14 +85,8 @@ import gb.runtime.worker;
 //   4. 组合链路：同玩家同线程 + 多编号各进各的回调 + Stateful 一次投准；
 //   5. Request / Reply 边界：Request 正常分发且 reply_to 透传，Response 不进表。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstdint>
-#include <memory>
-#include <stdexcept>
-#include <string>
-#include <vector>
 
 namespace
 {

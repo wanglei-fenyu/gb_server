@@ -18,6 +18,9 @@ module;
 #include <stdlib.h>
 #include <string.h>
 
+#include <cstring>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.buffer;
 
 // Copyright (c) 2014 Baidu.com, Inc. All rights reserved.

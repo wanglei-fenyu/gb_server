@@ -1,5 +1,57 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <utility>
+#include <asio.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string_view>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <set>
+#include <string>
+#include <vector>
+#include <cstdint>
+
 import gb.contracts;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/message_catalog_test.cpp — 消息编号清单加载 / 校验 / 黑名单单测
@@ -7,14 +59,8 @@ import gb.contracts;
 // 自造最小 yml，覆盖：编号公式与查询、重复编号、index 越界、protected 未登记、
 // 段位登记校验、黑名单优先级与 protected 保护。不依赖 ConfigLoader / 网络。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <filesystem>
-#include <fstream>
-#include <set>
-#include <string>
-#include <vector>
 
 using gb::net::MessageCatalog;
 

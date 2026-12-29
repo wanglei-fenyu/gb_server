@@ -1,19 +1,37 @@
-#include "gb_base_prelude.h"
-import gb.base.buffer;
-import gb.base.log;
-import gb.net.base;
-import gb.net.io;
-import gb.net.stream;
-
-// tests/unit/network/kcp_listener_test.cpp — 由 test/kcp_listener_test/main.cpp 迁入
-// 验证阶段 3:ServerImpl 的 KCP 分支 + KcpListener 多连接分发
-//   - 多客户端并发往返回显,数据字节一致(跨 1376B KCP 分段)
-//   - keep_alive 超时后服务端关闭会话,同 conv 再发包 → 懒清理 + 重建
-// 原为独立可执行（退出码 0=PASS），现由下方 Catch2 用例调用 RunKcpListenerTest()，
-// 保留全部原始检查点与清理路径，仅把结果映射为一条 REQUIRE 断言。
-
-#include "common/test_common.h"
-
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <deque>
+#include <source_location>
+#include <utility>
+#include <string.h>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <map>
+#include <optional>
+#include <unordered_map>
+#include <ikcp.h>
+#include <filesystem>
+#include <fstream>
+#include <climits>
+#include <iostream>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <type_traits>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <cstdio>
 #include <cstring>
 #include <cstdarg>
@@ -25,9 +43,30 @@ import gb.net.stream;
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
-
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
+#include <string_view>
+#include <chrono>
+#include <cstdint>
+#include <cstddef>
+#include <cstdlib>
+
+import gb.base.buffer;
+import gb.base.log;
+import gb.net.base;
+import gb.net.io;
+import gb.net.stream;
+import gb.test.common;
+
+// tests/unit/network/kcp_listener_test.cpp — 由 test/kcp_listener_test/main.cpp 迁入
+// 验证阶段 3:ServerImpl 的 KCP 分支 + KcpListener 多连接分发
+//   - 多客户端并发往返回显,数据字节一致(跨 1376B KCP 分段)
+//   - keep_alive 超时后服务端关闭会话,同 conv 再发包 → 懒清理 + 重建
+// 原为独立可执行（退出码 0=PASS），现由下方 Catch2 用例调用 RunKcpListenerTest()，
+// 保留全部原始检查点与清理路径，仅把结果映射为一条 REQUIRE 断言。
+
+
+
 
 using namespace gb;
 

@@ -1,10 +1,27 @@
 module;
-#include "gb_base_prelude.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
 #include <algorithm>
 #include <cstring>
 
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <utility>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <asio/steady_timer.hpp>
+#include <string>
+#include <vector>
+#include <string_view>
+#include <concurrentqueue.h>
+#include <functional>
+#include <queue>
 module gb.middleware.postgres;
 import gb.base.define;
 import gb.base.log;

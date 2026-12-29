@@ -1,6 +1,14 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <cstdint>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <memory>
+#include <mutex>
+#include <vector>
+#include <functional>
+#include <utility>
 module gb.server.gateway.app;
 import gb.base.define;
 import gb.base.log;

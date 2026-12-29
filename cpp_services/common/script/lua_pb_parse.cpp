@@ -1,7 +1,25 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/message.h>
 
+#include <string>
+#include <iostream>
+#include <lua.hpp>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <asio.hpp>
+#include <asio/error.hpp>
+
+// Windows 头（经 asio 传递包含）把 GetMessage/SendMessage 定义为宏，
+// 会破坏 protobuf Reflection::GetMessage 成员调用。
+#ifdef GetMessage
+#undef GetMessage
+#endif
+#ifdef SendMessage
+#undef SendMessage
+#endif
+
+#include <sol/sol.hpp>
 module gb.script.core;
 import gb.base.buffer;
 void protobuf_new_table(lua_State* L, const google::protobuf::Message* msg)

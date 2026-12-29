@@ -1,6 +1,14 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <atomic>
+#include <map>
+#include <functional>
+#include <memory>
 module gb.server.game.core;
 import gb.middleware.etcd;
 namespace gb::game

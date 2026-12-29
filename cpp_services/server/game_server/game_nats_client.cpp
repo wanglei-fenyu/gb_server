@@ -1,9 +1,18 @@
 module;
-#include "gb_base_prelude.h"
-#include "cpp_services/protobuf/msg.pb.h"
+#include "protobuf/msg.pb.h"
 #include <utility>
 #include <vector>
 
+#include <string>
+#include <cstdint>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
+#include <functional>
+#include <memory>
 module gb.server.game.app;
 import gb.base.log;
 import gb.base.metrics;

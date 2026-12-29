@@ -85,7 +85,6 @@ endif()
 # 定义全局编译宏
 add_compile_definitions(
     # PROTOBUF_USE_DLLS  # 静态链接 protobuf 时不需要
-    USE_STANDALONE_ASIO
     ASIO_STANDALONE
 )
 

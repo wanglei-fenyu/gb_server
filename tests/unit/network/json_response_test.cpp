@@ -1,9 +1,48 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <unordered_map>
+#include <vector>
+#include <atomic>
+#include <iostream>
+#include <memory>
+#include <cmath>
+#include <iomanip>
+#include <istream>
+#include <sstream>
+#include <openssl/evp.h>
+#include <openssl/md5.h>
+#include <openssl/sha.h>
+#include <functional>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <regex>
+#include <algorithm>
+#include <openssl/ssl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <deque>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <string.h>
+#include <climits>
+#include <chrono>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <cstdio>
 #include <glaze/glaze.hpp>
-import gb.net.http;
-
 #include <catch2/catch_test_macros.hpp>
 #include <string>
+
+import gb.net.http;
 
 /// 与 DbServer 的 GatewayData 同形（避免跨 TU 重名），用于验证 data 序列化。
 /// 注意：必须定义在全局命名空间（外部链接）——glaze 反射要求类型具有外部链接。

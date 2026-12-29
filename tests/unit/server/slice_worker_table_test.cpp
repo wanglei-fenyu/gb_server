@@ -1,16 +1,74 @@
-#include "gb_base_prelude.h"
+#include <functional>
+#include <memory>
+#include <concurrentqueue.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_set>
+#include <future>
+#include <string>
+#include <unordered_map>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <utility>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <lua.hpp>
+#include <sol/sol.hpp>
+#include <climits>
+#include <iostream>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <thread>
+#include <vector>
+#include <cstddef>
+
 import gb.runtime.worker;
 import gb.server.scene.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/server/slice_worker_table_test.cpp — scene 片 ID → Worker 全局映射表
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstdint>
-#include <thread>
-#include <vector>
 
 namespace
 {

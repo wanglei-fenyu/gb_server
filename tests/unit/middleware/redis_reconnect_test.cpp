@@ -1,8 +1,67 @@
-#include "gb_base_prelude.h"
+#include <climits>
+#include <map>
+#include <iostream>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <string_view>
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <memory>
+#include <cmath>
+#include <functional>
+#include <unordered_map>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <string.h>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <type_traits>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <atomic>
+#include <condition_variable>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <chrono>
+#include <utility>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.define;
 import gb.base.metrics;
 import gb.middleware.redis;
 import gb.net.base;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/middleware/redis_reconnect_test.cpp — Redis 连接级自动重连测试
@@ -13,16 +72,8 @@ import gb.net.base;
 //   3. 验证连接在 200ms 退避后自动重连到假服务端第二次 accept。
 //   4. 重连后 AsyncPing 能正常收到 +PONG 回调。
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <atomic>
-#include <condition_variable>
-#include <cstdlib>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <vector>
 
 using namespace testutil;
 

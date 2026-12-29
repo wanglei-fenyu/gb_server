@@ -1,13 +1,19 @@
-#include "gb_base_prelude.h"
-import gb.base.log;
-import gb.base.log.net;
-
 #define CATCH_CONFIG_RUNNER
 
 // Catch2 必须先包含以识别 CATCH_CONFIG_RUNNER
+#include <cstddef>
+#include <source_location>
+#include <string_view>
+#include <utility>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <format>
+#include <stdexcept>
+#include <functional>
+#include <type_traits>
 #include <catch2/catch_all.hpp>
-
-#include "lua/lua_runner.h"
 
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
@@ -20,6 +26,10 @@ import gb.base.log.net;
 #ifdef _WIN32
 #include <process.h>
 #endif
+
+import gb.base.log;
+import gb.base.log.net;
+import gb.test.lua;
 
 namespace
 {

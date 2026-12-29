@@ -1,5 +1,4 @@
-﻿module;
-#include "gb_base_prelude.h"
+module;
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -10,6 +9,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include <utility>
+#include <cstddef>
+#include <cstdlib>
+#include <stdexcept>
+#include <asio/steady_timer.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.timer;
 import gb.base.log;
 

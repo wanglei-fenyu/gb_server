@@ -1,9 +1,62 @@
-#include "gb_base_prelude.h"
+#include <climits>
+#include <map>
+#include <vector>
+#include <iostream>
+#include <atomic>
+#include <spdlog/spdlog.h>
+#include <memory>
+#include <source_location>
+#include <string_view>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <mutex>
+#include <string.h>
+#include <functional>
+#include <asio.hpp>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <type_traits>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <charconv>
+#include <cstdarg>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+#include <utility>
+#include <chrono>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.net.base;
 import gb.runtime.admin;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/admin_server_test.cpp — 运维管理面（admin HTTP）单元测试
@@ -16,15 +69,8 @@ import gb.runtime.admin;
 //   - /admin/log/level 运行时调整日志级别（JSON body 与 query）
 //   - 未知路径 404、Stop 幂等
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cctype>
-#include <cstdio>
-#include <cstdlib>
-#include <string>
-#include <thread>
-#include <utility>
 
 using namespace testutil;
 

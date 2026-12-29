@@ -153,12 +153,12 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 **S4 实际落点**（`gb_base` 全模块化，12 个模块）：
 
 - 模块与源码对应：`gb.base.define` ← `define/define.h`；`gb.base.log` ← `log/log.h`；`gb.base.log.net` ← `log/net_log_help.h`；`gb.base.misc` ← `misc/{atomic,singleton,timer_help,util_string,md5.hpp,env_file,res_path,snowflake}.h`；`gb.base.config` ← `misc/{config_loader,config_value}.h`；`gb.base.buffer` ← `buffer/*.h`；`gb.base.ctrl` ← `ctrl/*.h`；`gb.base.msgpack` ← `msgpack/msgpack.hpp`；`gb.base.metrics` ← `observability/{metrics,metrics_facade,metric_group,metric_help,metric_worker,metric_*}.h`；`gb.base.trace` ← `observability/trace.h`；`gb.base.security` ← `security/*.h`；`gb.base.timer` ← `timer/*.h`。
-- 每个模块一个接口单元 `.cppm`（`module;` GMF 只含标准库/第三方头 → `export module gb.base.X;` → `export { ... }`），原 `.cpp` 改为模块实现单元（`module gb.base.X;`）；`gb_base` 的 50 个第一方头已删除（`misc/endpoint_help.h` 归 `gb_net`，保留至 S9）。
+- 每个模块一个接口单元 `.cppm`（`module;` GMF 只含标准库/第三方头 → `export module gb.base.X;` → `export { ... }`），原 `.cpp` 改为模块实现单元（`module gb.base.X;`）；`gb_base` 的 50 个第一方头已删除（`misc/endpoint_help.h` 归 `gb_net`，S9 已随全部第一方头删除）。
 - 消费方改造：common 其余 target、4 个服务、`tests/` 共 200 余文件、321 处 `import gb.base.*`；`include` 路径保留（不再用于第一方头）。`tests/unit/network/route_test.cpp` 等适配 `uint32_t` 的用例不变。
 - **MSVC 19.52 的 GMF 混合约束与 `gb_base_prelude.h`**（实测结论）：
   - 同一翻译单元先 `import` 了 GMF 含标准库/第三方头的模块、之后再 `#include` 同一头，MSVC 会报 C2572/C2011/C2953（重复默认参数/重复定义）；反之所有文本包含放在 import 之前则正常。
   - `import std;` 方案在本轮被否决：需开启 CMake 4.3 实验开关（`CMAKE_EXPERIMENTAL_CXX_IMPORT_STD` 固定 UUID）并在工程内先构建 `std` 模块；且 `import std;` 与任何后续文本标准库包含（asio/spdlog 等第三方头内部必含）冲突，迁移期无法落地。
-  - 因此引入 `cpp_services/common/gb_base_prelude.h`：内容 = 12 个 `.cppm` GMF 的标准库/第三方头并集（含 winsock2/Windows、spdlog、sol、protobuf coded_stream/zero_copy_stream、zlib）。所有含 `import` 的第一方文件都在最前面（模块实现单元放在 `module;` 后的 GMF 里）包含它；之后任何 `#include` 被 include guard 挡掉，不再冲突。**该头是过渡机制，S9 删除第一方头后一并移除**；维护规则：某模块 GMF 新增标准库/第三方头时必须同步加入 prelude（文件头注释已写明）。
+  - 因此引入 `cpp_services/common/gb_base_prelude.h`：内容 = 12 个 `.cppm` GMF 的标准库/第三方头并集（含 winsock2/Windows、spdlog、sol、protobuf coded_stream/zero_copy_stream、zlib）。所有含 `import` 的第一方文件都在最前面（模块实现单元放在 `module;` 后的 GMF 里）包含它；之后任何 `#include` 被 include guard 挡掉，不再冲突。**该头是过渡机制，S9 删除第一方头后一并移除**；维护规则：某模块 GMF 新增标准库/第三方头时必须同步加入 prelude（文件头注释已写明）。S9 已删除 `gb_base_prelude.h`，改由各实现单元/普通 TU 的 GMF 同步其所引入模块接口 GMF 头并集（见 S9 实际落点）。
 - 另外两处必要调整：`misc.cppm` 中导出在全局命名空间的 `namespace MD5` 改为 `gb::md5`（避免与 OpenSSL `MD5` 符号冲突，仅 8 个调用点改名）；`buffer.cppm` 删除从未有实现、也无人使用的 `SnappyOutputStream` 声明（导出类 vtable 触发 LNK2001，原 include 模式因未 odr-use 而未暴露）。
 - 与 §3.3 的差异：`metrics` 与 `trace` 保持两个模块（trace 被 log.net/misc/worker 广泛使用，合并会拉大依赖）；`config`（`ConfigLoader`/`ConfigValue`）单独成模块，与 `misc` 分离；`define.cppm` 的 GMF 仍保留平台头，但不再定义函数式宏。
 - 验证（Windows MSVC 19.52 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出挂起/0xC0000374 仍为 S1 记录的既有 Windows 问题）；4 个 server `--help`/`-h` 退出码均为 1；`gb_base` 内已无第一方 `#include`；Clang/Linux 端待验证。
@@ -246,6 +246,21 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 - 生成器：`build/tmp/s8_gen.py`（按头文件 include 关系拓扑排序合并；服务头 basename 唯一匹配消费方；顶层 `class X;` pb 前向声明自动移入 GMF）。
 - **MSVC 19.52 本轮约束**：服务接口单元的导出类/成员签名引用 `gb.runtime.app`/`gb.middleware.*` 等模块的 asio 相关类型时，若接口 GMF 缺少 `<asio.hpp>`/`<asio/error.hpp>`，会在实例化 `std::error_code<asio::error::basic_errors>` 时报 C2660（`std::_Ensure_adl::make_error_code` 不接受 1 个参数）；8 个服务接口单元 GMF 统一补这两个头后通过（与 S7 `assembly_middleware.cppm` 同因）。
 - 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；38 个被删服务旧头无残留 include；服务模块内无第一方 `#include`（仅实现单元 GMF 的 `gb_base_prelude.h` 与 `msg.pb.h`）；依赖图无环；Clang/Linux 端待验证。
+
+**S9 实际落点**（删除全部第一方 `.h`、旧 include 路径与过渡宏，测试设施模块化）：
+
+- 删除文件：`cpp_services/common/gb_base_prelude.h`（S4 引入的 135 行过渡头）；`tests/common/{test_common,bench_util,config_fixture,echo_client,loopback_server}.h` 与 `tests/lua/lua_runner.h` 共 6 个测试头。删除后 `cpp_services/`、`tests/` 下唯一 `.h` 为 protobuf 生成物 `cpp_services/protobuf/msg.pb.h`。
+- 新增 2 个测试模块：
+  - `tests/common/test_common.cppm` → `gb.test.common`（合并 5 个测试头，`namespace testutil` 的 `ElapsedMs`/`WaitUntil`/`RandomBytes`/`PatternBytes`/`ProjectRoot`/`MessageHeader`/`ProbeFreeTcpPort`/`RawTcpClient`/`BenchStats`/`Measure`/`ConfigFixture`/`EchoClient`/`ClientRuntime`/`LoopbackServer` 全部导出；`ClientRuntime` 的 `executor_work_guard` 显式补模板参数以适配 MSVC）。
+  - `tests/lua/lua_runner.cppm` → `gb.test.lua`（导出 `luatest::{CaseResult, FileResult, EnsureEnv, EnvInitialized, ResetTestGlobals, RunFile, RunDirectory, ShutdownEnv}`），`lua_runner.cpp` 改模块实现单元。
+  - `tests/CMakeLists.txt` 删除整个 `target_include_directories` 块，以 `FILE_SET CXX_MODULES` 注册两个 `.cppm`；79 个测试 `.cpp` 去掉本地头 include 改为 `import gb.test.common;` / `import gb.test.lua;`，Catch2 等第三方头仍按需文本包含（Catch2 断言宏不能跨模块导出）。
+- include 路径收敛：`cmake/gb_targets.cmake` 的 `gb_add_library` 不再设置任何 `target_include_directories`；4 个服务 core/app 的 CMakeLists 删除自身目录 include；全仓库仅 `gb_proto` 保留 `PUBLIC ${CMAKE_SOURCE_DIR}/cpp_services`，统一写 `#include "protobuf/msg.pb.h"`（`msg.pb.cc` 内部相对包含 `"msg.pb.h"`）。
+- **实现单元/普通 TU 的 GMF 同步规则（prelude 删除后的替代策略）**：prelude 删除后 MSVC 对「先 import 再文本包含同头」的冲突（C2572/C2011）依然存在，且问题反向出现——仅由接口单元 GMF 包含、实现单元/消费方 TU 未先文本包含的头（`<future>`、`<concurrentqueue.h>`、`<asio/error.hpp>`、`<async_simple/*>` 等）会引发模板重复实例化与静态函数重定义（C2678/C2129/C2660/C3536）。因此：① 每个实现单元的 GMF include 集合 = 其所属模块接口 GMF 头文件并集；② 每个普通 TU（`tests/**/*.cpp`、4 个 `main.cpp`）的 include 集合 = 其 import 模块传递闭包 GMF 头的并集（生成脚本 `build/tmp/s9_gmf_own.py`、`s9_gmf_tu.py`；4 个 `main.cpp` 仅 `#include <source_location>` + import）。
+- Windows 宏与头混用清理：`<asio.hpp>` 传递引入的 `GetMessage`/`SendMessage` 宏会破坏 protobuf `Reflection::GetMessage` 调用（`lua_pb_parse.cpp`）→ 在 GMF 中 `#undef GetMessage` / `#undef SendMessage`；`common/app/app.cpp` 删除裸 `#include <windows.h>`（与 asio 的 winsock2 冲突报 `WinSock.h has already been included`）。
+- **`#ifdef` 双路径清除**：`USE_STANDALONE_ASIO` 由根 `CMakeLists.txt` 全局定义、仓库无 boost 依赖，`network/base.cppm`、`http/http.cppm`、`http/runtime_http.cppm`、`rpc/rpc_timer_pool.cpp` 的 boost asio 分支与 `string_view` 旧分支全部删除，统一 standalone asio（`Asio = asio`、`error_code = std::error_code`、`string_view = std::string_view`，timer 显式 `~TimerType()`）；根 `CMakeLists.txt` 移除已无消费者的 `USE_STANDALONE_ASIO` 宏（保留 `ASIO_STANDALONE`）。
+- **MSVC 19.52 本轮约束**：模块接口单元内 `inline` 函数里的 `static thread_local` 非平凡析构对象（`nats.cppm` 的 `tlsNats()`/`TLS_Nats`）会被编译成以 C++ 修饰名引用 CRT 的 C 符号 `__tlregdtor`（`?__tlregdtor@@YAHXZ`），5 个可执行文件链接均报 LNK2019（未解析符号个数相同）；将 `tlsNats()` 声明留在接口、定义移入实现单元 `nats_manager.cpp` 后，生成正确的 C 符号引用 `__tlregdtor` 并链接通过。
+- 文档：`tests/README.md` 同步测试设施模块名；能力基线追加 S9 行。
+- 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（用例全部通过，进程退出挂起属 S1 记录的 Windows 既有问题）；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；`check_cycles.py` 无环；静态检查：`cpp_services`/`tests` 仅剩 `msg.pb.h` 一个 `.h`、`gb_base_prelude` 引用为 0、无第一方引号 include、无 `USE_STANDALONE_ASIO`/boost 分支残留；Clang/Linux 端待验证。
 
 ## 4. 服务的模块化方案
 

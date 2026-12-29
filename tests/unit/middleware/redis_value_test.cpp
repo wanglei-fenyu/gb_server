@@ -1,16 +1,69 @@
-#include "gb_base_prelude.h"
-import gb.middleware.redis;
-
-// ============================================================================
-// tests/unit/middleware/redis_value_test.cpp — RedisValue 工厂 / 转换 / RESP 回复适配测试
-// ============================================================================
-#include "common/test_common.h"
-
-
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <cstdint>
+#include <utility>
+#include <atomic>
+#include <functional>
+#include <unordered_map>
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <mutex>
+#include <chrono>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <thread>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <type_traits>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
+
+import gb.middleware.redis;
+import gb.test.common;
+
+// ============================================================================
+// tests/unit/middleware/redis_value_test.cpp — RedisValue 工厂 / 转换 / RESP 回复适配测试
+// ============================================================================
+
+
 
 using namespace testutil;
 

@@ -1,9 +1,84 @@
-﻿#include "gb_base_prelude.h"
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <string_view>
+#include <type_traits>
+#include <string.h>
+#include <map>
+#include <unordered_map>
+#include <iostream>
+#include <cmath>
+#include <iomanip>
+#include <istream>
+#include <sstream>
+#include <openssl/evp.h>
+#include <openssl/md5.h>
+#include <openssl/sha.h>
+#include <glaze/glaze.hpp>
+#include <limits>
+#include <unordered_set>
+#include <regex>
+#include <algorithm>
+#include <openssl/ssl.h>
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <coroutine>
+#include <optional>
+#include <random>
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
+#include <asio/ssl.hpp>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <climits>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <condition_variable>
+#include <deque>
+#include <tuple>
+#include <array>
+#include <concurrentqueue.h>
+#include <async_simple/Executor.h>
+#include <set>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <cassert>
+#include <shared_mutex>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <spdlog/sinks/base_sink.h>
+#include <atomic>
+#include <cstdio>
+#include <future>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+#include <chrono>
+#include <memory>
+#include <functional>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.log;
 import gb.base.trace;
 import gb.net.base;
 import gb.net.http;
 import gb.runtime.http;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/trace_test.cpp — trace_id 上下文、日志前缀与传播单元测试
@@ -16,18 +91,9 @@ import gb.runtime.http;
 //   - 真实回环 HTTP：请求头 X-Trace-Id 归一化、handler 上下文、响应头回写、
 //     缺省自动生成、非法输入忽略；HTTP Client 自动附带当前 trace_id
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <spdlog/sinks/base_sink.h>
 
-#include <atomic>
-#include <cstdio>
-#include <future>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <utility>
 
 using namespace testutil;
 

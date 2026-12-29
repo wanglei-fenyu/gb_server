@@ -5,6 +5,7 @@
 #     可执行文件只保留 main.cpp；文件位置与 include 路径均未变化。
 # S8：core/app 各归一个模块（gb.server.gateway.core / gb.server.gateway.app），
 #     实现单元改 module 模式，服务头已合并进接口单元并删除。
+# S9：移除服务目录 include 路径（模块接口单元已不再依赖本地头）。
 #     game_link_table（纯逻辑）归 core；game_discovery 因持有 GameLinkManager
 #     由 core 迁入 app，避免 core<->app 模块环。
 # ============================================================
@@ -22,7 +23,6 @@ gb_add_library(${CORE_TARGET}
     CXX_MODULES
     gateway_core.cppm
 )
-target_include_directories(${CORE_TARGET} PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(${CORE_TARGET} PUBLIC gb_assembly gb_proto)
 
 # ========== 运行时 app 库 ==========
@@ -35,7 +35,6 @@ gb_add_library(${APP_TARGET}
     CXX_MODULES
     gateway_app.cppm
 )
-target_include_directories(${APP_TARGET} PUBLIC ${CMAKE_CURRENT_LIST_DIR})
 target_link_libraries(${APP_TARGET} PUBLIC ${CORE_TARGET})
 
 # ========== 可执行文件 ==========

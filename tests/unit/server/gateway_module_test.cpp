@@ -1,8 +1,73 @@
-#include "gb_base_prelude.h"
+#include <utility>
+#include <asio.hpp>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/Promise.h>
+#include <coroutine>
+#include <exception>
+#include <optional>
+#include <string.h>
+#include <asio/error.hpp>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+#include <thread>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <initializer_list>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <cstddef>
+
 import gb.contracts;
 import gb.middleware.etcd;
 import gb.net.base;
 import gb.server.gateway.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/server/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
@@ -12,17 +77,10 @@ import gb.server.gateway.core;
 //       GameLink 差异计算（game 发现结果 → 链路表增删改）。
 // 时间全部由调用方传入，不启动网络 / NATS / etcd。
 // ============================================================================
-#include "common/test_common.h"
 
 
 
 
-#include <filesystem>
-#include <fstream>
-#include <map>
-#include <memory>
-#include <set>
-#include <string>
 
 using namespace gb::gateway;
 

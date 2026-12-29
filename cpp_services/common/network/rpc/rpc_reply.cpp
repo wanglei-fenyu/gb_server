@@ -1,6 +1,27 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <vector>
+#include <memory>
+#include <utility>
+#include <cstdint>
+#include <sol/sol.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <asio/steady_timer.hpp>
+#include <async_simple/coro/Lazy.h>
+#include <lua.hpp>
+#include <tuple>
+#include <type_traits>
+#include <functional>
+#include <atomic>
+#include <chrono>
+#include <string>
+#include <unordered_map>
+#include <array>
+#include <mutex>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
 module gb.runtime.network;
 import gb.base.buffer;
 import gb.base.define;

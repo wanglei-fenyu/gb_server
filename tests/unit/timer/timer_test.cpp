@@ -1,16 +1,66 @@
-#include "gb_base_prelude.h"
-import gb.base.timer;
-
-// ============================================================================
-// tests/unit/timer/timer_test.cpp — TimerManager 调度 / 循环 / 取消 / 异常隔离测试
-// ============================================================================
-#include "common/test_common.h"
-
-
+#include <functional>
+#include <memory>
+#include <memory_resource>
+#include <queue>
+#include <unordered_map>
+#include <asio.hpp>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <atomic>
 #include <chrono>
 #include <stdexcept>
 #include <thread>
+#include <vector>
+#include <cstdint>
+
+import gb.base.timer;
+import gb.test.common;
+
+// ============================================================================
+// tests/unit/timer/timer_test.cpp — TimerManager 调度 / 循环 / 取消 / 异常隔离测试
+// ============================================================================
+
+
 
 using namespace testutil;
 

@@ -1,8 +1,74 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <asio.hpp>
+#include <nats/nats.h>
+#include <unordered_map>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/Lazy.h>
+#include <atomic>
+#include <functional>
+#include <tuple>
+#include <type_traits>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <cstring>
+#include <asio/steady_timer.hpp>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <utility>
+#include <unordered_set>
+#include <coroutine>
+#include <optional>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <asio/ssl.hpp>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <climits>
+#include <iostream>
+#include <cassert>
+#include <shared_mutex>
+#include <string.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <deque>
+#include <ikcp.h>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.metrics;
 import gb.middleware.nats;
 import gb.runtime.network;
 import gb.runtime.worker;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/metrics_instrumentation_test.cpp — 埋点指标单元测试
@@ -11,15 +77,8 @@ import gb.runtime.worker;
 //   - TCP 连接/消息收发指标（真实 LoopbackServer + 原始 TCP 客户端）
 //   - RPC 调用失败指标（无会话直接 Call → InvalidRequest）
 // ============================================================================
-#include "common/test_common.h"
 
-#include "common/loopback_server.h"
 
-#include <chrono>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
 
 using namespace testutil;
 

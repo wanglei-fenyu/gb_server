@@ -1,18 +1,76 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <charconv>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <mutex>
+#include <string_view>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <cassert>
+#include <memory>
+#include <thread>
+#include <functional>
+#include <shared_mutex>
+#include <asio.hpp>
+#include <filesystem>
+#include <fstream>
+#include <climits>
+#include <iostream>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <future>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <lua.hpp>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <map>
+#include <string>
+#include <vector>
+#include <cstring>
+#include <cstdint>
+#include <cstddef>
+
 import gb.base.misc;
 import gb.base.msgpack;
 import gb.runtime.router;
+import gb.test.common;
 
 // ============================================================================
 // tests/microbench/route_hash_msgpack_bench.cpp — 路由 / 哈希 / msgpack 微基准
 // ============================================================================
-#include "common/test_common.h"
-#include "common/bench_util.h"
 
 
-#include <map>
-#include <string>
-#include <vector>
 
 using namespace testutil;
 

@@ -1,7 +1,15 @@
 module;
-#include "gb_base_prelude.h"
-#include "cpp_services/protobuf/msg.pb.h"
+#include "protobuf/msg.pb.h"
 
+#include <string>
+#include <vector>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <functional>
+#include <memory>
 module gb.server.game.core;
 import gb.contracts;
 import gb.middleware.etcd;

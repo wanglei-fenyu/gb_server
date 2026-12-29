@@ -5,6 +5,8 @@ module;
 #include <string_view>
 #include <unordered_map>
 
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.security;
 
 namespace gb::security

@@ -13,6 +13,9 @@ module;
 #include <cstdio>
 #include <utility>
 
+#include <lua.hpp>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.metrics;
 
 namespace gb::metrics

@@ -1,6 +1,21 @@
 module;
-#include "gb_base_prelude.h"
 
+#include <string>
+#include <thread>
+#include <memory>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <asio/error.hpp>
+#include <optional>
+#include <bsoncxx/array/view.hpp>
+#include <bsoncxx/document/view.hpp>
+#include <bsoncxx/types/bson_value/view.hpp>
+#include <mutex>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
 module gb.assembly.middleware;
 import gb.base.define;
 import gb.base.log;

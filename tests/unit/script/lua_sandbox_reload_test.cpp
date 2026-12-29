@@ -1,6 +1,67 @@
-#include "gb_base_prelude.h"
+#include <functional>
+#include <memory>
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+#include <concurrentqueue.h>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <future>
+#include <unordered_map>
+#include <map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <utility>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <type_traits>
+#include <lua.hpp>
+#include <asio.hpp>
+#include <cstdio>
+#include <cstring>
+#include <string_view>
+#include <climits>
+#include <iostream>
+#include <algorithm>
+#include <array>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <deque>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <sol/sol.hpp>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <cstdlib>
+
 import gb.runtime.worker;
 import gb.script.core;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/script/lua_sandbox_reload_test.cpp — Lua 沙箱与热重载预检测试
@@ -12,15 +73,9 @@ import gb.script.core;
 //   - 脚本快照扫描（sha256 指纹随内容变化）、临时状态预检编译（语法错误定位到文件）
 //   - LuaReloadManager：dry_run 成功/失败、无 last-good 时 rollback 拒绝
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <sol/sol.hpp>
 
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <string>
 
 namespace
 {

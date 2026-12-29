@@ -1,14 +1,73 @@
-#include "gb_base_prelude.h"
+#include <map>
+#include <string>
+#include <utility>
+#include <set>
+#include <vector>
+#include <functional>
+#include <memory>
+#include <cstddef>
+#include <concurrentqueue.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <unordered_set>
+#include <future>
+#include <unordered_map>
+#include <limits>
+#include <async_simple/Executor.h>
+#include <async_simple/coro/Lazy.h>
+#include <coroutine>
+#include <optional>
+#include <asio.hpp>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string_view>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <lua.hpp>
+#include <sol/sol.hpp>
+#include <climits>
+#include <iostream>
+#include <initializer_list>
+#include <memory_resource>
+#include <queue>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <math.h>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <type_traits>
+
 import gb.contracts;
 import gb.runtime.worker;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/router/service_worker_type_test.cpp — 枚举与消息编号分段契约
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <cstdint>
 
 TEST_CASE("router enums: ServiceWorkerType 连续且为 uint8_t", "[unit][router][enum]")
 {

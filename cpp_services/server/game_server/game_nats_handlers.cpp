@@ -1,7 +1,15 @@
 module;
-#include "gb_base_prelude.h"
-#include "cpp_services/protobuf/msg.pb.h"
+#include "protobuf/msg.pb.h"
 
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <asio/error.hpp>
+#include <functional>
+#include <memory>
+#include <utility>
 module gb.server.game.app;
 import gb.base.log;
 import gb.base.metrics;

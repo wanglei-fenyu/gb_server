@@ -1,5 +1,4 @@
-﻿module;
-#include "gb_base_prelude.h"
+module;
 #include <spdlog/spdlog.h>
 #include <cstddef>
 #include <memory>
@@ -18,6 +17,12 @@
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
+#include <vector>
+#include <chrono>
+#include <cstdio>
+#include <stdexcept>
+#include <asio.hpp>
+#include <asio/error.hpp>
 module gb.base.log;
 import gb.base.log.net;
 

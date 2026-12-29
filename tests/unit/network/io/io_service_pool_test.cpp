@@ -1,13 +1,63 @@
-#include "gb_base_prelude.h"
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <map>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <optional>
+#include <memory>
+#include <unordered_map>
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+#include <vector>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <deque>
+#include <ikcp.h>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <array>
+#include <list>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <set>
+#include <cstddef>
+
 import gb.net.io;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/network/io/io_service_pool_test.cpp — IO 池只读与轮询接口
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <set>
 
 TEST_CASE("io_service_pool: 构造按 workerNum 创建且查询一致", "[unit][iopool]")
 {

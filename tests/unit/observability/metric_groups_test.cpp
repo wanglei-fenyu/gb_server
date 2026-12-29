@@ -1,5 +1,58 @@
-#include "gb_base_prelude.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <map>
+#include <mutex>
+#include <string_view>
+#include <asio.hpp>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <climits>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <spdlog/spdlog.h>
+#include <source_location>
+#include <utility>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <string>
+#include <thread>
+#include <vector>
+
 import gb.base.metrics;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/observability/metric_groups_test.cpp — 指标分组类单元测试
@@ -9,12 +62,8 @@ import gb.base.metrics;
 //   - 隔离 Registry 注入（不污染全局单例）
 //   - Metrics 门面统一渲染 uptime / build_info / 分组指标
 // ============================================================================
-#include "common/test_common.h"
 
 
-#include <string>
-#include <thread>
-#include <vector>
 
 TEST_CASE("metric_groups: 基础设施指标分组写入与 HELP 登记", "[unit][metrics_group]")
 {

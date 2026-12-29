@@ -1,7 +1,28 @@
 module;
-#include "gb_base_prelude.h"
 #include <google/protobuf/message.h>
 
+#include <vector>
+#include <memory>
+#include <mutex>
+#include <cstdint>
+#include <cstddef>
+#include <asio.hpp>
+#include <ikcp.h>
+#include <asio/error.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <functional>
+#include <concurrentqueue.h>
+#include <map>
+#include <atomic>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
 module gb.net.io;
 import gb.base.buffer;
 import gb.base.define;

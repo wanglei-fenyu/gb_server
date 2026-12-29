@@ -1,5 +1,57 @@
-#include "gb_base_prelude.h"
+#include <spdlog/spdlog.h>
+#include <cstddef>
+#include <memory>
+#include <source_location>
+#include <string_view>
+#include <utility>
+#include <asio.hpp>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <vector>
+#include <type_traits>
+#include <climits>
+#include <map>
+#include <iostream>
+#include <string.h>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <deque>
+#include <ikcp.h>
+#include <algorithm>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <concurrentqueue.h>
+#include <condition_variable>
+#include <optional>
+#include <unordered_map>
+#include <google/protobuf/io/coded_stream.h>
+#include <google/protobuf/io/zero_copy_stream.h>
+#include <zlib.h>
+#include <cstdlib>
+#include <array>
+#include <cctype>
+#include <charconv>
+#include <cstdarg>
+#include <sol/sol.hpp>
+#include <math.h>
+#include <list>
+#include <set>
+#include <system_error>
+#include <tuple>
+#include <unordered_set>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
 import gb.base.log;
+import gb.test.common;
 
 // ============================================================================
 // tests/unit/log/log_config_test.cpp — 日志配置解析与运行时级别单元测试
@@ -9,15 +61,9 @@ import gb.base.log;
 //   - LoadOptions：缺省值、<log> 合法属性、非法属性、路径穿越、XML 异常
 //   - SetRuntimeLevel / CurrentLevelName 运行时切换与恢复
 // ============================================================================
-#include "common/test_common.h"
-
-#include "common/config_fixture.h"
 
 
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <string>
+
 
 using namespace testutil;
 
