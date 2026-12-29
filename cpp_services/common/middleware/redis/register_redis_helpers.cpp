@@ -1,5 +1,6 @@
 module;
 
+#include <source_location>
 #include <string>
 #include <thread>
 #include <memory>

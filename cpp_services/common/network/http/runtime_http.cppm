@@ -3,6 +3,7 @@
 // 源：common/network/http/http_coro.h, common/network/http/client_http.hpp, common/network/http/client_https.hpp, common/network/http/register_http.h
 // ============================================================================
 module;
+#include <source_location>
 #include <async_simple/coro/Lazy.h>
 #include <sol/sol.hpp>
 #include <lua.hpp>

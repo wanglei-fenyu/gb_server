@@ -1,4 +1,5 @@
 module;
+#include <source_location>
 #include "protobuf/msg.pb.h"
 #include <utility>
 #include <vector>

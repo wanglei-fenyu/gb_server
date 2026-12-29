@@ -3,6 +3,7 @@
 // 源：common/worker/worker_logic_interface.h, common/worker/service_worker_type.h, common/worker/sharding.h, common/worker/thread_pool.h, common/worker/worker.h, common/worker/worker_manager.h, common/worker/worker_executor.h, common/worker/thread_pool_scheduler.h, common/script/lua_reload.h
 // ============================================================================
 module;
+#include <source_location>
 #include <functional>
 #include <memory>
 #include <cstdint>

@@ -1,4 +1,5 @@
 module;
+#include <source_location>
 #include <google/protobuf/message.h>
 
 #include <string>

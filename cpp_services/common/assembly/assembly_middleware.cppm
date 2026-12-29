@@ -3,6 +3,7 @@
 // 源：common/middleware/redis/register_redis.h, common/middleware/redis/register_redis_internal.h, common/middleware/postgres/register_postgresql.h, common/middleware/mongodb/register_mongodb.h, common/middleware/mongodb/lua_bson.h
 // ============================================================================
 module;
+#include <source_location>
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <memory>

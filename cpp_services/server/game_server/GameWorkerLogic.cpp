@@ -1,5 +1,6 @@
 module;
 
+#include <source_location>
 #include <string>
 #include <asio.hpp>
 #include <asio/error.hpp>
