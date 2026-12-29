@@ -41,7 +41,8 @@ inline void RedisAssignHandle(RedisIoHandle& h, int fd)
 
 /// Redis 连接封装（hiredis 异步 API + boost::asio reactor 适配）。
 ///
-/// 所有 API 都是异步的——回调 API（AsyncXxx）或协程 API（CoXxx）。
+/// 所有 API 默认非阻塞——回调 API（AsyncXxx）或协程 API（CoXxx）；
+/// 另提供阻塞同步接口（SyncXxx，仅供离线工具 / 启动脚本 / 单测等非 Worker 线程）。
 ///
 /// 回调签名约定：
 ///   所有回调在 Redis IO 线程上执行。若需回到 Worker 线程，请使用 Worker::Post。
@@ -157,6 +158,70 @@ public:
                    const std::vector<std::string>& keys,
                    const std::vector<std::string>& args,
                    AsyncCbGeneric cb);
+
+    // ════════════════════════════════════════════════════════════════════════
+    // 同步接口（阻塞调用线程）
+    // 供离线工具 / 启动脚本 / 单测等非 Worker 线程使用：阻塞等待命令结果。
+    // 内部基于异步接口等待回调，不会阻塞 Redis IO 线程；禁止在 Redis IO 线程、
+    // Worker 帧循环或 Lua 协程中调用（IO 线程上调用直接返回错误）。
+    // 未连接立即返回 "not connected"；等待超时 max(1000, timeout_ms + 2000) ms。
+    // 返回约定：无值命令返回 RedisError；有值命令返回 pair<RedisError, T>。
+    // ════════════════════════════════════════════════════════════════════════
+
+    // ── 键值（KV）──
+    RedisError                         SyncSet(std::string key, std::string value);
+    RedisError                         SyncSetEx(std::string key, std::string value, int64_t ttl_seconds);
+    std::pair<RedisError, std::string> SyncGet(std::string key);
+    std::pair<RedisError, int64_t>     SyncDel(std::string key);
+    std::pair<RedisError, bool>        SyncExists(std::string key);
+    std::pair<RedisError, int64_t>     SyncIncr(std::string key);
+    std::pair<RedisError, int64_t>     SyncIncrBy(std::string key, int64_t delta);
+
+    // ── 哈希（Hash）──
+    std::pair<RedisError, int64_t>                  SyncHSet(std::string key, std::string field, std::string value);
+    std::pair<RedisError, std::string>              SyncHGet(std::string key, std::string field);
+    std::pair<RedisError, int64_t>                  SyncHDel(std::string key, std::string field);
+    std::pair<RedisError, std::vector<std::string>> SyncHKeys(std::string key);
+    std::pair<RedisError, std::vector<std::string>> SyncHVals(std::string key);
+    std::pair<RedisError, int64_t>                  SyncHLen(std::string key);
+
+    // ── 列表（List）──
+    std::pair<RedisError, int64_t>     SyncLPush(std::string key, std::string value);
+    std::pair<RedisError, int64_t>     SyncRPush(std::string key, std::string value);
+    std::pair<RedisError, std::string> SyncLPop(std::string key);
+    std::pair<RedisError, std::string> SyncRPop(std::string key);
+    std::pair<RedisError, int64_t>     SyncLLen(std::string key);
+
+    // ── 有序集合（Sorted Set）──
+    std::pair<RedisError, int64_t>                  SyncZAdd(std::string key, double score, std::string member);
+    std::pair<RedisError, std::vector<std::string>> SyncZRange(std::string key, int64_t start, int64_t stop, bool with_scores);
+    std::pair<RedisError, std::vector<std::string>> SyncZRevRange(std::string key, int64_t start, int64_t stop, bool with_scores);
+    std::pair<RedisError, int64_t>                  SyncZCard(std::string key);
+    std::pair<RedisError, int64_t>                  SyncZRem(std::string key, std::string member);
+    std::pair<RedisError, double>                   SyncZScore(std::string key, std::string member);
+    std::pair<RedisError, int64_t>                  SyncZRank(std::string key, std::string member);
+    std::pair<RedisError, int64_t>                  SyncZRevRank(std::string key, std::string member);
+    std::pair<RedisError, int64_t>                  SyncZCount(std::string key, double min, double max);
+    std::pair<RedisError, double>                   SyncZIncrBy(std::string key, std::string member, double delta);
+    std::pair<RedisError, std::vector<std::string>> SyncZRangeByScore(std::string key, double min, double max, bool with_scores);
+    std::pair<RedisError, std::vector<std::string>> SyncZRevRangeByScore(std::string key, double min, double max, bool with_scores);
+    std::pair<RedisError, int64_t>                  SyncZRemRangeByRank(std::string key, int64_t start, int64_t stop);
+    std::pair<RedisError, int64_t>                  SyncZRemRangeByScore(std::string key, double min, double max);
+    std::pair<RedisError, std::vector<std::pair<std::string, double>>>
+                                                    SyncZRangeWithScores(std::string key, int64_t start, int64_t stop);
+    std::pair<RedisError, std::vector<std::pair<std::string, double>>>
+                                                    SyncZRevRangeWithScores(std::string key, int64_t start, int64_t stop);
+
+    // ── Key 管理 ──
+    std::pair<RedisError, bool>        SyncExpire(std::string key, int64_t seconds);
+    std::pair<RedisError, int64_t>     SyncTTL(std::string key);
+    RedisError                         SyncPing();
+
+    // ── 泛型命令 ──
+    std::pair<RedisError, RedisValue> SyncCall(const std::string& cmd, const std::vector<std::string>& args);
+    std::pair<RedisError, RedisValue> SyncEval(const std::string& script,
+                                               const std::vector<std::string>& keys,
+                                               const std::vector<std::string>& args);
 
     // ════════════════════════════════════════════════════════════════════════
     // 协程接口

@@ -276,6 +276,20 @@ T.test("await coroutine style", function()
     T.assert_eq(rows2[1].score, 555, "rollback should revert update")
 
     T.assert_eq(pg.Await("Execute", "DELETE FROM " .. TABLE_MAIN .. " WHERE name = $1", "await_pg"), "")
+
+    -- Sync 语法糖（等价 Await，协程内同步写法）
+    T.assert_eq(pg.SyncExecute("DELETE FROM " .. TABLE_MAIN .. " WHERE name = $1", "sync_pg"), "")
+    local serr, sn = pg.SyncExecute(
+        "INSERT INTO " .. TABLE_MAIN .. " (name, score) VALUES ($1, $2)",
+        "sync_pg", 777)
+    T.assert_eq(serr, "")
+    T.assert_eq(sn, 1)
+    local sqerr, srows = pg.SyncQuery(
+        "SELECT score FROM " .. TABLE_MAIN .. " WHERE name = $1", "sync_pg")
+    T.assert_eq(sqerr, "")
+    T.assert_eq(#srows, 1)
+    T.assert_eq(srows[1].score, 777)
+    T.assert_eq(pg.SyncExecute("DELETE FROM " .. TABLE_MAIN .. " WHERE name = $1", "sync_pg"), "")
 end, { timeout_ms = 20000 })
 
 -- ── 7. 断线自动重连 ────────────────────────────────────────────────

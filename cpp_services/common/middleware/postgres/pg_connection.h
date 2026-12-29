@@ -64,6 +64,19 @@ public:
     async_simple::coro::Lazy<void>          Commit() override;
     async_simple::coro::Lazy<void>          Rollback() override;
 
+    // ── 阻塞同步接口（仅供离线工具 / 启动脚本 / 单测等非 Worker 线程）──────
+    // 内部调用异步接口并阻塞调用线程等待回调；libpq 操作仍在所属 io_context
+    // 线程以非阻塞方式执行。禁止在所属 IO 线程、Worker 帧循环或 Lua 协程中
+    // 调用（IO 线程上调用直接返回错误）。未连接 / io_context 已停止时立即
+    // 返回错误；调用方需保证 io_context 正在运行；阻塞直到操作完成或连接失败。
+    DbResult QuerySync(std::string_view sql);
+    DbResult QuerySync(std::string_view sql, const std::vector<DbValue>& params);
+    /// 执行 DML：成功时 is_ok() 且 affected_rows() 为影响行数，失败带 error()。
+    DbResult ExecuteSync(std::string_view sql);
+    bool     BeginSync();
+    bool     CommitSync();
+    bool     RollbackSync();
+
     // ── 异步回调 API（供 Lua 桥接使用，基于 libpq 非阻塞模式 + Asio reactor） ──
 
     /// 异步连接，完成后回调 ok(bool)。

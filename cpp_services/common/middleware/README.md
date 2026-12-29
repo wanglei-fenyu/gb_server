@@ -1,6 +1,6 @@
 # 中间件模块（middleware）
 
-一句话：**服务器连外部存储和消息总线的地方**——Redis、PostgreSQL、NATS、ETCD 四种客户端，
+一句话：**服务器连外部存储和消息总线的地方**——Redis、PostgreSQL、MongoDB、NATS、ETCD 五种客户端，
 每种都有「C++ 实现」和「Lua 绑定」两层。业务代码和 Lua 脚本不直接碰第三方库，统一用这里的接口。
 
 ## 目录速览
@@ -9,6 +9,7 @@
 |---|---|---|
 | `redis/` | Redis 连接池/重连、片归属契约（纯逻辑） | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`redis_config_loader.*`、`slice_directory.*`、`register_redis*` |
 | `postgres/` | PostgreSQL 连接池与重连 | `pg_connection.*`、`db_pool.*`、`db_result.h`、`db_value.h`、`register_postgresql.*` |
+| `mongodb/` | MongoDB 连接池、专用 op 线程池、BSON↔Lua、Lua 绑定 | `mongo_config*`、`mongo_manager.*`、`lua_bson.*`、`register_mongodb.*` |
 | `nats/` | NATS 发布/订阅/请求应答 | `nats_manager*`、`register_nats.cpp` |
 | `etcd/` | 服务注册与发现（带 lease 的在线实例、组/权重/负载） | `etcd_manager*`、`service_registry.*`、`service_directory.*`、`register_etcd.cpp` |
 
@@ -17,7 +18,45 @@
 自动收集新增实现文件。
 
 Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/AsyncQuery`、
-`nats.Connect/Publish/Subscribe`、`etcd.Connect/Put`，完整列表看各 `register_*.cpp`。
+`mongo.Connect/AsyncFindOne/AsyncUpdateOne`、`nats.Connect/Publish/Subscribe`、`etcd.Connect/Put`，
+完整列表看各 `register_*.cpp`。
+
+## 0. MongoDB 用法（活动/玩法/存档数据直连）
+
+- **定位**：账号、订单等核心交易数据仍走 PostgreSQL；活动/玩法/游戏存档等业务数据放 MongoDB，
+  `game` 等服务通过 `mongo.*` 直连（`mongodb:` 配置段，`host` 留空 = 不连接）。
+- **线程模型**：`mongocxx` 是同步 API。`MongoManager` 持有共享 `mongocxx::pool` 与独立的
+  `Asio::thread_pool`（`op_threads`，默认 2）；阻塞驱动调用都在 op 线程执行，不占 Worker 帧循环。
+  **回调在 op 线程执行**，Lua 绑定层通过 `Worker::Post` 投回发起 Worker 后再调用 Lua 回调；
+  C++ 业务使用回调时也要自行投回目标 Worker。未初始化时异步调用立即回调 `MongoError::NotInitialized`；
+  op 队列满（`queue_capacity`）立即回调 `QueueFull`，不阻塞调用方。
+- **多库与库名**：配置里**不写库名和集合名**（`mongodb:` 只有连接参数）。MongoDB 一个连接池
+  天然可访问任意 database，库名由业务每次调用时传入、集合名是每次操作参数：
+  `mongo.Use("activity")` 设置**当前 Worker 的默认库**（存在该 Worker 自己的 Lua 状态里，
+  不同 Worker 互不影响）；`mongo.Database()` 读当前库；`mongo.Db("activity")` 返回绑定该库的句柄表
+  （`h:AsyncFind(...)` / `h:Await("Find", ...)`，不受 `mongo.Use` 影响，适合并发协程）。
+  未设置库且未用句柄时异步调用立即回调 `"database not set"` 错误；库名/集合名会校验合法性
+  （库名 ≤63 字节且不含 `/\. "$*<>:|?`，集合名不含 `$`、不以 `system.` 开头），非法立即回调错误。
+  C++ 侧 `MongoManager` 每个 `Async*` / `Co*` / `Sync*` 操作第一个参数就是 `db`（显式传入，无默认库）。
+  同步阻塞接口 `SyncPing / SyncInsertOne / SyncFindOne / SyncFind / SyncCount / SyncUpdateOne /
+  SyncUpdateMany / SyncReplaceOne / SyncUpsert / SyncDeleteOne / SyncDeleteMany / SyncRunCommand`
+  直接在调用线程取池连接执行（不经 op 线程池、不受 `queue_capacity` 限制，并发上限受 `pool_size` 约束），
+  **仅限离线工具 / 启动脚本 / 单测等非 Worker 线程**，禁止在 Worker 帧循环、Lua 协程或 op 线程回调中调用。
+  账号需在目标库上有权限（`root` 或 `readWriteAnyDatabase` 可访问任意库）。
+- **Lua 约定**：`callback(err, result)`，`err=""` 成功，回调在发起 Worker 线程执行；
+  `mongo.Await(method, ...)` / `h.Await(method, ...)` 为纯 Lua 协程包装（与 `redis.Await` / `pg.Await` 同构）。
+  已注册：`Connect / IsConnected / Use / Database / Db / AsyncPing / AsyncInsertOne / AsyncFindOne /
+  AsyncFind / AsyncCount / AsyncUpdateOne / AsyncUpdateMany / AsyncReplaceOne / AsyncUpsert /
+  AsyncDeleteOne / AsyncDeleteMany / AsyncRunCommand / Await`，并按异步方法自动生成
+  `SyncPing / SyncInsertOne / SyncFindOne / ... / SyncRunCommand` 语法糖；句柄支持 `h:Sync<Name>`。
+- **BSON↔Lua**：Lua integer → BSON int64（雪花 ID 等大整数不丢精度）、浮点 number → double；
+  键为连续 1..n 的表 → array，其余表 → document；ObjectId → 十六进制字符串、Date → 毫秒整数、
+  Decimal128 → 字符串、Binary → 原始字节字符串、Regex/Timestamp → 小表。嵌套深度上限 64。
+- **配置校验**：`mongodb.host` 非空时服务启动期同步建池并 ping，失败即启动失败；
+  非回环地址必须配置口令。`GB_MONGO_*` 为可选 .env 键（未定义时按空串处理）。
+  指标：`gb_mongo_connected`、`gb_mongo_ops_total`、`gb_mongo_op_errors_total`、`gb_mongo_queue_depth`。
+- **启停**：阶段 1 关闭钩子 `CloseMongo()` 与 `CloseRedisPool()` / `ClosePgConnection()` 并列，
+  排空已入队 op 任务后销毁连接池。
 
 ## 1. 断线会自动重连
 
@@ -27,6 +66,7 @@ Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/Async
 | PostgreSQL | 300 ms | 5000 ms | 指数退避 `300 << n`，达到上限封顶 5s |
 | NATS | 2000 ms | — | 库自带：无限重试 + 抖动（`SetMaxReconnect(-1)`、`ReconnectWait(2000)`、`ReconnectJitter(500, 2000)`） |
 | ETCD | — | — | 连接失败计入 `gb_etcd_connect_failures_total`，由上层 Watch/KeepAlive 重建 |
+| MongoDB | — | — | `mongocxx::pool` 自带服务发现与选主重试（受 `server_selection_timeout_ms` 约束） |
 
 几条行为约定：
 
@@ -39,9 +79,14 @@ Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/Async
 
 ## 2. 配置校验：写错就报清楚原因
 
-C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）逐项检查主机、端口、库名、超时、口令；
-Lua 的 `redis.Connect` / `pg.AsyncConnect` 同样先校验再连，非法配置直接拒绝并回调错误。
-口令规则见 [安全模块](../security/README.md)：PG 必须有口令，Redis 非回环必须有口令。
+C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）、`LoadMongoConfig`（`mongodb.host` 非空时）
+逐项检查主机、端口、超时、口令（PG 额外校验库名）；Lua 的 `redis.Connect` / `pg.AsyncConnect` / `mongo.Connect`
+同样先校验再连，非法配置直接拒绝并回调错误。PG / Redis / Mongo 的 `Async*` 在未连接、
+空 SQL / 空集合名、未设置库、参数类型非法时也一律走错误回调（不再静默丢弃），避免协程 `Await` 永久挂起。
+`redis.Await` / `pg.Await` / `mongo.Await` 内部统一用 `table.pack` + 显式边界 `unpack`，中间参数为 `nil` 也不会错位；
+三者都为每个 `Async<Name>` 自动生成对应的 `Sync<Name>` 语法糖（如 `redis.SyncGet(k)`、`pg.SyncQuery(sql)`、
+`mongo.SyncFindOne(coll, filter)`，等价于 `Await("<Name>", ...)`，必须在协程内调用）。
+口令规则见 [安全模块](../security/README.md)：PG 必须有口令，Redis / MongoDB 非回环必须有口令。
 
 ## 3. trace_id 在异步回调里不丢
 
@@ -89,11 +134,31 @@ Go 公共层的对应实现：`internal/common/logging`（zap+lumberjack）、`i
 # 单元测试：假 Redis 服务端断线 → 指数退避重连 → Ping 恢复
 build/Debug/Debug/bin/gb_tests "[unit]" --test-case "*redis*"
 
-# Lua 集成测试（需要外部 Redis/PG/NATS/ETCD）
-GB_TEST_PG_PASSWORD=... GB_TEST_REDIS_PASSWORD=... build/Debug/Debug/bin/gb_tests "[lua-integration]"
+# Lua 集成测试（需要外部 Redis/PG/MongoDB/NATS/ETCD）
+GB_TEST_PG_PASSWORD=... GB_TEST_REDIS_PASSWORD=... \
+GB_TEST_MONGO_HOST=... GB_TEST_MONGO_USER=... GB_TEST_MONGO_PASSWORD=... \
+build/Debug/Debug/bin/gb_tests "[lua-integration]"
 ```
 
-`tests/lua/integration/pg_test.lua` 里有 `pg_terminate_backend` 强杀连接后自动重连的用例。完整说明见 [测试手册](../../../tests/README.md)。
+MongoDB 集成测试：`tests/lua/integration/mongo_test.lua`（未配置 `GB_MONGO_*` 时可用 `GB_TEST_MONGO_*` 覆盖，
+认证库用 `GB_TEST_MONGO_AUTH_SOURCE`）。完整说明见 [测试手册](../../../tests/README.md)。
+
+## 7. 同步阻塞接口（C++，仅非 Worker 线程）
+
+Redis / PostgreSQL / MongoDB 都提供 C++ 阻塞同步接口，供离线工具、启动脚本、单测等非 Worker 线程使用：
+
+| 组件 | 同步入口 | 返回约定 | 备注 |
+|---|---|---|---|
+| MongoDB | `MongoManager::SyncPing / SyncInsertOne / SyncFindOne / SyncFind / SyncCount / SyncUpdateOne / SyncUpdateMany / SyncReplaceOne / SyncUpsert / SyncDeleteOne / SyncDeleteMany / SyncRunCommand` | `MongoStatus` 或 `std::pair<MongoStatus, T>` | 在调用线程直接取池连接执行，不经 op 线程池，不受 `queue_capacity` 限制，并发受 `pool_size` 约束 |
+| PostgreSQL | `PgConnection::QuerySync / ExecuteSync / BeginSync / CommitSync / RollbackSync`（已有 `ConnectSync / CloseSync`）；`PgConnectionGroup::ConnectPrimarySync / QuerySync / ExecuteSync` | `DbResult`（含 `is_ok/error/affected_rows`）或 `bool` | 基于异步管道等待回调，libpq 仍在 IO 线程非阻塞执行；`ExecuteSync` 返回 `DbResult` 保留错误信息 |
+| Redis | `RedisConnection::SyncSet / SyncGet / SyncDel / SyncExists / SyncIncr / SyncIncrBy / SyncH* / SyncL* / SyncZ* / SyncExpire / SyncTTL / SyncPing / SyncCall / SyncEval` | 无值命令返回 `RedisError`，有值命令返回 `std::pair<RedisError, T>` | 基于异步命令等待回调；未连接立即返回 `"not connected"`；等待超时 `max(1000, timeout_ms + 2000)` ms |
+
+三条共同约定：
+- **只能在非 Worker 线程调用**：禁止在 Worker 帧循环、Lua 协程，以及各自 IO 线程（Redis/PG）或 op 线程回调中调用；在各自 IO 线程上调用会立即返回错误而不是死锁。
+- 错误通过返回值携带（不抛异常），失败原因与异步回调一致。
+- Lua 侧不提供阻塞版本——Lua 协程请用 `Await`，或同义的 `Sync<Name>` 语法糖
+  （`redis.SyncGet(k)`、`pg.SyncQuery(sql)`、`mongo.SyncFindOne(coll, filter)`、`h:SyncFindOne(...)`），
+  内部仍是非阻塞的 `yield/resume`，只能在协程里调用。
 
 ## 常见疑问
 

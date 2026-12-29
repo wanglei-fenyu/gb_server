@@ -220,6 +220,7 @@ extern void register_nats(std::shared_ptr<Script>& scriptPtr);
 extern void register_etcd(std::shared_ptr<Script>& scriptPtr);
 extern void register_timer(std::shared_ptr<Script>& scriptPtr);
 extern void register_http(std::shared_ptr<Script>& scriptPtr);
+extern void register_mongodb(std::shared_ptr<Script>& scriptPtr);
 
 void _lua_(std::shared_ptr<Script>& scriptPtr)
 {
@@ -234,4 +235,5 @@ void _lua_(std::shared_ptr<Script>& scriptPtr)
     register_etcd(scriptPtr);
     register_timer(scriptPtr);
     register_http(scriptPtr);
+    register_mongodb(scriptPtr);
 }

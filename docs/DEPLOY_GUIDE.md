@@ -188,7 +188,8 @@ $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 �
 ## 4. 模块四：中间件准备
 
 `db_server` 需要 PG + Redis；`game_server` 不直连 Redis（片归属与玩家场景位置都经 NATS 走 db 代理；scene 的 KCP 地址读 etcd 服务发现）；跨语言通信需要 NATS；服务发现用 etcd。
-配置段见 `config.yml` 的 `pgsql:` / `redis:` / `nats:` / `etcd:`。
+`mongodb:` 为可选段（`host` 留空 = 不连接）：配置后各服务启动时会同步建池并 ping，用于活动/玩法/游戏存档等业务数据（`game` 通过 `mongo.*` 直连）。配置只含连接参数，**不写库名和集合名**——库名由业务代码定义（`mongo.Use("...")` / `mongo.Db("...")` 或 C++ `MongoManager` 的显式 `db` 参数），集合名是每次操作参数。相关键为可选的 `GB_MONGO_HOST / GB_MONGO_PORT / GB_MONGO_USER / GB_MONGO_PASSWORD / GB_MONGO_AUTH_SOURCE`，非回环地址必须配口令；认证库用 `GB_MONGO_AUTH_SOURCE`（如 `admin`），账号需对业务使用的各库有读写权限（或直接使用 `readWriteAnyDatabase` 角色）。
+配置段见 `config.yml` 的 `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:`。
 
 > **Redis 必须开启 AOF**：片归属 `gb:slices` 是不带 TTL、不容丢的业务状态，只靠 RDB 快照会在宕机时丢归属；
 > 玩家场景位置 `player_scene:<player_id>` 与花名册 `player_route:<player_id>` 带 7 天兜底 TTL，正常下线/离开会条件删除。
@@ -200,6 +201,7 @@ $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 �
 |---|---|---|---|
 | PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` / `GB_PG_SCHEMA` / `GB_PG_POOL_SIZE` |
 | Redis | 6379 | `redis` | `GB_REDIS_HOST` / `GB_REDIS_PORT` / `GB_REDIS_PASSWORD` |
+| MongoDB（可选） | 27017 | `mongodb` | `GB_MONGO_HOST` / `GB_MONGO_PORT` / `GB_MONGO_USER` / `GB_MONGO_PASSWORD` / `GB_MONGO_AUTH_SOURCE` |
 | NATS | 4222（监控 8222） | `nats-server` | `GB_NATS_URL=nats://<host>:4222` |
 | etcd | 2379 / 2380 | `etcd-server` | `GB_ETCD_URL=http://<host>:2379` |
 
@@ -611,7 +613,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:30400/metrics | grep 
 | 连接/消息 | `gb_connections_total/current`、`gb_messages_received_total`、`gb_messages_bytes_sent_total`、`gb_messages_dropped_total{reason}` |
 | RPC | `gb_rpc_calls_total`、`gb_rpc_duration_seconds`（直方图 1ms..10s） |
 | Worker/背压 | `gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、`gb_backpressure_paused_sessions` |
-| 中间件 | `gb_redis_connected`、`gb_pg_reconnect_attempts_total`、`gb_nats_messages_dropped_total`、`gb_etcd_connected` |
+| 中间件 | `gb_redis_connected`、`gb_pg_reconnect_attempts_total`、`gb_mongo_connected`、`gb_mongo_ops_total`、`gb_mongo_op_errors_total`、`gb_nats_messages_dropped_total`、`gb_etcd_connected` |
 | Lua | `gb_lua_reload_total{result}`、`gb_lua_version_info{worker,version}` |
 
 > **指标按首次使用出现**：刚启动没流量时很多 `gb_*` 看不到是正常的，需要连接 / 收发 / RPC / 重连事件触发。

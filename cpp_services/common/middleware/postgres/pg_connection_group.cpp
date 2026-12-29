@@ -3,6 +3,8 @@
 #include "log/log.h"
 
 #include <algorithm>
+#include <future>
+#include <memory>
 #include <utility>
 
 namespace gb
@@ -148,6 +150,61 @@ void PgConnectionGroup::AsyncExecute(std::string_view sql,
         return;
     }
     conn->AsyncExecute(sql, std::move(cb));
+}
+
+// ── 阻塞同步接口 ──────────────────────────────────────────────────────────
+
+bool PgConnectionGroup::ConnectPrimarySync(const DbConfig& cfg)
+{
+    if (io_ctx_.get_executor().running_in_this_thread())
+    {
+        LOG_WARN("[PgGroup] ConnectPrimarySync must not be called from pg io thread");
+        return false;
+    }
+    if (io_ctx_.stopped() || !Primary())
+        return false;
+
+    auto promise = std::make_shared<std::promise<bool>>();
+    auto future  = promise->get_future();
+    ConnectPrimary(cfg, [promise](bool ok) { promise->set_value(ok); });
+    return future.get();
+}
+
+DbResult PgConnectionGroup::QuerySync(std::string_view sql)
+{
+    if (io_ctx_.get_executor().running_in_this_thread())
+        return DbResult::Error("pg sync API must not be called from pg io thread");
+    if (io_ctx_.stopped())
+        return DbResult::Error("pg io_context stopped");
+    auto conn = Pick();
+    if (!conn)
+        return DbResult::Error("no healthy pg connection");
+    return conn->QuerySync(sql);
+}
+
+DbResult PgConnectionGroup::QuerySync(std::string_view sql,
+                                      const std::vector<DbValue>& params)
+{
+    if (io_ctx_.get_executor().running_in_this_thread())
+        return DbResult::Error("pg sync API must not be called from pg io thread");
+    if (io_ctx_.stopped())
+        return DbResult::Error("pg io_context stopped");
+    auto conn = Pick();
+    if (!conn)
+        return DbResult::Error("no healthy pg connection");
+    return conn->QuerySync(sql, params);
+}
+
+DbResult PgConnectionGroup::ExecuteSync(std::string_view sql)
+{
+    if (io_ctx_.get_executor().running_in_this_thread())
+        return DbResult::Error("pg sync API must not be called from pg io thread");
+    if (io_ctx_.stopped())
+        return DbResult::Error("pg io_context stopped");
+    auto conn = Pick();
+    if (!conn)
+        return DbResult::Error("no healthy pg connection");
+    return conn->ExecuteSync(sql);
 }
 
 } // namespace gb

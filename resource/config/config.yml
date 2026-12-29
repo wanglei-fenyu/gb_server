@@ -3,6 +3,7 @@
 #
 # 敏感信息（口令 / IP / 密钥 / URL）放同目录 .env，这里只用 ${KEY} 引用。
 # 取值：进程环境变量 > .env；缺 key 立即 fail-fast（报出 yml 路径 + key 名）。
+#   例外：GB_MONGO_* 为可选中间件键，未定义时按空串处理（mongodb.host 为空 = 不启用）。
 # 端口：port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 # 完整取值规则、端口总表见 resource/config/README.md
 # ============================================================================
@@ -100,6 +101,26 @@ redis:
   db: 0                             # 0..15
   pool_size: 2                      # 1..64
   timeout: 5000                     # 毫秒，100..600000
+
+# ---- MongoDB（可选：mongodb.host 留空 = 各服务不连接 MongoDB）----
+# 活动/玩法/游戏存档等业务数据直连 MongoDB；账号/订单等核心交易数据仍走 PostgreSQL
+# 非本机地址（非 127.0.0.1 / localhost / ::1）时 password 必须非空；也支持 file:PATH / env:VAR
+# 服务启动时若 host 非空会同步建池并 ping，失败即启动失败；Lua 侧也可用 mongo.Connect 自行连接
+# 库名与集合名不写进配置，由业务代码调用时定义（mongo.Use / mongo.Db / 每次操作的 coll 参数）
+# 相关 .env 键（均可省略）：GB_MONGO_HOST / GB_MONGO_PORT / GB_MONGO_USER /
+#   GB_MONGO_PASSWORD / GB_MONGO_AUTH_SOURCE
+mongodb:
+  host: "${GB_MONGO_HOST}"
+  port: "${GB_MONGO_PORT}"              # 1..65535，缺省 27017
+  user: "${GB_MONGO_USER}"
+  password: "${GB_MONGO_PASSWORD}"
+  auth_source: "${GB_MONGO_AUTH_SOURCE}" # 认证库，留空由驱动决定
+  pool_size: 4                          # 1..64
+  op_threads: 2                         # 1..16，执行阻塞 mongocxx 调用的线程数
+  queue_capacity: 256                   # 1..65536，待执行队列上限，满则立即回调错误
+  connect_timeout_ms: 5000              # 100..600000
+  server_selection_timeout_ms: 5000     # 100..600000
+  socket_timeout_ms: 10000              # 100..600000
 
 # ---- NATS / etcd ----
 # nats.url 为空则跳过 NATS 连接（只告警）；etcd.url 必填，可逗号分隔多个端点

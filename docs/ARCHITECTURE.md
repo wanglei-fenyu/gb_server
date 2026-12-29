@@ -102,6 +102,7 @@ main(argc, argv)
             ├─ OnInit()                              — ★ 虚函数，应用层初始化
             │    ├─ [ServerApp] 解析 -t -r CLI 参数
             │    ├─ [ServerApp] BootstrapConfig() 读 config.yml
+            │    ├─ [ServerApp] 配置了 mongodb.host 时 Init MongoManager（同步建池并 ping）
             │    ├─ [ServerApp] 按 thread_pool.<服务名> 启动线程池（未配置则不建线程）
             │    ├─ [ServerApp] 按 worker.<服务名> 创建 N 个 NormalWorker + 注册 Router
             │    ├─ [ServerApp] 创建 Server、启动 TCP
@@ -121,6 +122,7 @@ app.Run()
   │              │    ├─ RegisterRpcLua()            — net.Register/Call + RpcCall/RpcReply + rpc.Await
   │              │    ├─ register_redis()            — redis.*（连接池 + 异步 + Await）
   │              │    ├─ register_postgresql()       — pg.*（异步 + Await）
+  │              │    ├─ register_mongodb()          — mongo.*（异步 + Await）
   │              │    ├─ register_nats()             — nats.Publish/Reply/Subscribe/AsyncRequest
   │              │    ├─ register_etcd()             — etcd.*（KV + Watch + Await）
   │              │    └─ register_timer()            — timer.Register/RegisterSystem/UnRegister
@@ -220,7 +222,7 @@ void Worker::ProcessFrame(float elapsed) {
             │
             └─ Phase 4: Cleaning
                  ├─ App::OnCleanup()
-                 ├─ ThreadPoolScheduler::Stop()（幂等，未启用则为空操作）+ 关闭 Redis 连接池
+                 ├─ ThreadPoolScheduler::Stop()（幂等，未启用则为空操作）+ 关闭 Redis / PG / Mongo 连接池
                  ├─ 每个 Normal Worker CleanupInWorkerThread(5s)，超时强制 Stop()
                  ├─ join 所有 worker 线程
                  ├─ main_worker->OnCleanup()
@@ -803,6 +805,7 @@ union SequenceId {
 | `timer` | register_timer | `Register/RegisterSystem/UnRegister` |
 | `redis` | register_redis | 连接池 + 异步 + `Await` |
 | `pg` | register_postgresql | 异步 + `Await` |
+| `mongo` | register_mongodb | 异步 + `Await`（BSON↔Lua，op 线程池回投 Worker） |
 | `nats` | register_nats | `Connect/Publish/Reply/Subscribe/AsyncRequest` |
 | `etcd` | register_etcd | `Connect/Put/Add/Modify/Rm/Ls/Get/Lease/Watch/CancelWatch/Await` |
 | `Session` | register_net | 会话对象（不透明，用于 Send） |

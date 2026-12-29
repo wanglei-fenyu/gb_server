@@ -71,6 +71,7 @@ thread_pool: {}                   # 抢占式线程池（重度计算），按�
 admin:    { token: "${GB_ADMIN_TOKEN}" }
 pgsql:    { host: "${GB_PG_HOST}", port: "${GB_PG_PORT}", schema: "${GB_PG_SCHEMA}", ... }
 redis:    { host: "${GB_REDIS_HOST}", password: "${GB_REDIS_PASSWORD}", ... }
+mongodb:  { host: "${GB_MONGO_HOST}", password: "${GB_MONGO_PASSWORD}", ... }  # 可选：host 为空 = 不启用
 nats:     { url: "${GB_NATS_URL}", ... }
 etcd:     { url: "${GB_ETCD_URL}" }
 session:  { ttl_sec: 86400 }
@@ -90,7 +91,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 | `lua:` | [Lua 与热重载](../../cpp_services/common/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
 | `worker:` / `thread_pool:` | [Worker 与线程模型](../../cpp_services/common/worker/README.md)（线程池指标见 [可观测模块](../../cpp_services/common/observability/README.md)） |
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/common/observability/README.md) |
-| `pgsql:` / `redis:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/common/middleware/README.md) |
+| `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/common/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../cpp_services/common/security/README.md) |
 | `message_ids.yml`（编号 + 段位路由） | [NATS 消息路由](../../docs/NATS_ROUTING.md#8-新增服务--新增事件怎么加) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |

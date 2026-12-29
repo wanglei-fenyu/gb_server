@@ -448,3 +448,22 @@ func TestConfigGroupAlwaysUngrouped(t *testing.T) {
 		t.Errorf("login[1] Group = %d, want -1", cfgLogin.Group)
 	}
 }
+
+func TestConfigOptionalMongoKeys(t *testing.T) {
+	clearEnv(t)
+	for _, k := range []string{"GB_MONGO_HOST", "GB_MONGO_PORT", "GB_MONGO_USER", "GB_MONGO_PASSWORD", "GB_MONGO_AUTH_SOURCE"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	yml := minimalYml + `mongodb:
+  host: "${GB_MONGO_HOST}"
+  port: "${GB_MONGO_PORT}"
+  user: "${GB_MONGO_USER}"
+  password: "${GB_MONGO_PASSWORD}"
+  auth_source: "${GB_MONGO_AUTH_SOURCE}"
+`
+	ymlPath, envPath := writeFiles(t, yml, minimalEnv)
+	if _, err := LoadFrom(ymlPath, envPath, appLogin, "login"); err != nil {
+		t.Fatalf("未定义的 GB_MONGO_* 应按空串处理: %v", err)
+	}
+}

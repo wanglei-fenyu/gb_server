@@ -91,9 +91,18 @@ bool ExpandValue(const std::string& raw, const std::string& path,
             std::string       value;
             if (!Lookup(env_file, key, value))
             {
-                err = "config.yml: " + path + " 引用了未定义的键 ${" + key +
-                      "}（请在 .env 中定义，或注入同名进程环境变量；进程 env 优先）";
-                return false;
+                if (StartsWith(key, "GB_MONGO_"))
+                {
+                    // MongoDB 为可选中间件：.env / 进程 env 未定义 GB_MONGO_* 时按空串处理
+                    // （host 为空 = 不启用），由 LoadMongoConfig 校验其余字段
+                    value.clear();
+                }
+                else
+                {
+                    err = "config.yml: " + path + " 引用了未定义的键 ${" + key +
+                          "}（请在 .env 中定义，或注入同名进程环境变量；进程 env 优先）";
+                    return false;
+                }
             }
             next += value;
             replaced = true;

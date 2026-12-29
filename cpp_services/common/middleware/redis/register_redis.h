@@ -18,11 +18,13 @@
 ///   local co = coroutine.create(function()
 ///       local err = redis.Await("Set", "key", "value")
 ///       local err2, val = redis.Await("Get", "key")
+///       -- 语法糖等价写法：local err2, val = redis.SyncGet("key")
 ///       log.Info(val)
 ///   end)
 ///   coroutine.resume(co)
 /// @endcode
 /// 所有异步回调约定：callback(err, ...)，err="" 表示成功。
+/// 未建连 / 参数非法时也会回调错误，避免协程 Await 永久挂起。
 void register_redis(std::shared_ptr<Script>& scriptPtr);
 
 /// 在受控关闭阶段关闭 Redis 连接池（释放 IO 线程等资源）。

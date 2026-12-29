@@ -49,8 +49,13 @@ void RegisterRedisKv(sol::table& redis)
                            sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncSet(key, value, [bridge](RedisError ec) {
             bridge->PostCb(std::move(ec));
         });
@@ -61,8 +66,13 @@ void RegisterRedisKv(sol::table& redis)
                              int64_t ttl, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncSetEx(key, value, ttl, [bridge](RedisError ec) {
             bridge->PostCb(std::move(ec));
         });
@@ -72,8 +82,13 @@ void RegisterRedisKv(sol::table& redis)
     redis["AsyncGet"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncGet(key, [bridge](RedisError ec, std::string val) {
             bridge->PostCbStr(std::move(ec), std::move(val));
         });
@@ -83,8 +98,13 @@ void RegisterRedisKv(sol::table& redis)
     redis["AsyncDel"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncDel(key, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -94,8 +114,13 @@ void RegisterRedisKv(sol::table& redis)
     redis["AsyncExists"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncExists(key, [bridge](RedisError ec, bool exists) {
             bridge->PostCbBool(std::move(ec), exists);
         });
@@ -105,8 +130,13 @@ void RegisterRedisKv(sol::table& redis)
     redis["AsyncIncr"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncIncr(key, [bridge](RedisError ec, int64_t val) {
             bridge->PostCb(std::move(ec), val);
         });
@@ -116,8 +146,13 @@ void RegisterRedisKv(sol::table& redis)
     redis["AsyncIncrBy"] = [](const std::string& key, int64_t delta, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncIncrBy(key, delta, [bridge](RedisError ec, int64_t val) {
             bridge->PostCb(std::move(ec), val);
         });
@@ -133,8 +168,13 @@ void RegisterRedisHash(sol::table& redis)
                             const std::string& value, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHSet(key, field, value, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -145,8 +185,13 @@ void RegisterRedisHash(sol::table& redis)
                             sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHGet(key, field, [bridge](RedisError ec, std::string val) {
             bridge->PostCbStr(std::move(ec), std::move(val));
         });
@@ -157,8 +202,13 @@ void RegisterRedisHash(sol::table& redis)
                             sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHDel(key, field, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -168,8 +218,13 @@ void RegisterRedisHash(sol::table& redis)
     redis["AsyncHKeys"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHKeys(key, [bridge](RedisError ec, std::vector<std::string> val) {
             bridge->PostCbStrVec(std::move(ec), std::move(val));
         });
@@ -179,8 +234,13 @@ void RegisterRedisHash(sol::table& redis)
     redis["AsyncHVals"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHVals(key, [bridge](RedisError ec, std::vector<std::string> val) {
             bridge->PostCbStrVec(std::move(ec), std::move(val));
         });
@@ -190,8 +250,13 @@ void RegisterRedisHash(sol::table& redis)
     redis["AsyncHLen"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncHLen(key, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -207,8 +272,13 @@ void RegisterRedisList(sol::table& redis)
                              sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncLPush(key, value, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -219,8 +289,13 @@ void RegisterRedisList(sol::table& redis)
                              sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncRPush(key, value, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });
@@ -230,8 +305,13 @@ void RegisterRedisList(sol::table& redis)
     redis["AsyncLPop"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncLPop(key, [bridge](RedisError ec, std::string val) {
             bridge->PostCbStr(std::move(ec), std::move(val));
         });
@@ -241,8 +321,13 @@ void RegisterRedisList(sol::table& redis)
     redis["AsyncRPop"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncRPop(key, [bridge](RedisError ec, std::string val) {
             bridge->PostCbStr(std::move(ec), std::move(val));
         });
@@ -252,8 +337,13 @@ void RegisterRedisList(sol::table& redis)
     redis["AsyncLLen"] = [](const std::string& key, sol::main_function cb) {
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) return;
         auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c)
+        {
+            bridge->PostError("not connected");
+            return;
+        }
         c->AsyncLLen(key, [bridge](RedisError ec, int64_t n) {
             bridge->PostCb(std::move(ec), n);
         });

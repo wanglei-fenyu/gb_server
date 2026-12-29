@@ -41,6 +41,30 @@ public:
     void OnReconnectSuccess() const { reg_.Inc("gb_pg_reconnect_success_total"); }
 };
 
+class MongoMetrics : public MetricGroup
+{
+public:
+    MongoMetrics() : MongoMetrics(Registry::Instance()) {}
+    explicit MongoMetrics(Registry& reg) : MetricGroup(reg)
+    {
+        Help("gb_mongo_connected", "MongoDB connection state (1=connected).");
+        Help("gb_mongo_ops_total", "Total MongoDB operations submitted.");
+        Help("gb_mongo_op_errors_total", "Total MongoDB operation failures.");
+        Help("gb_mongo_queue_depth", "Current MongoDB operation queue depth.");
+    }
+
+    void SetConnected(bool connected) const
+    {
+        reg_.SetGauge("gb_mongo_connected", connected ? 1.0 : 0.0);
+    }
+    void OnOp() const { reg_.Inc("gb_mongo_ops_total"); }
+    void OnOpError() const { reg_.Inc("gb_mongo_op_errors_total"); }
+    void SetQueueDepth(int depth) const
+    {
+        reg_.SetGauge("gb_mongo_queue_depth", static_cast<double>(depth));
+    }
+};
+
 class NatsMetrics : public MetricGroup
 {
 public:

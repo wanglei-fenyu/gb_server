@@ -43,6 +43,24 @@ public:
         return b;
     }
 
+    /// 错误回调：未建连 / 参数非法等场景也要回调，避免 Await 永久挂起。
+    /// 与其它回调一样投回发起 Worker 线程执行，第二个返回值为 nil。
+    void PostError(const std::string& msg)
+    {
+        auto w = worker_.lock();
+        if (!w) return;
+        auto cb_ptr = cb_;
+        w->Post([cb_ptr, msg]() {
+            if (!cb_ptr->valid()) return;
+            auto result = (*cb_ptr)(msg, sol::lua_nil);
+            if (!result.valid())
+            {
+                sol::error err = result;
+                LOG_ERROR("[PostError] callback LUA ERROR: {}", err.what());
+            }
+        });
+    }
+
     /// 无值回调: 仅传递 ec。
     void PostCb(RedisError ec)
     {

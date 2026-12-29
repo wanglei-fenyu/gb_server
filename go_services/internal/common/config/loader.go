@@ -380,7 +380,12 @@ func expandValue(raw, path string, es envSource) (string, error) {
 			key := cur[begin+2 : end]
 			value, ok := es.Lookup(key)
 			if !ok {
-				return "", fmt.Errorf("config.yml: %s 引用了未定义的键 ${%s}（请在 .env 中定义，或注入同名进程环境变量；进程 env 优先）", path, key)
+				if strings.HasPrefix(key, "GB_MONGO_") {
+					// MongoDB 为可选中间件：未定义 GB_MONGO_* 时按空串处理（与 C++ ConfigLoader 一致）
+					value = ""
+				} else {
+					return "", fmt.Errorf("config.yml: %s 引用了未定义的键 ${%s}（请在 .env 中定义，或注入同名进程环境变量；进程 env 优先）", path, key)
+				}
 			}
 			b.WriteString(value)
 			replaced = true

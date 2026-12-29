@@ -56,6 +56,8 @@ find_package(etcd-cpp-apiv3 REQUIRED)
 find_package(gRPC REQUIRED)
 find_package(argon2 REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(mongoc REQUIRED)
+find_package(mongocxx REQUIRED)
 
 if(MSVC)
     # cmake_minimum_required < 3.25 → CMP0141 OLD → MSVC Debug 默认无 /Zi /DEBUG

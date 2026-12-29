@@ -48,6 +48,16 @@ M.pg = {
     connect_timeout = 5,
 }
 
+M.mongo = {
+    host        = pick("mongo_host", "127.0.0.1"),
+    port        = pick_num("mongo_port", 27017),
+    user        = pick("mongo_user", ""),
+    password    = pick("mongo_password", ""),
+    auth_source = pick("mongo_auth_source", ""),
+    pool_size   = 2,
+    op_threads  = 2,
+}
+
 M.nats_url = pick("nats_url", "nats://127.0.0.1:4222")
 M.etcd_url = pick("etcd_url", "http://127.0.0.1:2379")
 

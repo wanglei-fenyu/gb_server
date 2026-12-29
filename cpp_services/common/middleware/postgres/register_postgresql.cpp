@@ -185,19 +185,52 @@ static sol::object DbResultToLua(lua_State* L, const gb::DbResult& result_ref)
 // 协程回调桥接 — 归一化到 Worker 主 Lua 状态
 // ═════════════════════════════════════════════════════════════════════════════
 
-/// 将回调归一化到 Worker 主线程的 lua_State。
-///
-/// ⚠️ 关键：sol::function 在协程上下文创建时会引用协程的 lua_State，
-/// 导致后续 (*cb_ptr)(args) 在协程栈上执行（而非主线程），
-/// 从而与 coroutine.yield/resume 产生冲突（尝试 resume 一个 running 的协程）。
-/// 统一使用 sol::main_function —— 构造时把 lua_State 归一化到主线程
-/// （registry 引用全局有效），回调始终在主 Lua 状态上安全执行。
-///
-/// 参考 Redis 的 LuaCbBridge::Create（register_redis.cpp）。
-static auto BridgeCallback(gb::WorkerPtr w, sol::main_function cb)
-    -> std::shared_ptr<sol::main_function>
+/// 回调桥：把异步结果投回发起 Worker 线程。
+/// main_function 保证回调归一化到 Worker 主线程的 lua_State（避免协程栈上的
+/// resume 死锁；参考 Redis 的 LuaCbBridge::Create）。
+/// PostAndInvoke 内部检查 protected_function_result：回调内 Lua 报错只记日志，
+/// 不再把 sol::error 抛进 Worker 事件循环。
+struct PgCallbackBridge
 {
-    return std::make_shared<sol::main_function>(std::move(cb));
+    std::weak_ptr<gb::Worker>           worker;
+    std::shared_ptr<sol::main_function> cb;
+
+    static std::shared_ptr<PgCallbackBridge> Create(gb::WorkerPtr w, sol::main_function fn)
+    {
+        auto b    = std::make_shared<PgCallbackBridge>();
+        b->worker = std::move(w);
+        b->cb     = std::make_shared<sol::main_function>(std::move(fn));
+        return b;
+    }
+
+    /// fn 在发起 Worker 线程执行，参数为 main_function&，返回 protected_function_result。
+    template <typename Fn>
+    void PostAndInvoke(Fn&& fn) const
+    {
+        auto w = worker.lock();
+        if (!w || !cb)
+            return;
+        auto cb_ptr = cb;
+        w->Post([cb_ptr, fn = std::forward<Fn>(fn)]() mutable {
+            if (!cb_ptr || !cb_ptr->valid())
+                return;
+            auto res = fn(*cb_ptr);
+            if (!res.valid())
+            {
+                sol::error e = res;
+                LOG_ERROR("[PostgreSQL] lua callback error: {}", e.what());
+            }
+        });
+    }
+};
+
+/// 回调错误（未连接 / 参数非法等），保证 Await 不会永久挂起。
+template <typename T>
+void ReplyError(const std::shared_ptr<PgCallbackBridge>& bridge, std::string err, T fallback)
+{
+    bridge->PostAndInvoke([err = std::move(err), fallback](sol::main_function& cb) {
+        return cb(err, fallback);
+    });
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -249,7 +282,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             db_name = g_default_db;
         }
         sol::object first = va[0];
-        if (first.is<std::string>())
+        if (first.get_type() == sol::type::string)
         {
             db_name = first.as<std::string>();
             idx = 1;
@@ -259,24 +292,26 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             LOG_ERROR("[PostgreSQL] AsyncConnect 参数不足或 db 名为空");
             return;
         }
-        sol::table         cfg = va[idx].as<sol::table>();
-        sol::main_function cb  = va[idx + 1].as<sol::main_function>();
-
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
+        sol::object cb_obj = va[idx + 1];
+        if (cb_obj.get_type() != sol::type::function)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncConnect callback 必须是函数");
+            return;
+        }
+        auto bridge = PgCallbackBridge::Create(w, cb_obj.as<sol::main_function>());
+        sol::object cfg_obj = va[idx];
+        if (cfg_obj.get_type() != sol::type::table)
+        {
+            ReplyError(bridge, "config 必须是表", false);
+            return;
+        }
+        sol::table cfg = cfg_obj.as<sol::table>();
 
         // 解析并校验 Lua 配置表 → DbConfig
         gb::DbConfig config;
         auto fail = [&](const std::string& msg) {
             LOG_ERROR("[PostgreSQL] AsyncConnect config invalid: {}", msg);
-            try {
-                (*cb_ptr)(msg, false);
-            } catch (const sol::error& e) {
-                LOG_ERROR("[PostgreSQL] error callback sol::error: {}", e.what());
-            } catch (const std::exception& e) {
-                LOG_ERROR("[PostgreSQL] error callback std::exception: {}", e.what());
-            } catch (...) {
-                LOG_ERROR("[PostgreSQL] error callback unknown exception");
-            }
+            ReplyError(bridge, msg, false);
         };
 
         auto read_str = [&](const char* key, std::string& val) -> bool {
@@ -350,22 +385,14 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             config.use_ssl = ssl_obj.as<bool>();
         }
 
-        auto weak_w   = std::weak_ptr<gb::Worker>(w);
         auto conn_ptr = std::make_shared<std::shared_ptr<gb::PgConnection>>(
             std::make_shared<gb::PgConnection>(GetPgIoContext()));
         // 连接级自动重连：断线后后台指数退避重试，恢复后 pg.IsConnected()/后续查询自动可用
         (*conn_ptr)->SetAutoReconnect(true);
 
         // 异步连接
-        (*conn_ptr)->AsyncConnect(config, [cb_ptr, weak_w, conn_ptr, db_name](bool ok) {
-            auto w = weak_w.lock();
-            if (!w || !cb_ptr->valid()) return;
-
-            w->Post([cb_ptr, ok, conn_ptr, db_name]() {
-                if (!cb_ptr->valid()) {
-                    LOG_ERROR("[PostgreSQL] cb_ptr invalid before call");
-                    return;
-                }
+        (*conn_ptr)->AsyncConnect(config, [bridge, conn_ptr, db_name](bool ok) {
+            bridge->PostAndInvoke([conn_ptr, db_name, ok](sol::main_function& cb) {
                 if (ok)
                 {
                     // 登记到命名连接表（同名覆盖，自动重连的旧连接随之释放）
@@ -373,29 +400,10 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
                         std::lock_guard<std::mutex> lock(g_pg_mutex);
                         g_pg_conns[db_name] = *conn_ptr;
                     }
-                    try {
-                        (*cb_ptr)("", true);
-                    } catch (const sol::error& e) {
-                        LOG_ERROR("[PostgreSQL] callback sol::error: {}", e.what());
-                    } catch (const std::exception& e) {
-                        LOG_ERROR("[PostgreSQL] callback std::exception: {}", e.what());
-                    } catch (...) {
-                        LOG_ERROR("[PostgreSQL] callback unknown exception");
-                    }
+                    return cb("", true);
                 }
-                else
-                {
-                    LOG_ERROR("[PostgreSQL] async connect failed");
-                    try {
-                        (*cb_ptr)("AsyncConnect failed", false);
-                    } catch (const sol::error& e) {
-                        LOG_ERROR("[PostgreSQL] error callback sol::error: {}", e.what());
-                    } catch (const std::exception& e) {
-                        LOG_ERROR("[PostgreSQL] error callback std::exception: {}", e.what());
-                    } catch (...) {
-                        LOG_ERROR("[PostgreSQL] error callback unknown exception");
-                    }
-                }
+                LOG_ERROR("[PostgreSQL] async connect failed");
+                return cb("AsyncConnect failed", false);
             });
         });
     };
@@ -406,8 +414,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     pg["AsyncClose"] = [](sol::main_function cb) {
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
 
         // 取出当前默认命名连接并从表中移除
         std::shared_ptr<gb::PgConnection> conn;
@@ -421,17 +428,14 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             }
         }
 
-        if (conn)
+        if (!conn)
         {
-            conn->AsyncClose([cb_ptr, weak_w]() {
-                auto w = weak_w.lock();
-                if (!w || !cb_ptr->valid()) return;
-                w->Post([cb_ptr]() {
-                    if (cb_ptr->valid())
-                        (*cb_ptr)("");
-                });
-            });
+            bridge->PostAndInvoke([](sol::main_function& cb) { return cb("not connected"); });
+            return;
         }
+        conn->AsyncClose([bridge]() {
+            bridge->PostAndInvoke([](sol::main_function& cb) { return cb(""); });
+        });
     };
 
     // ── 异步查询 ──────────────────────────────────────────────────────────
@@ -453,9 +457,26 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
-        // 最后一个参数是 callback
-        if (args.size() == 0) return;
-        sol::main_function cb = args[args.size() - 1].as<sol::main_function>();
+        // 最后一个参数是 callback；缺失或类型不对时只能记日志（没有对象可回调）
+        if (args.size() == 0)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncQuery 缺少 callback");
+            return;
+        }
+        sol::object cb_obj = args[args.size() - 1];
+        if (cb_obj.get_type() != sol::type::function)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncQuery 最后一个参数必须是 callback 函数");
+            return;
+        }
+        sol::main_function cb = cb_obj.as<sol::main_function>();
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
+
+        if (sql.empty())
+        {
+            ReplyError(bridge, "sql is empty", sol::lua_nil);
+            return;
+        }
 
         // 前面的参数是 SQL 参数
         bool has_params = (args.size() > 1);
@@ -469,43 +490,25 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
 
         // 获取全局连接（快照，保持 shared_ptr 使连接在使用期间不析构）
         std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
-        if (!conn) return;
+        if (!conn)
+        {
+            ReplyError(bridge, "not connected", sol::lua_nil);
+            return;
+        }
 
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
+        auto post_result = [bridge](gb::DbResult res) {
+            bridge->PostAndInvoke([res = std::move(res)](sol::main_function& cb) {
+                if (res.is_error())
+                    return cb(res.error().message, sol::lua_nil);
+                lua_State* L = cb.lua_state();
+                return cb("", DbResultToLua(L, res));
+            });
+        };
 
         if (!has_params)
-        {
-            conn->AsyncQuery(sql,
-                [cb_ptr, weak_w](gb::DbResult res) {
-                    auto w = weak_w.lock();
-                    if (!w || !cb_ptr->valid()) return;
-                    w->Post([cb_ptr, res = std::move(res)]() {
-                        if (!cb_ptr->valid()) return;
-                        lua_State* L = cb_ptr->lua_state();
-                        if (res.is_error())
-                            (*cb_ptr)(res.error().message, sol::lua_nil);
-                        else
-                            (*cb_ptr)("", DbResultToLua(L, res));
-                    });
-                });
-        }
+            conn->AsyncQuery(sql, std::move(post_result));
         else
-        {
-            conn->AsyncQuery(sql, *params,
-                [cb_ptr, weak_w](gb::DbResult res) {
-                    auto w = weak_w.lock();
-                    if (!w || !cb_ptr->valid()) return;
-                    w->Post([cb_ptr, res = std::move(res)]() {
-                        if (!cb_ptr->valid()) return;
-                        lua_State* L = cb_ptr->lua_state();
-                        if (res.is_error())
-                            (*cb_ptr)(res.error().message, sol::lua_nil);
-                        else
-                            (*cb_ptr)("", DbResultToLua(L, res));
-                    });
-                });
-        }
+            conn->AsyncQuery(sql, *params, std::move(post_result));
     };
 
     // ── 异步执行 ──────────────────────────────────────────────────────────
@@ -526,11 +529,25 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
             return;
         }
 
-        if (args.size() == 0) {
-            LOG_ERROR("[AsyncExecute] no callback arg");
+        if (args.size() == 0)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncExecute 缺少 callback");
             return;
         }
-        sol::main_function cb = args[args.size() - 1].as<sol::main_function>();
+        sol::object cb_obj = args[args.size() - 1];
+        if (cb_obj.get_type() != sol::type::function)
+        {
+            LOG_ERROR("[PostgreSQL] AsyncExecute 最后一个参数必须是 callback 函数");
+            return;
+        }
+        sol::main_function cb = cb_obj.as<sol::main_function>();
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
+
+        if (sql.empty())
+        {
+            ReplyError(bridge, "sql is empty", 0);
+            return;
+        }
 
         bool has_params = (args.size() > 1);
         auto params = std::make_shared<std::vector<gb::DbValue>>();
@@ -542,25 +559,19 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         }
 
         std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
-        if (!conn) {
-            LOG_ERROR("[AsyncExecute] no connection");
+        if (!conn)
+        {
+            ReplyError(bridge, "not connected", 0);
             return;
         }
 
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
-
         // 统一走 AsyncQuery 拿完整 DbResult：PgConnection::AsyncExecute 的
         // 回调签名只有 uint64_t（丢弃错误信息），失败时会误报 err=""。
-        auto post_result = [cb_ptr, weak_w](gb::DbResult res) {
-            auto w = weak_w.lock();
-            if (!w || !cb_ptr->valid()) return;
-            w->Post([cb_ptr, res = std::move(res)]() {
-                if (!cb_ptr->valid()) return;
+        auto post_result = [bridge](gb::DbResult res) {
+            bridge->PostAndInvoke([res = std::move(res)](sol::main_function& cb) {
                 if (res.is_error())
-                    (*cb_ptr)(res.error().message, 0);
-                else
-                    (*cb_ptr)("", static_cast<uint64_t>(res.affected_rows()));
+                    return cb(res.error().message, 0);
+                return cb("", static_cast<uint64_t>(res.affected_rows()));
             });
         };
 
@@ -577,18 +588,17 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
         std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
-        if (!conn) return;
+        if (!conn)
+        {
+            ReplyError(bridge, "not connected", false);
+            return;
+        }
 
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
-
-        conn->AsyncBegin([cb_ptr, weak_w](bool ok) {
-            auto w = weak_w.lock();
-            if (!w || !cb_ptr->valid()) return;
-            w->Post([cb_ptr, ok]() {
-                if (cb_ptr->valid())
-                    (*cb_ptr)(ok ? "" : "BEGIN failed", ok);
+        conn->AsyncBegin([bridge](bool ok) {
+            bridge->PostAndInvoke([ok](sol::main_function& cb) {
+                return cb(ok ? "" : "BEGIN failed", ok);
             });
         });
     };
@@ -598,18 +608,17 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
         std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
-        if (!conn) return;
+        if (!conn)
+        {
+            ReplyError(bridge, "not connected", false);
+            return;
+        }
 
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
-
-        conn->AsyncCommit([cb_ptr, weak_w](bool ok) {
-            auto w = weak_w.lock();
-            if (!w || !cb_ptr->valid()) return;
-            w->Post([cb_ptr, ok]() {
-                if (cb_ptr->valid())
-                    (*cb_ptr)(ok ? "" : "COMMIT failed", ok);
+        conn->AsyncCommit([bridge](bool ok) {
+            bridge->PostAndInvoke([ok](sol::main_function& cb) {
+                return cb(ok ? "" : "COMMIT failed", ok);
             });
         });
     };
@@ -619,18 +628,17 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
         auto w = gb::WorkerManager::Instance()->GetCurWorker();
         if (!w) return;
 
+        auto bridge = PgCallbackBridge::Create(w, std::move(cb));
         std::shared_ptr<gb::PgConnection> conn = ResolvePgConn();
-        if (!conn) return;
+        if (!conn)
+        {
+            ReplyError(bridge, "not connected", false);
+            return;
+        }
 
-        auto cb_ptr = BridgeCallback(w, std::move(cb));
-        auto weak_w = std::weak_ptr<gb::Worker>(w);
-
-        conn->AsyncRollback([cb_ptr, weak_w](bool ok) {
-            auto w = weak_w.lock();
-            if (!w || !cb_ptr->valid()) return;
-            w->Post([cb_ptr, ok]() {
-                if (cb_ptr->valid())
-                    (*cb_ptr)(ok ? "" : "ROLLBACK failed", ok);
+        conn->AsyncRollback([bridge](bool ok) {
+            bridge->PostAndInvoke([ok](sol::main_function& cb) {
+                return cb(ok ? "" : "ROLLBACK failed", ok);
             });
         });
     };
@@ -680,7 +688,7 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
     // ═══════════════════════════════════════════════════════════════════════
 
     lua_State* L = pg.lua_state();
-    luaL_dostring(L, R"(
+    if (luaL_dostring(L, R"(
         if not pg.Await then
             function pg.Await(method, ...)
                 local co, ismain = coroutine.running()
@@ -688,23 +696,26 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
                     error("pg.Await() must be called from a coroutine")
                 end
 
-                local args = { ... }
+                local args = table.pack(...)
                 local results = nil
                 local yielded = false
 
                 local function cb(...)
-                    results = { ... }
+                    results = table.pack(...)
                     if yielded then
-                        coroutine.resume(co)
+                        local ok, err = coroutine.resume(co)
+                        if not ok then
+                            error("[pg.Await] resume failed: " .. tostring(err))
+                        end
                     end
                 end
 
-                args[#args + 1] = cb
+                args[args.n + 1] = cb
                 local async_fn = pg["Async" .. method]
                 if not async_fn then
                     error("Unknown async method: pg.Async" .. method)
                 end
-                async_fn(table.unpack(args))
+                async_fn(table.unpack(args, 1, args.n + 1))
 
                 if results == nil then
                     yielded = true
@@ -712,10 +723,36 @@ void register_postgresql(std::shared_ptr<Script>& scriptPtr)
                     yielded = false
                 end
 
-                return table.unpack(results)
+                return table.unpack(results, 1, results.n)
             end
         end
-    )");
+
+        -- 语法糖：为每个已有 Async<Name> 生成 pg.Sync<Name>(...)
+        -- 等价于 pg.Await("<Name>", ...)，必须在协程内调用。
+        if not pg.SyncQuery then
+            local suffixes = {}
+            for name, fn in pairs(pg) do
+                if type(name) == "string" and type(fn) == "function"
+                   and name:sub(1, 5) == "Async" then
+                    suffixes[#suffixes + 1] = name:sub(6)
+                end
+            end
+            for _, suffix in ipairs(suffixes) do
+                local method = suffix
+                local key = "Sync" .. suffix
+                if pg[key] == nil then
+                    pg[key] = function(...)
+                        return pg.Await(method, ...)
+                    end
+                end
+            end
+        end
+    )") != LUA_OK)
+    {
+        const char* msg = lua_tostring(L, -1);
+        LOG_ERROR("[PostgreSQL] failed to register pg.Await: {}", msg ? msg : "unknown");
+        lua_pop(L, 1);
+    }
 
     LOG_INFO("PostgreSQL Lua API registered (async + await)");
 }

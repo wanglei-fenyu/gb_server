@@ -62,6 +62,15 @@ public:
                     std::function<void(DbResult)> cb);
     void AsyncExecute(std::string_view sql, std::function<void(uint64_t)> cb);
 
+    // ── 阻塞同步接口（仅供非 Worker 线程：离线工具 / 启动脚本 / 单测）──────
+    // 内部基于异步接口等待回调；无健康连接 / IO 线程调用 / io_context 已停止
+    // 时立即返回错误。禁止在所属 IO 线程或 Worker 帧循环中调用。
+    /// 同步只连接主连接（对应 ConnectPrimary），成功返回 true。
+    bool     ConnectPrimarySync(const DbConfig& cfg);
+    DbResult QuerySync(std::string_view sql);
+    DbResult QuerySync(std::string_view sql, const std::vector<DbValue>& params);
+    DbResult ExecuteSync(std::string_view sql);
+
 private:
     /// round-robin 选一条健康连接；全断开时返回 nullptr。
     std::shared_ptr<PgConnection> Pick();

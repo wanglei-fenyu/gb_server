@@ -60,6 +60,7 @@ macro(conan_link_libraries target_name)
         grpc::grpc
         argon2::argon2
         yaml-cpp::yaml-cpp
+        mongo::mongocxx_static
     )
 
 endmacro()

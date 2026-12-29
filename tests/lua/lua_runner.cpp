@@ -199,6 +199,11 @@ bool EnsureEnv()
     set_env("pg_user", "GB_TEST_PG_USER", "GB_PG_USER");
     set_env("pg_password", "GB_TEST_PG_PASSWORD", "GB_PG_PASSWORD");
     set_env("pg_database", "GB_TEST_PG_DATABASE", "GB_PG_DATABASE");
+    set_env("mongo_host", "GB_TEST_MONGO_HOST", "GB_MONGO_HOST");
+    set_env("mongo_port", "GB_TEST_MONGO_PORT", "GB_MONGO_PORT");
+    set_env("mongo_user", "GB_TEST_MONGO_USER", "GB_MONGO_USER");
+    set_env("mongo_password", "GB_TEST_MONGO_PASSWORD", "GB_MONGO_PASSWORD");
+    set_env("mongo_auth_source", "GB_TEST_MONGO_AUTH_SOURCE", "GB_MONGO_AUTH_SOURCE");
     set_env("nats_url", "GB_TEST_NATS_URL", "GB_NATS_URL");
     set_env("etcd_url", "GB_TEST_ETCD_URL", "GB_ETCD_URL");
     lua_setglobal(L, "_gb_test_env");

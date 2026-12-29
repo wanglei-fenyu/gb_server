@@ -13,7 +13,19 @@ class GBServer(ConanFile):
     # 在链接器层面定义 malloc/free/realloc 与 operator new/delete 覆盖 glibc，
     # 业务代码无需显式调用 mi_*。Windows 不引入 mimalloc，避免随 exe 分发 DLL。
     # 需要关闭时（如 ASan 构建）可命令行覆盖：-o "mimalloc/*:override=False"
-    default_options = {"mimalloc/*:override": True}
+    #
+    # mongo-cxx-driver：polyfill=std 避开 Boost 依赖（C++17 即可）；mongo-c-driver
+    # 关闭 snappy/zstd/icu/srv 以压缩源码构建耗时，只保留 basic 驱动 + OpenSSL 认证。
+    default_options = {
+        "mimalloc/*:override": True,
+        "mongo-cxx-driver/*:polyfill": "std",
+        "mongo-cxx-driver/*:shared": False,
+        "mongo-cxx-driver/*:with_ssl": True,
+        "mongo-c-driver/*:with_snappy": False,
+        "mongo-c-driver/*:with_zstd": False,
+        "mongo-c-driver/*:with_icu": False,
+        "mongo-c-driver/*:srv": False,
+    }
 
     def layout(self):
         cmake_layout(self)
@@ -42,6 +54,7 @@ class GBServer(ConanFile):
         self.requires("etcd-cpp-apiv3/0.15.4")
         self.requires("argon2/20190702")
         self.requires("yaml-cpp/0.8.0")
+        self.requires("mongo-cxx-driver/4.6.2")
 
     def build_requirements(self):
         self.tool_requires("protobuf/6.33.5")

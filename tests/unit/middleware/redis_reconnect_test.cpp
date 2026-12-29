@@ -293,6 +293,17 @@ TEST_CASE("redis reconnect: 断线后自动重连并可继续收发", "[unit][re
         REQUIRE_FALSE(got_err.load());
         REQUIRE(got_ok.load());
 
+        // 同步接口：在调用线程阻塞等待同一连接返回结果
+        REQUIRE(conn.SyncPing().ok());
+        REQUIRE(conn.SyncSet("sync_key", "sync_val").ok());
+        auto [get_err, get_val] = conn.SyncGet("sync_key");
+        REQUIRE(get_err.ok());
+        REQUIRE(get_val == "OK"); // 假服务端对任意命令回 +OK
+        auto [call_err, call_val] = conn.SyncCall("PING", {});
+        REQUIRE(call_err.ok());
+        REQUIRE(call_val.is_str());
+        REQUIRE(call_val.as_str() == "PONG");
+
         // 主动断开后不应再重连
         conn.Disconnect();
         const int accepted_after = srv.Accepted();
@@ -303,6 +314,191 @@ TEST_CASE("redis reconnect: 断线后自动重连并可继续收发", "[unit][re
     }
 
     srv.Close();
+    guard.reset();
+    io.stop();
+    io_thread.join();
+}
+
+TEST_CASE("redis sync: 未连接与 IO 线程调用直接返回错误", "[unit][redis]")
+{
+    Asio::io_context io;
+    RedisConnection  conn(io);
+
+    // 未连接：直接返回错误，不阻塞
+    auto [err, val] = conn.SyncGet("k");
+    REQUIRE_FALSE(err.ok());
+    CHECK(err.message.find("not connected") != std::string::npos);
+    CHECK(val.empty());
+    CHECK_FALSE(conn.SyncPing().ok());
+    CHECK_FALSE(conn.SyncSet("k", "v").ok());
+
+    // 在 Redis IO 线程上调用同步接口：立即报错，不会自阻塞死锁
+    std::string io_err;
+    Asio::post(io, [&]() {
+        auto [e, v] = conn.SyncGet("k");
+        io_err = e.message;
+    });
+    io.run();
+    CHECK(io_err.find("io thread") != std::string::npos);
+}
+
+TEST_CASE("redis sync: 实连读写（设置 GB_TEST_REDIS_HOST 时运行）", "[unit][redis]")
+{
+    const char* host = std::getenv("GB_TEST_REDIS_HOST");
+    if (!host || !*host)
+    {
+        WARN("GB_TEST_REDIS_HOST 未设置，跳过同步接口实连测试");
+        return;
+    }
+
+    RedisConfig cfg;
+    cfg.host = host;
+    if (const char* v = std::getenv("GB_TEST_REDIS_PORT"); v && *v)
+        cfg.port = static_cast<uint16_t>(std::stoi(v));
+    if (const char* v = std::getenv("GB_TEST_REDIS_PASSWORD"))
+        cfg.password = v;
+    if (const char* v = std::getenv("GB_TEST_REDIS_DB"); v && *v)
+        cfg.db_index = std::stoi(v);
+    cfg.timeout_ms = 3000;
+
+    Asio::io_context io;
+    auto             guard = Asio::make_work_guard(io);
+    std::thread      io_thread([&io]() { io.run(); });
+
+    {
+        RedisConnection conn(io);
+        REQUIRE(conn.Connect(cfg));
+        REQUIRE(conn.SyncPing().ok());
+
+        const auto        now = std::chrono::steady_clock::now().time_since_epoch().count();
+        const std::string prefix = "gb:sync:test:" + std::to_string(now) + ":";
+
+        // KV
+        const std::string k = prefix + "kv";
+        REQUIRE(conn.SyncSet(k, "hello").ok());
+        {
+            auto [err, val] = conn.SyncGet(k);
+            REQUIRE(err.ok());
+            CHECK(val == "hello");
+        }
+        {
+            auto [err, exists] = conn.SyncExists(k);
+            REQUIRE(err.ok());
+            CHECK(exists);
+        }
+        {
+            auto [err, ok] = conn.SyncExpire(k, 60);
+            REQUIRE(err.ok());
+            CHECK(ok);
+            auto [terr, ttl] = conn.SyncTTL(k);
+            REQUIRE(terr.ok());
+            CHECK(ttl > 0);
+        }
+        {
+            const std::string ik = prefix + "incr";
+            auto [err, n] = conn.SyncIncrBy(ik, 10);
+            REQUIRE(err.ok());
+            CHECK(n == 10);
+            auto [err2, n2] = conn.SyncIncr(ik);
+            REQUIRE(err2.ok());
+            CHECK(n2 == 11);
+            conn.SyncDel(ik);
+        }
+
+        // Hash
+        {
+            const std::string hk = prefix + "hash";
+            auto [e1, n] = conn.SyncHSet(hk, "f1", "v1");
+            REQUIRE(e1.ok());
+            CHECK(n == 1);
+            auto [e2, v] = conn.SyncHGet(hk, "f1");
+            REQUIRE(e2.ok());
+            CHECK(v == "v1");
+            auto [e3, len] = conn.SyncHLen(hk);
+            REQUIRE(e3.ok());
+            CHECK(len == 1);
+            auto [e4, keys] = conn.SyncHKeys(hk);
+            REQUIRE(e4.ok());
+            REQUIRE(keys.size() == 1);
+            CHECK(keys[0] == "f1");
+            auto [e5, deleted] = conn.SyncHDel(hk, "f1");
+            REQUIRE(e5.ok());
+            CHECK(deleted == 1);
+            conn.SyncDel(hk);
+        }
+
+        // List
+        {
+            const std::string lk = prefix + "list";
+            auto [e1, n1] = conn.SyncLPush(lk, "a");
+            REQUIRE(e1.ok());
+            CHECK(n1 == 1);
+            auto [e2, n2] = conn.SyncRPush(lk, "b");
+            REQUIRE(e2.ok());
+            CHECK(n2 == 2);
+            auto [e3, len] = conn.SyncLLen(lk);
+            REQUIRE(e3.ok());
+            CHECK(len == 2);
+            auto [e4, left] = conn.SyncLPop(lk);
+            REQUIRE(e4.ok());
+            CHECK(left == "a");
+            auto [e5, right] = conn.SyncRPop(lk);
+            REQUIRE(e5.ok());
+            CHECK(right == "b");
+            conn.SyncDel(lk);
+        }
+
+        // ZSet
+        {
+            const std::string zk = prefix + "zset";
+            auto [e1, n1] = conn.SyncZAdd(zk, 1.5, "m1");
+            REQUIRE(e1.ok());
+            auto [e2, n2] = conn.SyncZAdd(zk, 2.5, "m2");
+            REQUIRE(e2.ok());
+            auto [e3, score] = conn.SyncZScore(zk, "m1");
+            REQUIRE(e3.ok());
+            CHECK(score == 1.5);
+            auto [e4, card] = conn.SyncZCard(zk);
+            REQUIRE(e4.ok());
+            CHECK(card == 2);
+            auto [e5, rank] = conn.SyncZRank(zk, "m2");
+            REQUIRE(e5.ok());
+            CHECK(rank == 1);
+            auto [e6, count] = conn.SyncZCount(zk, 1.0, 2.0);
+            REQUIRE(e6.ok());
+            CHECK(count == 2);
+            auto [e7, members] = conn.SyncZRange(zk, 0, -1, false);
+            REQUIRE(e7.ok());
+            CHECK(members.size() == 2);
+            auto [e8, pairs] = conn.SyncZRangeWithScores(zk, 0, -1);
+            REQUIRE(e8.ok());
+            CHECK(pairs.size() == 2);
+            auto [e9, inc] = conn.SyncZIncrBy(zk, "m1", 1.0);
+            REQUIRE(e9.ok());
+            CHECK(inc == 2.5);
+            auto [e10, removed] = conn.SyncZRem(zk, "m1");
+            REQUIRE(e10.ok());
+            CHECK(removed == 1);
+            conn.SyncDel(zk);
+        }
+
+        // 泛型命令
+        {
+            auto [err, val] = conn.SyncCall("PING", {});
+            REQUIRE(err.ok());
+            CHECK(val.has_value());
+            auto [eerr, eval] = conn.SyncEval("return 42", {}, {});
+            REQUIRE(eerr.ok());
+            CHECK(eval.as_int() == 42);
+        }
+
+        // 清理
+        auto [derr, d] = conn.SyncDel(k);
+        REQUIRE(derr.ok());
+        CHECK(d >= 1);
+        conn.Disconnect();
+    }
+
     guard.reset();
     io.stop();
     io_thread.join();

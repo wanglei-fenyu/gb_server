@@ -30,20 +30,20 @@ void RegisterRedisGeneric(sol::table& redis)
 
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) {
+            LOG_ERROR("[Redis] AsyncCall: no current worker");
+            return;
+        }
+        auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c) {
+            bridge->PostError("not connected");
+            return;
+        }
 
-        auto cb_ptr = std::make_shared<sol::main_function>(std::move(cb));
-        c->AsyncCall(cmd, str_args, [w, cb_ptr](RedisError ec,
-                                                 RedisConnection::GenericResponse resp) {
-            w->Post([cb_ptr, ec, resp = std::move(resp)]() mutable {
-                if (!cb_ptr->valid()) return;
-                lua_State* L = cb_ptr->lua_state();
-                if (ec)
-                    (*cb_ptr)(ec.message, sol::lua_nil);
-                else
-                    (*cb_ptr)("", RedisValueToLua(L, resp));
-            });
-        });
+        c->AsyncCall(cmd, str_args,
+                     [bridge](RedisError ec, RedisConnection::GenericResponse resp) {
+                         bridge->PostCbGeneric(std::move(ec), std::move(resp));
+                     });
     };
 
     /// redis.AsyncEval(script, keys, args, callback(err, result))
@@ -69,21 +69,20 @@ void RegisterRedisGeneric(sol::table& redis)
 
         auto* c = GetConn();
         auto   w = gb::WorkerManager::Instance()->GetCurWorker();
-        if (!c || !w) return;
+        if (!w) {
+            LOG_ERROR("[Redis] AsyncEval: no current worker");
+            return;
+        }
+        auto bridge = LuaCbBridge::Create(w, std::move(cb));
+        if (!c) {
+            bridge->PostError("not connected");
+            return;
+        }
 
-        auto cb_ptr = std::make_shared<sol::main_function>(std::move(cb));
         c->AsyncEval(script, to_str_vec(keys), to_str_vec(args),
-                     [w, cb_ptr](RedisError ec,
-                                  RedisConnection::GenericResponse resp) {
-            w->Post([cb_ptr, ec, resp = std::move(resp)]() mutable {
-                if (!cb_ptr->valid()) return;
-                lua_State* L = cb_ptr->lua_state();
-                if (ec)
-                    (*cb_ptr)(ec.message, sol::lua_nil);
-                else
-                    (*cb_ptr)("", RedisValueToLua(L, resp));
-            });
-        });
+                     [bridge](RedisError ec, RedisConnection::GenericResponse resp) {
+                         bridge->PostCbGeneric(std::move(ec), std::move(resp));
+                     });
     };
 }
 
@@ -106,7 +105,7 @@ void RegisterRedisAwait(sol::table& redis)
     // ═══════════════════════════════════════════════════════════════════════
 
     lua_State* L = redis.lua_state();
-    luaL_dostring(L, R"(
+    if (luaL_dostring(L, R"(
         if not redis.Await then
             function redis.Await(method, ...)
                 local co, ismain = coroutine.running()
@@ -114,32 +113,26 @@ void RegisterRedisAwait(sol::table& redis)
                     error("redis.Await() must be called from a coroutine")
                 end
 
-                local args = { ... }
+                local args = table.pack(...)
                 local results = nil
                 local yielded = false
 
                 local function cb(...)
-                    results = { ... }
-                    log.Info("[Await] cb called, yielded=" .. tostring(yielded) ..
-                             " nresults=" .. #results)
+                    results = table.pack(...)
                     if yielded then
-                        log.Info("[Await] resuming co=" .. tostring(co))
                         local ok, err = coroutine.resume(co)
-                        log.Info("[Await] resume returned: ok=" .. tostring(ok) ..
-                                 " err=" .. tostring(err))
                         if not ok then
-                            error("[Await] resume FAILED: " .. tostring(err))
+                            error("[redis.Await] resume failed: " .. tostring(err))
                         end
                     end
                 end
 
-                args[#args + 1] = cb
+                args[args.n + 1] = cb
                 local async_fn = redis["Async" .. method]
                 if not async_fn then
-                    error("Unknown async method: redis.Async" .. method)
+                    error("Unknown async method: redis.Async" .. tostring(method))
                 end
-
-                async_fn(table.unpack(args))
+                async_fn(table.unpack(args, 1, args.n + 1))
 
                 if results == nil then
                     yielded = true
@@ -147,8 +140,35 @@ void RegisterRedisAwait(sol::table& redis)
                     yielded = false
                 end
 
-                return table.unpack(results)
+                return table.unpack(results, 1, results.n)
             end
         end
-    )");
+
+        -- 语法糖：为每个已有 Async<Name> 生成 redis.Sync<Name>(...)
+        -- 等价于 redis.Await("<Name>", ...)，必须在协程内调用。
+        if not redis.SyncGet then
+            local suffixes = {}
+            for name, fn in pairs(redis) do
+                if type(name) == "string" and type(fn) == "function"
+                   and name:sub(1, 5) == "Async" then
+                    suffixes[#suffixes + 1] = name:sub(6)
+                end
+            end
+            for _, suffix in ipairs(suffixes) do
+                local method = suffix
+                local key = "Sync" .. suffix
+                if redis[key] == nil then
+                    redis[key] = function(...)
+                        return redis.Await(method, ...)
+                    end
+                end
+            end
+        end
+    )") != LUA_OK)
+    {
+        const char* msg = lua_tostring(L, -1);
+        LOG_ERROR("[Redis] failed to register redis.Await / Sync sugar: {}",
+                  msg ? msg : "unknown");
+        lua_pop(L, 1);
+    }
 }

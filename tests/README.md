@@ -77,9 +77,12 @@ Lua 集成测试默认连接 `resource/config/.env` 中的地址（由 `lua_runn
 ```bash
 export GB_TEST_REDIS_PASSWORD=<Redis 口令>
 export GB_TEST_PG_PASSWORD=<PG 口令>
+export GB_TEST_MONGO_HOST=192.168.31.186 GB_TEST_MONGO_USER=fys
+export GB_TEST_MONGO_PASSWORD=<MongoDB 口令> GB_TEST_MONGO_AUTH_SOURCE=admin
 
 GB_TEST_REDIS_HOST / GB_TEST_REDIS_PORT / GB_TEST_REDIS_PASSWORD / GB_TEST_REDIS_DB
 GB_TEST_PG_HOST / GB_TEST_PG_PORT / GB_TEST_PG_USER / GB_TEST_PG_PASSWORD / GB_TEST_PG_DATABASE
+GB_TEST_MONGO_HOST / GB_TEST_MONGO_PORT / GB_TEST_MONGO_USER / GB_TEST_MONGO_PASSWORD / GB_TEST_MONGO_AUTH_SOURCE
 GB_TEST_NATS_URL
 GB_TEST_ETCD_URL
 ```
@@ -113,7 +116,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/misc/misc_test.cpp` | MD5 已知向量（含 640 字节多块输入）、端点格式化与解析、`strutil` 工具、`ResPath` 路径规范化 |
 | `unit/ctrl/shutdown_test.cpp` | `ShutdownManager` 初始状态、四阶段回调顺序与重入推进、手动 `NextPhase`、`ForceShutdown`、幂等与带超时等待 |
 | `unit/config/config_validate_test.cpp` | `strutil::parse_port`/`parse_int` 边界与整串校验、`AppTypeMgr::TryGetServerIpPort` 正常读取及缺失节点/非法字段/语法错误/文件缺失的明确报错 |
-| `unit/middleware/redis_reconnect_test.cpp` | 内嵌假 Redis 服务端：`SetAutoReconnect` 启用后服务端主动断线 → 指数退避自动重连 → `AsyncPing` 恢复；主动 `Disconnect()` 后不再重连；重连尝试/成功计数与 `gb_redis_connected` 变化 |
+| `unit/middleware/mongo_test.cpp` | `MongoConfig` 默认值 / `MongoUriEncode` / `BuildUri`（认证转义、IPv6、超时参数、URI 不含库名）；`LoadMongoConfig` 完整配置/默认值/可选 `GB_MONGO_*` 与非法校验；库名/集合名校验；Lua 表↔BSON 往返（int64 精度、数组/文档判定、ObjectId/Date/Decimal128/Binary/Regex/Timestamp/Null 转换、错误输入）；`MongoManager` 未初始化立即回调 `NotInitialized`、非法 db/coll 入队前立即回调 `InvalidArg`；`Sync*` 未初始化/非法参数直接返回（设 `GB_TEST_MONGO_HOST` 时额外跑同步接口实连增删改查/聚合计数/RunCommand/重复键错误） |
+| `unit/middleware/redis_reconnect_test.cpp` | 内嵌假 Redis 服务端：`SetAutoReconnect` 启用后服务端主动断线 → 指数退避自动重连 → `AsyncPing` 恢复；主动 `Disconnect()` 后不再重连；重连尝试/成功计数与 `gb_redis_connected` 变化；`Sync*` 未连接/IO 线程调用立即返回错误、假服务端上同步 `Ping/Set/Get/Call` 往返；设 `GB_TEST_REDIS_*` 时实连覆盖 KV/Hash/List/ZSet/Expire/TTL/Call/Eval |
 | `unit/network/json_response_test.cpp` | `gb::http::ToJson`/`ApiResponse`/`DataResponse<EmptyData>` 字段与顺序；含引号/反斜杠/换行的字符串经 glaze 转义后可反解；错误应答可反序列化 |
 | `unit/config/config_value_test.cpp` | `gb::config::ResolveValue`/`ResolveSecret`：字面量 trim 与空口令拒绝、`env:` 注入（存在/未设置/空串/缺名）、`file:` 注入（去 CR/LF/空文件/文件不存在/缺路径） |
 | `unit/log/log_config_test.cpp` | `logcfg::ParseLevel`/`LevelName`；`LoadOptions` 缺省与 `<log>` 全属性、非法级别/布尔/大小/路径穿越/坏 XML 报错；运行时 `SetRuntimeLevel` 切换与恢复 |
@@ -162,7 +166,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/buffer/lz4_raw_test.cpp` | 原始 LZ4 API：`compressBound`、往返（含 64KB ctx 分支）、ctx/未知输出尺寸版本、截断流返回负值 |
 | `unit/middleware/db_result_test.cpp` | `DbField`/`DbRow`/`DbResult` 行迭代、空行兜底、AffectedRows/Error 模式 |
 | `unit/middleware/middleware_config_test.cpp` | `DbConfig`/`RedisConfig` 缺省值与默认端口（含 `pool_size` 缺省 1）；`BuildPgConnString` 连接串契约（默认端口、sslmode、timeout 覆盖）与非空 `schema` 注入 `options=-csearch_path=` 的 dev/test/prod 隔离 |
-| `unit/middleware/pg_connection_group_test.cpp` | 连接组门面契约：`Init` 连接数与固定 `Primary`、`Acquire` 与 `HealthyCount`、无健康连接时 `AsyncQuery`/`AsyncExecute` 返回错误结果、`AsyncClose` 全部完成才回调 |
+| `unit/middleware/pg_connection_group_test.cpp` | 连接组门面契约：`Init` 连接数与固定 `Primary`、`Acquire` 与 `HealthyCount`、无健康连接时 `AsyncQuery`/`AsyncExecute` 返回错误结果、`AsyncClose` 全部完成才回调；`Sync*` 无健康连接/未连接/IO 线程返回错误（不死锁）；设 `GB_TEST_PG_*` 时实连覆盖 `ConnectPrimarySync`、`QuerySync`（含参数化）、`ExecuteSync`、`BeginSync/CommitSync/RollbackSync` 与 SQL 错误信息 |
 | `unit/network/http/status_code_test.cpp` | 状态码 reason phrase 双向映射、全表往返与编号前缀 |
 | `unit/network/http/utility_test.cpp` | 大小写不敏感比较/哈希、Percent 编解码与非法序列、QueryString 往返、ScopeRunner 停止语义 |
 | `unit/network/http/crypto_test.cpp` | Base64 已知向量与往返、`to_hex_string`、MD5/SHA1/SHA256/SHA512 向量、多轮迭代、stream 版本、pbkdf2 |
@@ -200,7 +204,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `lua/unit/timer_test.lua` | 一次性/循环定时器、取消与幂等、到期顺序、`RegisterSystem`、回调异常隔离 |
 | `lua/unit/log_test.lua` | Info/Warning/Error 调用、空串/中文/长串/多行、连续输出 |
 | `lua/unit/registration_test.lua` | `net.Listen`/`UnListen`（2 参/3 参）、重复覆盖、注销未注册、`http`/`https` 路由注册、`nats.SubscribeShardedType` raw/msgpack 两种登记 |
-| `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)`；`pg.Use`/`pg.Databases` 多 database 命名连接契约（不连 PG） |
+| `lua/unit/config_validation_test.lua` | `redis.Connect` 非法配置（空 host、端口越界、pool_size/db/timeout 越界、类型错误）返回 false；`pg.AsyncConnect` 非法配置回调 `(err, false)`；`pg.Use`/`pg.Databases` 多 database 命名连接契约（不连 PG）；PG 未连接/空 SQL 时 `AsyncQuery/Execute/Begin/Commit/Rollback/Close` 必回调错误、`pg.Await` 返回错误且保留中间 nil 参数；`mongo` API 注册、非法配置与未建连/空集合/非法 filter 的错误回调；`mongo.Use/Database/Db` 多库契约（非法库名、句柄绑定、句柄上的回调与 `Await`）；三者 `Sync<Name>` 语法糖注册齐全（Redis 用桩验证错误透传与中间 `nil` 不截断，PG/Mongo 句柄 `h:SyncPing` 点号/冒号调用不误传 `nil` 库名） |
 
 ### Lua 集成测试 `[lua-integration]`
 
@@ -208,9 +212,10 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 
 | 文件 | 覆盖内容 |
 |---|---|
-| `lua/integration/redis_test.lua` | Connect/Ping/Exists 缺失键、Set/Get/Del、SetEx/Expire/TTL、Incr/IncrBy 及错误值、Hash（HSet/HGet/HLen/HKeys/HVals/HDel）、List（LPush/RPush/LPop/RPop/LLen）、ZSet（ZAdd/ZRange/ZScore/ZRank/ZRevRank/ZCount/ZIncrBy/ZRangeWithScores/ZRem/ZCard/ZRemRangeByRank）、AsyncCall、AsyncEval、Await 协程 |
-| `lua/integration/pg_test.lua` | AsyncConnect、SELECT、DDL/参数化 Execute/Query、NULL 参数与错误 SQL、事务 Commit/Rollback、REAL/DOUBLE/TIMESTAMP/NULL 类型映射、Await（Execute/Query/Begin/Rollback）、`pg_terminate_backend` 后连接级自动重连恢复并继续查询 |
+| `lua/integration/redis_test.lua` | Connect/Ping/Exists 缺失键、Set/Get/Del、SetEx/Expire/TTL、Incr/IncrBy 及错误值、Hash（HSet/HGet/HLen/HKeys/HVals/HDel）、List（LPush/RPush/LPop/RPop/LLen）、ZSet（ZAdd/ZRange/ZScore/ZRank/ZRevRank/ZCount/ZIncrBy/ZRangeWithScores/ZRem/ZCard/ZRemRangeByRank）、AsyncCall、AsyncEval、Await 协程、`redis.Sync*` 语法糖（含错误透传） |
+| `lua/integration/pg_test.lua` | AsyncConnect、SELECT、DDL/参数化 Execute/Query、NULL 参数与错误 SQL、事务 Commit/Rollback、REAL/DOUBLE/TIMESTAMP/NULL 类型映射、Await（Execute/Query/Begin/Rollback）、`pg.SyncExecute/SyncQuery` 语法糖、`pg_terminate_backend` 后连接级自动重连恢复并继续查询 |
 | `lua/integration/nats_test.lua` | Connect/IsConnected、原始字节 Pub/Sub + Meta 往返、Subscribe/Reply + AsyncRequest、msgpack 模式、请求超时错误、Await Request、QueueSubscribe 队列组负载均衡并与广播共存、SubscribeSharded 槽位登记与同槽位替换 |
+| `lua/integration/mongo_test.lua` | Connect/IsConnected/Ping、InsertOne/FindOne（int64 精度与嵌套数组/文档）、Find（sort/limit/skip/projection）/Count、UpdateOne/UpdateMany/Upsert/ReplaceOne、DeleteOne/DeleteMany、RunCommand、重复键/空集合/非法 filter 错误语义、Await 协程、`mongo.SyncInsertOne/SyncFindOne/SyncDeleteMany` 与句柄 `h:SyncFind`/`h.SyncFindOne` 语法糖、多库（`mongo.Use` 切换与 `mongo.Db` 句柄隔离，同名集合/同 `_id` 互不影响） |
 | `lua/integration/etcd_test.lua` | Connect/IsConnected、KV Put/Get/Modify/Rm 与键不存在错误、Add 重复拒绝、Ls/Rmdir、LeaseGrant/LeaseRevoke、Watch 事件与 CancelWatch、Await 协程 |
 
 ## 按模块找测试（速查）
@@ -228,6 +233,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | 日志 / 链路追踪 / 指标 | `log_config`、`trace`、`metrics`、`metrics_instrumentation` |
 | HTTP / JSON 应答 | `json_response`、`trace`（HTTP 头部分）、`admin_server` |
 | Redis / PG 重连 | `redis_reconnect`；`[lua-integration]` 中 `pg_test`（强杀连接后自动恢复） |
+| MongoDB 中间件 | `[unit]` 的 `mongo`；`[lua-unit]` 的 `config_validation`；`[lua-integration]` 的 `mongo_test` |
 | 外部中间件整体 | `[lua-integration]` 全套（需要外部服务与口令环境变量） |
 | 基础工具 / 原子 / 字符串 / 单例 | `atomic`、`singleton`、`util_string`、`env_file`、`singleton`、`types` |
 | Buffer 内存池 / 原始 LZ4 | `buffer_pool`、`buffer_handle`、`lz4_raw`、`buffer` |

@@ -14,6 +14,8 @@
 #include "script/lua_reload.h"
 #include "middleware/redis/register_redis.h"
 #include "middleware/postgres/register_postgresql.h"
+#include "middleware/mongodb/mongo_manager.h"
+#include "middleware/mongodb/mongo_config_loader.h"
 #include <cxxopts.hpp>
 #include <charconv>
 #include <filesystem>
@@ -336,6 +338,29 @@ int ServerApp::OnInit()
     if (!BootstrapConfig())
         return -1;
 
+    // --- MongoDB（可选）：配置了 mongodb.host 才建连；活动/玩法/存档数据直连 ---
+    // 未配置（host 为空）时不建连，Lua 侧仍可自行 mongo.Connect；连接失败则启动失败。
+    {
+        std::string mongo_host;
+        std::string mongo_err;
+        if (gb::config::ConfigLoader::Instance()->GetString("mongodb.host", mongo_host, mongo_err,
+                                                            false) &&
+            !mongo_host.empty())
+        {
+            gb::MongoConfig mongo_cfg;
+            if (!gb::LoadMongoConfig(mongo_cfg, mongo_err))
+            {
+                LOG_ERROR("ServerApp: invalid mongodb config: {}", mongo_err);
+                return -1;
+            }
+            if (!gb::MongoManager::Instance()->Init(mongo_cfg, mongo_err))
+            {
+                LOG_ERROR("ServerApp: mongodb init failed: {}", mongo_err);
+                return -1;
+            }
+        }
+    }
+
     // --- 进程身份：线程池与 Worker 都按本服务名查自己的配置 ---
     const std::string service_name = AppTypeMgr::Instance()->GetAppName(appType_);
 
@@ -535,6 +560,7 @@ void ServerApp::StopRuntimeEndpoints()
     // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
     ::CloseRedisPool();
     ::ClosePgConnection();
+    ::CloseMongo();
     // 阶段 2：停止监听/会话/网络 IO 线程
     if (server_)
         server_->Stop();
