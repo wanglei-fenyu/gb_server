@@ -1,4 +1,5 @@
 module;
+<exception>
 #include <spdlog/spdlog.h>
 #include <cstddef>
 #include <memory>

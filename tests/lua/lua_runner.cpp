@@ -1,4 +1,7 @@
 module;
+<exception>
+<memory>
+<utility>
 #include <source_location>
 #include <sol/sol.hpp>
 #include <algorithm>

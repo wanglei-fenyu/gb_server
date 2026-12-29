@@ -3,6 +3,8 @@
 // 源：network/message_stream/message_header.h, network/message_stream/flow_controller.h, network/message_stream/transport/itransport.h, network/message_stream/byte_stream.h, network/message_stream/transport/tcp_transport.h, network/message_stream/transport/ssl_transport.h, network/message_stream/transport/kcp_transport.h, network/message_stream/message_stream.h
 // ============================================================================
 module;
+<mutex>
+<string_view>
 #include <asio.hpp>
 #include <asio/ssl.hpp>
 #include <asio/steady_timer.hpp>

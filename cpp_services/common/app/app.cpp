@@ -1,4 +1,5 @@
 module;
+<exception>
 #include <source_location>
 #include <thread>
 #include <cstdio>

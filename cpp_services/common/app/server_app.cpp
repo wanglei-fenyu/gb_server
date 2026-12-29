@@ -1,4 +1,5 @@
 module;
+<exception>
 #include <source_location>
 #include <cxxopts.hpp>
 #include <charconv>

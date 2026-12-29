@@ -3,6 +3,9 @@
 // 源：msgpack/msgpack.hpp
 // ============================================================================
 module;
+<algorithm>
+<limits>
+<string_view>
 #include <sol/sol.hpp>
 #include <math.h>
 #include <array>

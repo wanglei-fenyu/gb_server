@@ -1,4 +1,5 @@
 module;
+<exception>
 #include <source_location>
 #include <atomic>
 #include <chrono>

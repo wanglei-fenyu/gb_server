@@ -1,5 +1,6 @@
 module;
 
+<exception>
 #include <string>
 #include <cstddef>
 #include <stdexcept>

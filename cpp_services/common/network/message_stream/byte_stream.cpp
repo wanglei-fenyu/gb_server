@@ -1,5 +1,6 @@
 module;
 
+<functional>
 #include <string>
 #include <chrono>
 #include <cstdint>

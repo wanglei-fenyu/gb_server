@@ -3,6 +3,7 @@
 // 源：server/db_server/auth_logic.h, server/db_server/gateway_directory.h, server/db_server/auth_service.h, server/db_server/player_picker.h, server/db_server/group_ring.h, server/db_server/pg_catalog.h, server/db_server/pg_cluster.h, server/db_server/route_store.h, server/db_server/scene_store.h
 // ============================================================================
 module;
+<cstddef>
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <cstdint>

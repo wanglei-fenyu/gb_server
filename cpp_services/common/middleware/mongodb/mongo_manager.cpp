@@ -1,4 +1,5 @@
 module;
+<exception>
 #include <source_location>
 #include <asio/thread_pool.hpp>
 #include <asio/post.hpp>

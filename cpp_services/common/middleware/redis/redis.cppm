@@ -3,6 +3,7 @@
 // 源：middleware/redis/redis_config.h, middleware/redis/redis_config_loader.h, middleware/redis/redis_value.h, middleware/redis/redis_connection.h, middleware/redis/redis_pool.h, middleware/redis/slice_directory.h
 // ============================================================================
 module;
+<future>
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
 #include <hiredis/hiredis.h>

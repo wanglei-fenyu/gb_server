@@ -3,6 +3,7 @@
 // 源：server/gateway_server/game_link_table.h, server/gateway_server/gateway_route.h, server/gateway_server/gateway_state.h
 // ============================================================================
 module;
+<cstddef>
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <cstdint>

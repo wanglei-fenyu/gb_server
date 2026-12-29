@@ -3,6 +3,12 @@
 // 源：network/io/message_meta.h, network/io/buffer_pack.hpp, network/io/io_service_pool.h, network/io/process_io_context.h, network/io/timer_worker.h, network/io/session.h, network/io/handle_interface.h, network/io/listener.h, network/io/kcp_listener.h, network/io/server.h, network/io/client.h
 // ============================================================================
 module;
+<chrono>
+<set>
+<thread>
+<tuple>
+<utility>
+<vector>
 #include <source_location>
 #include <asio.hpp>
 #include <asio/ssl.hpp>

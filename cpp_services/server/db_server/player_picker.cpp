@@ -1,4 +1,5 @@
 module;
+<cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

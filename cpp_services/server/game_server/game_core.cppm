@@ -3,6 +3,7 @@
 // 源：server/game_server/game_state.h, server/game_server/game_login_service.h, server/game_server/game_protocol.h, server/game_server/game_player_data.h
 // ============================================================================
 module;
+<cstddef>
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <atomic>
