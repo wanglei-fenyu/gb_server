@@ -89,9 +89,9 @@ using WeightMap = std::map<int, int>;
 std::vector<GameNode> TwoGroupNodes()
 {
     return {
-        GameNode{1, 1, 20, 100, true, "gb.game.1.1"},
-        GameNode{1, 2, 5,  100, true, "gb.game.1.2"},
-        GameNode{2, 1, 10, 100, true, "gb.game.2.1"},
+        GameNode{1, 1, 20, 100, true, "game.1.1"},
+        GameNode{1, 2, 5,  100, true, "game.1.2"},
+        GameNode{2, 1, 10, 100, true, "game.2.1"},
     };
 }
 
@@ -160,7 +160,7 @@ TEST_CASE("player_picker 组内选最闲且拒绝跨组/不健康/满载", "[uni
     REQUIRE(p.PickGame(id, nodes, out, err));
     CHECK(out.group == 1);
     CHECK(out.instance == 2); // 5/100 < 20/100
-    CHECK(out.subject == "gb.game.1.2");
+    CHECK(out.subject == "game.1.2");
 
     SECTION("跳过不健康与满载实例")
     {
@@ -190,7 +190,7 @@ TEST_CASE("player_picker 组内选最闲且拒绝跨组/不健康/满载", "[uni
     }
     SECTION("只有别的组节点时失败")
     {
-        std::vector<GameNode> other{GameNode{2, 1, 0, 100, true, "gb.game.2.1"}};
+        std::vector<GameNode> other{GameNode{2, 1, 0, 100, true, "game.2.1"}};
         CHECK_FALSE(p.PickGame(id, other, out, err));
     }
 }

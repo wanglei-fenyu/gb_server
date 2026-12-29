@@ -74,7 +74,7 @@ App (cpp_services/common/app/app.h)                     — 帧循环、生命�
 
 **ServerApp** 处理 CLI 参数（`-t <type> -r <path>`，另有可选 `-i <实例号>`、`-e <.env>`、`-g <组号>`、`-w <权重>`），按 `config.yml` 的 `worker.<服务名>`（1..64，缺省 1）创建 N 个 Normal Worker（`CreateWorkerLogic(shard_index, shard_count)` 每片一个，缺省 `DefaultWorkerLogic`），逐个注册到 Router；`OnStartup()` 时每个 Worker 在自己的线程里跑 `OnStartup` 注册处理器/订阅。随后启动 TCP Server。`-t` 对应连续的 `APP_TYPE` 枚举（1=db, 2=game, 3=scene, 4=gateway, 5=login(Go), 6=mail(Go), 7=chat(Go)），`-r` 设置资源根路径（默认 `./resource`）。
 
-**分组与权重（全部走启动参数，不再有 `config.yml groups` 段）**：`-g <组号>`（1..100，默认 1）只有 game / gateway 生效，注册 etcd 时写到 `/gb/groups/<组>/<服务>/<实例>`（scene 和 Go 服务组号固定 -1，不写组键）；`-w <权重>`（1..100，默认 1）只有 game 生效，写入服务实例 JSON 的 `weight` 字段。db 的 `DynamicGroupRing` 从 etcd 在线 game 的 `weight` 实时聚合「组 → 组权重（同组 game 的 `-w` 之和）」，变化就重建 `PlayerPicker` 一致性 hash 选组环；`EtcdGatewayDirectory` 与 `route.pick` 共用这条环定组。新开组（带新 `-g` 起 game / gateway）不用改配置、不用重启已有进程，db 和上下游 discovery 都从 etcd 实时跟随。
+**分组与权重（全部走启动参数，不再有 `config.yml groups` 段）**：`-g <组号>`（1..100，默认 1）只有 game / gateway 生效，注册 etcd 时写到 `/<cluster>/groups/<组>/<服务>/<实例>`（scene 和 Go 服务组号固定 -1，不写组键）；`-w <权重>`（1..100，默认 1）只有 game 生效，写入服务实例 JSON 的 `weight` 字段。db 的 `DynamicGroupRing` 从 etcd 在线 game 的 `weight` 实时聚合「组 → 组权重（同组 game 的 `-w` 之和）」，变化就重建 `PlayerPicker` 一致性 hash 选组环；`EtcdGatewayDirectory` 与 `route.pick` 共用这条环定组。新开组（带新 `-g` 起 game / gateway）不用改配置、不用重启已有进程，db 和上下游 discovery 都从 etcd 实时跟随。
 
 ---
 
@@ -278,8 +278,8 @@ worker:
 - 状态按片放：`ShardSet<T>` 每片建一个独立对象（比如 gateway 的 `SessionTable`、game 的 `PlayerTable`、db 的 `RouteTable`），只有所属 Worker 线程访问，热路径不用加锁。跨片只读汇总（如 game 总玩家数）用原子计数。
 - 接入方式：`ServerApp` 调 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；子类在 `OnServerInit()` 里 `shards_.Build(WorkerShardCount(), ...)`，在 `OnStartup()` 里取 `shards_->At(shard_index)` 注册处理器或 NATS 分片槽位。
 - 处理器与订阅：`NetworkManager` 的 Listen/RPC 表按 Worker 槽位分开，注册时按当前线程归位，查找时目标槽位没有再回退槽位 0；NATS 用 `NatsManager::RegisterShardSlot(...)`（一个主题一个回调）或 `RegisterShardTypeHandler(...)`（一个主题多个编号，Lua 用 `nats.SubscribeSharded(...)`）每个 `(queue, subject)` 进程内只建一条订阅。选线程统一走 `Router::ResolveWorkerIndex(type, uid)`，投到目标 Worker 后再按 `meta.type` 查该槽位回调表；Go 侧用 `natsclient.Dispatcher` 做同类二次分发。详细规则见 [NATS 路由规范](NATS_ROUTING.md#5-多-worker-怎么分片)。
-- 有状态服务用实体路由表：scene 的 Router 是 `Stateful`，片固定归属 `SliceWorkerTable`（`slice_id -> worker_index` 进程级全局映射表）查出的 Worker（首次由 `Pick` 确定性登记，之后查表，不按 `scene_id % N` 隐式取模）；玩家进入/切换场景后通过 `Router::SubmitBindSingle` 把 `player_id -> 片 Owner Worker` 写入实体表（主线程下帧 `FreezeEntityRoutes` 生效后回 ack），之后该玩家消息直达片 Owner，同片玩家在同一线程。未绑定的进入场景消息通过 `AllowUnboundTypes({MT_Scene_ClientMsg, MT_Scene_Switch})` 兜底按 uid hash 落片，处理器按消息体 `scene_id` 查表得到 Owner Worker 后转过去。scene 之间不建 TCP 直连，跨实例切图走 NATS 定向层 `gb.scene.switch.<实例号>`（`MT_Scene_Switch`=31，不带队列组）：发布方给旧实例发 `op=leave`、给新实例发 `op=enter`，两条消息各只惊动被点名的一台；消息体复用 `SceneClientMessage`、回包复用 `SceneReply`，详见 [NATS 路由规范](NATS_ROUTING.md#22-跨实例切图定向通道的第一个业务接入)。
-- 掉线通知：gateway 检测到客户端断线（TCP 断开经 `ServerApp::OnSessionClosed` 钩子、心跳漏报、idle 超时三条路径统一走 `GatewayHandlers::NotifyOffline`）后，同组 game 走 TCP 专线 `MT_Game_PlayerOffline`（29）按 `player_id` 落到对应分片移出 `PlayerTable`（`RemovePlayerOnOffline` 校验 epoch，避免顶号后旧连接通知误删新会话）；scene 走 NATS 组广播 `gb.scene.<group>.broadcast.player.offline`（`MT_Scene_PlayerOffline`=30）。scene 不参与分组（`-g` 只对 game/gateway 生效，scene 的 etcd 组号为 -1），启动时用通配 `gb.scene.*.broadcast.player.offline` 做分片订阅，收到后按 `player_id` 投片再经实体路由表转发到场景 Owner Worker 执行 `EvictPlayer` + `SubmitUnbind`（不在场景中的玩家忽略）。指标：`gb_gateway_offline_notify_total`、`gb_game_player_offline_total`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`。
+- 有状态服务用实体路由表：scene 的 Router 是 `Stateful`，片固定归属 `SliceWorkerTable`（`slice_id -> worker_index` 进程级全局映射表）查出的 Worker（首次由 `Pick` 确定性登记，之后查表，不按 `scene_id % N` 隐式取模）；玩家进入/切换场景后通过 `Router::SubmitBindSingle` 把 `player_id -> 片 Owner Worker` 写入实体表（主线程下帧 `FreezeEntityRoutes` 生效后回 ack），之后该玩家消息直达片 Owner，同片玩家在同一线程。未绑定的进入场景消息通过 `AllowUnboundTypes({MT_Scene_ClientMsg, MT_Scene_Switch})` 兜底按 uid hash 落片，处理器按消息体 `scene_id` 查表得到 Owner Worker 后转过去。scene 之间不建 TCP 直连，跨实例切图走 NATS 定向层 `scene.switch.<实例号>`（`MT_Scene_Switch`=31，不带队列组）：发布方给旧实例发 `op=leave`、给新实例发 `op=enter`，两条消息各只惊动被点名的一台；消息体复用 `SceneClientMessage`、回包复用 `SceneReply`，详见 [NATS 路由规范](NATS_ROUTING.md#22-跨实例切图定向通道的第一个业务接入)。
+- 掉线通知：gateway 检测到客户端断线（TCP 断开经 `ServerApp::OnSessionClosed` 钩子、心跳漏报、idle 超时三条路径统一走 `GatewayHandlers::NotifyOffline`）后，同组 game 走 TCP 专线 `MT_Game_PlayerOffline`（29）按 `player_id` 落到对应分片移出 `PlayerTable`（`RemovePlayerOnOffline` 校验 epoch，避免顶号后旧连接通知误删新会话）；scene 走 NATS 组广播 `scene.<group>.broadcast.player.offline`（`MT_Scene_PlayerOffline`=30）。scene 不参与分组（`-g` 只对 game/gateway 生效，scene 的 etcd 组号为 -1），启动时用通配 `scene.*.broadcast.player.offline` 做分片订阅，收到后按 `player_id` 投片再经实体路由表转发到场景 Owner Worker 执行 `EvictPlayer` + `SubmitUnbind`（不在场景中的玩家忽略）。指标：`gb_gateway_offline_notify_total`、`gb_game_player_offline_total`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`。
 
 改 `worker` 配置后需要重启对应服务实例；运行日志里能看到 `ServerApp: N logic worker(s) created for <service>`、每个片的 `shard i/N started` 和 `sharded-subscribed ... shards=N`。
 
@@ -965,14 +965,14 @@ void HttpServer::Stop();
 
 面向客户端的登录入口在 Go 侧（`go_services/internal/modules/login/login.go`，`APP_LOGIN=5`，
 `go_http` 18500）：`/api/register` 与 `/api/login` 先做 JSON 参数校验，随后全部走 NATS：
-注册 → db `gb.auth.register`；登录 → db `gb.auth.login`（校验凭据）→ db `gb.player.route.pick`
-（一致性 hash 选址）→ 目标 game `gb.game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
+注册 → db `auth.register`；登录 → db `auth.login`（校验凭据）→ db `player.route.pick`
+（一致性 hash 选址）→ 目标 game `game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
 写 Redis 花名册），最后把该 game 同组的 gate 地址返回客户端。
-`gb.player.route.get/set/del` 由 gateway 首包绑会话、game 写花名册与 gateway 下线清理共用：
-玩家断开时 gateway 向 `gb.db.req` 发 `MT_Route_Del`（带该会话 epoch），db 只在内存 `RouteTable`
+`player.route.get/set/del` 由 gateway 首包绑会话、game 写花名册与 gateway 下线清理共用：
+玩家断开时 gateway 向 `db.req` 发 `MT_Route_Del`（带该会话 epoch），db 只在内存 `RouteTable`
 与 Redis（Lua 比较路由 JSON 的 `epoch`）仍是同一次会话写入时才删，旧连接延迟到达的下线通知不会
 误删重登后的新路由；epoch 由 db 以毫秒时间戳起步严格递增签发，不因删路由/重启回落；
-`player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
+`<cluster>:player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
 旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
 ## HttpClient（cpp_services/common/network/http/client_http.hpp）
@@ -1203,9 +1203,9 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 # 模块十四：ETCD 服务发现（cpp_services/common/middleware/etcd/）
 
-基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，**只用于服务注册与发现**：带 lease 的在线实例主键 `/gb/services/`、组键 `/gb/groups/`、组权重与负载上报；实例下线即自动消失。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
+基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，**只用于服务注册与发现**：带 lease 的在线实例主键 `/<cluster>/services/`、组键 `/<cluster>/groups/`、组权重与负载上报；实例下线即自动消失。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
 
-> 片到 scene 实例的**持久归属表不在 etcd**，放在 Redis hash `gb:slices`，由 db 的 `server/db_server/scene_store.*` 统一代理读写：game 进场景时发 `gb.db.req`（`slice.resolve`），db 在一条 Lua 里 `HGET/HSETNX` 返回权威归属，**不发 pub/sub、不在 game 侧缓存快照**，每次使用现查一次；玩家当前位置同理由 db 代理到 `player_scene:<player_id>`（进入/切图覆盖写、离开/离线按 `scene_instance + slice_id` 条件删，长 TTL 兜底）。片归属是不带 TTL、不容丢的业务状态，需要 Redis 开启 AOF。详见 [中间件说明](../cpp_services/common/middleware/README.md)。
+> 片到 scene 实例的**持久归属表不在 etcd**，放在 Redis hash `<cluster>:slices`，由 db 的 `server/db_server/scene_store.*` 统一代理读写：game 进场景时发 `db.req`（`slice.resolve`），db 在一条 Lua 里 `HGET/HSETNX` 返回权威归属，**不发 pub/sub、不在 game 侧缓存快照**，每次使用现查一次；玩家当前位置同理由 db 代理到 `<cluster>:player_scene:<player_id>`（进入/切图覆盖写、离开/离线按 `scene_instance + slice_id` 条件删，长 TTL 兜底）。片归属是不带 TTL、不容丢的业务状态，需要 Redis 开启 AOF。详见 [中间件说明](../cpp_services/common/middleware/README.md)。
 
 ## 线程模型
 
@@ -1257,11 +1257,11 @@ local err       = etcd.Await("LeaseRevoke", lease_id)
 
 **典型用法：** 服务启动 `AsyncLeaseKeepAlive(ttl, cb)` 注册租约 → `AsyncPut(key, value, lease_id)` 注册自身 → `WatchPrefix(prefix, cb)` 发现对端 → 租约过期自动摘除（框架持续续约）。
 
-**现有调用方：** `ServerApp::BootstrapServices` 把所有服务注册到 `/gb/services/<name>/<instance>`（`group >= 0` 时同时写 `/gb/groups/<group>/<name>/<instance>`）。运行时发现目前有三处，均由 shard 0 的 Worker 拉起 watch + `AsyncLs` 拉存量，等价的键集合用 `RegistryCache` 汇总，实例下线 / 租约过期由 DELETE 事件移除：
+**现有调用方：** `ServerApp::BootstrapServices` 把所有服务注册到 `/<cluster>/services/<name>/<instance>`（`group >= 0` 时同时写 `/<cluster>/groups/<group>/<name>/<instance>`）。运行时发现目前有三处，均由 shard 0 的 Worker 拉起 watch + `AsyncLs` 拉存量，等价的键集合用 `RegistryCache` 汇总，实例下线 / 租约过期由 DELETE 事件移除：
 
-- **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway_server/`）订阅 `/gb/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
-- **game → gateway**：`ServiceDirectory`（`cpp_services/common/middleware/etcd/`）订阅 `/gb/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
-- **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/gb/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。
+- **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway_server/`）订阅 `/<cluster>/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
+- **game → gateway**：`ServiceDirectory`（`cpp_services/common/middleware/etcd/`）订阅 `/<cluster>/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
+- **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/<cluster>/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。
 
 `ServiceDirectory` 与另外两处不同：消费方分布在多个逻辑 Worker，因此快照读写加锁（`Instances()` 返回拷贝），任意 Worker 线程可并发读取。
 

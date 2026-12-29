@@ -160,7 +160,7 @@ TEST_CASE("config_loader: .env 兜底（无进程 env 覆盖）", "[unit][config
 
 TEST_CASE("config_loader: 缺 key fail-fast 并报出路径与键名", "[unit][config]")
 {
-    ConfigFixture fix(MinimalConfigYml(), "GB_BIND_IP=127.0.0.1\n");
+    ConfigFixture fix(MinimalConfigYml(), "GB_CLUSTER=win_dev\nGB_BIND_IP=127.0.0.1\n");
     std::string   err;
     REQUIRE_FALSE(fix.Load(err));
     REQUIRE(err.find("config.yml:") != std::string::npos);
@@ -176,6 +176,7 @@ TEST_CASE("config_loader: 缺 key fail-fast 并报出路径与键名", "[unit][c
 TEST_CASE("config_loader: ${KEY} 递归展开", "[unit][config]")
 {
     ConfigFixture fix(
+        "cluster: \"win_dev\"\n"
         "bind_ip: \"${GB_BIND_IP}\"\n"
         "port_stride: 100\n"
         "port_bases:\n  tcp: 11000\n"
@@ -193,6 +194,7 @@ TEST_CASE("config_loader: ${KEY} 递归展开", "[unit][config]")
 TEST_CASE("config_loader: 可选端点探测不把未声明类别当错误", "[unit][config]")
 {
     ConfigFixture fix(
+        "cluster: \"win_dev\"\n"
         "bind_ip: \"${GB_BIND_IP}\"\n"
         "port_stride: 100\n"
         "port_bases:\n  tcp: 11000\n  http: 20000\n  admin: 30000\n"
@@ -256,6 +258,7 @@ TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config
     SECTION("端口冲突")
     {
         ConfigFixture fix(
+            "cluster: \"win_dev\"\n"
             "bind_ip: \"${GB_BIND_IP}\"\n"
             "port_stride: 100\n"
             "port_bases:\n  tcp: 11000\n"
@@ -269,6 +272,7 @@ TEST_CASE("config_loader: 端口冲突与未知服务 fail-fast", "[unit][config
     SECTION("instances 出现未知服务")
     {
         ConfigFixture fix(
+            "cluster: \"win_dev\"\n"
             "bind_ip: \"${GB_BIND_IP}\"\n"
             "port_stride: 100\n"
             "port_bases:\n  tcp: 11000\n"
@@ -372,5 +376,52 @@ TEST_CASE("config_loader: 监听地址与对外宣告地址分离", "[unit][conf
         REQUIRE_FALSE(fix.Load(err));
         REQUIRE(err.find("advertise_ip") != std::string::npos);
         REQUIRE(err.find("GB_ADVERTISE_IP") != std::string::npos);
+    }
+}
+
+TEST_CASE("config_loader: 集群标识校验与五件套前缀 helper", "[unit][config]")
+{
+    SECTION("正常加载并暴露 Cluster() 与 helper")
+    {
+        ConfigFixture fix(MinimalConfigYml(), MinimalEnv());
+        std::string   err;
+        REQUIRE(fix.Load(err));
+        REQUIRE(fix.Loader()->Cluster() == "win_dev");
+        REQUIRE(gb::config::ClusterName() == "win_dev");
+        REQUIRE(gb::config::ClusterSubject("db.req") == "win_dev.db.req");
+        REQUIRE(gb::config::ClusterSubject("_INBOX.abc") == "_INBOX.abc");
+        REQUIRE(gb::config::ClusterSubject("") == "");
+        REQUIRE(gb::config::ClusterQueue("db-svc") == "win_dev-db-svc");
+        REQUIRE(gb::config::ClusterQueue("") == "");
+        REQUIRE(gb::config::ClusterScoped("player_route:") == "win_dev:player_route:");
+        REQUIRE(gb::config::ClusterScoped("game", '_') == "win_dev_game");
+    }
+
+    SECTION("非法集群名在加载时 fail-fast")
+    {
+        for (const char* bad : {"", "Win_dev", "1abc", "win-dev", "win.dev", "win dev",
+                                "broadcast", "group", "all", "abcdefghijklmnopqrstuvwxyz012345"})
+        {
+            std::string yml = MinimalConfigYml();
+            const std::string needle = "cluster: \"${GB_CLUSTER}\"";
+            yml.replace(yml.find(needle), needle.size(),
+                        std::string("cluster: \"") + bad + "\"");
+            ConfigFixture fix(yml, MinimalEnv());
+            std::string   err;
+            INFO("bad cluster: " << bad);
+            REQUIRE_FALSE(fix.Load(err));
+            REQUIRE(err.find("cluster") != std::string::npos);
+        }
+    }
+
+    SECTION("缺少 cluster 配置项 fail-fast")
+    {
+        std::string yml = MinimalConfigYml();
+        const std::string line = "cluster: \"${GB_CLUSTER}\"\n";
+        yml.erase(yml.find(line), line.size());
+        ConfigFixture fix(yml, MinimalEnv());
+        std::string   err;
+        REQUIRE_FALSE(fix.Load(err));
+        REQUIRE(err.find("cluster") != std::string::npos);
     }
 }

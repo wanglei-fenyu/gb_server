@@ -75,17 +75,19 @@ using gb::ServiceInstance;
 
 TEST_CASE("service_registry 键构造", "[unit]")
 {
-    CHECK(gb::ServiceKey("game", 2) == "/gb/services/game/2");
-    CHECK(gb::GroupKey(1, "game", 2) == "/gb/groups/1/game/2");
-    CHECK(gb::GroupKey(3, "gateway", 1) == "/gb/groups/3/gateway/1");
+    CHECK(gb::ServiceKeyPrefix("win_dev") == "/win_dev/services/");
+    CHECK(gb::GroupKeyPrefix("win_dev") == "/win_dev/groups/");
+    CHECK(gb::ServiceKey("win_dev", "game", 2) == "/win_dev/services/game/2");
+    CHECK(gb::GroupKey("win_dev", 1, "game", 2) == "/win_dev/groups/1/game/2");
+    CHECK(gb::GroupKey("win_dev", 3, "gateway", 1) == "/win_dev/groups/3/gateway/1");
 }
 
 TEST_CASE("service_registry 按组发现前缀", "[unit]")
 {
-    CHECK(gb::GroupServicePrefix(1, "game") == "/gb/groups/1/game/");
-    CHECK(gb::GroupServicePrefix(12, "gateway") == "/gb/groups/12/gateway/");
-    CHECK(gb::ServicePrefix("game") == "/gb/services/game/");
-    CHECK(gb::ServicePrefix("gateway") == "/gb/services/gateway/");
+    CHECK(gb::GroupServicePrefix("win_dev", 1, "game") == "/win_dev/groups/1/game/");
+    CHECK(gb::GroupServicePrefix("win_dev", 12, "gateway") == "/win_dev/groups/12/gateway/");
+    CHECK(gb::ServicePrefix("win_dev", "game") == "/win_dev/services/game/");
+    CHECK(gb::ServicePrefix("win_dev", "gateway") == "/win_dev/services/gateway/");
 }
 
 TEST_CASE("service_registry 注册值 JSON 往返", "[unit]")
@@ -125,12 +127,12 @@ TEST_CASE("service_registry 注册键集合", "[unit]")
 {
     ServiceInstance grouped;
     grouped.service = "game"; grouped.instance = 2; grouped.group = 1;
-    const std::vector<std::string> expected_grouped{"/gb/services/game/2", "/gb/groups/1/game/2"};
-    CHECK(gb::RegistrationKeys(grouped) == expected_grouped);
+    const std::vector<std::string> expected_grouped{"/win_dev/services/game/2", "/win_dev/groups/1/game/2"};
+    CHECK(gb::RegistrationKeys("win_dev", grouped) == expected_grouped);
 
-    grouped.group = -1; // 未分组：只写主键，不产生 /gb/groups/-1/... 脏键
-    const std::vector<std::string> expected_ungrouped{"/gb/services/game/2"};
-    CHECK(gb::RegistrationKeys(grouped) == expected_ungrouped);
+    grouped.group = -1; // 未分组：只写主键，不产生 /win_dev/groups/-1/... 脏键
+    const std::vector<std::string> expected_ungrouped{"/win_dev/services/game/2"};
+    CHECK(gb::RegistrationKeys("win_dev", grouped) == expected_ungrouped);
 }
 
 TEST_CASE("service_registry 可解码 Go 侧注册值", "[unit]")
@@ -181,9 +183,9 @@ TEST_CASE("service_registry 发现缓存", "[unit]")
     REQUIRE(gb::EncodeServiceInstance(g2, v2));
     REQUIRE(gb::EncodeServiceInstance(gw, vgw));
 
-    cache.ApplyPut(gb::ServiceKey("game", 1), v1);
-    cache.ApplyPut(gb::ServiceKey("game", 2), v2);
-    cache.ApplyPut(gb::ServiceKey("gateway", 1), vgw);
+    cache.ApplyPut(gb::ServiceKey("win_dev", "game", 1), v1);
+    cache.ApplyPut(gb::ServiceKey("win_dev", "game", 2), v2);
+    cache.ApplyPut(gb::ServiceKey("win_dev", "gateway", 1), vgw);
     CHECK(cache.Size() == 3);
     CHECK(cache.All().size() == 3);
 
@@ -204,19 +206,19 @@ TEST_CASE("service_registry 发现缓存", "[unit]")
         updated.load = 77;
         std::string vu;
         REQUIRE(gb::EncodeServiceInstance(updated, vu));
-        cache.ApplyPut(gb::ServiceKey("game", 1), vu);
+        cache.ApplyPut(gb::ServiceKey("win_dev", "game", 1), vu);
         CHECK(cache.Size() == 3);
         CHECK(cache.HealthyGames(1)[0].load == 77);
     }
     SECTION("非法值等同删除")
     {
-        cache.ApplyPut(gb::ServiceKey("game", 1), "broken");
+        cache.ApplyPut(gb::ServiceKey("win_dev", "game", 1), "broken");
         CHECK(cache.Size() == 2);
         CHECK(cache.HealthyGames(1).empty());
     }
     SECTION("delete 与 clear")
     {
-        cache.ApplyDelete(gb::ServiceKey("game", 1));
+        cache.ApplyDelete(gb::ServiceKey("win_dev", "game", 1));
         CHECK(cache.Size() == 2);
         cache.Clear();
         CHECK(cache.Size() == 0);

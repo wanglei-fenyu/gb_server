@@ -66,11 +66,11 @@ T.describe("listener registration", function()
         T.assert_eq(type(nats.SubscribeShardedType), "function")
         -- 4 参（raw）与 5 参（带 mode）两种形式，均只登记、不依赖 NATS 连接
         T.assert_true(pcall(function()
-            nats.SubscribeShardedType("gb.lua.unit.shardtype.probe", "", 79998,
+            nats.SubscribeShardedType("lua.unit.shardtype.probe", "", 79998,
                 function(meta_tbl, body, reply_to) end)
         end), "SubscribeShardedType(raw) 登记失败")
         T.assert_true(pcall(function()
-            nats.SubscribeShardedType("gb.lua.unit.shardtype.probe", "", 79997,
+            nats.SubscribeShardedType("lua.unit.shardtype.probe", "", 79997,
                 function(meta_tbl, values, reply_to) end, "msgpack")
         end), "SubscribeShardedType(msgpack) 登记失败")
     end)

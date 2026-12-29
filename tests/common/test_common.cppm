@@ -367,7 +367,8 @@ private:
 /// 最小可用配置：端口分块参数 + 服务类型表 + 实例表 + 常用段；测试可整体替换或字符串追加。
 inline std::string MinimalConfigYml()
 {
-    return R"yml(bind_ip: "${GB_BIND_IP}"
+    return R"yml(cluster: "${GB_CLUSTER}"
+bind_ip: "${GB_BIND_IP}"
 port_stride: 100
 port_bases:
   tcp: 11000
@@ -420,7 +421,8 @@ lua:
 
 inline std::string MinimalEnv()
 {
-    return R"env(GB_BIND_IP=127.0.0.1
+    return R"env(GB_CLUSTER=win_dev
+GB_BIND_IP=127.0.0.1
 GB_ADMIN_TOKEN=0123456789abcdef
 GB_PG_HOST=192.168.31.186
 GB_PG_PASSWORD=pg-test-secret

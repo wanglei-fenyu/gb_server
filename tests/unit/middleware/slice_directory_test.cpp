@@ -97,7 +97,8 @@ TEST_CASE("slice: hash field 与片 ID 互转", "[unit][middleware][slice]")
 {
     using gb::SliceDirectory;
 
-    REQUIRE(std::string(SliceDirectory::kHashKey) == "gb:slices");
+    REQUIRE(SliceDirectory::HashKey("win_dev") == "win_dev:slices");
+    REQUIRE(SliceDirectory::HashKey("linux_dev") == "linux_dev:slices");
     REQUIRE(SliceDirectory::Field(12345) == "12345");
     REQUIRE(SliceDirectory::SliceIdFromField("12345") == 12345);
     REQUIRE(SliceDirectory::SliceIdFromField("0") == 0);

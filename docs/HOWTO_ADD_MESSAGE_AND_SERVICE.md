@@ -58,13 +58,13 @@
 打开 `resource/config/message_ids.yml`，在段 0 那一片加一行：
 
 ```yaml
-- { segment: 0, index: 31, name: player_bag_get, proto: PlayerBagGetReq, transport: nats, app: db, subject: gb.db.req }
+- { segment: 0, index: 31, name: player_bag_get, proto: PlayerBagGetReq, transport: nats, app: db, subject: db.req }
 ```
 
 几个注意点：
 
 - `index: 31` 要挑段 0 里没用过的号（目前用到 30），算出来编号就是 `31`；
-- `subject: gb.db.req` 和 db 其它几行**必须一模一样**。现在 db 所有请求共用一个主题，靠消息里的 `meta.type`（也就是编号）分派给不同处理函数，**不需要为新消息新开一个 NATS 主题**；
+- `subject: db.req` 和 db 其它几行**必须一模一样**。现在 db 所有请求共用一个主题，靠消息里的 `meta.type`（也就是编号）分派给不同处理函数，**不需要为新消息新开一个 NATS 主题**；
 - 同段位里 `transport / app / subject / group_scoped` 这几栏必须整段一致，想给某一条换传输方式或换主题，就得把同一段位所有条目一起改；
 - `app: db` 这个名字必须在 `config.yml` 的 `service_types` 里登记过。
 
@@ -234,7 +234,7 @@ worker:
   ```
   同段位的 `transport / app / subject / group_scoped` 要保持一致；
 - `cpp_services/contracts/message_type.h` 加 `MT_Segment_Pay_Begin = 80000` 和 `MT_Pay_CreateOrder = 80001`；
-- `go_services/internal/common/msgids/msgids.go` 加 `SegmentPay = 8`、`TypePayCreateOrder = 80001`，以及主题常量 `SubjectPayCreateOrder = "gb.pay.cmd.create_order"`；
+- `go_services/internal/common/msgids/msgids.go` 加 `SegmentPay = 8`、`TypePayCreateOrder = 80001`，以及主题常量 `SubjectPayCreateOrder = "pay.cmd.create_order"`；
 - 如果使用新的 subject 命名形态，同步 `tests/fixtures/nats_subjects.yml`。
 
 **第 6 步：想让监控也看到它（可选，Linux 部署时）**

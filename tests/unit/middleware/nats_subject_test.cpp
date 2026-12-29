@@ -144,7 +144,7 @@ TEST_CASE("nats subject builders match shared fixture", "[unit][nats]")
         CHECK(got == expected);
         CHECK_FALSE(got.empty());
 
-        const ParsedSubject parsed = Parse(got);
+        const ParsedSubject parsed = Parse("win_dev." + got);
         CHECK(parsed.kind == KindFromName(kind));
         if (n["service"])
         {
@@ -170,7 +170,7 @@ TEST_CASE("nats subject builders match shared fixture", "[unit][nats]")
         INFO("subscribe fixture entry: " << expected);
         CHECK(BuildSubscribe(n) == expected);
         // 通配 subject 只能订阅，Parse（发布侧）必须不认识它。
-        CHECK(Parse(expected).kind == SubjectKind::Unknown);
+        CHECK(Parse("win_dev." + expected).kind == SubjectKind::Unknown);
     }
 
     for (const auto& n : root["invalid"])
@@ -183,7 +183,7 @@ TEST_CASE("nats subject builders match shared fixture", "[unit][nats]")
 
 TEST_CASE("nats subject prefix and helpers", "[unit][nats]")
 {
-    CHECK(InstancePrefix("game", 1, 3) == "gb.game.1.3");
+    CHECK(InstancePrefix("game", 1, 3) == "game.1.3");
     CHECK(InstancePrefix("game", 0, 3).empty());
     CHECK(InstancePrefix("game", 1, 0).empty());
     CHECK(InstancePrefix("group", 1, 3).empty());
@@ -200,33 +200,38 @@ TEST_CASE("nats subject prefix and helpers", "[unit][nats]")
     CHECK_FALSE(IsValidTokenPath("player.*"));
     CHECK_FALSE(IsValidTokenPath("player.>"));
     CHECK_FALSE(IsValidTokenPath("req.2"));
-    CHECK(Instance("db", "req", 2) == "gb.db.req.2");
-    CHECK(Instance("mail", "cmd.send", 1) == "gb.mail.cmd.send.1");
+    CHECK(Instance("db", "req", 2) == "db.req.2");
+    CHECK(Instance("mail", "cmd.send", 1) == "mail.cmd.send.1");
     CHECK(Instance("db", "req", 0).empty());
     CHECK(Instance("db", "req", 101).empty());
-    CHECK(ActionSubscribe("db", "req") == "gb.db.req.*");
-    CHECK(ActionSubscribe("mail", "cmd.send") == "gb.mail.cmd.send.*");
+    CHECK(ActionSubscribe("db", "req") == "db.req.*");
+    CHECK(ActionSubscribe("mail", "cmd.send") == "mail.cmd.send.*");
     CHECK(ActionSubscribe("db", "req.2").empty());
-    CHECK(AllSubscribe("db") == "gb.db.>");
+    CHECK(AllSubscribe("db") == "db.>");
     CHECK(AllSubscribe("group").empty());
-    CHECK(Parse("gb.game.1.3.player.login").kind == SubjectKind::Fixed);
+    CHECK(Parse("win_dev.game.1.3.player.login").kind == SubjectKind::Fixed);
     // 实例前缀必须带 action 才能解析为固定实例（路由表只存前缀，不参与解析）
-    CHECK(Parse("gb.game.1.3").kind == SubjectKind::Unknown);
-    CHECK(Parse("gb.db.req").kind == SubjectKind::Any);
-    CHECK(Parse("gb.db.2024.report").kind == SubjectKind::Unknown);
-    CHECK(Parse("gb.db.req.101").kind == SubjectKind::Unknown);
-    CHECK(Parse("gb.db.req.2").kind == SubjectKind::Instance);
-    CHECK(Parse("gb.db.req.2").instance == 2);
-    CHECK(Parse("gb.db.req.2").action == "req");
-    CHECK(Parse("gb.mail.cmd.send.1").kind == SubjectKind::Instance);
-    CHECK(Parse("gb.mail.cmd.send.1").action == "cmd.send");
-    CHECK(Parse("gb.db.req.*").kind == SubjectKind::Unknown);
-    CHECK(Parse("gb.db.>").kind == SubjectKind::Unknown);
-    CHECK(Parse("gb.game.1.broadcast.evt").kind == SubjectKind::GroupBroadcast);
-    CHECK(Parse("gb.group.1.broadcast.evt").kind == SubjectKind::GroupAllBroadcast);
-    CHECK(ScenePlayerOfflineSubject(1) == "gb.scene.1.broadcast.player.offline");
+    CHECK(Parse("win_dev.game.1.3").kind == SubjectKind::Unknown);
+    CHECK(Parse("win_dev.db.req").kind == SubjectKind::Any);
+    CHECK(Parse("win_dev.db.2024.report").kind == SubjectKind::Unknown);
+    CHECK(Parse("win_dev.db.req.101").kind == SubjectKind::Unknown);
+    CHECK(Parse("win_dev.db.req.2").kind == SubjectKind::Instance);
+    CHECK(Parse("win_dev.db.req.2").instance == 2);
+    CHECK(Parse("win_dev.db.req.2").action == "req");
+    CHECK(Parse("win_dev.mail.cmd.send.1").kind == SubjectKind::Instance);
+    CHECK(Parse("win_dev.mail.cmd.send.1").action == "cmd.send");
+    CHECK(Parse("win_dev.db.req.*").kind == SubjectKind::Unknown);
+    CHECK(Parse("win_dev.db.>").kind == SubjectKind::Unknown);
+    CHECK(Parse("win_dev.game.1.broadcast.evt").kind == SubjectKind::GroupBroadcast);
+    CHECK(Parse("win_dev.group.1.broadcast.evt").kind == SubjectKind::GroupAllBroadcast);
+    // 首段必须是合法集群名（纯数字 / 大写 / 保留词均非法）
+    CHECK(Parse("2024.db.req").kind == SubjectKind::Unknown);
+    CHECK(Parse("Win_dev.db.req").kind == SubjectKind::Unknown);
+    CHECK(Parse("broadcast.db.req").kind == SubjectKind::Unknown);
+    CHECK(Parse("db.req").kind == SubjectKind::Unknown);
+    CHECK(ScenePlayerOfflineSubject(1) == "scene.1.broadcast.player.offline");
     CHECK(ScenePlayerOfflineSubject(0).empty());
-    CHECK(ScenePlayerOfflineSubscribeSubject(1) == "gb.scene.1.broadcast.player.offline");
-    CHECK(ScenePlayerOfflineSubscribeSubject(0) == "gb.scene.*.broadcast.player.offline");
-    CHECK(ScenePlayerOfflineSubscribeSubject(-1) == "gb.scene.*.broadcast.player.offline");
+    CHECK(ScenePlayerOfflineSubscribeSubject(1) == "scene.1.broadcast.player.offline");
+    CHECK(ScenePlayerOfflineSubscribeSubject(0) == "scene.*.broadcast.player.offline");
+    CHECK(ScenePlayerOfflineSubscribeSubject(-1) == "scene.*.broadcast.player.offline");
 }

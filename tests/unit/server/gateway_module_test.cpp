@@ -543,30 +543,30 @@ TEST_CASE("gateway etcd 组键事件驱动 game 链路同步", "[unit][gateway]"
 
     std::vector<GameLink> links;
     // 组 1 注册 game1，组 2 的 game1 不混入
-    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
-    cache.ApplyPut(gb::GroupKey(2, "game", 1), make_json(1, 2, "10.0.0.9:11200"));
+    cache.ApplyPut(gb::GroupKey("win_dev", 1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    cache.ApplyPut(gb::GroupKey("win_dev", 2, "game", 1), make_json(1, 2, "10.0.0.9:11200"));
     auto c = DiffGameLinks(links, desired());
     REQUIRE(c.added.size() == 1);
     CHECK(c.added[0].addr == "10.0.0.1:11200");
     links = desired();
 
     // game2 加入
-    cache.ApplyPut(gb::GroupKey(1, "game", 2), make_json(2, 1, "10.0.0.1:11201"));
+    cache.ApplyPut(gb::GroupKey("win_dev", 1, "game", 2), make_json(2, 1, "10.0.0.1:11201"));
     c = DiffGameLinks(links, desired());
     REQUIRE(c.added.size() == 1);
     CHECK(c.added[0].instance == 2);
     links = desired();
 
     // 负载更新导致同 key 重写（地址不变）：不产生变化
-    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
+    cache.ApplyPut(gb::GroupKey("win_dev", 1, "game", 1), make_json(1, 1, "10.0.0.1:11200"));
     c = DiffGameLinks(links, desired());
     CHECK(c.added.empty());
     CHECK(c.changed.empty());
     CHECK(c.removed.empty());
 
     // 地址变化 → changed；game2 键删除 → removed
-    cache.ApplyPut(gb::GroupKey(1, "game", 1), make_json(1, 1, "10.0.0.1:11210"));
-    cache.ApplyDelete(gb::GroupKey(1, "game", 2));
+    cache.ApplyPut(gb::GroupKey("win_dev", 1, "game", 1), make_json(1, 1, "10.0.0.1:11210"));
+    cache.ApplyDelete(gb::GroupKey("win_dev", 1, "game", 2));
     c = DiffGameLinks(links, desired());
     REQUIRE(c.changed.size() == 1);
     CHECK(c.changed[0].instance == 1);

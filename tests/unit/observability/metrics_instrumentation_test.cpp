@@ -160,7 +160,7 @@ TEST_CASE("metrics: NATS 未连接时发布计入 dropped", "[unit][metrics_inst
     {
         const double dropped_before = reg.CounterValue("gb_nats_messages_dropped_total");
         gb::Meta     meta{};
-        mgr->Publish("gb.test.metrics", meta, std::vector<uint8_t>{});
+        mgr->Publish("test.metrics", meta, std::vector<uint8_t>{});
         REQUIRE(reg.CounterValue("gb_nats_messages_dropped_total") ==
                 Catch::Approx(dropped_before + 1));
         REQUIRE(reg.GaugeValue("gb_nats_connected") == Catch::Approx(0.0));

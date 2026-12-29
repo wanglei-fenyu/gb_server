@@ -42,7 +42,7 @@ end, { timeout_ms = 8000 })
 -- ── 2. 原始字节 Pub/Sub + Meta 往返 ────────────────────────────────
 T.test("publish subscribe raw with meta", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.basic")
+    local subject = env.unique("lua.nats.basic")
     local done, got_meta, got_body = false, nil, nil
 
     nats.Subscribe(subject, function(meta_tbl, body_str, reply_to)
@@ -69,7 +69,7 @@ end, { timeout_ms = 12000 })
 -- ── 3. Request/Reply（回调风格） ───────────────────────────────────
 T.test("request reply callback", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.req")
+    local subject = env.unique("lua.nats.req")
     local got_request, reply_to_ok = false, false
     local reply_meta = build_meta({ type = 30001 })
 
@@ -97,7 +97,7 @@ end, { timeout_ms = 15000 })
 -- ── 4. Await 协程风格 ──────────────────────────────────────────────
 T.test("await request coroutine", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.await")
+    local subject = env.unique("lua.nats.await")
     local reply_meta = build_meta({ type = 30003 })
 
     nats.Subscribe(subject, function(meta_tbl, body_str, reply_to)
@@ -115,7 +115,7 @@ end, { timeout_ms = 15000 })
 -- ── 5. msgpack 模式订阅 + 变参发布 ─────────────────────────────────
 T.test("msgpack publish subscribe", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.msgpack")
+    local subject = env.unique("lua.nats.msgpack")
     local done, values = false, nil
 
     nats.Subscribe(subject, function(meta_tbl, vals, reply_to)
@@ -135,7 +135,7 @@ end, { timeout_ms = 12000 })
 -- ── 6. 请求超时 → 错误回调 ─────────────────────────────────────────
 T.test("request timeout error", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.no_responder")
+    local subject = env.unique("lua.nats.no_responder")
 
     local done, got_err = false, nil
     nats.AsyncRequest(subject, build_meta({ type = 50001 }), "nobody_home",
@@ -152,7 +152,7 @@ end, { timeout_ms = 10000 })
 -- （合计每条只处理一次）。覆盖按订阅 ID 分发修复的同 subject 多订阅覆盖。
 T.test("queue subscribe load balances and coexists with broadcast", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.queue")
+    local subject = env.unique("lua.nats.queue")
     local queue = "lua-q-" .. env.run_id
     local bcast, q1, q2 = 0, 0, 0
 
@@ -183,7 +183,7 @@ end, { timeout_ms = 15000 })
 -- 进程级仍只建一条 NATS 订阅。
 T.test("subscribe sharded registers slot and replaces handler", function()
     ensure_nats()
-    local subject = env.unique("gb.lua.nats.sharded")
+    local subject = env.unique("lua.nats.sharded")
     local queue = "lua-shard-" .. env.run_id
     local a, b = 0, 0
 

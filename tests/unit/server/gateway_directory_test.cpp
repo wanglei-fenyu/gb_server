@@ -135,10 +135,10 @@ uint64_t FindPlayerInGroup(const PlayerPicker& picker, int group)
 TEST_CASE("db gateway_directory 按玩家组选在线 gateway", "[unit]")
 {
     auto picker = std::make_shared<PlayerPicker>();
-    auto dir    = std::make_shared<ServiceDirectory>(gb::kServiceKeyPrefix);
+    auto dir    = std::make_shared<ServiceDirectory>(gb::ServiceKeyPrefix("win_dev"));
     // 在线 game 决定有哪些组：组 1、组 2 各有一台 game（权重组 2 用 2 验证生效）
-    dir->ApplyPut(gb::ServiceKey("game", 1), GameJson(1, 1, 1));
-    dir->ApplyPut(gb::ServiceKey("game", 2), GameJson(2, 2, 2));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 1), GameJson(1, 1, 1));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 2), GameJson(2, 2, 2));
 
     auto ring = std::make_shared<DynamicGroupRing>(picker, dir, 64);
     std::string err;
@@ -149,9 +149,9 @@ TEST_CASE("db gateway_directory 按玩家组选在线 gateway", "[unit]")
     }
     REQUIRE(picker->RingSize() == 192);
 
-    dir->ApplyPut(gb::ServiceKey("gateway", 1), GatewayJson(1, 1, "10.0.0.1:11400"));
-    dir->ApplyPut(gb::ServiceKey("gateway", 2), GatewayJson(2, 1, "10.0.0.2:11401"));
-    dir->ApplyPut(gb::ServiceKey("gateway", 3), GatewayJson(3, 2, "10.0.0.3:11402"));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "gateway", 1), GatewayJson(1, 1, "10.0.0.1:11400"));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "gateway", 2), GatewayJson(2, 1, "10.0.0.2:11401"));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "gateway", 3), GatewayJson(3, 2, "10.0.0.3:11402"));
 
     EtcdGatewayDirectory gw(dir, ring);
 
@@ -171,20 +171,20 @@ TEST_CASE("db gateway_directory 按玩家组选在线 gateway", "[unit]")
     CHECK_FALSE(gw.IsOnline(""));
 
     // 组 2 的 gate 下线（租约过期 / DELETE 事件）→ 该组玩家立即拿不到地址
-    dir->ApplyDelete(gb::ServiceKey("gateway", 3));
+    dir->ApplyDelete(gb::ServiceKey("win_dev", "gateway", 3));
     CHECK(gw.PickForPlayer(p2).empty());
     CHECK_FALSE(gw.IsOnline("10.0.0.3:11402"));
     CHECK_FALSE(gw.PickForPlayer(p1).empty());
 
     // 重启后以新地址上线 → 立即生效
-    dir->ApplyPut(gb::ServiceKey("gateway", 3), GatewayJson(3, 2, "10.0.0.33:11402"));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "gateway", 3), GatewayJson(3, 2, "10.0.0.33:11402"));
     CHECK(gw.PickForPlayer(p2) == "10.0.0.33:11402");
     CHECK(gw.IsOnline("10.0.0.33:11402"));
     CHECK_FALSE(gw.IsOnline("10.0.0.3:11402"));
 
     // 组 2 的 game 全部下线 → 选组环自动移除组 2，原组 2 玩家被重新分到仍在线的组 1，
     // 于是拿到组 1 的在线 gate（不再选已无 game 的组 2 的 gate）
-    dir->ApplyDelete(gb::ServiceKey("game", 2));
+    dir->ApplyDelete(gb::ServiceKey("win_dev", "game", 2));
     const std::string after = gw.PickForPlayer(p2);
     CHECK((after == "10.0.0.1:11400" || after == "10.0.0.2:11401"));
 }

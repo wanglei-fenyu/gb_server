@@ -213,6 +213,7 @@ bool EnsureEnv()
     set_env("mongo_auth_source", "GB_TEST_MONGO_AUTH_SOURCE", "GB_MONGO_AUTH_SOURCE");
     set_env("nats_url", "GB_TEST_NATS_URL", "GB_NATS_URL");
     set_env("etcd_url", "GB_TEST_ETCD_URL", "GB_ETCD_URL");
+    set_env("cluster", "GB_TEST_CLUSTER", "GB_CLUSTER");
     lua_setglobal(L, "_gb_test_env");
 
     g_env_initialized = true;

@@ -105,7 +105,6 @@ heartbeat:
   client: { interval_sec: 10, miss: 3, idle_timeout_sec: 45 }
   internal: { tcp_keepalive_idle_sec: 30, tcp_keepalive_interval_sec: 10, tcp_keepalive_count: 3 }
 player_route:
-  key_prefix: "player_route:"
   ttl_sec: 86400
   pick_strategy: "consistent_hash"
   load_report_interval_sec: 5
@@ -158,9 +157,8 @@ TEST_CASE("runtime_config 解析全部配置段", "[unit]")
     REQUIRE(cfg.heartbeat.miss == 3);
     REQUIRE(cfg.heartbeat.ka_idle_sec == 30);
     REQUIRE(cfg.heartbeat.ka_count == 3);
-    REQUIRE(cfg.player_route.key_prefix == "player_route:");
     REQUIRE(cfg.player_route.capacity_per_game == 1000);
-    REQUIRE(RuntimeConfig::GameSubject(2, 1) == "gb.game.2.1");
+    REQUIRE(RuntimeConfig::GameSubject(2, 1) == "game.2.1");
 }
 
 TEST_CASE("runtime_config 不再要求 groups 段（分组由 -g/-w 声明）", "[unit]")
@@ -329,7 +327,7 @@ TEST_CASE("清单自校验: 进程内段与 deprecated 墓碑不参与校验", "
     const std::string ids = std::string(R"(message_stride: 10000
 messages:
   - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
-  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: gb.auth.login }
+  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: auth.login }
   - { segment: 7, index: 1, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
   - { segment: 7, index: 2, name: legacy_chat, proto: ChatMessage, transport: nats, app: ghost, subject: ghost.subject, deprecated: true }
 )");

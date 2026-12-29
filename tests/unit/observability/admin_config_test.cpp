@@ -83,7 +83,8 @@ std::string Replace(std::string s, const std::string& from, const std::string& t
 
 std::string YmlWithoutAdminBase()
 {
-    return "bind_ip: \"${GB_BIND_IP}\"\n"
+    return "cluster: \"win_dev\"\n"
+           "bind_ip: \"${GB_BIND_IP}\"\n"
            "port_stride: 100\n"
            "port_bases:\n  tcp: 11000\n"
            "service_types:\n  4: { name: gateway, kinds: [tcp] }\n"
@@ -108,7 +109,7 @@ TEST_CASE("admin_config: 配置加载与端口表异常", "[unit][admin]")
 
     SECTION("${KEY} 未定义")
     {
-        ConfigFixture fix(MinimalConfigYml(), "GB_BIND_IP=127.0.0.1\n");
+        ConfigFixture fix(MinimalConfigYml(), "GB_CLUSTER=win_dev\nGB_BIND_IP=127.0.0.1\n");
         REQUIRE_FALSE(gb::ops::LoadAdminConfig(APP_GATEWAY, cfg, err));
         REQUIRE(err.find("config.yml:") != std::string::npos);
         REQUIRE(err.find("${GB_ADMIN_TOKEN}") != std::string::npos);
@@ -117,6 +118,7 @@ TEST_CASE("admin_config: 配置加载与端口表异常", "[unit][admin]")
     SECTION("端口冲突")
     {
         ConfigFixture fix(
+            "cluster: \"win_dev\"\n"
             "bind_ip: \"${GB_BIND_IP}\"\n"
             "port_stride: 100\n"
             "port_bases:\n  admin: 30000\n"
@@ -148,7 +150,8 @@ TEST_CASE("admin_config: token 必须存在且足够长", "[unit][admin]")
 
     SECTION("缺少 admin.token 段")
     {
-        ConfigFixture fix("bind_ip: \"${GB_BIND_IP}\"\n"
+        ConfigFixture fix("cluster: \"win_dev\"\n"
+                          "bind_ip: \"${GB_BIND_IP}\"\n"
                           "port_stride: 100\n"
                           "port_bases:\n  admin: 30000\n"
                           "service_types:\n  4: { name: gateway, kinds: [admin] }\n"

@@ -191,15 +191,16 @@ $BIN "[lua-integration]" --reporter compact   # 需要外部中间件（第 4 �
 `mongodb:` 为可选段（`host` 留空 = 不连接）：配置后各服务启动时会同步建池并 ping，用于活动/玩法/游戏存档等业务数据（`game` 通过 `mongo.*` 直连）。配置只含连接参数，**不写库名和集合名**——库名由业务代码定义（`mongo.Use("...")` / `mongo.Db("...")` 或 C++ `MongoManager` 的显式 `db` 参数），集合名是每次操作参数。相关键为可选的 `GB_MONGO_HOST / GB_MONGO_PORT / GB_MONGO_USER / GB_MONGO_PASSWORD / GB_MONGO_AUTH_SOURCE`，非回环地址必须配口令；认证库用 `GB_MONGO_AUTH_SOURCE`（如 `admin`），账号需对业务使用的各库有读写权限（或直接使用 `readWriteAnyDatabase` 角色）。
 配置段见 `config.yml` 的 `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:`。
 
-> **Redis 必须开启 AOF**：片归属 `gb:slices` 是不带 TTL、不容丢的业务状态，只靠 RDB 快照会在宕机时丢归属；
-> 玩家场景位置 `player_scene:<player_id>` 与花名册 `player_route:<player_id>` 带 7 天兜底 TTL，正常下线/离开会条件删除。
+> **Redis 必须开启 AOF**：片归属 `<cluster>:slices` 是不带 TTL、不容丢的业务状态，只靠 RDB 快照会在宕机时丢归属；
+> 玩家场景位置 `<cluster>:player_scene:<player_id>` 与花名册 `<cluster>:player_route:<player_id>` 带 7 天兜底 TTL，正常下线/离开会条件删除。
 > 启动命令加 `--appendonly yes`（或 redis.conf 里 `appendonly yes`），建议 `appendfsync everysec`。
 
 ### 4.1 期望端口
 
 | 组件 | 端口 | 容器名（实测环境） | `.env` 键 |
 |---|---|---|---|
-| PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` / `GB_PG_SCHEMA` / `GB_PG_POOL_SIZE` |
+| PostgreSQL | 5432 | `postgres` | `GB_PG_HOST` / `GB_PG_PORT` / `GB_PG_USER` / `GB_PG_PASSWORD` / `GB_PG_DATABASE` / `GB_PG_POOL_SIZE`（schema 统一取 `GB_CLUSTER`） |
+| 集群标识 | — | — | `GB_CLUSTER`（必填，如 `win_dev` / `linux_dev`，同时决定 NATS / etcd / Redis / Mongo / PG 的隔离前缀） |
 | Redis | 6379 | `redis` | `GB_REDIS_HOST` / `GB_REDIS_PORT` / `GB_REDIS_PASSWORD` |
 | MongoDB（可选） | 27017 | `mongodb` | `GB_MONGO_HOST` / `GB_MONGO_PORT` / `GB_MONGO_USER` / `GB_MONGO_PASSWORD` / `GB_MONGO_AUTH_SOURCE` |
 | NATS | 4222（监控 8222） | `nats-server` | `GB_NATS_URL=nats://<host>:4222` |
@@ -235,10 +236,15 @@ curl -s http://<HOST>:2379/health                                        # etcd
 
 ### 4.4 多 database 与 SQL 迁移脚本
 
-一个 PG 实例上按业务拆多个 database，每个库再有 `dev` / `test` / `prod` 三套 schema 做环境隔离。
+一个 PG 实例上按业务拆多个 database，每个库按**集群标识** `GB_CLUSTER` 分 schema 做环境隔离
+（不再单独配置 `GB_PG_SCHEMA` / `pgsql.schema`）：`config.yml` 的 `cluster: "${GB_CLUSTER}"` 加载校验后，
+同名校验 `GB_CLUSTER` 为合法标识（`^[a-z][a-z0-9_]{0,30}$` 且非 NATS 保留词），所有裸表名 SQL 落到 `cluster_` 对应 schema
+（连接串带 `options=-csearch_path=<cluster>`，自动重连也带着）。
 `GB_PG_DATABASE` 是**维护库**（通常 `postgres`），只用于启动时查 `pg_database` 和 `CREATE DATABASE`；
-该用户需要有 `CREATEDB` 权限。`GB_PG_SCHEMA` 决定所有裸表名 SQL 落到哪个 schema
-（连接串带 `options=-csearch_path=<schema>`，自动重连也带着）。
+该用户需要有 `CREATEDB` 权限。
+同一套 `GB_CLUSTER` 也决定其余四件中间件的顶层前缀：NATS subject `<cluster>.*` 与队列组 `<cluster>-<svc>-svc`、
+etcd `/<cluster>/services|groups/...`、Redis `<cluster>:*`、MongoDB 库名 `<cluster>_<库名>`（如 `win_dev_game`）。
+Windows 与 Linux 共用同一套中间件时各填各的集群名即可（如 `win_dev` / `linux_dev`），互不干扰。
 
 库与表结构全部由 `resource/sql/` 目录决定，配置里不列库名：
 
@@ -251,18 +257,19 @@ resource/sql/
 ```
 
 - 启动 db_server 时：查 `pg_database`，库不存在才 `CREATE DATABASE`（存在就跳过）→ 每库一个连接组
-  → 先连组内主连接 → `CREATE SCHEMA IF NOT EXISTS <schema>` → 按 `<schema>.schema_migrations` 顺序执行未跑过的
+  → 先连组内主连接 → `CREATE SCHEMA IF NOT EXISTS <cluster>` → 按 `<cluster>.schema_migrations` 顺序执行未跑过的
   `V<序号>__<描述>.sql`，成功后记版本。单个文件一次发送，PG 隐式事务，失败即停并记 ERROR 日志。
 - **加库**：在 `resource/sql/` 下加同名目录和 `V001__init.sql`；**改表结构**：加 `V002__*.sql`。
   两者都只需改 SQL 文件，config.yml / .env / C++ 代码零改动，重启即生效。
-- 版本号必须从 1 连续、不可重复；目录名与 schema 名须匹配 `^[a-z_][a-z0-9_]*$`（<=63 字符），
-  校验不通过直接启动失败。已执行版本不会重跑，改过的历史文件不再生效。
+- 版本号必须从 1 连续、不可重复；目录名须匹配 `^[a-z_][a-z0-9_]*$`（<=63 字符），
+  且 `GB_CLUSTER` 作为 schema 名须匹配 `^[a-z][a-z0-9_]{0,30}$`，校验不通过直接启动失败。
+  已执行版本不会重跑，改过的历史文件不再生效。
 - `tools/quick_start.py` 生成目录会把 `pgsql.sql_dir` 指回仓库 `resource/sql`（与 `lua.dir` 同一套做法），
   改 SQL 文件立即生效，不用同步到生成目录。
 - `GB_PG_POOL_SIZE`（`pgsql.pool_size`，默认 1，范围 1..32）决定每个 database 的连接数：
   1 = 单连接旧行为；调大后业务 SQL 在组内 round-robin 分发，某条断开会自动跳过其余连接。
   启动期 DDL / migration 只在主连接上串行执行，因此不会重复跑版本脚本；连接串都带同一个
-  `schema`，环境隔离不随连接数变化。需要跨语句事务时用 `Acquire()` 持有单条连接。
+  `search_path=<cluster>`，环境隔离不随连接数变化。需要跨语句事务时用 `Acquire()` 持有单条连接。
 
 ---
 
@@ -303,6 +310,10 @@ python tools/init_env.py --env 192.168.31.186:~/workspace/gb_server/resource/con
 按机器实际填（下面是结构示例，值请替换）：
 
 ```ini
+# 集群标识（必填）：Windows / Linux 共用中间件时各用各的集群名，隔离五件套顶层前缀
+# 规则 ^[a-z][a-z0-9_]{0,30}$，不得为 NATS 保留词 broadcast/group/all
+GB_CLUSTER=win_dev
+
 # 服务监听 IP（已取消 win/linux 区分）
 GB_BIND_IP=0.0.0.0
 # 对外宣告 IP：其他服务互连、etcd 注册、下发给客户端的 gate 地址，必须是本机真实可达 IP
@@ -317,7 +328,6 @@ GB_PG_PORT=5432
 GB_PG_USER=fys
 GB_PG_PASSWORD=<PG 口令>
 GB_PG_DATABASE=postgres
-GB_PG_SCHEMA=dev
 GB_PG_POOL_SIZE=1
 
 # Redis
@@ -462,7 +472,7 @@ tools/gen_dev_certs.sh        # Windows: tools\gen_dev_certs.bat
 -r / --res <资源根目录>      指向 resource/，程序读 <resource>/config/config.yml 与 <resource>/config/.env
 -i / --instance <1..100>     实例号（每类服务从 1 起），端口 = port_bases[kind] + app_type * stride + (该值 - 1)
 -e / --env <实例 .env 路径>  实例专属配置，覆盖默认 <resource>/config/.env
--g / --group <1..100>        组号，默认 1；仅 game / gateway 生效（写入 etcd 组键 /gb/groups/<组>/<服务>/<实例>）
+-g / --group <1..100>        组号，默认 1；仅 game / gateway 生效（写入 etcd 组键 /<cluster>/groups/<组>/<服务>/<实例>）
 -w / --weight <1..100>       机器权重，默认 1；仅 game 生效（同组在线 game 的 -w 汇总为组权重）
 ```
 

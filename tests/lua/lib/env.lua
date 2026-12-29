@@ -60,6 +60,7 @@ M.mongo = {
 
 M.nats_url = pick("nats_url", "nats://127.0.0.1:4222")
 M.etcd_url = pick("etcd_url", "http://127.0.0.1:2379")
+M.cluster  = pick("cluster", "test")
 
 -- 本轮进程唯一后缀，避免与历史残留数据冲突
 M.run_id = tostring(_gb_test_now_ms and _gb_test_now_ms() or 0)

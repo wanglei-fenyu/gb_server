@@ -96,10 +96,10 @@ std::string JsonOf(const std::string& service, int app_type, int instance, int g
 
 TEST_CASE("service_directory 快照排序与过滤", "[unit]")
 {
-    ServiceDirectory dir(gb::ServicePrefix("game"));
-    dir.ApplyPut(gb::ServiceKey("game", 2), JsonOf("game", 2, 2, 1, 30, "10.0.0.2:11201"));
-    dir.ApplyPut(gb::ServiceKey("game", 1), JsonOf("game", 2, 1, 2, 10, "10.0.0.1:11200"));
-    dir.ApplyPut(gb::ServiceKey("gateway", 1), JsonOf("gateway", 4, 1, 1, 0, "10.0.0.3:11400"));
+    ServiceDirectory dir(gb::ServicePrefix("win_dev", "game"));
+    dir.ApplyPut(gb::ServiceKey("win_dev", "game", 2), JsonOf("game", 2, 2, 1, 30, "10.0.0.2:11201"));
+    dir.ApplyPut(gb::ServiceKey("win_dev", "game", 1), JsonOf("game", 2, 1, 2, 10, "10.0.0.1:11200"));
+    dir.ApplyPut(gb::ServiceKey("win_dev", "gateway", 1), JsonOf("gateway", 4, 1, 1, 0, "10.0.0.3:11400"));
 
     // 顺序：按 group → service → instance
     const auto all = dir.Instances();
@@ -134,35 +134,35 @@ TEST_CASE("service_directory 快照排序与过滤", "[unit]")
 
 TEST_CASE("service_directory 增删改实时反映到快照", "[unit]")
 {
-    ServiceDirectory dir(gb::ServicePrefix("gateway"));
-    dir.ApplyPut(gb::GroupKey(1, "gateway", 1),
+    ServiceDirectory dir(gb::ServicePrefix("win_dev", "gateway"));
+    dir.ApplyPut(gb::GroupKey("win_dev", 1, "gateway", 1),
                  JsonOf("gateway", 4, 1, 1, 0, "10.0.0.1:11400"));
     auto gates = dir.Instances("gateway", 1);
     REQUIRE(gates.size() == 1);
     CHECK(gates[0].tcp_addr == "10.0.0.1:11400");
 
     // 同 key 重写只更新不重复（扩缩容 / 地址变化）
-    dir.ApplyPut(gb::GroupKey(1, "gateway", 1),
+    dir.ApplyPut(gb::GroupKey("win_dev", 1, "gateway", 1),
                  JsonOf("gateway", 4, 1, 1, 0, "10.0.0.9:11400"));
     gates = dir.Instances("gateway", 1);
     REQUIRE(gates.size() == 1);
     CHECK(gates[0].tcp_addr == "10.0.0.9:11400");
 
     // 新增第二台
-    dir.ApplyPut(gb::GroupKey(1, "gateway", 2),
+    dir.ApplyPut(gb::GroupKey("win_dev", 1, "gateway", 2),
                  JsonOf("gateway", 4, 2, 1, 0, "10.0.0.9:11401"));
     CHECK(dir.Instances("gateway", 1).size() == 2);
 
     // 非法值等同于下线
-    dir.ApplyPut(gb::GroupKey(1, "gateway", 2), "broken");
+    dir.ApplyPut(gb::GroupKey("win_dev", 1, "gateway", 2), "broken");
     CHECK(dir.Instances("gateway", 1).size() == 1);
 
     // 删除（etcd 租约过期 / 实例下线）
-    dir.ApplyDelete(gb::GroupKey(1, "gateway", 1));
+    dir.ApplyDelete(gb::GroupKey("win_dev", 1, "gateway", 1));
     CHECK(dir.Instances("gateway", 1).empty());
 
     // 清空
-    dir.ApplyPut(gb::GroupKey(1, "gateway", 1),
+    dir.ApplyPut(gb::GroupKey("win_dev", 1, "gateway", 1),
                  JsonOf("gateway", 4, 1, 1, 0, "10.0.0.1:11400"));
     dir.Stop();
     CHECK(dir.Instances().empty());
@@ -175,7 +175,7 @@ TEST_CASE("service_directory 未连接 etcd / 空前缀时启动失败", "[unit]
     CHECK_FALSE(empty.Start(err));
     CHECK(err.find("前缀") != std::string::npos);
 
-    ServiceDirectory dir(gb::ServicePrefix("game"));
+    ServiceDirectory dir(gb::ServicePrefix("win_dev", "game"));
     if (!gb::EtcdManager::Instance()->IsConnected())
     {
         err.clear();

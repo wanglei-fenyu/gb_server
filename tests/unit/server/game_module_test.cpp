@@ -326,13 +326,13 @@ TEST_CASE("game protocol player load / game player", "[unit][game]")
 TEST_CASE("game protocol route request / echo / subject", "[unit][game]")
 {
     const GamePlayer p = MakePlayer(1001, 7, 2, 3);
-    RouteRequest rr = BuildRouteRequest(p, "gb.game.2.3");
+    RouteRequest rr = BuildRouteRequest(p, "game.2.3");
     CHECK(rr.player_id() == 1001);
     CHECK(rr.group() == 2);
     CHECK(rr.game_instance() == 3);
     CHECK(rr.gate_addr() == p.gate_addr);
     CHECK(rr.epoch() == 7);
-    CHECK(rr.subject() == "gb.game.2.3");
+    CHECK(rr.subject() == "game.2.3");
 
     ClientMessage cm;
     cm.set_player_id(1001);
@@ -343,8 +343,8 @@ TEST_CASE("game protocol route request / echo / subject", "[unit][game]")
     CHECK(echo.payload() == "hello");
     CHECK(echo.sequence() == 66);
 
-    CHECK(gb::config::RuntimeConfig::GameSubject(2, 3) == "gb.game.2.3");
-    CHECK(PlayerLoginSubject(2, 3) == "gb.game.2.3.player.login");
+    CHECK(gb::config::RuntimeConfig::GameSubject(2, 3) == "game.2.3");
+    CHECK(PlayerLoginSubject(2, 3) == "game.2.3.player.login");
 }
 
 TEST_CASE("game protocol gateway addrs from registry", "[unit][game]")

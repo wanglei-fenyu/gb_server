@@ -28,7 +28,7 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
 -t <APP_TYPE>    服务类型：1=db, 2=game, 3=scene, 4=gateway, 5=login, 6=mail, 7=chat
 -i <实例号>      1..100，每类服务都从 1 开始编号
 -g <组号>        1..100，默认 1；只有 game / gateway 使用，决定和哪组实例组队
-                 （注册到 etcd 的 /gb/groups/<组号>/<服务>/<实例号>）
+                 （注册到 etcd 的 /<cluster>/groups/<组号>/<服务>/<实例号>）
 -w <权重>        1..100，默认 1；只有 game 使用，代表这台机器的性能权重
                  （同组在线 game 的 -w 相加 = 组权重，db 据此按比例把玩家分到各组）
 -r <resource 目录>    资源目录，里面要有 config/config.yml

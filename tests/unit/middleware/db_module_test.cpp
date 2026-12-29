@@ -110,7 +110,7 @@ TEST_CASE("route_store 花名册 JSON 往返", "[unit]")
     r.game_instance = 1;
     r.gate_addr     = "127.0.0.1:11401";
     r.epoch         = 7;
-    r.subject       = "gb.game.2.1";
+    r.subject       = "game.2.1";
 
     std::string json;
     REQUIRE(gb::db::EncodeRoute(r, json));
@@ -195,10 +195,10 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
 TEST_CASE("route_store 键构造与选项", "[unit]")
 {
     gb::db::RouteOptions opts;
-    opts.key_prefix = "player_route:";
+    opts.key_prefix = "win_dev:player_route:";
     opts.ttl_sec    = 3600;
     gb::db::RouteStore store(nullptr, opts);
-    CHECK(store.Key(1001) == "player_route:1001");
+    CHECK(store.Key(1001) == "win_dev:player_route:1001");
     CHECK(store.Options().ttl_sec == 3600);
 }
 
@@ -236,9 +236,11 @@ TEST_CASE("scene_store 玩家场景位置 JSON 往返", "[unit]")
 TEST_CASE("scene_store 键构造与选项", "[unit]")
 {
     gb::db::SceneStoreOptions opts;
-    opts.ttl_sec = 604800;
+    opts.ttl_sec         = 604800;
+    opts.slice_hash_key  = "win_dev:slices";
+    opts.presence_prefix = "win_dev:player_scene:";
     gb::db::SceneStore store(nullptr, opts);
-    CHECK(store.SceneKey(1001) == "player_scene:1001");
-    CHECK(store.Options().slice_hash_key == "gb:slices");
+    CHECK(store.SceneKey(1001) == "win_dev:player_scene:1001");
+    CHECK(store.Options().slice_hash_key == "win_dev:slices");
     CHECK(store.Options().ttl_sec == 604800);
 }

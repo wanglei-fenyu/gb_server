@@ -84,7 +84,7 @@ const char* kBaseYml = R"(message_stride: 10000
 protected: [10, 20]
 messages:
   - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
-  - { segment: 0, index: 20, name: login, proto: LoginReq, transport: nats, app: db, subject: gb.auth.login }
+  - { segment: 0, index: 20, name: login, proto: LoginReq, transport: nats, app: db, subject: auth.login }
   - { segment: 4, index: 1, name: game_msg, proto: ClientMessage, transport: tcp, app: game, group_scoped: true }
   - { segment: 7, index: 3, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
 )";
@@ -165,7 +165,7 @@ messages:
 )", "subject"},
         {"direct 不能配 subject", R"(message_stride: 10000
 messages:
-  - { segment: 5, index: 1, name: a, transport: direct, app: scene, subject: gb.scene.req }
+  - { segment: 5, index: 1, name: a, transport: direct, app: scene, subject: scene.req }
 )", "subject"},
         {"同段位规则不一致", R"(message_stride: 10000
 messages:
@@ -213,7 +213,7 @@ TEST_CASE("message_catalog 进程内段与 deprecated 墓碑不参与路由校�
     TmpYml tmp(R"(message_stride: 10000
 messages:
   - { segment: 0, index: 10, name: ping, proto: Ping, transport: internal }
-  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: gb.auth.login }
+  - { segment: 0, index: 20, name: auth_login, proto: LoginReq, transport: nats, app: db, subject: auth.login }
   - { segment: 7, index: 1, name: chat_msg, proto: ChatMessage, transport: nats, app: chat, subject: chat.cmd.message }
   - { segment: 7, index: 2, name: legacy_chat, proto: ChatMessage, transport: nats, app: ghost, subject: ghost.subject, deprecated: true }
 )");

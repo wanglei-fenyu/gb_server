@@ -89,15 +89,15 @@ curl -s http://127.0.0.1:9091/api/v1/rules | grep -o '"name":"[^"]*"'
 
 # 4) 片归属表 + 玩家场景位置在 Redis（db 代理读写）+ AOF 已开
 redis-cli -h 127.0.0.1 CONFIG GET appendonly        # 期望 yes
-redis-cli -h 127.0.0.1 HLEN gb:slices               # 跑过进场景后 > 0
-redis-cli -h 127.0.0.1 HGETALL gb:slices            # field=slice_id，value=SliceRoute JSON
-redis-cli -h 127.0.0.1 KEYS 'player_scene:*'        # 在线玩家在场景内时存在；离开/离线即删
+redis-cli -h 127.0.0.1 HLEN <cluster>:slices               # 跑过进场景后 > 0
+redis-cli -h 127.0.0.1 HGETALL <cluster>:slices            # field=slice_id，value=SliceRoute JSON
+redis-cli -h 127.0.0.1 KEYS '<cluster>:player_scene:*'        # 在线玩家在场景内时存在；离开/离线即删
 ```
 
 预期：
 - 第 1 条共 10 行，全部 `up`，`lastError` 为空（`gb_server` job 7 行 + `gb_go` job 3 行）。
 - 第 3 条能看到 `TargetDown`、`LoginFailedBurst`、`RateLimitBurst`。
-- 第 4 条 `appendonly=yes`；`gb:slices` 为持久归属表，`player_scene:*` 为玩家当前位置（覆盖写 + 条件删 + 7 天兜底 TTL）。
+- 第 4 条 `appendonly=yes`；`<cluster>:slices` 为持久归属表，`<cluster>:player_scene:*` 为玩家当前位置（覆盖写 + 条件删 + 7 天兜底 TTL）。
 
 打开 Grafana：
 - 浏览器 `http://<本机IP>:3300`（或 `GB_GRAFANA_PORT` 指定的端口）；打不开用 SSH 隧道

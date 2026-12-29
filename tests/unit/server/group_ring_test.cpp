@@ -129,7 +129,7 @@ TEST_CASE("group_ring 从在线 game 聚合组权重", "[unit]")
 TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
 {
     auto picker = std::make_shared<gb::PlayerPicker>();
-    auto dir    = std::make_shared<ServiceDirectory>(gb::kServiceKeyPrefix);
+    auto dir    = std::make_shared<ServiceDirectory>(gb::ServiceKeyPrefix("win_dev"));
     DynamicGroupRing ring(picker, dir, 64);
     std::string err;
 
@@ -139,7 +139,7 @@ TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
     CHECK(picker->PickGroup(1) == -1);
 
     // 加入组 1 一台权重 1 的 game
-    dir->ApplyPut(gb::ServiceKey("game", 1), JsonOf(MakeInst("game", 1, 1, 1)));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 1), JsonOf(MakeInst("game", 1, 1, 1)));
     REQUIRE(ring.Sync(&err));
     {
         const std::map<int, int> expected{{1, 1}};
@@ -149,7 +149,7 @@ TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
     CHECK(picker->PickGroup(12345) == 1);
 
     // 组 1 再加一台权重 2 的 game：组内权重叠加为 3（环 192 节点）
-    dir->ApplyPut(gb::ServiceKey("game", 2), JsonOf(MakeInst("game", 2, 1, 2)));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 2), JsonOf(MakeInst("game", 2, 1, 2)));
     REQUIRE(ring.Sync(&err));
     {
         const std::map<int, int> expected{{1, 3}};
@@ -158,7 +158,7 @@ TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
     CHECK(picker->RingSize() == 192);
 
     // 新开组 3（权重 2，无需改配置/重启）：环立即含两个组
-    dir->ApplyPut(gb::ServiceKey("game", 3), JsonOf(MakeInst("game", 3, 3, 2)));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 3), JsonOf(MakeInst("game", 3, 3, 2)));
     REQUIRE(ring.Sync(&err));
     {
         const std::map<int, int> expected{{1, 3}, {3, 2}};
@@ -182,8 +182,8 @@ TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
     CHECK(picker->Ring() == ring_before);
 
     // 组 1 的 game 全部下线 → 只剩组 3
-    dir->ApplyDelete(gb::ServiceKey("game", 1));
-    dir->ApplyDelete(gb::ServiceKey("game", 2));
+    dir->ApplyDelete(gb::ServiceKey("win_dev", "game", 1));
+    dir->ApplyDelete(gb::ServiceKey("win_dev", "game", 2));
     REQUIRE(ring.Sync(&err));
     {
         const std::map<int, int> expected{{3, 2}};
@@ -192,7 +192,7 @@ TEST_CASE("group_ring 在线 game 变化时重建/清空选组环", "[unit]")
     CHECK(picker->PickGroup(12345) == 3);
 
     // 全部下线 → 清空环
-    dir->ApplyDelete(gb::ServiceKey("game", 3));
+    dir->ApplyDelete(gb::ServiceKey("win_dev", "game", 3));
     REQUIRE(ring.Sync(&err));
     CHECK(ring.Weights().empty());
     CHECK(picker->RingSize() == 0);
@@ -208,8 +208,8 @@ TEST_CASE("group_ring 未初始化参数防护", "[unit]")
 
     // virtual_nodes 非法时 Sync 报错且不崩溃
     auto picker = std::make_shared<gb::PlayerPicker>();
-    auto dir    = std::make_shared<ServiceDirectory>(gb::kServiceKeyPrefix);
-    dir->ApplyPut(gb::ServiceKey("game", 1), JsonOf(MakeInst("game", 1, 1, 1)));
+    auto dir    = std::make_shared<ServiceDirectory>(gb::ServiceKeyPrefix("win_dev"));
+    dir->ApplyPut(gb::ServiceKey("win_dev", "game", 1), JsonOf(MakeInst("game", 1, 1, 1)));
     DynamicGroupRing bad(picker, dir, 0);
     CHECK_FALSE(bad.Sync(&err));
     CHECK(err.find("virtual_nodes") != std::string::npos);
