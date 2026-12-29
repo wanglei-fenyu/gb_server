@@ -21,14 +21,15 @@ include_guard()
 # 解析源文件的模块名；无模块声明返回空串（全局模块片段 `module;` 不匹配）
 function(gb_module_of_file path out_var)
     set(${out_var} "" PARENT_SCOPE)
+    # 匹配 `module M;` / `export module M;` / `export module M : part;`（分片归主模块名）
     file(STRINGS "${path}" _lines
-        REGEX "^[ \t]*(export[ \t]+)?module[ \t]+[A-Za-z_][A-Za-z0-9_.:]*[ \t]*;")
+        REGEX "^[ \t]*(export[ \t]+)?module[ \t]+[A-Za-z_][A-Za-z0-9_.]*([ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*)?[ \t]*;")
     if(NOT _lines)
         return()
     endif()
     list(GET _lines 0 _first)
     string(REGEX REPLACE
-        "^[ \t]*(export[ \t]+)?module[ \t]+([A-Za-z_][A-Za-z0-9_.:]*)[ \t]*;.*$"
+        "^[ \t]*(export[ \t]+)?module[ \t]+([A-Za-z_][A-Za-z0-9_.]*)([ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*)?[ \t]*;.*$"
         "\\2" _name "${_first}")
     string(REGEX REPLACE ":.*$" "" _name "${_name}") # 分区 :part 归主模块名
     set(${out_var} "${_name}" PARENT_SCOPE)

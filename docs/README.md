@@ -92,6 +92,7 @@ cpp_services/
 ## 看代码前先知道
 
 - **配置**：`.env` 放敏感信息（不入库），`config.yml` 放结构并写 `${KEY}`；进程环境变量优先于 `.env`。C++ 和 Go 共用。
+- **C++ 模块分片**：一个模块源码较多时在同目录拆成多个分片 `.cppm`（`export module <主模块> : <分片>;`，如 `gb.base.misc : atomic`、`gb.runtime.worker : thread_pool`），主接口只导出 `export import :<分片>;` 聚合；外部仍只 `import <主模块>;`，无需知道分片；分片之间用 `import :<分片>;`。
 - **端口**：`port_bases[kind] + app_type * port_stride + (instance_id - 1)`，实例 1 时 db=11100/30100、game=11200/30200、scene=11300/30300、gateway=11400/30400，实例 2 各 +1。
 - **日志**：统一在 `logs/<服务名>/<服务名><实例号>_<时间戳>.log`，Lua 和 Go 也一样。
 - **测试**：`gb_tests` 不带筛选时按套件分进程跑，基线结果和用法看 [测试手册](../tests/README.md)。

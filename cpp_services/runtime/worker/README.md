@@ -5,13 +5,17 @@
 
 ## 目录里有什么
 
-| 文件 | 作用 |
+模块 `gb.runtime.worker` 按主题拆为同目录**模块分片**（`export module gb.runtime.worker : <name>;`），
+主接口 `worker.cppm` 只做聚合 re-export；外部统一 `import gb.runtime.worker;`，不直接 `import :分片`。
+
+| 文件（分片） | 作用 |
 |---|---|
-| `worker.h` / `worker.cpp` | 单个 Worker：任务队列、帧循环、Lua 状态（`Script`）、定时器管理器、背压水位 |
-| `worker_manager.h` / `worker_manager.cpp` | 管理所有 Worker：创建 N 个普通 Worker + 1 个主 Worker，提供 `Post`/`GetCurWorker` |
-| `sharding.h` | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
-| `worker_logic_interface.h` | `IWorkerLogic` 接口：`OnStartup` / `OnUpdate` / `OnTick` / `OnCleanup` |
-| `thread_pool.h` / `thread_pool_scheduler.h` | 按服务（`thread_pool.<服务名>`）配置启停的抢占式线程池与调度器（配合 async_simple 的异步执行器）；`ThreadPoolMetrics` 埋点在 `observability/metric_thread_pool.h` |
+| `worker.cppm`（主接口） | 聚合导出全部分片与外部依赖模块 |
+| `worker_core.cppm`（`:core`） | `IWorkerLogic`、`ServiceWorkerType`、`Worker`、`WorkerManager`、`WorkerExecutor`、`GbAsyncExecutor`、Lua 绑定与恢复钩子 |
+| `worker_sharding.cppm`（`:sharding`） | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
+| `worker_thread_pool.cppm`（`:thread_pool`） | 按服务（`thread_pool.<服务名>`）配置启停的抢占式线程池 `ThreadPool`、调度器 `ThreadPoolScheduler` 与协程 Awaiter；指标埋点在 `base/observability/metric_thread_pool` |
+| `worker_lua_reload.cppm`（`:lua_reload`） | `gb::lua_reload`：脚本扫描、预检、逐 Worker 切换与回滚 |
+| `worker.cpp` / `worker_manager.cpp` / `lua_reload.cpp` | 实现单元（`module gb.runtime.worker;`，隐式可见主接口导出的全部分片） |
 
 ## 数据怎么流动
 

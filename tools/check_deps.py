@@ -59,9 +59,11 @@ MODULE_LAYERS: list[tuple[str, int]] = [
 ]
 
 MODULE_RE = re.compile(
-    r"^[ \t]*(?:export[ \t]+)?module[ \t]+([A-Za-z_][A-Za-z0-9_.]*)[ \t]*;", re.M)
+    r"^[ \t]*(?:export[ \t]+)?module[ \t]+([A-Za-z_][A-Za-z0-9_.]*)"
+    r"(?:[ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*)?[ \t]*;", re.M)
 IMPORT_RE = re.compile(
-    r"^[ \t]*(?:export[ \t]+|private[ \t]+)?import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)[ \t]*;", re.M)
+    r"^[ \t]*(?:export[ \t]+|private[ \t]+)?import[ \t]+([A-Za-z_][A-Za-z0-9_.]*)"
+    r"([ \t]*:[ \t]*[A-Za-z_][A-Za-z0-9_]*)?[ \t]*;", re.M)
 
 LAYER_NAMES = {0: "L0 基础", 1: "L1 契约", 2: "L2 中层",
                3: "L3 中上层", 4: "L4 高层", 5: "L5 业务"}

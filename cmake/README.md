@@ -53,6 +53,7 @@ cmake --build --preset conan-debug --parallel
 | 文件类型 | 源码头部 | 归属规则 |
 |---|---|---|
 | 接口单元 `.cppm` | `export module gb.net.io;` | 模块名等于前缀或以「前缀.」开头 |
+| 分片接口单元 `.cppm` | `export module gb.net.io : http;` | 按主模块名（`:` 之前）归属，分片名不加进前缀 |
 | 实现单元 `.cpp` | `module gb.net.io;` | 同上 |
 | 非模块源文件 | 无模块声明（如服务 `main.cpp`） | 必须显式列在 `SOURCES` 或 `add_executable` 中 |
 
@@ -73,6 +74,10 @@ gb_add_server(db)
   可执行目标只含 `main.cpp` 并 `conan_link_libraries(... PRIVATE)`。
 - 新增文件/模块**不需要改 CMakeLists**：`GLOB_RECURSE CONFIGURE_DEPENDS` 会在下次构建时
   自动重跑 configure 并把新文件纳入对应 target。
+- **模块分片（partition）**：同一模块的多个 `.cppm` 可以拆成 `export module <主模块> : <分片>;`
+  （例如 `gb.base.misc : atomic`、`gb.runtime.worker : thread_pool`）。分片文件与主接口单元
+  `export module <主模块>;` 一起进入同一个 target 的 `CXX_MODULES` 文件集；`gb_module_of_file`
+  会截掉 `: <分片>` 后按主模块名归属，因此分片文件名不需要带前缀，也不需要改 CMakeLists。
 - configure 收尾会校验：接口单元必须声明模块；每个模块文件必须恰好命中 1 个 target 前缀；
   `cpp_services` 下未声明模块的 `.cpp` 必须显式列入 target。不满足时 `FATAL_ERROR`
   并列出文件路径，不会静默漏编。
