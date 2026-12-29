@@ -25,6 +25,7 @@ module;
 #include <async_simple/coro/FutureAwaiter.h>
 #include <cstring>
 module gb.middleware.nats;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -49,10 +50,12 @@ void NatsManager::Publish(const std::string&       subject,
 
     auto payload = detail::BuildPayload(meta, data);
 
-    natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
+    // 业务层传入逻辑 subject（如 db.req），线上统一前置 <cluster>.；_INBOX 原样透传。
+    const std::string wire_subject = gb::config::ClusterSubject(subject);
+    natsStatus s = detail::PublishMessage(conn_, wire_subject, {}, payload);
 
     if (s != NATS_OK)
-        gb::log::Error(std::source_location::current(), "[NatsManager] Publish '{}' failed: {}", subject,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Publish '{}' failed: {}", wire_subject,
                   natsStatus_GetText(s));
 }
 
@@ -76,10 +79,11 @@ void NatsManager::Publish(const std::string&       subject,
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
     auto payload = detail::BuildPayload(meta, body);
 
-    natsStatus s = detail::PublishMessage(conn_, subject, {}, payload);
+    const std::string wire_subject = gb::config::ClusterSubject(subject);
+    natsStatus s = detail::PublishMessage(conn_, wire_subject, {}, payload);
 
     if (s != NATS_OK)
-        gb::log::Error(std::source_location::current(), "[NatsManager] Publish proto '{}' failed: {}", subject,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Publish proto '{}' failed: {}", wire_subject,
                   natsStatus_GetText(s));
 }
 
@@ -96,10 +100,12 @@ void NatsManager::Reply(const std::string&       reply_to,
     }
 
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
+    // reply_to 通常是 _INBOX（原样透传）；普通 subject 同样按逻辑名处理。
+    const std::string wire_reply = gb::config::ClusterSubject(reply_to);
+    natsStatus s = detail::PublishMessage(conn_, wire_reply, {}, payload);
 
     if (s != NATS_OK)
-        gb::log::Error(std::source_location::current(), "[NatsManager] Reply to '{}' failed: {}", reply_to,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Reply to '{}' failed: {}", wire_reply,
                   natsStatus_GetText(s));
 }
 
@@ -122,10 +128,11 @@ void NatsManager::Reply(const std::string&       reply_to,
     std::vector<uint8_t> body(proto_data.begin(), proto_data.end());
     auto payload = detail::BuildPayload(meta, body);
 
-    natsStatus s = detail::PublishMessage(conn_, reply_to, {}, payload);
+    const std::string wire_reply = gb::config::ClusterSubject(reply_to);
+    natsStatus s = detail::PublishMessage(conn_, wire_reply, {}, payload);
 
     if (s != NATS_OK)
-        gb::log::Error(std::source_location::current(), "[NatsManager] Reply proto to '{}' failed: {}", reply_to,
+        gb::log::Error(std::source_location::current(), "[NatsManager] Reply proto to '{}' failed: {}", wire_reply,
                   natsStatus_GetText(s));
 }
 

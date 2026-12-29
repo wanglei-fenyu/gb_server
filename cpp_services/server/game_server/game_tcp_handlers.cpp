@@ -218,7 +218,7 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
     }
 
     // 首次分配候选：按片 ID 固定取模选一台当前在线的 scene（etcd 快照）。
-    // 是否已登记、最终归属是谁，一律以 db 查 Redis gb:slices 的返回为准（无本地缓存）。
+    // 是否已登记、最终归属是谁，一律以 db 查 Redis <cluster>:slices 的返回为准（无本地缓存）。
     std::vector<gb::SceneCandidate> candidates;
     for (const auto& inst : deps_.scenes->Instances("scene"))
     {

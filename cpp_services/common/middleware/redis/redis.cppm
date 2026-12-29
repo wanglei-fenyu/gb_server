@@ -605,8 +605,8 @@ private:
 // ============================================================================
 // common/middleware/redis/slice_directory.h — 片归属契约（纯逻辑，无缓存）
 //
-// 归属表存在 Redis 单个 hash `gb:slices`：field 是十进制 slice_id，value 是
-// SliceRoute JSON。读写都只经 db 代理完成（game 发 gb.db.req / slice.resolve，
+// 归属表存在 Redis 单个 hash `<cluster>:slices`：field 是十进制 slice_id，value 是
+// SliceRoute JSON。读写都只经 db 代理完成（game 发逻辑主题 db.req / slice.resolve，
 // db 在一条 Lua 里 HSETNX 首次登记并直接返回权威归属），不再发 pub/sub 通知，
 // 也不在 game 侧维护本地快照——每次进场景/切图现查一次，见 server/db_server/scene_store.*。
 //
@@ -624,7 +624,7 @@ private:
 //     server/scene_server/slice_worker_table.h，不放在公共层。
 // ============================================================================
 
-/// 片归属记录（Redis hash gb:slices 某个 field 的值）。
+/// 片归属记录（Redis hash `<cluster>:slices` 某个 field 的值）。
 /// glaze 反射要求全局命名空间 + 外部链接，与 GbServiceInstance 一致。
 struct SliceRoute
 {
@@ -676,8 +676,8 @@ struct SceneCandidate
 class SliceDirectory
 {
 public:
-    /// 全部片归属共用的 Redis hash（db 侧经 SceneStore 读写）。
-    static constexpr const char* kHashKey = "gb:slices";
+    /// 全部片归属共用的 Redis hash 键：`<cluster>:slices`（db 侧经 SceneStore 读写）。
+    static std::string HashKey(const std::string& cluster);
 
     /// 十进制片 ID 作 hash field，日志与 redis-cli 里都直观可读。
     static std::string Field(uint64_t slice_id);

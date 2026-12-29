@@ -489,8 +489,9 @@ async_simple::coro::Lazy<EtcdResult<T>> EtcdManager::RunOpResult(
 // common/middleware/etcd/service_registry.h — 结构化服务注册与发现缓存
 //
 // etcd 键约定（与 Go 侧 internal/common/etcdclient/registry.go 共用同一契约）：
-//   /gb/services/<name>/<instance>            → ServiceInstance JSON（必有）
-//   /gb/groups/<group>/<name>/<instance>      → 同上（仅 game/gateway：group >= 0 时附加，便于按组发现）
+//   /<cluster>/services/<name>/<instance>            → ServiceInstance JSON（必有）
+//   /<cluster>/groups/<group>/<name>/<instance>      → 同上（仅 game/gateway：group >= 0 时附加，便于按组发现）
+// cluster 由单一环境变量 GB_CLUSTER 驱动（config.yml 的 cluster），Windows / Linux 各用各的命名空间。
 //   group 由进程启动参数 -g 指定（默认 1），不再从 config.yml groups 段读。
 // 注册值由 C++ / Go 共用：字段名/顺序与本结构一致，C++ glaze 与 Go encoding/json
 // 都写出全部 11 个字段（不省略空值），保证任一侧都能解码另一侧写出的值。
@@ -524,19 +525,21 @@ namespace gb
 
 using ServiceInstance = ::GbServiceInstance;
 
-constexpr const char* kServiceKeyPrefix = "/gb/services/";
-constexpr const char* kGroupKeyPrefix   = "/gb/groups/";
+/// 集群内服务主键前缀：/<cluster>/services/
+std::string ServiceKeyPrefix(const std::string& cluster);
+/// 集群内分组键前缀：/<cluster>/groups/
+std::string GroupKeyPrefix(const std::string& cluster);
 
-std::string ServiceKey(const std::string& service, int instance);
-/// 按服务发现全部实例（不限组）的 watch 前缀：/gb/services/<service>/
-std::string ServicePrefix(const std::string& service);
-std::string GroupKey(int group, const std::string& service, int instance);
-/// 按组发现某服务的 watch 前缀：/gb/groups/<group>/<service>/
-std::string GroupServicePrefix(int group, const std::string& service);
+std::string ServiceKey(const std::string& cluster, const std::string& service, int instance);
+/// 按服务发现全部实例（不限组）的 watch 前缀：/<cluster>/services/<service>/
+std::string ServicePrefix(const std::string& cluster, const std::string& service);
+std::string GroupKey(const std::string& cluster, int group, const std::string& service, int instance);
+/// 按组发现某服务的 watch 前缀：/<cluster>/groups/<group>/<service>/
+std::string GroupServicePrefix(const std::string& cluster, int group, const std::string& service);
 
 /// 本实例需要写入的键：主键必有，group >= 0 时附加组键；group < 0 表示未分组，
-/// 不写组键以免产生 /gb/groups/-1/... 脏键。与 Go InstanceKeys 语义一致。
-std::vector<std::string> RegistrationKeys(const ServiceInstance& inst);
+/// 不写组键以免产生 /<cluster>/groups/-1/... 脏键。与 Go InstanceKeys 语义一致。
+std::vector<std::string> RegistrationKeys(const std::string& cluster, const ServiceInstance& inst);
 
 bool EncodeServiceInstance(const ServiceInstance& in, std::string& out);
 bool DecodeServiceInstance(const std::string& json, ServiceInstance& out);
@@ -570,6 +573,8 @@ public:
     {
         std::string etcd_url;
         int         ttl_sec{10};
+        /// 集群标识（GB_CLUSTER）：决定注册键前缀 /<cluster>/...
+        std::string cluster;
     };
 
     ~ServiceRegistry();
@@ -593,6 +598,7 @@ private:
     bool        started_{false};
     int64_t     lease_id_{0};
     std::string etcd_url_;
+    std::string cluster_;
     ServiceInstance local_;
     std::shared_ptr<void> keepalive_;
 };

@@ -155,17 +155,17 @@ C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）、`LoadMongoC
 `service_registry.*` 与 Go 的 `internal/common/etcdclient/registry.go` 写同一份 `ServiceInstance` JSON：
 `service / app_type / instance / group / tcp_addr / http_addr / admin_addr / load / capacity / weight`，全部字段都写，空值不省略，双方都能解码对方的值。
 
-- 主键 `/gb/services/<name>/<instance>` 必写；`group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；未分组（`group < 0`）不写组键。
+- 主键 `/<cluster>/services/<name>/<instance>` 必写；`group >= 0` 时附加 `/<cluster>/groups/<group>/<name>/<instance>`；未分组（`group < 0`）不写组键。
 - `game` 和 `gateway` 才参与分组：`group` 来自启动参数 `-g`（默认 1，scene 与 Go 服务固定 -1）；`weight` 来自 `-w`，只有 game 填（其他服务填 0），db 把在线 game 的 `weight` 按组相加实时聚合组权重；`load` 目前只有 game 上报，`capacity` 只有 game 填 `capacity_per_game`。
 - 地址一律 `<advertise_ip>:<port>`，不带 scheme；`service_types.kinds` 没声明的端点写空串。
 - Go 没有独立 admin 端口，`admin_addr` 与 `http_addr` 相同。
 - 如果 etcd 里还看到旧的 `http://...` 字符串值，说明跑的是旧 Go 编译产物，重新 `go build` 即可。
 
-片归属表**不在 etcd**，放 Redis hash `gb:slices`（field=十进制 slice_id，value=`SliceRoute` JSON），
-读写统一由 db 的 `server/db_server/scene_store.*` 代理：game 进场景时发 `gb.db.req`（`slice.resolve`），
+片归属表**不在 etcd**，放 Redis hash `<cluster>:slices`（field=十进制 slice_id，value=`SliceRoute` JSON），
+读写统一由 db 的 `server/db_server/scene_store.*` 代理：game 进场景时发 `db.req`（`slice.resolve`），
 db 在一条 Lua 里 `HGET` 命中即返回、未命中则 `HSETNX` 首次登记并直接返回权威归属；
 **不走 pub/sub 通知、game 侧不缓存本地快照**，每次需要时现查一次（玩家当前位置同理由 db 代理：
-`player_scene:<player_id>` → `PlayerScene` JSON，进入/切图成功后覆盖写，离开/离线按 `scene_instance + slice_id`
+`<cluster>:player_scene:<player_id>` → `PlayerScene` JSON，进入/切图成功后覆盖写，离开/离线按 `scene_instance + slice_id`
 条件删，长 TTL 只作删除丢失兜底，见 `scene_store.*` 与 db 服务说明）。
 `slice_directory.*` 仅保留跨服务共用的纯逻辑（片 ID 位域、field 编解码、JSON、候选取模，不碰网络、可单测）。
 归属是不容丢的业务状态，**Redis 需开启 AOF（`appendonly yes`）**；客户端拿 game 下发的 `kcp_addr` 直连

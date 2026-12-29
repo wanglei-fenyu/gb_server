@@ -92,7 +92,7 @@ void PostReplyToWorker(size_t worker_index,
         gb::log::Warn(std::source_location::current(), "SceneHandlers: reply post failed worker={}", worker_index);
 }
 
-/// 通知 db 覆盖写 / 条件删除玩家场景位置（Redis player_scene:<player_id>）。
+/// 通知 db 覆盖写 / 条件删除玩家场景位置（Redis <cluster>:player_scene:<player_id>）。
 /// 发布不等回包：位置写入失败有长 TTL 与下次进入覆盖兜底，不阻塞场景回包路径。
 void PublishScenePresence(uint32_t msg_type, uint64_t player_id, uint64_t slice_id,
                           int scene_instance, const std::string& kcp_addr)
@@ -146,7 +146,7 @@ void PerformEnter(const gb::metrics::SceneMetrics& metrics,
         player_id, owner_worker,
         [owner_worker, player_id, scene_id, session, sequence, scene_instance,
          kcp_addr = kcp_addr]() {
-            // 进入成功：覆盖写玩家场景位置（player_scene:<player_id>）
+            // 进入成功：覆盖写玩家场景位置（<cluster>:player_scene:<player_id>）
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
                                  player_id, scene_id, scene_instance, kcp_addr);
             PostReplyToWorker(owner_worker, session, 0, "entered", player_id, scene_id,
@@ -273,7 +273,7 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
              player_id, left_scene, shard->ShardIndex(), reason);
 }
 
-// ── 跨实例切图（NATS 定向 gb.scene.switch.<本实例号>）──────────────────────
+// ── 跨实例切图（NATS 定向 scene.switch.<本实例号>）──────────────────────
 // 帧格式与客户端直连完全一致（Meta + SceneClientMessage），回包统一 SceneReply：
 //   op=enter → 把玩家迁入指定片；op=leave → 把玩家从当前片移出并解绑实体路由。
 // 发布方按目标 scene 实例号定向发，因此只有被点名的实例会处理，
@@ -448,9 +448,9 @@ void SceneHandlers::Register()
                  offline_subject, shard_index_, shard_count_);
     }
 
-    // 跨实例切图定向通道：各 scene 实例只订阅自己的 gb.scene.switch.<id>，
+    // 跨实例切图定向通道：各 scene 实例只订阅自己的 scene.switch.<id>，
     // queue 传空串走 Subscribe（不带队列组），所以发布方点名哪个实例就只有哪个处理。
-    // 与 gb.scene.switch（任意层）、离线组广播是互不重叠的地址空间。
+    // 与 scene.switch（任意层）、离线组广播是互不重叠的地址空间。
     const std::string switch_subject = gb::nats::Instance(
         "scene", "switch", gb::config::ConfigLoader::Instance()->InstanceId());
     if (!switch_subject.empty())

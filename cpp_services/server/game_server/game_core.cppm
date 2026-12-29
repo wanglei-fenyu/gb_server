@@ -247,7 +247,7 @@ std::string PlayerLoginSubject(int group, int instance);
 // ============================================================================
 // server/game_server/game_player_data.h — 玩家业务数据（MongoDB player_data）
 //
-// 数据落在固定库 gb_game 的 player_data 集合（配置里不写库名/集合名，
+// 数据落在 MongoDB 库 `<cluster>_game` 的 player_data 集合（集群隔离；配置里不写库名/集合名，
 // 由业务代码定义）；文档以 player_id（十进制字符串，避免雪花 ID 超 int64
 // 丢精度）为唯一索引，字段：player_id / level / exp / created_at / updated_at。
 // 集合与索引在 game 启动时 EnsurePlayerDataSchema 创建（不存在则创建）。
@@ -256,8 +256,10 @@ std::string PlayerLoginSubject(int group, int instance);
 namespace gb::game
 {
 
-inline constexpr const char* kPlayerDataDb         = "gb_game";
 inline constexpr const char* kPlayerDataCollection = "player_data";
+
+/// 玩家数据所在 MongoDB 库名：`<cluster>_game`（由 GB_CLUSTER 派生）。
+std::string PlayerDataDb();
 
 struct PlayerData
 {

@@ -56,6 +56,11 @@ bool SliceId::IsKnownType(uint32_t type)
            type <= static_cast<uint32_t>(SliceType::Match);
 }
 
+std::string SliceDirectory::HashKey(const std::string& cluster)
+{
+    return cluster + ":slices";
+}
+
 std::string SliceDirectory::Field(uint64_t slice_id)
 {
     return std::to_string(slice_id);

@@ -310,7 +310,7 @@ void ClosePgConnection();
 ///   mongo.IsConnected() → boolean
 ///
 ///   -- 库名由业务代码自行定义（配置里不写库名/集合名）：
-///   mongo.Use("gb_game")               -- 设置当前 Worker 的默认库，返回 bool
+///   mongo.Use("<cluster>_game")               -- 设置当前 Worker 的默认库，返回 bool
 ///   mongo.Database()                   -- 当前默认库，未设置返回 nil
 ///   local h = mongo.Db("activity")     -- 绑定库的句柄，不受 mongo.Use 影响
 ///

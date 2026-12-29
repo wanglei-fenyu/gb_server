@@ -13,6 +13,7 @@ module;
 #include <mutex>
 #include <set>
 module gb.server.db.core;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -112,7 +113,7 @@ void AuthService::Register(const std::string& username, const std::string& passw
                                 if (cb) cb(RegisterResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0});
                                 return;
                             }
-                            conn->AsyncSet("gateway:" + username, gateway,
+                            conn->AsyncSet(gb::config::ClusterScoped("gateway:" + username), gateway,
                                 [cb, pid](RedisError e) {
                                     if (e)
                                     {
@@ -234,7 +235,7 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
         if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
         return;
     }
-    conn->AsyncGet("gateway:" + username,
+    conn->AsyncGet(gb::config::ClusterScoped("gateway:" + username),
         [this, username, player_id, cb](RedisError err, std::string gateway) {
             if (err)
             {
@@ -264,7 +265,7 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
                 return;
             }
             const int64_t ttl = session_ttl_sec_;
-            c->AsyncSetEx("session:" + token_hash, username, ttl,
+            c->AsyncSetEx(gb::config::ClusterScoped("session:" + token_hash), username, ttl,
                 [this, username, player_id, cb, token, token_hash, gateway, ttl](RedisError e) {
                     if (e)
                     {
@@ -277,7 +278,7 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
                         if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
                         return;
                     }
-                    c2->AsyncSetEx("session_user:" + username, token_hash, ttl,
+                    c2->AsyncSetEx(gb::config::ClusterScoped("session_user:" + username), token_hash, ttl,
                         [this, cb, token, gateway, ttl, player_id](RedisError e2) {
                             if (e2)
                             {

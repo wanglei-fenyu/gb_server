@@ -35,8 +35,8 @@ export {
 // ============================================================================
 // server/game_server/slice_resolver.h — 片归属解析接口
 //
-// 纯业务编排（GameTcpHandlers）只依赖本接口；具体经 gb.db.req / slice.resolve
-// 让 db 读写 Redis gb:slices 的实现放在 game_nats_client（NatsSliceResolver）。
+// 纯业务编排（GameTcpHandlers）只依赖本接口；具体经 db.req / slice.resolve
+// 让 db 读写 Redis <cluster>:slices 的实现放在 game_nats_client（NatsSliceResolver）。
 // 不做本地快照、不订 pub/sub：每次进入场景现查一次权威归属。
 // ============================================================================
 
@@ -126,14 +126,14 @@ private:
     std::shared_ptr<gb::ServiceDirectory> directory_;
 };
 
-/// 向 db 的 gb.db.req（MT_Player_Load） 请求玩家数据。
+/// 向 db 的 db.req（MT_Player_Load） 请求玩家数据。
 class NatsPlayerLoader : public IPlayerLoader
 {
 public:
     void Load(uint64_t player_id, const std::string& username, Done done) override;
 };
 
-/// 向 db 的 gb.db.req（MT_Route_Set） 写共享花名册。
+/// 向 db 的 db.req（MT_Route_Set） 写共享花名册。
 class NatsRouteReporter : public IRouteReporter
 {
 public:
@@ -145,7 +145,7 @@ private:
     std::string game_subject_;
 };
 
-/// 经 gb.db.req / MT_Slice_Resolve 让 db 解析（必要时首次登记）片归属。
+/// 经 db.req / MT_Slice_Resolve 让 db 解析（必要时首次登记）片归属。
 class NatsSliceResolver : public ISliceResolver
 {
 public:
@@ -199,7 +199,7 @@ public:
     {
         std::shared_ptr<PlayerTable>            players;
         std::shared_ptr<gb::net::MessageCatalog> catalog;
-        /// 片归属解析（经 db 查 Redis gb:slices）与在线 scene 实例目录（etcd）。
+        /// 片归属解析（经 db 查 Redis <cluster>:slices）与在线 scene 实例目录（etcd）。
         std::shared_ptr<ISliceResolver>          resolver;
         std::shared_ptr<gb::ServiceDirectory>    scenes;
         /// 玩家业务数据存储（MongoDB player_data）；未注入/未初始化时回错误。
@@ -302,12 +302,12 @@ private:
 // 不含业务规则，规则在 game_login_service / game_state / game_*_handlers。
 //
 // 一次登录的模块链路（按 player_id % N 落到同一分片）：
-//   login(Go) --NATS gb.game.<g>.<i>.player.login--> 分片 GameNatsHandlers
+//   login(Go) --NATS game.<g>.<i>.player.login--> 分片 GameNatsHandlers
 //      -> GameLoginService
-//         -> NatsPlayerLoader   (gb.db.req / MT_Player_Load)
+//         -> NatsPlayerLoader   (db.req / MT_Player_Load)
 //         -> PlayerTable         (本分片玩家)
 //         -> GateSelector        (同组 gate)
-//         -> NatsRouteReporter   (gb.db.req / MT_Route_Set，db 写花名册)
+//         -> NatsRouteReporter   (db.req / MT_Route_Set，db 写花名册)
 //   gate --TCP 专线--> 分片 GameTcpHandlers -> EchoMessage 原路回包
 //   shard 0 GameWorkerLogic.OnTick -> EtcdLoadReporter (汇总全部分片负载给 route.pick)
 // ============================================================================
@@ -334,9 +334,9 @@ private:
     std::shared_ptr<gb::game::EtcdLoadReporter> load_reporter_;
     /// 同组 gateway 的 etcd 发现目录（shard 0 Worker 启动 watch，登录时实时读取）
     std::shared_ptr<gb::ServiceDirectory>      gate_directory_;
-    /// 在线 scene 实例目录 /gb/services/scene/（读 kcp_addr 选片候选）
+    /// 在线 scene 实例目录 /<cluster>/services/scene/（读 kcp_addr 选片候选）
     std::shared_ptr<gb::ServiceDirectory>      scene_directory_;
-    /// 片归属解析（经 db 查 Redis gb:slices，不做本地快照 / 不订 pub/sub）
+    /// 片归属解析（经 db 查 Redis <cluster>:slices，不做本地快照 / 不订 pub/sub）
     std::shared_ptr<gb::game::ISliceResolver>  slice_resolver_;
 };
 } // export

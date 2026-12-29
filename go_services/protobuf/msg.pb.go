@@ -736,8 +736,8 @@ func (x *RouteReply) GetSubject() string {
 	return ""
 }
 
-// ---- 场景片归属与玩家场景位置（game/scene -> db，gb.db.req）----
-// 片归属 hash gb:slices：field=slice_id，value=SliceRoute JSON。
+// ---- 场景片归属与玩家场景位置（game/scene -> db，db.req）----
+// 片归属 hash <cluster>:slices：field=slice_id，value=SliceRoute JSON。
 // 首次进入时 game 带候选 scene 请求解析，db 在一条 Lua 里 HGET/HSETNX 直接返回权威归属，
 // 不再发 pub/sub 通知（调用方每次需要时现查，不做本地快照）。
 type SliceResolveReq struct {
@@ -892,7 +892,7 @@ func (x *SliceResolveResp) GetEpoch() uint64 {
 	return 0
 }
 
-// 玩家场景位置 player_scene:<player_id>：覆盖写玩家当前所在 scene 与片，
+// 玩家场景位置 <cluster>:player_scene:<player_id>：覆盖写玩家当前所在 scene 与片，
 // 进/切场景成功后写，离开/离线按 scene_instance + slice_id 条件删。
 type ScenePresenceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1211,7 +1211,7 @@ func (x *PlayerLoginResp) GetEpoch() uint64 {
 // reason: connection_closed / heartbeat_timeout / idle_timeout
 //
 //	gate -> 同组 game：TCP 专线，按 player_id 落到同一分片并移出 PlayerTable
-//	gate -> 同组 scene：NATS 组广播 gb.scene.<group>.broadcast.player.offline
+//	gate -> 同组 scene：NATS 组广播 scene.<group>.broadcast.player.offline
 //	                   （只有实际托管该玩家场景的 Worker 会清理，其他忽略）
 type PlayerOfflineNotify struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

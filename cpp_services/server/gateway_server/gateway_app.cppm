@@ -40,7 +40,7 @@ export {
 // server/gateway_server/game_link_manager.h — gate → 同组 game 的 TCP 专线管理
 //
 // 链路表不读静态端口表：由 GameDiscovery 从 etcd 发现同组 game 实例并 watch
-// 变化（/gb/groups/<group>/game/<instance> → ServiceInstance JSON 的 tcp_addr），
+// 变化（/<cluster>/groups/<group>/game/<instance> → ServiceInstance JSON 的 tcp_addr），
 // 调 Sync() 动态增删 / 地址变化重连；一条 gate 只连同组的 game 实例（跨组拒绝）。
 // 复用现有 gb::Client + NetworkManager 派发：game 的回包走和客户端消息
 // 同一套 Listen/Dispatch，避免另起一套协议栈。
@@ -204,7 +204,7 @@ struct GatewayShard
 // server/gateway_server/game_discovery.h — etcd 发现同组 game 并同步链路表
 //
 // 数据来源：每个 game 启动时由 ServerApp::BootstrapServices 注册到 etcd 的组键
-//   /gb/groups/<group>/game/<instance> → ServiceInstance JSON（tcp_addr 为业务端口）
+//   /<cluster>/groups/<group>/game/<instance> → ServiceInstance JSON（tcp_addr 为业务端口）
 // 流程：Start() 先 watch 前缀，再 ls 一次补齐存量实例（保证不漏事件），
 // 之后 PUT / DELETE 增量都经过 RegistryCache 合入，再 Sync 到 GameLinkManager。
 // 线程模型：Start / Stop 与所有回调必须在同一 Worker 线程（gateway shard 0），
@@ -298,10 +298,10 @@ private:
 //
 // 客户端消息链路：
 //   client --TCP--> GatewayHandlers（按玩家 hash 落到所属分片 Worker）
-//      -> SessionTable（本片玩家的本地热缓存；首包经 gb.db.req（MT_Route_Get） 校验同组）
+//      -> SessionTable（本片玩家的本地热缓存；首包经 db.req（MT_Route_Get） 校验同组）
 //      -> ForwardRouter（黑名单 → 按编号查清单 → 会话绑定）
 //      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享；链路表由 GameDiscovery
-//         从 etcd /gb/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）
+//         从 etcd /<cluster>/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）
 //   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable
 //      -> 校验回包来源 game 专线与绑定实例一致 -> 原客户端会话
 //   mail/chat 段位 -> NatsManager 旁路

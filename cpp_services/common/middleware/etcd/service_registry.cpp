@@ -37,35 +37,45 @@ import gb.net.base;
 namespace gb
 {
 
-std::string ServiceKey(const std::string& service, int instance)
+std::string ServiceKeyPrefix(const std::string& cluster)
 {
-    return std::string(kServiceKeyPrefix) + service + "/" + std::to_string(instance);
+    return "/" + cluster + "/services/";
 }
 
-std::string ServicePrefix(const std::string& service)
+std::string GroupKeyPrefix(const std::string& cluster)
 {
-    return std::string(kServiceKeyPrefix) + service + "/";
+    return "/" + cluster + "/groups/";
 }
 
-std::string GroupKey(int group, const std::string& service, int instance)
+std::string ServiceKey(const std::string& cluster, const std::string& service, int instance)
 {
-    return std::string(kGroupKeyPrefix) + std::to_string(group) + "/" +
+    return ServiceKeyPrefix(cluster) + service + "/" + std::to_string(instance);
+}
+
+std::string ServicePrefix(const std::string& cluster, const std::string& service)
+{
+    return ServiceKeyPrefix(cluster) + service + "/";
+}
+
+std::string GroupKey(const std::string& cluster, int group, const std::string& service, int instance)
+{
+    return GroupKeyPrefix(cluster) + std::to_string(group) + "/" +
            service + "/" + std::to_string(instance);
 }
 
-std::string GroupServicePrefix(int group, const std::string& service)
+std::string GroupServicePrefix(const std::string& cluster, int group, const std::string& service)
 {
-    return std::string(kGroupKeyPrefix) + std::to_string(group) + "/" +
+    return GroupKeyPrefix(cluster) + std::to_string(group) + "/" +
            service + "/";
 }
 
-std::vector<std::string> RegistrationKeys(const ServiceInstance& inst)
+std::vector<std::string> RegistrationKeys(const std::string& cluster, const ServiceInstance& inst)
 {
     std::vector<std::string> keys;
     keys.reserve(2);
-    keys.push_back(ServiceKey(inst.service, inst.instance));
+    keys.push_back(ServiceKey(cluster, inst.service, inst.instance));
     if (inst.group >= 0)
-        keys.push_back(GroupKey(inst.group, inst.service, inst.instance));
+        keys.push_back(GroupKey(cluster, inst.group, inst.service, inst.instance));
     return keys;
 }
 
@@ -163,6 +173,11 @@ bool ServiceRegistry::Start(const Options& opts, std::string& err)
         err = "service_registry: ttl_sec 非法";
         return false;
     }
+    if (opts.cluster.empty())
+    {
+        err = "service_registry: cluster 为空（应由 GB_CLUSTER / config.yml cluster 提供）";
+        return false;
+    }
     auto* mgr = EtcdManager::Instance();
     if (const int rc = mgr->Connect(opts.etcd_url); rc != 0)
     {
@@ -170,6 +185,7 @@ bool ServiceRegistry::Start(const Options& opts, std::string& err)
         return false;
     }
     etcd_url_ = opts.etcd_url;
+    cluster_  = opts.cluster;
     started_  = true;
 
     // 回调在发起调用的 Worker 帧循环执行，故此处只发起、不阻塞等待。
@@ -232,7 +248,7 @@ bool ServiceRegistry::WriteKeys(std::string& err)
         return false;
     }
     auto* mgr = EtcdManager::Instance();
-    for (const std::string& key : RegistrationKeys(local_))
+    for (const std::string& key : RegistrationKeys(cluster_, local_))
     {
         mgr->AsyncPut(key, value, lease_id_, [key](int code) {
             if (code != 0)
@@ -256,6 +272,7 @@ void ServiceRegistry::Stop()
     }
     keepalive_.reset();
     started_ = false;
+    cluster_.clear();
     local_   = ServiceInstance{};
 }
 

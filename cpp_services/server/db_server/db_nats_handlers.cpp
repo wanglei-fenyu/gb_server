@@ -113,7 +113,7 @@ uint64_t ScenePresenceReqKey(const gb::Meta& meta, const std::vector<uint8_t>& d
     return meta.user_unique_id;
 }
 
-/// gb.db.req 汇聚了 db 的全部请求编号：按 meta.type 选用对应的身份补全器，
+/// db.req 汇聚了 db 的全部请求编号：按 meta.type 选用对应的身份补全器，
 /// 保证未填 meta.user_unique_id 的老消息（如 Go login 的注册/登录）也能按同一玩家分片。
 uint64_t DbRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
 {
@@ -173,11 +173,11 @@ void FillRouteReply(RouteReply& r, const PlayerRoute& route)
 
 void DbNatsHandlers::Register()
 {
-    // db 的账号/花名册都在外部 PG/Redis：全部请求统一走 gb.db.req + 队列组 db-svc
+    // db 的账号/花名册都在外部 PG/Redis：全部请求统一走 db.req + 队列组 db-svc
     // （一条请求只被其中一个 db 进程处理）；按 meta.type 分发到 7 个业务回调，
     // 由 Router 按 body/meta 里的 player_id 选中逻辑 Worker，同一玩家的
     // register/login/load/route.* 始终落在同一片。
-    // 另有一条定向通道 gb.db.req.<本实例号>：不带队列组，只有本进程收到，
+    // 另有一条定向通道 db.req.<本实例号>：不带队列组，只有本进程收到，
     // 供运维/灰度单独给某个 db 实例发消息，与任意层是不重叠的两段地址空间。
     // 两条订阅都通过 RegisterShardTypeHandler 登记，ActivateSharded 统一激活，
     // 消息到了走同一套 Router + 按 type 查回调的分发骨架。

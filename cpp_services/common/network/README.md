@@ -15,7 +15,7 @@
 | `http/` | 同目录另一份手册：[http/README.md](http/README.md) |
 
 **边界**：本层只放通用的收发与路由机制。业务领域的数据契约按载体归位，
-例如 etcd 上的 `/gb/slices/` 片归属契约与快照在 [middleware/etcd](../middleware/README.md)，
+例如 Redis 上的 `<cluster>:slices` 片归属契约与快照在 [middleware/etcd](../middleware/README.md)，
 scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `cpp_services/server/scene_server/slice_worker_table.*`，
 都不放进 `network/router/`。
 

@@ -152,6 +152,7 @@ void DefaultServerAssembly::OnServicesReady(ServerApp& app)
     gb::ServiceRegistry::Options opts;
     opts.etcd_url = etcd_url;
     opts.ttl_sec  = 10;
+    opts.cluster  = gb::config::ClusterName();
     if (!registry_.Start(opts, err))
     {
         gb::log::Warn(std::source_location::current(), "ServerApp: {}", err);

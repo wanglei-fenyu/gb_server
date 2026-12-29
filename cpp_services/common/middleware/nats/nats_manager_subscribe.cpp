@@ -22,6 +22,7 @@ module;
 #include <async_simple/coro/FutureAwaiter.h>
 #include <cstring>
 module gb.middleware.nats;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -79,26 +80,30 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
     ctx->worker_index = wi;
     ctx->sub_id       = sub_id;
 
+    // 逻辑 subject / queue → wire 形态：<cluster>.<subject>、<cluster>-<queue>
+    const std::string wire_subject = gb::config::ClusterSubject(subject);
+    const std::string wire_queue   = gb::config::ClusterQueue(queue);
+
     natsSubscription* nats_sub = nullptr;
     natsStatus s = NATS_OK;
-    if (queue.empty())
+    if (wire_queue.empty())
     {
         s = natsConnection_Subscribe(
-            &nats_sub, conn_, subject.c_str(),
+            &nats_sub, conn_, wire_subject.c_str(),
             &NatsManager::OnNatsSubMsg, ctx.get());
     }
     else
     {
         s = natsConnection_QueueSubscribe(
-            &nats_sub, conn_, subject.c_str(), queue.c_str(),
+            &nats_sub, conn_, wire_subject.c_str(), wire_queue.c_str(),
             &NatsManager::OnNatsSubMsg, ctx.get());
     }
 
     if (s != NATS_OK)
     {
         gb::log::Error(std::source_location::current(), "[NatsManager] {} '{}'{} failed: {}",
-                  queue.empty() ? "Subscribe" : "QueueSubscribe", subject,
-                  queue.empty() ? "" : " (queue=" + queue + ")",
+                  wire_queue.empty() ? "Subscribe" : "QueueSubscribe", wire_subject,
+                  wire_queue.empty() ? "" : " (queue=" + wire_queue + ")",
                   natsStatus_GetText(s));
         tlsNats().subs.erase(sub_id);
         return;
@@ -110,11 +115,11 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
         sub_ctxs_.push_back(std::move(ctx));
     }
 
-    if (queue.empty())
-        gb::log::Info(std::source_location::current(), "[NatsManager] subscribed to '{}' (worker {})", subject, wi);
+    if (wire_queue.empty())
+        gb::log::Info(std::source_location::current(), "[NatsManager] subscribed to '{}' (worker {})", wire_subject, wi);
     else
         gb::log::Info(std::source_location::current(), "[NatsManager] queue-subscribed to '{}' queue='{}' (worker {})",
-                 subject, queue, wi);
+                 wire_subject, wire_queue, wi);
 }
 
 }

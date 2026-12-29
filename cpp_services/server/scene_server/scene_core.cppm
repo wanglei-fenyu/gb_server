@@ -120,9 +120,9 @@ private:
 // 不属于 common 的公共通用层 / 中间件接入层。
 //
 // 两层归属，职责严格分开（与 worker/sharding.h 的「线程槽位 shard」也区分）：
-//   ① 实例层（跨进程全局）：/gb/slices/<slice_id> → scene 实例 + KCP 地址，
+//   ① 实例层（跨进程全局）：Redis hash <cluster>:slices 的 field slice_id → scene 实例 + KCP 地址，
 //      由 game 查表后把直连地址下发给客户端（见 middleware/redis/slice_directory.h、
-//      db 的 scene_store（Redis hash gb:slices）；片到 scene 实例的归属也存在那里。
+//      db 的 scene_store（Redis hash <cluster>:slices）；片到 scene 实例的归属也存在那里。
 //   ② Worker 层（scene 进程内全局）：slice_id → worker_index，就是本表。
 //      客户端直连到某台 scene 后，进程内所有逻辑 Worker 共享这张表，
 //      决定该片托管在哪个 Worker 上，供实体路由使用。

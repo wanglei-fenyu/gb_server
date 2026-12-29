@@ -55,11 +55,12 @@ int GameApp::OnServerInit()
 
     const std::string game_subject = gb::config::RuntimeConfig::GameSubject(group, instance);
     // 同组 gateway 走 etcd 发现：shard 0 在 OnStartup 建立 watch，登录时实时读快照。
+    const std::string cluster = gb::config::ClusterName();
     gate_directory_ = std::make_shared<gb::ServiceDirectory>(
-        gb::GroupServicePrefix(group, "gateway"));
+        gb::GroupServicePrefix(cluster, group, "gateway"));
     // 在线 scene 实例（含 kcp_addr）走 etcd 服务发现；片归属每次进场景经 db 查 Redis
-    // gb:slices（无本地快照、无 pub/sub），拿到权威归属后把 KCP 直连地址回给客户端。
-    scene_directory_ = std::make_shared<gb::ServiceDirectory>(gb::ServicePrefix("scene"));
+    // <cluster>:slices（无本地快照、无 pub/sub），拿到权威归属后把 KCP 直连地址回给客户端。
+    scene_directory_ = std::make_shared<gb::ServiceDirectory>(gb::ServicePrefix(cluster, "scene"));
     slice_resolver_  = std::make_shared<gb::game::NatsSliceResolver>();
     auto gate_directory = std::make_shared<gb::game::EtcdGatewayDirectory>(group, gate_directory_);
     const size_t shard_count = WorkerShardCount();
@@ -109,7 +110,7 @@ int GameApp::OnServerInit()
             gb::log::Error(std::source_location::current(), "GameApp: ensure player_data schema failed: {}", err);
         else
             gb::log::Info(std::source_location::current(), "GameApp: player_data schema ready (db={} coll={} index=player_id)",
-                     gb::game::kPlayerDataDb, gb::game::kPlayerDataCollection);
+                     gb::game::PlayerDataDb(), gb::game::kPlayerDataCollection);
     }
     else
     {

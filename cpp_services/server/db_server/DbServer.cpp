@@ -114,7 +114,7 @@ bool LoadSessionConfig(int64_t& ttl_sec, std::string& err)
 }
 
 /// 从 config.yml 的 pgsql: 段加载并校验 PG 配置。
-/// database 现在是维护库（建库用），业务库由 SQL 目录决定；schema 用于环境隔离。
+/// database 是维护库（建库用），业务库由 SQL 目录决定；schema 统一取集群名 cluster（GB_CLUSTER）。
 bool LoadDbConfig(gb::DbConfig& cfg, std::string& schema, std::string& sql_dir,
                   std::string& err)
 {
@@ -183,11 +183,13 @@ bool LoadDbConfig(gb::DbConfig& cfg, std::string& schema, std::string& sql_dir,
         return false;
     if (pool > 0)
         cfg.pool_size = static_cast<size_t>(pool);
-    schema = text("pgsql.schema");
+    // PG schema 统一取集群名（cluster = GB_CLUSTER），Windows / Linux 各用各的 schema；
+    // cluster 加载期已校验（^[a-z][a-z0-9_]{0,30}$），天然满足 PG 标识符规则。
+    schema = loader->Cluster();
     if (!gb::db::PgCatalog::IsValidIdentifier(schema))
     {
-        err = "config.yml: pgsql.schema 非法: \"" + schema +
-              "\"（应为 ^[a-z_][a-z0-9_]*$ 且 <=63 字符，如 dev/test/prod）";
+        err = "cluster 非法: \"" + schema +
+              "\"（PG schema 需满足 ^[a-z_][a-z0-9_]*$ 且 <=63 字符，如 win_dev/linux_dev）";
         return false;
     }
     sql_dir = text("pgsql.sql_dir");
@@ -284,12 +286,13 @@ int DbServer::OnServerInit()
     // ---- 业务模块：账号/会话/花名册走共享 PG/Redis；RouteTable 按分片独立 ----
     runtime_cfg_ = std::make_shared<gb::config::RuntimeConfig>(Runtime());
     picker_      = std::make_shared<gb::PlayerPicker>();
-    // 跨服务发现（/gb/services/ 全量主键，组键在 /gb/groups/ 由各服务另行复用）：
+    // 跨服务发现（/<cluster>/services/ 全量主键，组键在 /<cluster>/groups/ 由各服务另行复用）：
     //   - 组权重不再读 config.yml 的 groups：由 DynamicGroupRing 从在线 game 的 -w 汇总
     //   - route.pick 的 game 候选按 etcd 快照实时变化（实例上下线 / 负载）
     //   - HTTP /api/login、/api/session/verify 返回的 gateway 地址同样实时读快照
     // 改实例 / 增减组 / 调整权重都无需重启 db。
-    service_directory_ = std::make_shared<gb::ServiceDirectory>(gb::kServiceKeyPrefix);
+    service_directory_ = std::make_shared<gb::ServiceDirectory>(
+        gb::ServiceKeyPrefix(gb::config::ClusterName()));
     group_ring_        = std::make_shared<gb::db::DynamicGroupRing>(
         picker_, service_directory_, runtime_cfg_->virtual_nodes);
     gateway_directory_ =
@@ -299,10 +302,14 @@ int DbServer::OnServerInit()
         session_ttl_sec_, gb::config::ConfigLoader::Instance()->InstanceId(),
         auth_metrics_);
     gb::db::RouteOptions ropts;
-    ropts.key_prefix = runtime_cfg_->player_route.key_prefix;
+    // Redis 键统一按集群隔离：<cluster>:player_route:<player_id>
+    ropts.key_prefix = gb::config::ClusterScoped("player_route:");
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
     route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_.get(), ropts);
     gb::db::SceneStoreOptions sopts;
+    // 片归属：<cluster>:slices；玩家场景位置：<cluster>:player_scene:<player_id>
+    sopts.slice_hash_key  = gb::SliceDirectory::HashKey(gb::config::ClusterName());
+    sopts.presence_prefix = gb::config::ClusterScoped("player_scene:");
     sopts.ttl_sec = runtime_cfg_->player_route.ttl_sec; // 与玩家路由同档长 TTL（默认 7 天兜底）
     scene_store_ = std::make_shared<gb::db::SceneStore>(redis_pool_.get(), sopts);
     const size_t shard_count = WorkerShardCount();
@@ -542,7 +549,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
         return;
     }
     const std::string token_hash = gb::security::HashSessionToken(token);
-    conn->AsyncGet("session:" + token_hash,
+    conn->AsyncGet(gb::config::ClusterScoped("session:" + token_hash),
         [this, res, token_hash](RedisError err, std::string username) {
             if (err)
             {
@@ -565,7 +572,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                          ApiResponse{1, "internal error"});
                 return;
             }
-            conn->AsyncGet("session_user:" + username,
+            conn->AsyncGet(gb::config::ClusterScoped("session_user:" + username),
                 [this, res, username, token_hash](RedisError err, std::string active_hash) {
                     if (err)
                     {
@@ -590,7 +597,7 @@ void DbServer::HandleSessionVerify(const std::shared_ptr<HttpServer::Response>& 
                                  ApiResponse{1, "internal error"});
                         return;
                     }
-                    conn->AsyncGet("gateway:" + username,
+                    conn->AsyncGet(gb::config::ClusterScoped("gateway:" + username),
                         [this, res, username](RedisError err, std::string gateway) {
                             if (err)
                             {
@@ -663,7 +670,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
         return;
     }
     const std::string token_hash = gb::security::HashSessionToken(token);
-    conn->AsyncGet("session:" + token_hash,
+    conn->AsyncGet(gb::config::ClusterScoped("session:" + token_hash),
         [this, res, token_hash](RedisError err, std::string username) {
             if (err)
             {
@@ -685,7 +692,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                          ApiResponse{1, "internal error"});
                 return;
             }
-            conn->AsyncDel("session:" + token_hash,
+            conn->AsyncDel(gb::config::ClusterScoped("session:" + token_hash),
                 [this, res, username, token_hash](RedisError err, int64_t) {
                     if (err)
                     {
@@ -702,7 +709,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                                  ApiResponse{1, "internal error"});
                         return;
                     }
-                    conn->AsyncGet("session_user:" + username,
+                    conn->AsyncGet(gb::config::ClusterScoped("session_user:" + username),
                         [this, res, username, token_hash](RedisError err, std::string active_hash) {
                             if (err)
                             {
@@ -729,7 +736,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                                          ApiResponse{1, "internal error"});
                                 return;
                             }
-                            conn->AsyncDel("session_user:" + username,
+                            conn->AsyncDel(gb::config::ClusterScoped("session_user:" + username),
                                 [res](RedisError err, int64_t) {
                                     if (err)
                                     {

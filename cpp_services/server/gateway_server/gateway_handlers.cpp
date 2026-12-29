@@ -292,7 +292,7 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
     }
     metrics_.OnOfflineNotify("scene", scene_published ? "published" : "skipped");
 
-    // ③ db：删除玩家花名册路由（player_route:<player_id>）。带本次会话 epoch，
+    // ③ db：删除玩家花名册路由（<cluster>:player_route:<player_id>）。带本次会话 epoch，
     // db 侧只在库里仍是同一 epoch 时才删，避免延迟/重复的下线通知误删重登后的新路由。
     // 用发布（不等回包）：清理是异步尽力而为，丢了还有长 TTL 兜底，不能拖慢下线路径。
     bool route_published = false;

@@ -160,7 +160,7 @@ std::string InstancePrefix(const std::string& service, int group, int instance)
 {
     if (!IsValidService(service) || group <= 0 || instance <= 0)
         return {};
-    return "gb." + service + "." + std::to_string(group) + "." + std::to_string(instance);
+    return service + "." + std::to_string(group) + "." + std::to_string(instance);
 }
 
 std::string Fixed(const std::string& service, int group, int instance,
@@ -177,7 +177,7 @@ std::string Any(const std::string& service, const std::string& action)
     // IsValidTokenPath 已拒绝纯数字段，数字段位只能由结构构造器生成。
     if (!IsValidService(service) || !IsValidTokenPath(action))
         return {};
-    return "gb." + service + "." + action;
+    return service + "." + action;
 }
 
 std::string Instance(const std::string& service, const std::string& action, int instance)
@@ -185,42 +185,42 @@ std::string Instance(const std::string& service, const std::string& action, int 
     if (!IsValidService(service) || !IsValidTokenPath(action) ||
         instance <= 0 || instance > kInstanceMax)
         return {};
-    return "gb." + service + "." + action + "." + std::to_string(instance);
+    return service + "." + action + "." + std::to_string(instance);
 }
 
 std::string ActionSubscribe(const std::string& service, const std::string& action)
 {
     if (!IsValidService(service) || !IsValidTokenPath(action))
         return {};
-    return "gb." + service + "." + action + ".*";
+    return service + "." + action + ".*";
 }
 
 std::string AllSubscribe(const std::string& service)
 {
     if (!IsValidService(service))
         return {};
-    return "gb." + service + ".>";
+    return service + ".>";
 }
 
 std::string Broadcast(const std::string& service, const std::string& topic)
 {
     if (!IsValidService(service) || !IsValidTokenPath(topic))
         return {};
-    return "gb." + service + ".broadcast." + topic;
+    return service + ".broadcast." + topic;
 }
 
 std::string GroupBroadcast(const std::string& service, int group, const std::string& topic)
 {
     if (!IsValidService(service) || group <= 0 || !IsValidTokenPath(topic))
         return {};
-    return "gb." + service + "." + std::to_string(group) + ".broadcast." + topic;
+    return service + "." + std::to_string(group) + ".broadcast." + topic;
 }
 
 std::string GroupAllBroadcast(int group, const std::string& topic)
 {
     if (group <= 0 || !IsValidTokenPath(topic))
         return {};
-    return "gb.group." + std::to_string(group) + ".broadcast." + topic;
+    return "group." + std::to_string(group) + ".broadcast." + topic;
 }
 
 std::string ScenePlayerOfflineSubject(int group)
@@ -232,7 +232,7 @@ std::string ScenePlayerOfflineSubscribeSubject(int group)
 {
     if (group > 0)
         return ScenePlayerOfflineSubject(group);
-    return "gb.scene.*.broadcast.player.offline";
+    return "scene.*.broadcast.player.offline";
 }
 
 std::string QueueName(const std::string& service)
@@ -246,12 +246,16 @@ ParsedSubject Parse(const std::string& subject)
 {
     ParsedSubject parsed;
     const std::vector<std::string> t = SplitDots(subject);
-    if (t.size() < 3 || t[0] != "gb")
+    if (t.size() < 3)
+        return parsed;
+    // wire 形态：<cluster>.<svc>...；首段必须是合法集群名（与 config.yml 的 cluster 同规则）。
+    std::string cluster_err;
+    if (!gb::config::IsValidClusterName(t[0], cluster_err))
         return parsed;
 
     if (t[1] == "group")
     {
-        // gb.group.<group>.broadcast.<topic...>
+        // <cluster>.group.<group>.broadcast.<topic...>
         int group = 0;
         if (t.size() < 5 || !ParsePositiveInt(t[2], group) || t[3] != "broadcast")
             return parsed;
@@ -269,7 +273,7 @@ ParsedSubject Parse(const std::string& subject)
 
     if (t[2] == "broadcast")
     {
-        // gb.<svc>.broadcast.<topic...>
+        // <cluster>.<svc>.broadcast.<topic...>
         if (t.size() < 4)
             return parsed;
         std::vector<std::string> topic;
@@ -284,7 +288,7 @@ ParsedSubject Parse(const std::string& subject)
     int group = 0;
     if (ParsePositiveInt(t[2], group))
     {
-        // gb.<svc>.<group>.broadcast.<topic...>  或  gb.<svc>.<group>.<instance>.<action...>
+        // <cluster>.<svc>.<group>.broadcast.<topic...>  或  <cluster>.<svc>.<group>.<instance>.<action...>
         if (t.size() >= 4 && t[3] == "broadcast")
         {
             if (t.size() < 5)
@@ -314,7 +318,7 @@ ParsedSubject Parse(const std::string& subject)
         return parsed;
     }
 
-    // gb.<svc>.<action...>.<instance>（定向实例，实例号追加在动作路径之后）
+    // <cluster>.<svc>.<action...>.<instance>（定向实例，实例号追加在动作路径之后）
     // 放在 group / broadcast / fixed 分支之后、Any 之前：数字结构段位优先，
     // 只有最后一段是 1..100 的实例号且前面是合法动作路径时才算定向。
     if (t.size() >= 4)
@@ -335,7 +339,7 @@ ParsedSubject Parse(const std::string& subject)
         }
     }
 
-    // gb.<svc>.<action...>（任意实例）
+    // <cluster>.<svc>.<action...>（任意实例）
     std::vector<std::string> action;
     if (!SplitPath(JoinTokens(t, 2), action))
         return parsed;

@@ -23,6 +23,7 @@ module;
 #include <async_simple/coro/FutureAwaiter.h>
 #include <cstring>
 module gb.middleware.nats;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -143,19 +144,23 @@ void NatsManager::ActivateSharded()
         ctx->sub_id      = 0;
         ctx->shard_sub   = sub;
 
+        // 登记表里存逻辑 subject/queue（与业务调用一致）；建立 NATS 订阅时转 wire 形态。
+        const std::string wire_subject = gb::config::ClusterSubject(sub->subject);
+        const std::string wire_queue   = gb::config::ClusterQueue(sub->queue);
+
         natsSubscription* nats_sub = nullptr;
         natsStatus        s        = NATS_OK;
-        if (sub->queue.empty())
-            s = natsConnection_Subscribe(&nats_sub, conn_, sub->subject.c_str(),
+        if (wire_queue.empty())
+            s = natsConnection_Subscribe(&nats_sub, conn_, wire_subject.c_str(),
                                          &NatsManager::OnNatsSubMsg, ctx.get());
         else
-            s = natsConnection_QueueSubscribe(&nats_sub, conn_, sub->subject.c_str(),
-                                              sub->queue.c_str(),
+            s = natsConnection_QueueSubscribe(&nats_sub, conn_, wire_subject.c_str(),
+                                              wire_queue.c_str(),
                                               &NatsManager::OnNatsSubMsg, ctx.get());
         if (s != NATS_OK)
         {
             gb::log::Error(std::source_location::current(), "[NatsManager] sharded subscribe '{}'{} failed: {}",
-                      sub->subject, sub->queue.empty() ? "" : " (queue=" + sub->queue + ")",
+                      wire_subject, wire_queue.empty() ? "" : " (queue=" + wire_queue + ")",
                       natsStatus_GetText(s));
             continue;
         }
@@ -167,7 +172,7 @@ void NatsManager::ActivateSharded()
             sub_ctxs_.push_back(std::move(ctx));
         }
         gb::log::Info(std::source_location::current(), "[NatsManager] sharded-subscribed '{}'{} shards={}",
-                 sub->subject, sub->queue.empty() ? "" : " queue='" + sub->queue + "'", slots);
+                 wire_subject, wire_queue.empty() ? "" : " queue='" + wire_queue + "'", slots);
     }
 }
 

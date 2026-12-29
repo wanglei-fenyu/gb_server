@@ -23,6 +23,7 @@ module;
 #include <type_traits>
 #include <cstring>
 module gb.middleware.nats;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -71,8 +72,10 @@ namespace gb {void NatsManager::AsyncRequest(const std::string&          subject
     }
 
     // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
+    // subject 为逻辑名需前置集群；inbox 是 _INBOX 线上主题，原样使用。
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus pub_status = detail::PublishMessage(conn_, subject, inbox, payload);
+    natsStatus pub_status = detail::PublishMessage(
+        conn_, gb::config::ClusterSubject(subject), inbox, payload);
     if (pub_status != NATS_OK)
     {
         auto& tls = tlsNats();
@@ -183,7 +186,8 @@ NatsManager::RequestRaw(const std::string&          subject,
 
     // ── 4. PublishRequest（发布请求）─────────────────────────────────────────
     auto payload = detail::BuildPayload(meta, data);
-    natsStatus pubStatus = detail::PublishMessage(conn_, subject, inbox, payload);
+    natsStatus pubStatus = detail::PublishMessage(
+        conn_, gb::config::ClusterSubject(subject), inbox, payload);
     if (pubStatus != NATS_OK)
     {
         gb::log::Error(std::source_location::current(), "[NatsManager] PublishRequest failed: {}",

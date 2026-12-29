@@ -5,14 +5,14 @@
 #   auth_logic / auth_service  注册（雪花分配 player_id）、登录、会话、玩家数据（PostgreSQL + Redis）
 #   pg_catalog / pg_cluster   SQL 目录契约与多 database 集群（预创建库 + schema + migration）
 #   player_picker           首次登录选址（一致性 hash 组环 + 组内负载/权重，纯逻辑）
-#   route_store                玩家路由花名册（Redis player_route:<id>，下线按 epoch 条件删除）
-#   scene_store                片归属表 gb:slices（Lua 首次登记无 PUBLISH）+ 玩家场景位置 player_scene:<id>
-#   db_nats_handlers           gb.db.req 薄适配层（11 个消息编号，队列组 db-svc）
+#   route_store                玩家路由花名册（Redis <cluster>:player_route:<id>，下线按 epoch 条件删除）
+#   scene_store                片归属表 <cluster>:slices（Lua 首次登记无 PUBLISH）+ 玩家场景位置 <cluster>:player_scene:<id>
+#   db_nats_handlers           db.req 薄适配层（11 个消息编号，队列组 db-svc）
 #   DbWorkerLogic             逻辑 Worker（OnStartup 注册订阅）
 #
 # 对外契约：
 #   HTTP  POST /api/register, /api/login, /api/session/verify, /api/logout
-#   NATS  gb.db.req / gb.auth.* / gb.player.* / gb.route.* / slice.resolve / scene.presence.*
+#   NATS  db.req / auth.* / player.* / route.* / slice.resolve / scene.presence.*（客户端层统一前置 <cluster>.）
 #
 # Go login 服务通过 NATS 调用上述 subject；gateway 首包通过 route.get
 # 校验玩家落点，game 登录后通过 route.set 写花名册。

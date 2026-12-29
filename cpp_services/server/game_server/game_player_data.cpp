@@ -20,6 +20,7 @@ module;
 #include <functional>
 #include <memory>
 module gb.server.game.core;
+import gb.base.config;
 import gb.middleware.etcd;
 import gb.middleware.mongodb;
 namespace gb::game
@@ -78,6 +79,11 @@ PlayerDataResult ParseDoc(const bsoncxx::document::value& doc)
 
 } // namespace
 
+std::string PlayerDataDb()
+{
+    return gb::config::ClusterScoped("game", '_');
+}
+
 bool ValidatePlayerData(int level, int64_t exp, std::string& err)
 {
     if (level < 1 || level > 10000)
@@ -104,7 +110,7 @@ bool EnsurePlayerDataSchema(std::string& err)
 
     // createIndex 在集合不存在时会同时创建集合；唯一索引保证 player_id 不重复。
     MongoIndexSpec spec(make_document(kvp("player_id", 1)), "uniq_player_id", true, false);
-    auto st = mgr->SyncCreateIndex(kPlayerDataDb, kPlayerDataCollection, std::move(spec));
+    auto st = mgr->SyncCreateIndex(PlayerDataDb(), kPlayerDataCollection, std::move(spec));
     if (!st.ok())
     {
         err = st.message;
@@ -125,7 +131,7 @@ void MongoPlayerDataStore::Load(uint64_t player_id, Done done)
     auto filter = make_document(kvp("player_id", PidKey(player_id)));
     MongoFindOptions opts;
     mgr->AsyncFindOne(
-        kPlayerDataDb, kPlayerDataCollection, std::move(filter), std::move(opts),
+        PlayerDataDb(), kPlayerDataCollection, std::move(filter), std::move(opts),
         [done = std::move(done)](MongoStatus st,
                                  std::optional<bsoncxx::document::value> doc) {
             if (!st.ok())
@@ -173,7 +179,7 @@ void MongoPlayerDataStore::Save(uint64_t player_id, int level, int64_t exp, Done
             make_document(kvp("created_at", bsoncxx::types::b_int64{now}))));
 
     mgr->AsyncUpsert(
-        kPlayerDataDb, kPlayerDataCollection, std::move(filter), std::move(update),
+        PlayerDataDb(), kPlayerDataCollection, std::move(filter), std::move(update),
         [done = std::move(done), level, exp](
             MongoStatus st, MongoUpdateResult res) {
             if (!st.ok())

@@ -11,6 +11,7 @@ module;
 #include <mutex>
 #include <functional>
 module gb.server.gateway.app;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.contracts;
@@ -24,7 +25,7 @@ namespace gb::gateway
 
 std::string GameDiscovery::Prefix() const
 {
-    return gb::GroupServicePrefix(group_, "game");
+    return gb::GroupServicePrefix(gb::config::ClusterName(), group_, "game");
 }
 
 bool GameDiscovery::Start(std::string& err)

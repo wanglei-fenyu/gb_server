@@ -75,7 +75,7 @@ gb::config::ResolveSecret(raw);  // 同上，但结果为空视为失败
 两条入口共用同一套密码/token 逻辑：
 
 - **Go `login-server`（对外主入口）**：`POST /api/register`、`POST /api/login` 走 NATS 调 `db_server`
-  （`gb.auth.register` / `gb.auth.login` / `gb.player.route.pick`），再由 game 记录玩家、选同组 gateway。
+  （`auth.register` / `auth.login` / `player.route.pick`），再由 game 记录玩家、选同组 gateway。
   详见 [Go 服务手册](../../../go_services/README.md)。
 - **`db_server` 自带 HTTP（`APP_DB` 的 http 端口，实例 1 为 20100）**：同样四个接口，直接调试/兜底用。
   请求体**只接受 JSON 且 ≤ 8 KiB**，不支持 query string 传参：
@@ -97,7 +97,7 @@ curl -s -X POST http://127.0.0.1:20100/api/login \
   `gb_auth_session_issued_total`、`gb_auth_rate_limited_total`（清单见 [可观测模块](../observability/README.md)）。
 
 > ⚠️ 现状：`gateway_server` 还没有在连接握手时调用 `/api/session/verify`——它按客户端消息里的 `player_id`
-> 向共享花名册（`gb.player.route.get`）查落点后绑定会话。也就是说 **token 校验目前不是网关的强制门槛**，
+> 向共享花名册（`player.route.get`）查落点后绑定会话。也就是说 **token 校验目前不是网关的强制门槛**，
 > 这是待补的功能，不是 bug；接鉴权时在 `GatewayHandlers` 首包绑定前调用即可。
 
 ## 6. admin 管理面鉴权

@@ -77,7 +77,7 @@ bool ValidatePassword(const std::string& password, std::string& err);
 //
 // db HTTP /api/login 与 /api/session/verify 需要返回一个当前可连接的 gateway
 // 地址。地址不再在进程启动时从 config.yml 算死，而是每次请求实时读 etcd
-// 服务发现快照（/gb/services/<name>/<instance>，由 ServiceDirectory 维护）：
+// 服务发现快照（/<cluster>/services/<name>/<instance>，由 ServiceDirectory 维护）：
 //   - 组归属由 DynamicGroupRing 从在线 game 的 -w 权重实时聚合决定（与 route.pick 一致）；
 //   - 只返回同组且当前在线的 gateway，gateway 扩缩容 / 上下线立即生效；
 //   - Redis 里缓存的旧地址若已不在线，会被重新挑选覆盖。
@@ -410,7 +410,7 @@ private:
 // ============================================================================
 // server/db_server/route_store.h — 玩家路由花名册（Redis 权威 + 内存视图）
 //
-// Redis：player_route:<player_id> → PlayerRoute JSON（SETEX；主清理是玩家下线时
+// Redis：<cluster>:player_route:<player_id> → PlayerRoute JSON（SETEX；主清理是玩家下线时
 //        gateway 发的 MT_Route_Del（带 epoch 条件删除），TTL 只作删除丢失时的兜底）
 // 纯逻辑：RouteTable 维护内存视图与 epoch 递增；可独立单测，不碰网络。
 // ============================================================================
@@ -438,7 +438,8 @@ bool DecodeRoute(const std::string& json, PlayerRoute& out);
 
 struct RouteOptions
 {
-    std::string key_prefix{"player_route:"};
+    /// 路由键前缀，由 db 按集群生成：`<cluster>:player_route:`
+    std::string key_prefix;
     /// 兜底 TTL（秒）：默认 7 天，远大于会话时长；正常下线会立即删除路由。
     int         ttl_sec{604800};
 };
@@ -495,11 +496,11 @@ private:
 // ============================================================================
 // server/db_server/scene_store.h — 片归属表 + 玩家场景位置（Redis，db 代理）
 //
-// 两个键，读写都只走本模块（game / scene 通过 gb.db.req 请求，不直连 Redis）：
-//   - hash  gb:slices               field=slice_id → SliceRoute JSON（权威归属）
+// 两个键，读写都只走本模块（game / scene 通过 db.req 请求，不直连 Redis）：
+//   - hash  <cluster>:slices               field=slice_id → SliceRoute JSON（权威归属）
 //           首次进入时一处 Lua 内 HGET + HSET 完成「已有返回 / 没有登记」，
 //           直接返回权威值；不发 pub/sub、不维护本地快照。
-//   - key   player_scene:<player_id> → PlayerScene JSON（覆盖写，进/切场景成功后写）
+//   - key   <cluster>:player_scene:<player_id> → PlayerScene JSON（覆盖写，进/切场景成功后写）
 //           删除按 scene_instance + slice_id 条件删（旧场景延迟 leave 不会误删新位置）；
 //           长 TTL 仅作删除丢失时的兜底。
 // ============================================================================
@@ -524,8 +525,10 @@ bool DecodePlayerScene(const std::string& json, PlayerScene& out);
 
 struct SceneStoreOptions
 {
-    std::string slice_hash_key{gb::SliceDirectory::kHashKey};
-    std::string presence_prefix{"player_scene:"};
+    /// 片归属 hash 键：`<cluster>:slices`
+    std::string slice_hash_key;
+    /// 玩家场景位置键前缀：`<cluster>:player_scene:`
+    std::string presence_prefix;
     /// 兜底 TTL（秒）：默认 7 天；玩家离开场景/离线会立即条件删除。
     int         ttl_sec{604800};
 };

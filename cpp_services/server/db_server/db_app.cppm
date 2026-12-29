@@ -46,12 +46,12 @@ public:
         std::shared_ptr<AuthService>  auth;
         std::shared_ptr<RouteStore>   routes;
         std::shared_ptr<RouteTable>   table;
-        /// 片归属表（gb:slices）与玩家场景位置（player_scene:<player_id>）
+        /// 片归属表（<cluster>:slices）与玩家场景位置（<cluster>:player_scene:<player_id>）
         std::shared_ptr<SceneStore>   scenes;
         /// 选组环：每次 route.pick 先 Sync 在线 game 权重再挑组
         std::shared_ptr<DynamicGroupRing> ring;
         std::shared_ptr<config::RuntimeConfig> runtime;
-        /// etcd 服务目录（/gb/services/，shard 0 驱动、跨线程读；game 过滤后作路由候选）
+        /// etcd 服务目录（/<cluster>/services/，shard 0 驱动、跨线程读；game 过滤后作路由候选）
         std::shared_ptr<gb::ServiceDirectory> games;
     };
 
@@ -212,11 +212,11 @@ private:
     // ---- 业务模块（HTTP 与 NATS 两套入口共用共享依赖；RouteTable 按分片独立）----
     std::shared_ptr<gb::db::AuthService>   auth_service_;
     std::shared_ptr<gb::db::RouteStore>    route_store_;
-    /// 片归属表 gb:slices 与玩家场景位置 player_scene:<player_id>（游戏/场景经 NATS 代理读写）
+    /// 片归属表 <cluster>:slices 与玩家场景位置 <cluster>:player_scene:<player_id>（游戏/场景经 NATS 代理读写）
     std::shared_ptr<gb::db::SceneStore>    scene_store_;
     std::shared_ptr<gb::PlayerPicker>      picker_;
     std::shared_ptr<gb::config::RuntimeConfig> runtime_cfg_;
-    /// etcd 服务目录（/gb/services/ 全量主键，shard 0 启动 watch）：
+    /// etcd 服务目录（/<cluster>/services/ 全量主键，shard 0 启动 watch）：
     /// route.pick 读其中 game 实例；HTTP 登录/会话校验读其中 gateway 实例。
     std::shared_ptr<gb::ServiceDirectory>      service_directory_;
     /// 从在线 game 的 -w 权重聚合各组权重并重建选组环（无 config.yml groups 段）。

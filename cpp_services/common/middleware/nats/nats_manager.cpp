@@ -23,6 +23,7 @@ module;
 #include <async_simple/coro/FutureAwaiter.h>
 #include <cstring>
 module gb.middleware.nats;
+import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -155,7 +156,8 @@ int NatsManager::Connect(const std::string& url)
 
     connected_.store(true, std::memory_order_release);
     gb::metrics::Metrics::Instance().Nats().SetConnected(true);
-    gb::log::Info(std::source_location::current(), "[NatsManager] connected to {}", url);
+    gb::log::Info(std::source_location::current(), "[NatsManager] connected to {} (cluster={})",
+                  url, gb::config::ClusterName());
     return 0;
 }
 
