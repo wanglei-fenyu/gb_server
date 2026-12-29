@@ -47,7 +47,7 @@ func TestNormalizeEndpoints(t *testing.T) {
 }
 
 func TestServiceKey(t *testing.T) {
-	if got := ServiceKey("mail", 2); got != "/gb/services/mail/2" {
+	if got := ServiceKey("win_dev", "mail", 2); got != "/win_dev/services/mail/2" {
 		t.Errorf("ServiceKey = %q", got)
 	}
 }
@@ -117,13 +117,14 @@ func TestIntegrationWithEtcd(t *testing.T) {
 		DialTimeout: 2 * time.Second,
 		Metrics:     m,
 		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cluster:     "win_dev",
 	})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
 	defer c.Close()
 
-	key := "/gb/test/etcdclient/hello"
+	key := "/win_dev/test/etcdclient/hello"
 	if err := c.Put(context.Background(), key, "world"); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -131,11 +132,11 @@ func TestIntegrationWithEtcd(t *testing.T) {
 	if err != nil || !found || value != "world" {
 		t.Fatalf("Get = %q, %v, %v", value, found, err)
 	}
-	stop, err := c.Register(context.Background(), ServiceKey("mail", 99), "127.0.0.1:18600", 10)
+	stop, err := c.Register(context.Background(), ServiceKey("win_dev", "mail", 99), "127.0.0.1:18600", 10)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if _, found, _ := c.Get(context.Background(), ServiceKey("mail", 99)); !found {
+	if _, found, _ := c.Get(context.Background(), ServiceKey("win_dev", "mail", 99)); !found {
 		t.Error("服务注册键不存在")
 	}
 	stop()

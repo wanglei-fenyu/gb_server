@@ -40,6 +40,9 @@ type Options struct {
 	ZapLogger *zap.Logger
 	// Metrics 可选指标记录器。
 	Metrics Metrics
+	// Cluster 集群标识（GB_CLUSTER）：决定注册键前缀 /<cluster>/services/ 与 /<cluster>/groups/。
+	// 服务注册必填；仅做通用 KV 且不注册实例时可留空。
+	Cluster string
 }
 
 // Client 是 *clientv3.Client 的薄封装。
@@ -47,6 +50,7 @@ type Client struct {
 	cli     *clientv3.Client
 	log     *slog.Logger
 	metrics Metrics
+	cluster string
 	closed  atomic.Bool
 }
 
@@ -112,8 +116,8 @@ func Connect(ctx context.Context, opts Options) (*Client, error) {
 	if opts.Metrics != nil {
 		opts.Metrics.SetEtcdConnected(1)
 	}
-	log.Info("etcd 已连接", "endpoints", opts.Endpoints)
-	return &Client{cli: cli, log: log, metrics: opts.Metrics}, nil
+	log.Info("etcd 已连接", "endpoints", opts.Endpoints, "cluster", opts.Cluster)
+	return &Client{cli: cli, log: log, metrics: opts.Metrics, cluster: opts.Cluster}, nil
 }
 
 // Ready 做一次轻量 Status 探测，供就绪检查/排障使用。
@@ -262,11 +266,17 @@ func (c *Client) Register(ctx context.Context, key, value string, ttl int64) (fu
 // RegisterInstance 按跨语言契约注册一个服务实例：结构化 JSON 写入 InstanceKeys
 // 返回的全部键，共享同一 lease + keepalive；返回注销函数。
 func (c *Client) RegisterInstance(ctx context.Context, inst ServiceInstance, ttl int64) (func(), error) {
+	if c == nil || c.closed.Load() {
+		return nil, ErrNotConnected
+	}
+	if c.cluster == "" {
+		return nil, errors.New("etcdclient: 未配置集群名（GB_CLUSTER / config.yml cluster）")
+	}
 	value, err := EncodeServiceInstance(inst)
 	if err != nil {
 		return nil, err
 	}
-	keys := InstanceKeys(inst)
+	keys := InstanceKeys(c.cluster, inst)
 	pairs := make([]keyValue, 0, len(keys))
 	for _, k := range keys {
 		pairs = append(pairs, keyValue{key: k, value: value})

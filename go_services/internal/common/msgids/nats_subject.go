@@ -1,19 +1,23 @@
 package msgids
 
-// NATS subject 命名规范（Go 侧，与 C++ common/misc/nats_subject.* 同规则）。
+// NATS subject 命名规范（Go 侧，与 C++ contracts/nats_subject.cpp 同规则）。
+//
+// 构造器输出逻辑 subject（无集群前缀、无 gb. 前缀），由 natsclient 在
+// Handle / Call / Publish 时统一前置 `<cluster>.`（队列组前置 `<cluster>-`）。
+// 下方 wire 形态中的 <cluster> 即 config.yml 的 cluster（GB_CLUSTER）。
 //
 // 共享契约在 tests/fixtures/nats_subjects.yml，两端单测读同一份表：
 //
-//	fixed               gb.<svc>.<group>.<instance>.<action>
-//	any                 gb.<svc>.<action>              （配合队列 <svc>-svc）
-//	instance            gb.<svc>.<action>.<instance>    （不带队列组，定向到某实例）
-//	broadcast           gb.<svc>.broadcast.<topic>
-//	group_broadcast     gb.<svc>.<group>.broadcast.<topic>
-//	group_all_broadcast gb.group.<group>.broadcast.<topic>
+//	fixed               <cluster>.<svc>.<group>.<instance>.<action>
+//	any                 <cluster>.<svc>.<action>              （配合队列 <cluster>-<svc>-svc）
+//	instance            <cluster>.<svc>.<action>.<instance>    （不带队列组，定向到某实例）
+//	broadcast           <cluster>.<svc>.broadcast.<topic>
+//	group_broadcast     <cluster>.<svc>.<group>.broadcast.<topic>
+//	group_all_broadcast <cluster>.group.<group>.broadcast.<topic>
 //
 // instance（定向）在现有动作主题后追加一段实例号（1..100），与 any（任意）
-// 互不重叠：任意层仍由队列组 <svc>-svc 负载均衡，定向层由各实例订阅自己的
-// gb.<svc>.*.<id>，不带队列组。不能用一条 gb.<svc>.<action>.* 的队列订阅同时
+// 互不重叠：任意层仍由队列组 <cluster>-<svc>-svc 负载均衡，定向层由各实例订阅自己的
+// <svc>.*.<id>，不带队列组。不能用一条 <svc>.<action>.* 的队列订阅同时
 // 承担两种语义，否则定向消息会被队列组随机分走，或出现队列组 + 专属订阅
 // 各收一份的重复处理。
 // 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段；
@@ -107,12 +111,26 @@ func allDigits(token string) bool {
 	return true
 }
 
-// InstancePrefix 生成某组某实例的专属通道前缀；非法输入返回空串。
+// validCluster 校验 wire subject 首段集群名（与 config.ValidateClusterName 同规则）。
+func validCluster(name string) bool {
+	if name == "" || len(name) > 31 || name[0] < 'a' || name[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return name != "broadcast" && name != "group" && name != "all"
+}
+
+// InstancePrefix 生成某组某实例的专属通道前缀（逻辑名，无集群前缀）；非法输入返回空串。
 func InstancePrefix(service string, group, instance int) string {
 	if !validService(service) || group <= 0 || instance <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("gb.%s.%d.%d", service, group, instance)
+	return fmt.Sprintf("%s.%d.%d", service, group, instance)
 }
 
 // FixedSubject 生成固定实例 subject（有状态服务）。
@@ -130,62 +148,62 @@ func AnySubject(service, action string) string {
 	if !validService(service) || !validPath(action) {
 		return ""
 	}
-	return "gb." + service + "." + action
+	return service + "." + action
 }
 
-// InstanceSubject 生成定向到某个进程实例的 subject（不分组的服务也适用）：
-// gb.<svc>.<action>.<instance>，instance 1..100；发布用。
+// InstanceSubject 生成定向到某个进程实例的 subject（逻辑名，不分组的服务也适用）：
+// <svc>.<action>.<instance>，instance 1..100；发布用。
 // 定向订阅也用这个精确 subject 且 queue 传空串。
 func InstanceSubject(service, action string, instance int) string {
 	if !validService(service) || !validPath(action) || instance <= 0 || instance > maxInstanceID {
 		return ""
 	}
-	return fmt.Sprintf("gb.%s.%s.%d", service, action, instance)
+	return fmt.Sprintf("%s.%s.%d", service, action, instance)
 }
 
-// ActionSubscribeSubject 生成某动作定向层的旁听订阅 subject（含通配符，仅订阅端可用）：
-// gb.<svc>.<action>.*，* 匹配末尾一段实例号；不带队列组时用于监控/审计。
+// ActionSubscribeSubject 生成某动作定向层的旁听订阅 subject（逻辑名，含通配符，仅订阅端可用）：
+// <svc>.<action>.*，* 匹配末尾一段实例号；不带队列组时用于监控/审计。
 func ActionSubscribeSubject(service, action string) string {
 	if !validService(service) || !validPath(action) {
 		return ""
 	}
-	return fmt.Sprintf("gb.%s.%s.*", service, action)
+	return fmt.Sprintf("%s.%s.*", service, action)
 }
 
-// AllSubscribeSubject 生成全类服务旁听订阅 subject（含通配符，仅订阅端可用）。
+// AllSubscribeSubject 生成全类服务旁听订阅 subject（逻辑名，含通配符，仅订阅端可用）。
 // 不带队列组时每个订阅者各收一份，用于监控/审计旁路，不参与业务处理。
 func AllSubscribeSubject(service string) string {
 	if !validService(service) {
 		return ""
 	}
-	return "gb." + service + ".>"
+	return service + ".>"
 }
 
-// BroadcastSubject 生成全体某类服务的广播 subject。
+// BroadcastSubject 生成全体某类服务的广播 subject（逻辑名）。
 func BroadcastSubject(service, topic string) string {
 	if !validService(service) || !validPath(topic) {
 		return ""
 	}
-	return "gb." + service + ".broadcast." + topic
+	return service + ".broadcast." + topic
 }
 
-// GroupBroadcastSubject 生成组内某类服务的广播 subject。
+// GroupBroadcastSubject 生成组内某类服务的广播 subject（逻辑名）。
 func GroupBroadcastSubject(service string, group int, topic string) string {
 	if !validService(service) || group <= 0 || !validPath(topic) {
 		return ""
 	}
-	return fmt.Sprintf("gb.%s.%d.broadcast.%s", service, group, topic)
+	return fmt.Sprintf("%s.%d.broadcast.%s", service, group, topic)
 }
 
-// GroupAllBroadcastSubject 生成组内所有服务的广播 subject。
+// GroupAllBroadcastSubject 生成组内所有服务的广播 subject（逻辑名）。
 func GroupAllBroadcastSubject(group int, topic string) string {
 	if group <= 0 || !validPath(topic) {
 		return ""
 	}
-	return fmt.Sprintf("gb.group.%d.broadcast.%s", group, topic)
+	return fmt.Sprintf("group.%d.broadcast.%s", group, topic)
 }
 
-// QueueForService 是全类服务共用的队列组名（与 SVC_NATS_QUEUE 默认值一致）。
+// QueueForService 是全类服务共用的逻辑队列组名；natsclient 会前置集群名为 <cluster>-<svc>-svc。
 func QueueForService(service string) string {
 	if !validService(service) {
 		return ""
@@ -193,11 +211,11 @@ func QueueForService(service string) string {
 	return service + "-svc"
 }
 
-// ParseSubject 按语法解析新规范 subject；不认识或非法返回 KindUnknown。
+// ParseSubject 解析 wire 形态 subject（<cluster>.<svc>...）；不认识或非法返回 KindUnknown。
 func ParseSubject(subject string) ParsedSubject {
 	unknown := ParsedSubject{Kind: KindUnknown}
 	t := strings.Split(subject, ".")
-	if len(t) < 3 || t[0] != "gb" {
+	if len(t) < 3 || !validCluster(t[0]) {
 		return unknown
 	}
 

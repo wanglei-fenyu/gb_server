@@ -94,7 +94,17 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 		return Config{}, err
 	}
 
-	cfg := Config{ConfigPath: ymlPath, EnvPath: envPath, AppType: appType}
+	// 集群标识必填：config.yml 的 cluster: "${GB_CLUSTER}" 展开后校验，缺 key 由 expandValue 报错
+	cluster, ok := flat["cluster"]
+	if !ok {
+		return Config{}, fmt.Errorf("config.yml 缺少配置项: cluster（应引用 .env 中的 GB_CLUSTER）")
+	}
+	cluster = strings.TrimSpace(cluster)
+	if err := ValidateClusterName(cluster); err != nil {
+		return Config{}, fmt.Errorf("config.yml: %w", err)
+	}
+
+	cfg := Config{ConfigPath: ymlPath, EnvPath: envPath, AppType: appType, Cluster: cluster}
 	cfg.ServiceID, err = instanceID(es)
 	if err != nil {
 		return Config{}, err
@@ -115,7 +125,8 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 	cfg.DBHTTPAddr = es.Get("GB_LOGIN_DB_HTTP_ADDR", deriveDBHTTPAddr(flat, endpoints, cfg.ServiceID))
 	cfg.ServiceName = es.Get("SVC_NAME", firstNonEmpty(flat["service_types."+strconv.Itoa(appType)+".name"], defaultName))
 	cfg.NatsURL = firstNonEmpty(flat["nats.url"], es.Get("SVC_NATS_URL", "nats://127.0.0.1:4222"))
-	cfg.NatsQueueGroup = es.Get("SVC_NATS_QUEUE", cfg.ServiceName+"-svc")
+	// 队列组默认带集群前缀：<cluster>-<服务名>-svc（与 C++ NatsManager 的 wire 队列一致）
+	cfg.NatsQueueGroup = es.Get("SVC_NATS_QUEUE", cfg.Cluster+"-"+cfg.ServiceName+"-svc")
 	// 日志段与 C++ 共用 config.yml 的 log:，SVC_* 可覆盖；解析失败交给 Validate 报错。
 	cfg.LogLevel = es.Get("SVC_LOG_LEVEL", firstNonEmpty(flat["log.level"], "info"))
 	// GB_LOG_ROOT 覆盖 log.dir：quick_start 等编排脚本用它把各套实例的日志
@@ -150,14 +161,20 @@ func loadFromEnvOnly(appType int, defaultName string) (Config, error) {
 		return Config{}, err
 	}
 	name := es.Get("SVC_NAME", defaultName)
+	cluster := strings.TrimSpace(es.Get("GB_CLUSTER", "default"))
+	if err := ValidateClusterName(cluster); err != nil {
+		return Config{}, err
+	}
 	cfg := Config{
-		AppType:         appType,
-		ServiceID:       id,
-		ServiceName:     name,
-		HTTPAddr:        es.Get("SVC_HTTP_ADDR", ":8080"),
-		DBHTTPAddr:      es.Get("GB_LOGIN_DB_HTTP_ADDR", "http://127.0.0.1:20100"),
-		NatsURL:         es.Get("SVC_NATS_URL", "nats://127.0.0.1:4222"),
-		NatsQueueGroup:  es.Get("SVC_NATS_QUEUE", name+"-svc"),
+		AppType:     appType,
+		ServiceID:   id,
+		ServiceName: name,
+		Cluster:     cluster,
+		HTTPAddr:    es.Get("SVC_HTTP_ADDR", ":8080"),
+		DBHTTPAddr:  es.Get("GB_LOGIN_DB_HTTP_ADDR", "http://127.0.0.1:20100"),
+		NatsURL:     es.Get("SVC_NATS_URL", "nats://127.0.0.1:4222"),
+		// 队列组默认带集群前缀（与 C++ NatsManager 的 wire 队列一致）
+		NatsQueueGroup:  es.Get("SVC_NATS_QUEUE", cluster+"-"+name+"-svc"),
 		RequestTimeout:  durationFrom(es, "SVC_REQUEST_TIMEOUT", 2*time.Second),
 		ShutdownTimeout: durationFrom(es, "SVC_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        es.Get("SVC_LOG_LEVEL", "info"),

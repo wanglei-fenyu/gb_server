@@ -10,29 +10,45 @@ import (
 )
 
 func TestRegistryKeys(t *testing.T) {
-	if got := ServiceKey("mail", 2); got != "/gb/services/mail/2" {
+	if got := ServiceKeyPrefix("win_dev"); got != "/win_dev/services/" {
+		t.Errorf("ServiceKeyPrefix = %q", got)
+	}
+	if got := GroupKeyPrefix("win_dev"); got != "/win_dev/groups/" {
+		t.Errorf("GroupKeyPrefix = %q", got)
+	}
+	if got := ServiceKey("win_dev", "mail", 2); got != "/win_dev/services/mail/2" {
 		t.Errorf("ServiceKey = %q", got)
 	}
-	if got := GroupKey(1, "game", 2); got != "/gb/groups/1/game/2" {
+	if got := GroupKey("win_dev", 1, "game", 2); got != "/win_dev/groups/1/game/2" {
 		t.Errorf("GroupKey = %q", got)
 	}
-	if got := GroupKey(3, "gateway", 1); got != "/gb/groups/3/gateway/1" {
+	if got := GroupKey("win_dev", 3, "gateway", 1); got != "/win_dev/groups/3/gateway/1" {
 		t.Errorf("GroupKey = %q", got)
 	}
 }
 
 func TestInstanceKeys(t *testing.T) {
 	grouped := ServiceInstance{Service: "game", AppType: 2, Instance: 2, Group: 1}
-	want := []string{"/gb/services/game/2", "/gb/groups/1/game/2"}
-	if got := InstanceKeys(grouped); !reflect.DeepEqual(got, want) {
+	want := []string{"/win_dev/services/game/2", "/win_dev/groups/1/game/2"}
+	if got := InstanceKeys("win_dev", grouped); !reflect.DeepEqual(got, want) {
 		t.Errorf("InstanceKeys = %v, want %v", got, want)
 	}
 
 	ungrouped := grouped
 	ungrouped.Group = -1
-	want = []string{"/gb/services/game/2"}
-	if got := InstanceKeys(ungrouped); !reflect.DeepEqual(got, want) {
+	want = []string{"/win_dev/services/game/2"}
+	if got := InstanceKeys("win_dev", ungrouped); !reflect.DeepEqual(got, want) {
 		t.Errorf("未分组应只写主键，得到 %v", got)
+	}
+}
+
+// 未配置集群名时 RegisterInstance 必须拒绝（避免不同平台写到同一 etcd 命名空间）。
+func TestRegisterInstanceRequiresCluster(t *testing.T) {
+	c := &Client{cluster: ""}
+	_, err := c.RegisterInstance(context.Background(),
+		ServiceInstance{Service: "login", AppType: 5, Instance: 1}, 10)
+	if err == nil || !strings.Contains(err.Error(), "集群名") {
+		t.Errorf("RegisterInstance = %v, want 集群名 error", err)
 	}
 }
 
@@ -120,6 +136,7 @@ func TestIntegrationRegisterInstance(t *testing.T) {
 	c, err := Connect(context.Background(), Options{
 		Endpoints:   NormalizeEndpoints(raw),
 		DialTimeout: 2 * time.Second,
+		Cluster:     "win_dev",
 	})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
@@ -135,7 +152,7 @@ func TestIntegrationRegisterInstance(t *testing.T) {
 		t.Fatalf("RegisterInstance: %v", err)
 	}
 	defer stop()
-	for _, key := range InstanceKeys(inst) {
+	for _, key := range InstanceKeys("win_dev", inst) {
 		value, found, err := c.Get(context.Background(), key)
 		if err != nil || !found {
 			t.Fatalf("键 %s 未注册: found=%v err=%v", key, found, err)

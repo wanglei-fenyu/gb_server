@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -41,6 +42,9 @@ type Client struct {
 	log     *slog.Logger
 	metrics Metrics
 	timeout time.Duration
+	// cluster 集群标识：业务传入逻辑 subject / 队列组，客户端统一转 wire 形态
+	// （subject 前置 `<cluster>.`，队列组前置 `<cluster>-`）；空串表示不加前缀（单测）。
+	cluster string
 	seq     atomic.Uint64
 }
 
@@ -60,6 +64,26 @@ type Options struct {
 	RequestTimeout time.Duration
 	// Metrics 可选：记录连接状态、发布数与请求时延/结果。
 	Metrics Metrics
+	// Cluster 集群标识（GB_CLUSTER）：非空时 subject 统一前置 `<cluster>.`，
+	// 队列组前置 `<cluster>-`，实现 Windows / Linux 共用 NATS 时的集群隔离。
+	Cluster string
+}
+
+// wireSubject 把逻辑 subject 转 wire 形态：<cluster>.<subject>。
+// _INBOX 开头的系统收件箱主题与空集群保持原样。
+func (c *Client) wireSubject(subject string) string {
+	if c.cluster == "" || subject == "" || strings.HasPrefix(subject, "_INBOX") {
+		return subject
+	}
+	return c.cluster + "." + subject
+}
+
+// wireQueue 把逻辑队列组转 wire 形态：<cluster>-<queue>。
+func (c *Client) wireQueue(queue string) string {
+	if c.cluster == "" || queue == "" {
+		return queue
+	}
+	return c.cluster + "-" + queue
 }
 
 // Connect 建立到 NATS 的连接，启用无限重连（等待 2s、抖动 0.5–2s），
@@ -108,11 +132,12 @@ func Connect(url, name string, log *slog.Logger, opts Options) (*Client, error) 
 		return nil, fmt.Errorf("连接 NATS %s 失败: %w", url, err)
 	}
 
-	log.Info("NATS 已连接", "url", nc.ConnectedUrl(), "server", nc.ConnectedServerName())
+	log.Info("NATS 已连接", "url", nc.ConnectedUrl(), "server", nc.ConnectedServerName(),
+		"cluster", opts.Cluster)
 	if opts.Metrics != nil {
 		opts.Metrics.SetNatsConnected(1)
 	}
-	return &Client{nc: nc, log: log, metrics: opts.Metrics, timeout: timeout}, nil
+	return &Client{nc: nc, log: log, metrics: opts.Metrics, timeout: timeout, cluster: opts.Cluster}, nil
 }
 
 // Handle 订阅一个 subject（queue 非空时使用队列组做多实例负载均衡）。
@@ -122,23 +147,25 @@ func (c *Client) Handle(subject, queue string, h Handler) (*nats.Subscription, e
 		c.dispatch(m, h)
 	}
 
+	wireSubject := c.wireSubject(subject)
+	wireQueue := c.wireQueue(queue)
 	var (
 		sub *nats.Subscription
 		err error
 	)
-	if queue != "" {
-		sub, err = c.nc.QueueSubscribe(subject, queue, cb)
+	if wireQueue != "" {
+		sub, err = c.nc.QueueSubscribe(wireSubject, wireQueue, cb)
 	} else {
-		sub, err = c.nc.Subscribe(subject, cb)
+		sub, err = c.nc.Subscribe(wireSubject, cb)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("订阅 %s 失败: %w", subject, err)
+		return nil, fmt.Errorf("订阅 %s 失败: %w", wireSubject, err)
 	}
 	// 避免慢 handler 导致客户端缓冲堆积丢弃消息：每次最多 64 条在途。
 	if err := sub.SetPendingLimits(64, 8*1024*1024); err != nil {
-		c.log.Warn("设置订阅挂起上限失败", "subject", subject, "err", err)
+		c.log.Warn("设置订阅挂起上限失败", "subject", wireSubject, "err", err)
 	}
-	c.log.Info("NATS 已订阅", "subject", subject, "queue", queue)
+	c.log.Info("NATS 已订阅", "subject", wireSubject, "queue", wireQueue)
 	return sub, nil
 }
 
@@ -196,12 +223,13 @@ func (c *Client) Call(ctx context.Context, subject string, msgType uint32, body 
 		return protocol.Meta{}, nil, ErrUnavailable
 	}
 
+	wireSubject := c.wireSubject(subject)
 	meta := protocol.Meta{
 		Mode:     protocol.ModeRequest,
 		Type:     msgType,
 		Sequence: c.seq.Add(1),
 	}
-	msg := nats.NewMsg(subject)
+	msg := nats.NewMsg(wireSubject)
 	msg.Data = protocol.Wrap(meta, body)
 
 	respMsg, err := c.nc.RequestMsgWithContext(ctx, msg)
@@ -232,8 +260,9 @@ func (c *Client) Publish(subject string, meta protocol.Meta, body []byte) error 
 	if c.nc.Status() != nats.CONNECTED {
 		return ErrUnavailable
 	}
-	if err := c.nc.Publish(subject, protocol.Wrap(meta, body)); err != nil {
-		return fmt.Errorf("发布 %s 失败: %w", subject, err)
+	wireSubject := c.wireSubject(subject)
+	if err := c.nc.Publish(wireSubject, protocol.Wrap(meta, body)); err != nil {
+		return fmt.Errorf("发布 %s 失败: %w", wireSubject, err)
 	}
 	if c.metrics != nil {
 		c.metrics.IncNatsPublished()

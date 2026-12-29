@@ -34,7 +34,7 @@ type callRecord struct {
 
 func (c callRecord) key() string { return callKey(c.subject, c.msgType) }
 
-// db 的 7 个编号共用 gb.db.req：fake 按 (subject, msgType) 精确区分响应。
+// db 的 7 个编号共用 db.req（client 层 wire 化为 <cluster>.db.req）：fake 按 (subject, msgType) 精确区分响应。
 func callKey(subject string, msgType uint32) string {
 	return fmt.Sprintf("%s#%d", subject, msgType)
 }

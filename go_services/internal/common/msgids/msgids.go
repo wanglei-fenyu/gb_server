@@ -26,15 +26,16 @@ const (
 	SegmentChat  = 7
 )
 
-// 服务间 NATS subject（与 message_ids.yml 的 subject 字段、C++ 侧 nats::Any 一致）
-// 全部按 gb.<svc>.<action> 命名，db 的 7 个请求编号共用 gb.db.req，按 meta.type 分发。
+// 服务间 NATS subject（与 message_ids.yml 的 subject 字段、C++ 侧构造器一致）
+// 均为逻辑名（无集群前缀，由 natsclient 统一前置 <cluster>.），按 <svc>.<action> 命名，
+// db 的 7 个请求编号共用 db.req，按 meta.type 分发。
 const (
-	SubjectDbReq       = "gb.db.req"
-	SubjectMailSend    = "gb.mail.cmd.send"
-	SubjectChatMessage = "gb.chat.cmd.message"
+	SubjectDbReq       = "db.req"
+	SubjectMailSend    = "mail.cmd.send"
+	SubjectChatMessage = "chat.cmd.message"
 	// SubjectSceneSwitch 是跨实例切图的基准主题；实际发布追加目标实例号
-	// （InstanceSubject("scene", "switch", id) → gb.scene.switch.<id>）。
-	SubjectSceneSwitch = "gb.scene.switch"
+	// （InstanceSubject("scene", "switch", id) → scene.switch.<id>）。
+	SubjectSceneSwitch = "scene.switch"
 )
 
 // 消息编号常量（与 resource/config/message_ids.yml、C++ message_type.h 一致；
@@ -292,7 +293,7 @@ func (c *Catalog) IsProtected(t uint32) bool {
 	return c != nil && c.protected[t]
 }
 
-// SubjectForGame 生成某组某实例 game 的专属 NATS 通道前缀。
+// SubjectForGame 生成某组某实例 game 的专属逻辑通道前缀。
 func SubjectForGame(group, instance int) string {
 	return InstancePrefix("game", group, instance)
 }
@@ -302,7 +303,7 @@ func PlayerLoginSubject(group, instance int) string {
 	return FixedSubject("game", group, instance, "player.login")
 }
 
-// IsGameSubject 判断 subject 是否属于某组某实例的专属通道。
+// IsGameSubject 判断逻辑 subject 是否属于 game 服务的专属通道。
 func IsGameSubject(subject string) bool {
-	return strings.HasPrefix(subject, "gb.game.")
+	return strings.HasPrefix(subject, "game.")
 }

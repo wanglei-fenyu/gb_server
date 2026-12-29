@@ -22,6 +22,10 @@ type Config struct {
 	AppType int
 	// ServiceName 服务名，用于 NATS 客户端名称、日志字段、HTTP 响应头。
 	ServiceName string
+	// Cluster 集群标识（config.yml 的 cluster，引用 GB_CLUSTER）：
+	// 统一驱动 NATS subject/队列前缀、etcd 键前缀以及各中间件的集群隔离。
+	// 规则 ^[a-z][a-z0-9_]{0,30}$，不得为广播保留词 broadcast/group/all。
+	Cluster string
 	// ServiceID 当前实例号（1..100），HTTPAddr 的端口按 (AppType, ServiceID) 分块计算。
 	ServiceID int
 	// HTTPAddr HTTP 监听地址，例如 ":18500"。
@@ -73,6 +77,9 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.ServiceName) == "" {
 		return fmt.Errorf("SVC_NAME 不能为空")
+	}
+	if err := ValidateClusterName(c.Cluster); err != nil {
+		return err
 	}
 	if c.ServiceID < 1 || c.ServiceID > maxInstanceID {
 		return fmt.Errorf("GB_INSTANCE_ID 非法 %d（应为 1..%d）", c.ServiceID, maxInstanceID)
@@ -127,6 +134,32 @@ func (c Config) Validate() error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("GB_LOGIN_DB_HTTP_ADDR 非法 %q（期望 http://host:port）", c.DBHTTPAddr)
 		}
+	}
+	return nil
+}
+
+// ValidateClusterName 校验集群名（与 C++ IsValidClusterName 同规则）：
+// ^[a-z][a-z0-9_]{0,30}$，且不得为 NATS 保留词 broadcast / group / all。
+func ValidateClusterName(name string) error {
+	if name == "" {
+		return fmt.Errorf("cluster 为空（应引用 .env 中的 GB_CLUSTER，如 win_dev / linux_dev）")
+	}
+	if len(name) > 31 {
+		return fmt.Errorf("cluster 过长: %q（最多 31 字符）", name)
+	}
+	if name[0] < 'a' || name[0] > 'z' {
+		return fmt.Errorf("cluster 非法: %q（首字符须为小写字母 a-z）", name)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
+		if !ok {
+			return fmt.Errorf("cluster 非法: %q（只允许小写字母、数字、下划线，且不能含 . * > 与空白）", name)
+		}
+	}
+	switch name {
+	case "broadcast", "group", "all":
+		return fmt.Errorf("cluster 非法: %q（不得使用 NATS 保留词 broadcast/group/all）", name)
 	}
 	return nil
 }

@@ -73,12 +73,12 @@ func TestValidateRoutes(t *testing.T) {
 		{"规则完整且同段位一致", header +
 			"  - {segment: 4, index: 1, name: a, transport: tcp, app: game, group_scoped: true}\n" +
 			"  - {segment: 4, index: 2, name: b, transport: tcp, app: game, group_scoped: true}\n" +
-			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: gb.mail.cmd.send}\n", ""},
+			"  - {segment: 6, index: 1, name: c, transport: nats, app: mail, subject: mail.cmd.send}\n", ""},
 		{"scene 直连段（gate 不转发）", header +
 			"  - {segment: 5, index: 1, name: a, transport: direct, app: scene}\n" +
 			"  - {segment: 5, index: 2, name: b, transport: direct, app: scene}\n", ""},
 		{"direct 不能配 subject", header +
-			"  - {segment: 5, index: 1, name: a, transport: direct, app: scene, subject: gb.scene.req}\n", "subject"},
+			"  - {segment: 5, index: 1, name: a, transport: direct, app: scene, subject: scene.req}\n", "subject"},
 		{"跨进程段位 transport 非法", header +
 			"  - {segment: 4, index: 1, name: a, transport: grpc, app: game}\n", "transport"},
 		{"跨进程段位缺 app", header +
@@ -86,14 +86,14 @@ func TestValidateRoutes(t *testing.T) {
 		{"nats 缺 subject", header +
 			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail}\n", "subject"},
 		{"同段位规则不一致", header +
-			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: gb.mail.cmd.send}\n" +
-			"  - {segment: 6, index: 2, name: b, transport: nats, app: mail, subject: gb.mail.cmd.other}\n", "不一致"},
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
+			"  - {segment: 6, index: 2, name: b, transport: nats, app: mail, subject: mail.cmd.other}\n", "不一致"},
 		{"deprecated 墓碑跳过", header +
-			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: gb.mail.cmd.send}\n" +
+			"  - {segment: 6, index: 1, name: a, transport: nats, app: mail, subject: mail.cmd.send}\n" +
 			"  - {segment: 6, index: 2, name: old, transport: tcp, app: ghost, deprecated: true}\n", ""},
 		{"进程内段不参与校验", header +
 			"  - {segment: 0, index: 1, name: ping, transport: internal}\n" +
-			"  - {segment: 0, index: 2, name: auth, transport: nats, app: db, subject: gb.db.req}\n", ""},
+			"  - {segment: 0, index: 2, name: auth, transport: nats, app: db, subject: db.req}\n", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -202,22 +202,23 @@ func TestProtoNamesExistInGeneratedGo(t *testing.T) {
 }
 
 func TestSubjectHelpers(t *testing.T) {
-	if got := SubjectForGame(1, 2); got != "gb.game.1.2" {
+	if got := SubjectForGame(1, 2); got != "game.1.2" {
 		t.Fatalf("SubjectForGame = %q", got)
 	}
-	if got := PlayerLoginSubject(1, 2); got != "gb.game.1.2.player.login" {
+	if got := PlayerLoginSubject(1, 2); got != "game.1.2.player.login" {
 		t.Fatalf("PlayerLoginSubject = %q", got)
 	}
-	if !IsGameSubject("gb.game.1.2.player.login") {
+	if !IsGameSubject("game.1.2.player.login") {
 		t.Error("应识别为 game 专属通道")
 	}
-	if IsGameSubject("gb.db.req") {
+	if IsGameSubject("db.req") {
 		t.Error("db 请求 subject 不应被识别为 game 专属通道")
 	}
 }
 
-// 真实清单里的 subject 必须全部走 gb.<svc>.<action> 规范，且与 Go 常量一致，
-// 防止再出现无前缀或写着旧服务名的历史主题。
+// 真实清单里的 subject 必须全部是逻辑名（无集群前缀、无 gb. 历史前缀），
+// 且与 Go 常量一致，防止再出现无前缀或写着旧服务名的历史主题。
+// 实际 NATS 主题由客户端层统一前置 `<cluster>.`。
 func TestCatalogSubjectsFollowNamingSpec(t *testing.T) {
 	c := loadReal(t)
 	seen := map[string]bool{}
@@ -225,11 +226,11 @@ func TestCatalogSubjectsFollowNamingSpec(t *testing.T) {
 		if e.Subject == "" {
 			continue
 		}
-		if !strings.HasPrefix(e.Subject, "gb.") {
-			t.Errorf("%s 的 subject %q 缺少 gb. 前缀", e.Name, e.Subject)
+		if strings.HasPrefix(e.Subject, "gb.") {
+			t.Errorf("%s 的 subject %q 不应再带历史 gb. 前缀", e.Name, e.Subject)
 			continue
 		}
-		if p := ParseSubject(e.Subject); p.Kind == KindUnknown {
+		if p := ParseSubject("win_dev." + e.Subject); p.Kind == KindUnknown {
 			t.Errorf("%s 的 subject %q 不符合命名规范", e.Name, e.Subject)
 		}
 		seen[e.Subject] = true

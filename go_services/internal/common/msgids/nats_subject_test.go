@@ -87,7 +87,7 @@ func TestSubjectBuildersMatchFixture(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.Kind, got, c.Expected)
 			continue
 		}
-		p := ParseSubject(got)
+		p := ParseSubject("win_dev." + got)
 		if string(p.Kind) != c.Kind {
 			t.Errorf("parse %q: kind=%q, want %q", got, p.Kind, c.Kind)
 		}
@@ -113,7 +113,7 @@ func TestSubjectBuildersMatchFixture(t *testing.T) {
 			continue
 		}
 		// 通配 subject 只能订阅，ParseSubject（发布侧）必须不认识它。
-		if p := ParseSubject(c.Expected); p.Kind != KindUnknown {
+		if p := ParseSubject("win_dev." + c.Expected); p.Kind != KindUnknown {
 			t.Errorf("parse subscribe %q: kind=%q, want unknown", c.Expected, p.Kind)
 		}
 	}
@@ -125,7 +125,7 @@ func TestSubjectBuildersMatchFixture(t *testing.T) {
 }
 
 func TestSubjectHelpersMatchCPP(t *testing.T) {
-	if got := InstancePrefix("game", 1, 3); got != "gb.game.1.3" {
+	if got := InstancePrefix("game", 1, 3); got != "game.1.3" {
 		t.Errorf("InstancePrefix=%q", got)
 	}
 	if InstancePrefix("game", 0, 3) != "" || InstancePrefix("group", 1, 3) != "" {
@@ -142,37 +142,43 @@ func TestSubjectHelpersMatchCPP(t *testing.T) {
 	if IsReservedToken("game") || IsReservedToken("instance") {
 		t.Error("game / instance 不是保留词")
 	}
-	if got := InstanceSubject("db", "req", 2); got != "gb.db.req.2" {
+	if got := InstanceSubject("db", "req", 2); got != "db.req.2" {
 		t.Errorf("InstanceSubject=%q", got)
 	}
 	if InstanceSubject("db", "req", 0) != "" || InstanceSubject("db", "req", 101) != "" {
 		t.Error("InstanceSubject 应拒绝 1..100 之外的实例号")
 	}
-	if got := ActionSubscribeSubject("db", "req"); got != "gb.db.req.*" {
+	if got := ActionSubscribeSubject("db", "req"); got != "db.req.*" {
 		t.Errorf("ActionSubscribeSubject=%q", got)
 	}
-	if got := AllSubscribeSubject("db"); got != "gb.db.>" {
+	if got := AllSubscribeSubject("db"); got != "db.>" {
 		t.Errorf("AllSubscribeSubject=%q", got)
 	}
-	if p := ParseSubject("gb.db.req.2"); p.Kind != KindInstance || p.Instance != 2 || p.Action != "req" {
-		t.Errorf("parse gb.db.req.2: %+v", p)
+	if p := ParseSubject("win_dev.db.req.2"); p.Kind != KindInstance || p.Instance != 2 || p.Action != "req" {
+		t.Errorf("parse win_dev.db.req.2: %+v", p)
 	}
-	if ParseSubject("gb.mail.cmd.send.1").Kind != KindInstance {
-		t.Error("gb.mail.cmd.send.1 应识别为定向实例 subject")
+	if ParseSubject("win_dev.mail.cmd.send.1").Kind != KindInstance {
+		t.Error("win_dev.mail.cmd.send.1 应识别为定向实例 subject")
 	}
-	if ParseSubject("gb.db.req.101").Kind != KindUnknown {
+	if ParseSubject("win_dev.db.req.101").Kind != KindUnknown {
 		t.Error("超过 100 的实例号不应识别为定向")
 	}
-	if ParseSubject("gb.db.req.*").Kind != KindUnknown || ParseSubject("gb.db.>").Kind != KindUnknown {
+	if ParseSubject("win_dev.db.req.*").Kind != KindUnknown || ParseSubject("win_dev.db.>").Kind != KindUnknown {
 		t.Error("通配订阅 subject 不应被 ParseSubject 识别")
 	}
-	if ParseSubject("gb.game.1.3").Kind != KindUnknown {
+	if ParseSubject("win_dev.game.1.3").Kind != KindUnknown {
 		t.Error("实例前缀不带 action 时不应识别为 Fixed")
 	}
-	if ParseSubject("gb.db.req").Kind != KindAny {
-		t.Error("gb.db.req 应识别为任意实例 subject")
+	if ParseSubject("win_dev.db.req").Kind != KindAny {
+		t.Error("win_dev.db.req 应识别为任意实例 subject")
 	}
-	if ParseSubject("gb.db.2024.report").Kind != KindUnknown {
+	if ParseSubject("win_dev.db.2024.report").Kind != KindUnknown {
 		t.Error("动作首段为纯数字的 subject 不应按新规范识别")
+	}
+	// 首段必须是合法集群名：纯数字 / 大写 / 保留词 / 缺集群前缀均不识别
+	for _, bad := range []string{"2024.db.req", "Win_dev.db.req", "broadcast.db.req", "db.req"} {
+		if ParseSubject(bad).Kind != KindUnknown {
+			t.Errorf("ParseSubject(%q) 应返回 KindUnknown", bad)
+		}
 	}
 }

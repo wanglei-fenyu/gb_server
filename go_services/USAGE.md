@@ -74,9 +74,9 @@ curl -s http://127.0.0.1:18600/metrics | grep '^gb_go_'     # 指标
 响应都带 `X-Request-ID`，访问日志为单行 JSON（zap），按大小轮转到 `log.dir`。
 `/api/login` 返回
 `{"code":0,"msg":"ok","data":{"player_id":...,"token":"...","gateway":"<同组网关 TCP 地址>","group":1,"game_instance":1,"epoch":7,"expires_in":86400}}`。
-登录链路：login → db(`gb.auth.login`) → db(`gb.player.route.pick`) →
-game(`gb.game.<g>.<i>.player.login`) → 返回该 game 同组的 gate 地址；
-`/api/register` 走 db(`gb.auth.register`)。
+登录链路：login → db(`auth.login`) → db(`player.route.pick`) →
+game(`game.<g>.<i>.player.login`) → 返回该 game 同组的 gate 地址；
+`/api/register` 走 db(`auth.register`)。
 
 ---
 
@@ -228,9 +228,9 @@ curl -s -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 注册契约与 C++ `cpp_services/common/middleware/etcd/service_registry.*` 共用（`etcdclient/registry.go`）：
 value 是 10 字段 `ServiceInstance` JSON —— `service / app_type / instance / group /
 tcp_addr / http_addr / admin_addr / load / capacity / weight`，两侧都写出全部字段（不省略空值），
-任一侧都能解码另一侧写出的值。键：主键 `/gb/services/<name>/<instance>` 必有；
-`group >= 0` 时附加 `/gb/groups/<group>/<name>/<instance>`；`group < 0`（未分组，
-如 Go 服务 login/mail/chat 和 C++ 的 scene）不写组键，避免 `/gb/groups/-1/...` 脏键。
+任一侧都能解码另一侧写出的值。键：主键 `/<cluster>/services/<name>/<instance>` 必有；
+`group >= 0` 时附加 `/<cluster>/groups/<group>/<name>/<instance>`；`group < 0`（未分组，
+如 Go 服务 login/mail/chat 和 C++ 的 scene）不写组键，避免 `/<cluster>/groups/-1/...` 脏键。
 
 两侧填字段的规则一样：地址都写成 `<advertise_ip>:<port>`，不带 scheme；按
 `service_types.kinds` 填 `tcp_addr / http_addr / admin_addr`，服务类型没声明的端点留空串。
@@ -360,12 +360,12 @@ go_services/bin/robot -login http://127.0.0.1:18500 -config resource/config/robo
 | 9 | `scene_enter` | 8 | 直连首包 `SceneClientMessage(op=0, scene_id=slice_id)` → `SceneReply(entered)` |
 | 10 | `scene_action` | 9 | 片内动作广播，校验 `payload` 原样回包 |
 | 11 | `scene_leave` | 9 | `op=1` 离开片并关闭 KCP，scene 删除玩家实体路由 |
-| 12 | `player_data_get` | 3 | `PlayerDataGetReq(40005)` 经 gate 转 game → `PlayerDataGetResp(40006)`，读取 MongoDB `gb_game.player_data`；同一会话刚执行过 set 时校验读回值一致 |
+| 12 | `player_data_get` | 3 | `PlayerDataGetReq(40005)` 经 gate 转 game → `PlayerDataGetResp(40006)`，读取 MongoDB `<cluster>_game.player_data`；同一会话刚执行过 set 时校验读回值一致 |
 | 13 | `player_data_set` | 3 | `PlayerDataSetReq(40007)` → `PlayerDataSetResp(40008)`，按 `player_id` upsert 等级/经验（没有文档则创建）；`cases_params[13].level/exp` 可配，默认 5/100 |
 
 ### 场景片 KCP 直连用例（7..11）
 
-链路：客户端 `--TCP-->` gate `--TCP-->` game 请求进入片（game 查 `/gb/slices/` 归属目录后回
+链路：客户端 `--TCP-->` gate `--TCP-->` game 请求进入片（game 查 Redis `<cluster>:slices` 归属目录后回
 scene 的 KCP 地址），客户端 `--KCP-->` scene 直连；**gate 与 scene 之间只有 NATS**，不转发这些消息。
 KCP 连接上跑的帧与 TCP 同构（24B 头 + 30B Meta + protobuf），因此复用 `common/tcpframe`；
 `internal/modules/robot/kcp.go` 用 `kcp-go/v5` 的裸模式（无加密/FEC，MTU 1400、nodelay(1,10,2,1)、
@@ -384,7 +384,7 @@ go_services/bin/robot.exe -keep-alive=false -cases 1,2,3,7,8,9,10,11 \
 
 ### 玩家业务数据用例（12/13）
 
-登录后客户端经 gate 请求 game 读写 MongoDB（库 `gb_game`，集合 `player_data`，`player_id` 字符串 + 唯一索引；
+登录后客户端经 gate 请求 game 读写 MongoDB（库 `<cluster>_game`，集合 `player_data`，`player_id` 字符串 + 唯一索引；
 雪花 ID 超过 int64 也不丢精度）。集合与唯一索引不存在时 game 启动会自动创建。
 `player_data_set` 是 upsert：文档不存在则创建、存在则更新 `level/exp/updated_at`。
 

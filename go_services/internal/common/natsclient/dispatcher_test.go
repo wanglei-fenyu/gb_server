@@ -175,7 +175,7 @@ func TestIntegrationDispatcherWithNATS(t *testing.T) {
 	if url == "" {
 		t.Skip("未设置 SVC_TEST_NATS_URL，跳过 NATS 集成测试")
 	}
-	c, err := Connect(url, "dispatcher-test", discardLogger(), Options{RequestTimeout: 2 * time.Second})
+	c, err := Connect(url, "dispatcher-test", discardLogger(), Options{RequestTimeout: 2 * time.Second, Cluster: "win_dev"})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}

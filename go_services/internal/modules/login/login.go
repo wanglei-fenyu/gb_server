@@ -1,9 +1,9 @@
 // Package login 提供面向客户端的 HTTP 注册 / 登录入口。
 //
 // 本模块不接触数据库，也不自己决定玩家落在哪台 game：
-//   - 注册 / 校验密码：NATS 请求 C++ db_server 的 gb.db.req（type 区分 auth.register / auth.login）
-//   - 首次登录选址：NATS 请求 db 的 gb.db.req（route.pick：一致性 hash + 组内最闲）
-//   - 玩家登录：NATS 请求目标 game 的 gb.game.<group>.<instance>.player.login，
+//   - 注册 / 校验密码：NATS 请求 C++ db_server 的 db.req（type 区分 auth.register / auth.login）
+//   - 首次登录选址：NATS 请求 db 的 db.req（route.pick：一致性 hash + 组内最闲）
+//   - 玩家登录：NATS 请求目标 game 的 game.<group>.<instance>.player.login，
 //     game 负责加载玩家数据、写花名册、选同组 gate，并把 gate 地址返回
 //
 // 编排逻辑（doRegister / doLogin）只依赖 Caller 接口，可脱离 NATS/HTTP 单测。

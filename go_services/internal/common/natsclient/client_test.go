@@ -24,7 +24,7 @@ func TestIntegrationWithNATS(t *testing.T) {
 		t.Skip("未设置 SVC_TEST_NATS_URL，跳过 NATS 集成测试")
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	c, err := Connect(url, "template-test", log, Options{RequestTimeout: 2 * time.Second})
+	c, err := Connect(url, "template-test", log, Options{RequestTimeout: 2 * time.Second, Cluster: "win_dev"})
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -122,5 +122,34 @@ func TestConnectFailsFast(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "NATS") {
 		t.Errorf("err = %v, want wrapped NATS error", err)
+	}
+}
+
+// TestWireSubjectAndQueue 验证逻辑 subject/队列组到集群前缀 wire 形态的转换规则。
+func TestWireSubjectAndQueue(t *testing.T) {
+	c := &Client{cluster: "win_dev"}
+	cases := []struct{ in, want string }{
+		{"db.req", "win_dev.db.req"},
+		{"game.1.2.player.login", "win_dev.game.1.2.player.login"},
+		{"_INBOX.abc", "_INBOX.abc"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := c.wireSubject(tc.in); got != tc.want {
+			t.Errorf("wireSubject(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := c.wireQueue("db-svc"); got != "win_dev-db-svc" {
+		t.Errorf("wireQueue = %q", got)
+	}
+	if got := c.wireQueue(""); got != "" {
+		t.Errorf("wireQueue empty = %q", got)
+	}
+	noCluster := &Client{}
+	if got := noCluster.wireSubject("db.req"); got != "db.req" {
+		t.Errorf("no cluster wireSubject = %q", got)
+	}
+	if got := noCluster.wireQueue("db-svc"); got != "db-svc" {
+		t.Errorf("no cluster wireQueue = %q", got)
 	}
 }

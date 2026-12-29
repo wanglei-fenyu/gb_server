@@ -19,8 +19,8 @@ func TestBuildRequest(t *testing.T) {
 		wantSubj string
 		wantOp   uint32
 	}{
-		{"定向到实例2进入", 2, 1001, 9002, "enter", "gb.scene.switch.2", opEnter},
-		{"定向到实例1离开", 1, 1001, 9001, "leave", "gb.scene.switch.1", opLeave},
+		{"定向到实例2进入", 2, 1001, 9002, "enter", "scene.switch.2", opEnter},
+		{"定向到实例1离开", 1, 1001, 9001, "leave", "scene.switch.1", opLeave},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

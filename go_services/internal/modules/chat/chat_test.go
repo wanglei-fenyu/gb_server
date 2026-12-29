@@ -21,7 +21,7 @@ func TestNewAndName(t *testing.T) {
 	if m == nil || m.Name() != "chat" {
 		t.Fatalf("New()/Name() = %v / %q", m, m.Name())
 	}
-	if SubjectEvtMessage != "gb.chat.evt.message" {
+	if SubjectEvtMessage != "chat.evt.message" {
 		t.Errorf("SubjectEvtMessage = %q", SubjectEvtMessage)
 	}
 }

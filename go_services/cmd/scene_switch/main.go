@@ -1,7 +1,8 @@
 // Command scene_switch 向指定 scene 实例定向发一条跨实例切图消息，并打印 SceneReply。
 //
-// subject 由 msgids.InstanceSubject("scene", "switch", instance) 生成：
-// gb.scene.switch.<id>，各 scene 实例只订阅自己那一条且不带队列组，
+// subject 由 msgids.InstanceSubject("scene", "switch", instance) 生成逻辑名
+// scene.switch.<id>，natsclient 发送时前置集群名（<cluster>.scene.switch.<id>）。
+// 各 scene 实例只订阅自己那一条且不带队列组，
 // 因此发布方点名哪台实例就只有哪台处理（不会负载均衡、不会重复消费）。
 //
 // 一次跨实例切图 = 给旧实例发 leave + 给新实例发 enter 两条定向消息：
@@ -68,12 +69,9 @@ func buildRequest(instance int, player, slice uint64, op string, sequence uint64
 	return subject, body, nil
 }
 
-// natsURL 依次取 -nats、GB_NATS_URL 环境变量、项目 resource/config/.env、默认值。
-func natsURL(flagValue string) string {
-	if flagValue != "" {
-		return flagValue
-	}
-	if v := os.Getenv("GB_NATS_URL"); v != "" {
+// dotEnvValue 从环境变量或项目 resource/config/.env 中取键值（场景：NATS URL / 集群名）。
+func dotEnvValue(envKey, fallback string) string {
+	if v := os.Getenv(envKey); v != "" {
 		return v
 	}
 	for _, p := range []string{"../resource/config/.env", "../../resource/config/.env", "resource/config/.env"} {
@@ -84,14 +82,22 @@ func natsURL(flagValue string) string {
 		s := bufio.NewScanner(f)
 		for s.Scan() {
 			line := strings.TrimSpace(s.Text())
-			if v, ok := strings.CutPrefix(line, "GB_NATS_URL="); ok {
+			if v, ok := strings.CutPrefix(line, envKey+"="); ok {
 				f.Close()
 				return strings.Trim(strings.TrimSpace(v), `"`)
 			}
 		}
 		f.Close()
 	}
-	return "nats://127.0.0.1:4222"
+	return fallback
+}
+
+// natsURL 依次取 -nats、GB_NATS_URL 环境变量、项目 resource/config/.env、默认值。
+func natsURL(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return dotEnvValue("GB_NATS_URL", "nats://127.0.0.1:4222")
 }
 
 func main() {
@@ -101,6 +107,7 @@ func main() {
 		slice    = flag.Uint64("slice", 0, "目标/当前片 ID（enter 必填）")
 		op       = flag.String("op", "enter", "enter | leave")
 		url      = flag.String("nats", "", "NATS 地址，默认读 GB_NATS_URL 或 resource/config/.env")
+		cluster  = flag.String("cluster", "", "集群名，默认读 GB_CLUSTER 或 resource/config/.env")
 		timeout  = flag.Duration("timeout", 2*time.Second, "请求超时")
 	)
 	flag.Parse()
@@ -113,9 +120,13 @@ func main() {
 	}
 
 	addr := natsURL(*url)
+	clusterName := *cluster
+	if clusterName == "" {
+		clusterName = dotEnvValue("GB_CLUSTER", "")
+	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	c, err := natsclient.Connect(addr, "scene-switch", log,
-		natsclient.Options{RequestTimeout: *timeout})
+		natsclient.Options{RequestTimeout: *timeout, Cluster: clusterName})
 	if err != nil {
 		fmt.Println("连接 NATS 失败:", err)
 		os.Exit(1)

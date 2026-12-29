@@ -89,6 +89,7 @@ func Run(appType int, factory module.Factory) error {
 	nc, err := natsclient.Connect(cfg.NatsURL, cfg.ServiceName, log, natsclient.Options{
 		RequestTimeout: cfg.RequestTimeout,
 		Metrics:        m,
+		Cluster:        cfg.Cluster,
 	})
 	if err != nil {
 		return err
@@ -96,7 +97,7 @@ func Run(appType int, factory module.Factory) error {
 	defer nc.Close()
 
 	// 1.5 可选 etcd：连接失败只告警不阻断启动（与 C++ EtcdManager 一致），
-	//     连接成功则把本实例的 HTTP 地址注册到 /gb/services/<name>/<instance>。
+	//     连接成功则把本实例的 HTTP 地址注册到 /<cluster>/services/<name>/<instance>。
 	var (
 		etcd       *etcdclient.Client
 		unregister func()
@@ -108,6 +109,7 @@ func Run(appType int, factory module.Factory) error {
 			Log:         log,
 			ZapLogger:   logCtl.ZapLogger(),
 			Metrics:     m,
+			Cluster:     cfg.Cluster,
 		})
 		if err != nil {
 			log.Warn("etcd 连接失败，服务继续启动（etcd 为可选中间件）", "err", err)

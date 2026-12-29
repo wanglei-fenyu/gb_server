@@ -1,11 +1,11 @@
 package etcdclient
 
-// registry.go — 跨语言服务注册契约，与 C++ common/middleware/etcd/service_registry.h
-// 的 GbServiceInstance / ServiceKey / GroupKey / RegistrationKeys 一一对应。
+// registry.go — 跨语言服务注册契约，与 C++ common/middleware/etcd 的
+// GbServiceInstance / ServiceKey / GroupKey / RegistrationKeys 一一对应。
 //
-// 键：
-//   /gb/services/<name>/<instance>        → ServiceInstance JSON（必有）
-//   /gb/groups/<group>/<name>/<instance>  → 同上（group >= 0 时附加）
+// 键（cluster 由单一环境变量 GB_CLUSTER 决定，Windows / Linux 各用各的命名空间）：
+//   /<cluster>/services/<name>/<instance>        → ServiceInstance JSON（必有）
+//   /<cluster>/groups/<group>/<name>/<instance>  → 同上（group >= 0 时附加）
 // 值：C++ glaze 与 Go encoding/json 都写出全部 11 个字段（不省略空值），
 // 字段名与顺序一致，任一侧都能解码另一侧写出的注册值。
 
@@ -16,12 +16,15 @@ import (
 	"strings"
 )
 
-const (
-	// ServiceKeyPrefix 服务主键前缀（与 C++ kServiceKeyPrefix 一致）。
-	ServiceKeyPrefix = "/gb/services/"
-	// GroupKeyPrefix 分组键前缀（与 C++ kGroupKeyPrefix 一致）。
-	GroupKeyPrefix = "/gb/groups/"
-)
+// ServiceKeyPrefix 返回集群内服务主键前缀：/<cluster>/services/。
+func ServiceKeyPrefix(cluster string) string {
+	return "/" + cluster + "/services/"
+}
+
+// GroupKeyPrefix 返回集群内分组键前缀：/<cluster>/groups/。
+func GroupKeyPrefix(cluster string) string {
+	return "/" + cluster + "/groups/"
+}
 
 // ServiceInstance 是一个服务实例的注册信息，字段与 C++ GbServiceInstance 完全对齐。
 // 不要加 omitempty：空字符串与 0 也要写出，否则两侧 value 结构不一致。
@@ -40,22 +43,22 @@ type ServiceInstance struct {
 	Weight    int    `json:"weight"`
 }
 
-// ServiceKey 生成服务注册键，与 C++ 侧服务发现约定保持一致。
-func ServiceKey(service string, instanceID int) string {
-	return fmt.Sprintf("%s%s/%d", ServiceKeyPrefix, service, instanceID)
+// ServiceKey 生成集群内服务注册键：/<cluster>/services/<service>/<instance>。
+func ServiceKey(cluster, service string, instanceID int) string {
+	return fmt.Sprintf("%s%s/%d", ServiceKeyPrefix(cluster), service, instanceID)
 }
 
-// GroupKey 生成分组键，与 C++ GroupKey 一致。
-func GroupKey(group int, service string, instanceID int) string {
-	return fmt.Sprintf("%s%d/%s/%d", GroupKeyPrefix, group, service, instanceID)
+// GroupKey 生成集群内分组键：/<cluster>/groups/<group>/<service>/<instance>。
+func GroupKey(cluster string, group int, service string, instanceID int) string {
+	return fmt.Sprintf("%s%d/%s/%d", GroupKeyPrefix(cluster), group, service, instanceID)
 }
 
 // InstanceKeys 返回本实例需要写入的键：主键必有；group >= 0 时附加组键。
-// group < 0 表示未分组，不写组键以免产生 /gb/groups/-1/... 脏键（与 C++ RegistrationKeys 一致）。
-func InstanceKeys(inst ServiceInstance) []string {
-	keys := []string{ServiceKey(inst.Service, inst.Instance)}
+// group < 0 表示未分组，不写组键以免产生 /<cluster>/groups/-1/... 脏键（与 C++ RegistrationKeys 一致）。
+func InstanceKeys(cluster string, inst ServiceInstance) []string {
+	keys := []string{ServiceKey(cluster, inst.Service, inst.Instance)}
 	if inst.Group >= 0 {
-		keys = append(keys, GroupKey(inst.Group, inst.Service, inst.Instance))
+		keys = append(keys, GroupKey(cluster, inst.Group, inst.Service, inst.Instance))
 	}
 	return keys
 }

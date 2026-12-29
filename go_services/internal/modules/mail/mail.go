@@ -19,7 +19,7 @@ import (
 // NATS subject 命名约定：gb.<svc>.cmd.<action> / gb.<svc>.evt.<event>。
 // 命令主题统一从 msgids 取，避免多处硬编码漂移。
 const (
-	SubjectEvtSent = "gb.mail.evt.sent"
+	SubjectEvtSent = "mail.evt.sent"
 )
 
 var errEmptyBody = errors.New("mail: body 不能为空")
@@ -48,7 +48,7 @@ func (m *Module) Init(deps module.Deps) error {
 	if _, err := deps.Nats.HandleDispatcher(msgids.SubjectMailSend, deps.Config.NatsQueueGroup, d); err != nil {
 		return err
 	}
-	// 定向通道 gb.mail.cmd.send.<本实例号>：queue 传空串，只有本进程收到，
+	// 定向通道 mail.cmd.send.<本实例号>：queue 传空串，只有本进程收到，
 	// 与任意层是不重叠的地址空间，沿用同一个 dispatcher 按 meta.Type 分发。
 	if directed := msgids.InstanceSubject("mail", "cmd.send", deps.Config.ServiceID); directed != "" {
 		if _, err := deps.Nats.HandleDispatcher(directed, "", d); err != nil {

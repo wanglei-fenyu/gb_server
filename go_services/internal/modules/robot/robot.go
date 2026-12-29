@@ -4,9 +4,9 @@
 //
 // 自测链路：
 //
-//	POST /api/register → login → db(gb.auth.register)
-//	POST /api/login    → login → db(gb.auth.login) → db(route.pick)
-//	                  → game(gb.game.<g>.<i>.player.login) → 返回同组 gate 地址
+//	POST /api/register → login → db(auth.register)
+//	POST /api/login    → login → db(auth.login) → db(route.pick)
+//	                  → game(game.<g>.<i>.player.login) → 返回同组 gate 地址
 //	TCP 连 gate → 协议层 ping/pong → ClientMessage → gate 转发同组 game → EchoMessage 回包
 //
 // 场景片直连链路（用例 7..11）：

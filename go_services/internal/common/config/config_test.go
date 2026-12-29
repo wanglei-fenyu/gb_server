@@ -14,7 +14,8 @@ const (
 	appChat  = 7
 )
 
-const minimalYml = `bind_ip: "${GB_BIND_IP}"
+const minimalYml = `cluster: "${GB_CLUSTER}"
+bind_ip: "${GB_BIND_IP}"
 port_stride: 100
 port_bases:
   tcp: 11000
@@ -41,7 +42,8 @@ nats:
   url: "${GB_NATS_URL}"
 `
 
-const minimalEnv = `GB_BIND_IP=127.0.0.1
+const minimalEnv = `GB_CLUSTER=win_dev
+GB_BIND_IP=127.0.0.1
 GB_NATS_URL=nats://127.0.0.1:4222
 `
 
@@ -66,6 +68,7 @@ func clearEnv(t *testing.T) {
 		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
 		"SVC_LOG_DIR", "GB_LOG_ROOT",
 		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_ADVERTISE_IP", "GB_LOGIN_DB_HTTP_ADDR",
+		"GB_CLUSTER",
 	} {
 		old, existed := os.LookupEnv(k)
 		if err := os.Unsetenv(k); err != nil {
@@ -103,10 +106,10 @@ func TestLoadFromBasics(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
 	}
-	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":18600" {
+	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":18600" || cfg.Cluster != "win_dev" {
 		t.Errorf("unexpected cfg: %+v", cfg)
 	}
-	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "mail-svc" {
+	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "win_dev-mail-svc" {
 		t.Errorf("unexpected nats cfg: %+v", cfg)
 	}
 	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
@@ -171,7 +174,7 @@ func TestDifferentAppTypesDifferentPorts(t *testing.T) {
 	if loginCfg.HTTPAddr != ":18500" || chatCfg.HTTPAddr != ":18700" {
 		t.Errorf("login=%q chat=%q, want :18500 / :18700", loginCfg.HTTPAddr, chatCfg.HTTPAddr)
 	}
-	if loginCfg.NatsQueueGroup != "login-svc" || chatCfg.NatsQueueGroup != "chat-svc" {
+	if loginCfg.NatsQueueGroup != "win_dev-login-svc" || chatCfg.NatsQueueGroup != "win_dev-chat-svc" {
 		t.Errorf("queue groups: login=%q chat=%q", loginCfg.NatsQueueGroup, chatCfg.NatsQueueGroup)
 	}
 }
@@ -233,7 +236,7 @@ func TestDotEnvFallback(t *testing.T) {
 
 func TestMissingKeyFailsFast(t *testing.T) {
 	clearEnv(t)
-	yml, env := writeFiles(t, minimalYml, "GB_BIND_IP=127.0.0.1\n")
+	yml, env := writeFiles(t, minimalYml, "GB_CLUSTER=win_dev\nGB_BIND_IP=127.0.0.1\n")
 	_, err := LoadFrom(yml, env, appMail, "mail")
 	if err == nil || !strings.Contains(err.Error(), "${GB_NATS_URL}") ||
 		!strings.Contains(err.Error(), "config.yml:") {
@@ -244,7 +247,7 @@ func TestMissingKeyFailsFast(t *testing.T) {
 func TestRecursiveExpansion(t *testing.T) {
 	clearEnv(t)
 	yml, env := writeFiles(t,
-		"bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  go_http: 18000\nservice_types:\n  6: { name: mail, kinds: [go_http] }\ninstances:\n  mail: [1]\nnats:\n  url: \"${OUTER}\"\n",
+		"cluster: \"win_dev\"\nbind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  go_http: 18000\nservice_types:\n  6: { name: mail, kinds: [go_http] }\ninstances:\n  mail: [1]\nnats:\n  url: \"${OUTER}\"\n",
 		"GB_BIND_IP=127.0.0.1\nGB_NATS_URL=nats://127.0.0.1:4222\nOUTER=\"${GB_NATS_URL}\"\n")
 	cfg, err := LoadFrom(yml, env, appMail, "mail")
 	if err != nil {
@@ -304,9 +307,9 @@ func TestPortConflictAndUnknownService(t *testing.T) {
 		yml  string
 		want string
 	}{
-		{"port conflict", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1, 1]\n", "端口冲突"},
-		{"unknown service", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  ghost: [1]\n", "未在 service_types 中登记"},
-		{"bad app_type", "bind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  xx: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1]\n", "service_types 的键"},
+		{"port conflict", "cluster: \"win_dev\"\nbind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1, 1]\n", "端口冲突"},
+		{"unknown service", "cluster: \"win_dev\"\nbind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  4: { name: gateway, kinds: [tcp] }\ninstances:\n  ghost: [1]\n", "未在 service_types 中登记"},
+		{"bad app_type", "cluster: \"win_dev\"\nbind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  tcp: 11000\nservice_types:\n  xx: { name: gateway, kinds: [tcp] }\ninstances:\n  gateway: [1]\n", "service_types 的键"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -325,8 +328,11 @@ func TestEnvOnlyFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadFromEnvOnly: %v", err)
 	}
-	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":8080" {
+	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":8080" || cfg.Cluster != "default" {
 		t.Errorf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.NatsQueueGroup != "default-mail-svc" {
+		t.Errorf("unexpected default queue group: %q", cfg.NatsQueueGroup)
 	}
 	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
 		t.Errorf("unexpected default DBHTTPAddr: %q", cfg.DBHTTPAddr)
@@ -363,6 +369,9 @@ func TestValidateRejectsBadConfig(t *testing.T) {
 		{"negative shutdown", func(c *Config) { c.ShutdownTimeout = -time.Second }, "SVC_SHUTDOWN_TIMEOUT"},
 		{"bad log level", func(c *Config) { c.LogLevel = "verbose" }, "SVC_LOG_LEVEL"},
 		{"bad db http addr", func(c *Config) { c.DBHTTPAddr = "127.0.0.1:20100" }, "GB_LOGIN_DB_HTTP_ADDR"},
+		{"empty cluster", func(c *Config) { c.Cluster = "" }, "cluster"},
+		{"bad cluster uppercase", func(c *Config) { c.Cluster = "Win_dev" }, "cluster"},
+		{"bad cluster reserved", func(c *Config) { c.Cluster = "broadcast" }, "cluster"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
