@@ -262,6 +262,17 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 - 文档：`tests/README.md` 同步测试设施模块名；能力基线追加 S9 行。
 - 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（用例全部通过，进程退出挂起属 S1 记录的 Windows 既有问题）；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；`check_cycles.py` 无环；静态检查：`cpp_services`/`tests` 仅剩 `msg.pb.h` 一个 `.h`、`gb_base_prelude` 引用为 0、无第一方引号 include、无 `USE_STANDALONE_ASIO`/boost 分支残留；Clang/Linux 端待验证。
 
+**S9 Linux 实测补充（Clang 22 + libstdc++ + mimalloc，186 机器）**：首次 Linux/Clang 实测暴露了 MSVC 未报但跨编译器必须修的问题，修复提交 `5ac61d2`..`30eb084`：
+
+- `std::source_location` 等标准类型在 MSVC 下由其他 std 头传递可见，libstdc++ 不保证：给 74 个使用 `std::source_location` 的文件补 `#include <source_location>`；按「`std::` 类型 → 头文件」扫描补齐 38 个文件共 59 处缺失标准头（`<map>`/`<chrono>`/`<utility>`/`<exception>`/`<limits>` 等）。
+- Clang 对模块接口单元比 MSVC 严格：
+  - `export import` 必须紧邻 `export module` 之后，不能出现在 `export namespace ...` 等导出声明之后（`nats`/`io`/`network`/`script`/`db_app`/`gateway_app` 6 个接口单元调整顺序）。
+  - 同一类型的前向声明只能附着到一个命名模块：原先 6 个模块各自 `export namespace google::protobuf { class Message; }` 在 Clang 报 “declaration attached to named module cannot be attached to other modules”。新增极简模块 `gb.base.proto_fwd`（`common/define/proto_fwd.cppm`）统一持有该前向声明，6 个模块改为 `export import gb.base.proto_fwd;`；同时删除接口单元内与 GMF 头重复的前向声明（`nats.cppm` 的 `__natsConnection` 等 typedef、`script.cppm` 的 `lua_State`、`worker.cppm` 的 `async_simple::Executor`）。
+- 两个 mimalloc 暴露的既有堆问题（与模块化无关，但阻塞 Linux 测试）：
+  - `tests/unit/network/framing_test.cpp` 用 `std::string` 数据直接构造 `BufferHandle`，`ReadBuffer::Append` 会按 `TranBufPool` 块布局在数据前写引用计数导致堆越界；改用 `TranBufPool::malloc/free` 分配块。
+  - `msgpack` Lua 绑定 `unpack` 连续 `lua_push*` 返回值但未调用 `lua_checkstack`（Lua C API 要求压入超过 `LUA_MINSTACK` 前确保栈空间），20 参数用例写越界踩坏 Lua 栈块；在 `unpack_stack_proxy`/`unpack_table` 入口与 `unpack` 返回 `variadic_args` 前补 `lua_checkstack`（并处理 0 返回值的空 `variadic_args`）。
+- Linux 验证结果（`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65121 assertions，较 Windows 旧记录多 6 条来自 framing 新增块非空断言）；`[lua-unit]` 7 脚本 48 case 0 failure；`[lua-integration]` 5 脚本 43 case 中 34 通过，仅 Mongo 9 case 失败（186 机器 MongoDB 要求认证：`Command delete requires authentication`，缺 `GB_TEST_MONGO_*` 凭据属环境问题）；Windows MSVC 复验 `[unit]` 450/450（65121 assertions）与 `[lua-unit]` 48 case 通过。
+
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：
