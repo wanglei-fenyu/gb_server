@@ -1,5 +1,6 @@
 module;
 #include <atomic>
+#include <coroutine>
 #include <functional>
 #include <source_location>
 #include <utility>
