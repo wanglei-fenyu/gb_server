@@ -137,15 +137,22 @@ TEST_CASE("framing: Meta 跨读块拆分仍可正确解析", "[unit][framing]")
     const std::string body = "body-after-meta";
     const std::string all = meta_bytes + body;
 
-    // 模拟 TCP 读边界把 30 字节 Meta 切成 1 / 6 / 5 / 17 字节的多个块
+    // 模拟 TCP 读边界把 30 字节 Meta 切成 1 / 6 / 5 / 17 字节的多个块。
+    // BufferHandle 必须指向 TranBufPool 分配的块：ReadBuffer::Append 会按块布局
+    // 在数据前写引用计数，直接指向 std::string 缓冲会越界写堆（mimalloc 会中止）。
     const size_t cuts[] = {0, 1, 7, 12, 29, meta_bytes.size(), all.size()};
-    std::vector<std::string> parts;
-    parts.reserve(16); // BufferHandle 不拥有数据，避免 vector 扩容导致短串 SSO 指针失效
     gb::ReadBuffer buf;
     for (size_t i = 0; i + 1 < sizeof(cuts) / sizeof(cuts[0]); ++i)
     {
-        parts.push_back(all.substr(cuts[i], cuts[i + 1] - cuts[i]));
-        buf.Append(gb::BufferHandle(parts.back().data(), static_cast<int>(parts.back().size()), 0));
+        const size_t len = cuts[i + 1] - cuts[i];
+        size_t factor = 0;
+        while ((gb::kTranBufBlockBaseSize << factor) - sizeof(int) * 2 < len)
+            ++factor;
+        void* block = gb::TranBufPool::malloc(static_cast<int>(factor));
+        REQUIRE(block != nullptr);
+        std::memcpy(block, all.data() + cuts[i], len);
+        buf.Append(gb::BufferHandle(static_cast<char*>(block), static_cast<int>(len), 0));
+        gb::TranBufPool::free(block); // 释放初始引用，Append 已持有
     }
 
     gb::Meta out{};
