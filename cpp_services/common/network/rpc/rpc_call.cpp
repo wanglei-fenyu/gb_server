@@ -1,14 +1,19 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.runtime.network;
+import gb.base.buffer;
+import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
+import gb.base.msgpack;
 import gb.base.trace;
 import gb.net.base;
-
-#include "rpc_call.h"
-#include "rpc_timer_pool.h"
-#include "worker/worker.h"
-
+import gb.net.io;
+import gb.runtime.router;
+import gb.runtime.worker;
+import gb.script.core;
 namespace gb
 {
 

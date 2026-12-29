@@ -1,4 +1,52 @@
-#pragma once
+// ============================================================================
+// gb.runtime.admin — 头文件合并模块（S7）
+// 源：common/observability/admin_config.h, common/observability/admin_server.h
+// ============================================================================
+module;
+#include <cstdint>
+#include <string>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string_view>
+#include <utility>
+
+export module gb.runtime.admin;
+export {
+// 运维管理面（admin HTTP）配置加载与校验。
+//
+// config.yml 约定：
+//   admin:
+//     token: "${GB_ADMIN_TOKEN}"     # 值来自 .env；也支持 file:PATH 的 secrets 通道
+//   port_stride: 100
+//   port_bases: { admin: 30000 }
+//   service_types:
+//     4: { name: login, kinds: [tcp, admin] }
+//   instances:
+//     login: [1]    # 端口 = 30000 + 4*100 + (1 - 1) = 30400
+//
+// service_types.kinds 未声明 admin（或 port_bases 未配 admin）时功能关闭（enabled=false，不算错误）。
+
+namespace gb::ops
+{
+
+struct AdminEndpointConfig
+{
+    bool        enabled = false;
+    std::string ip;
+    uint16_t    port  = 0;
+    std::string token; ///< 已解析的明文 token（仅内存持有，日志中禁止输出）
+};
+
+/// 从统一 ConfigLoader 读取并校验 admin 配置；失败返回 false 并把原因写入 err
+///（同时记录错误日志）。app_type 为 APP_TYPE 的数值（int），避免 observability
+/// 层反向依赖 contracts/app_types.h。
+bool LoadAdminConfig(int app_type,
+                     AdminEndpointConfig& out,
+                     std::string& err);
+
+} // namespace gb::ops
+
 // 进程内运维管理面（admin HTTP）：
 //   GET  /healthz  /livez       存活探针（无需鉴权）
 //   GET  /readyz                就绪探针：逐项执行已注册的 ReadyCheck（无需鉴权）
@@ -6,15 +54,7 @@
 //   GET  /version               构建/版本信息（需 Bearer token）
 //   POST /admin/log/level       运行时调整日志级别（需 Bearer token）
 // 监听地址由配置 bind_ip（GB_BIND_IP）决定（默认 0.0.0.0）；审计与鉴权失败都会写日志。
-#include "observability/admin_config.h"
 
-#include <atomic>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
 
 namespace gb
 {
@@ -64,3 +104,4 @@ private:
 };
 
 } // namespace gb
+} // export

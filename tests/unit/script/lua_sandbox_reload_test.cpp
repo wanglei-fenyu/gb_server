@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.runtime.worker;
 import gb.script.core;
 
 // ============================================================================
@@ -13,7 +14,6 @@ import gb.script.core;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "script/lua_reload.h"
 
 #include <sol/sol.hpp>
 

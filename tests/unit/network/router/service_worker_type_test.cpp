@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+import gb.runtime.worker;
+
 // ============================================================================
 // tests/unit/network/router/service_worker_type_test.cpp — 枚举与消息编号分段契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "worker/service_worker_type.h"
-#include "contracts/message_type.h"
 
 #include <cstdint>
 

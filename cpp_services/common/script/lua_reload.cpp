@@ -1,18 +1,5 @@
-﻿#include "gb_base_prelude.h"
-import gb.base.config;
-import gb.base.define;
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.misc;
-import gb.base.security;
-import gb.script.core;
-
-#include "lua_reload.h"
-
-#include "worker/worker.h"
-#include "worker/worker_manager.h"
-
-
+module;
+#include "gb_base_prelude.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -25,6 +12,15 @@ import gb.script.core;
 #include <sstream>
 #include <thread>
 
+module gb.runtime.worker;
+import gb.base.config;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.security;
+import gb.base.timer;
+import gb.script.core;
 namespace gb::lua_reload
 {
 

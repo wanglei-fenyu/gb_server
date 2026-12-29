@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 #include "gateway_route.h"
 
-#include "contracts/app_types.h"
 
 #include <utility>
 

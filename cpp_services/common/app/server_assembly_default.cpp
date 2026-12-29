@@ -1,24 +1,21 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.config;
-import gb.base.log;
-import gb.middleware.mongodb;
-import gb.middleware.nats;
-
-#include "app/server_assembly_default.h"
-#include "app/server_app.h"
-#include "contracts/app_types.h"
-#include "middleware/postgres/register_postgresql.h"
-#include "middleware/redis/register_redis.h"
-#include "network/manager/network_manager.h"
-#include "network/router/router.h"
-#include "timer/timer_manager.h"
-#include "worker/worker.h"
-#include "worker/worker_executor.h"
-#include "worker/worker_manager.h"
-
 #include <atomic>
 #include <utility>
 
+module gb.assembly;
+import gb.assembly.middleware;
+import gb.assembly.script;
+import gb.base.config;
+import gb.base.log;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.mongodb;
+import gb.middleware.nats;
+import gb.runtime.app;
+import gb.runtime.network;
+import gb.runtime.router;
+import gb.runtime.worker;
 namespace gb::assembly
 {
 
@@ -78,6 +75,19 @@ void InstallMiddlewareRuntimeHooks()
         };
     };
     gb::SetEtcdRuntimeHooks(std::move(eh));
+
+    // Worker 过载恢复：恢复被背压暂停的连接（原先 worker_manager 直接调用 NetworkManager）
+    gb::SetWorkerRecoveredHook([]() {
+        gb::NetworkManager::Instance()->ResumeBackpressuredSessions();
+    });
+
+    // Lua 绑定注册表：Worker 初始化 Lua 时调用（原 worker.cpp 直接调用 _lua_）
+    gb::SetLuaBindingsRegistrar(&::RegisterLuaBindings);
+}
+
+DefaultServerAssembly::DefaultServerAssembly()
+{
+    InstallMiddlewareRuntimeHooks();
 }
 
 bool DefaultServerAssembly::OnPreInit(ServerApp& /*app*/, std::string& err)

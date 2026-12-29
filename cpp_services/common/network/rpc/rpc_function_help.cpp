@@ -1,10 +1,18 @@
-﻿#include "gb_base_prelude.h"
-import gb.base.buffer;
-import gb.net.io;
-
-#include "rpc_function_help.h"
+module;
+#include "gb_base_prelude.h"
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
-#include <google/protobuf/message.h>
+
+module gb.runtime.network;
+import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.net.base;
+import gb.net.io;
+import gb.runtime.router;
+import gb.runtime.worker;
+import gb.script.core;
 namespace gb
 {
 	void GetMsgData(gb::Meta& meta, ReadBufferPtr buffer, int meta_size, int64_t data_size, std::string& out_s)

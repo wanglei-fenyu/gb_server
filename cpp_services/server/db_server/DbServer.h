@@ -4,9 +4,10 @@ import gb.base.security;
 import gb.middleware.etcd;
 import gb.middleware.redis;
 import gb.net.http;
+import gb.runtime.app;
+import gb.runtime.worker;
 
 #pragma once
-#include "app/server_app.h"
 #include "pg_cluster.h"
 #include "auth_service.h"
 #include "gateway_directory.h"
@@ -16,7 +17,6 @@ import gb.net.http;
 #include "db_nats_handlers.h"
 #include "db_shard.h"
 #include "DbWorkerLogic.h"
-#include "worker/sharding.h"
 #include <cstdint>
 #include <memory>
 #include <string>

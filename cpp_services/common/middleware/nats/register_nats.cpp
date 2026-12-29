@@ -1,12 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.middleware.nats;
-
-#include "script/register_script.h"
-#include "worker/worker_manager.h"
-
 #include <utility>
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.nats;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 using namespace gb;
 
 namespace

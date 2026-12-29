@@ -1,13 +1,13 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.middleware.nats;
+import gb.runtime.worker;
 
 #include "game_nats_handlers.h"
 
 #include "game_protocol.h"
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "worker/worker_manager.h"
 
 namespace gb::game
 {

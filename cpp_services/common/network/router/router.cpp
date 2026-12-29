@@ -1,9 +1,11 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+#include <mutex>
+#include <shared_mutex>
+
+module gb.runtime.router;
 import gb.base.log;
-
-#include "router.h"
-#include "worker/worker_manager.h"
-
+import gb.runtime.worker;
 namespace gb
 {
 

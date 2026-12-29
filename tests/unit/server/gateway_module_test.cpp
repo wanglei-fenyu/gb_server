@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.contracts;
 import gb.middleware.etcd;
 import gb.net.base;
 
@@ -17,9 +18,6 @@ import gb.net.base;
 #include "gateway_state.h"
 
 
-#include "contracts/message_catalog.h"
-#include "contracts/runtime_config.h"
-#include "contracts/app_types.h"
 
 #include <filesystem>
 #include <fstream>

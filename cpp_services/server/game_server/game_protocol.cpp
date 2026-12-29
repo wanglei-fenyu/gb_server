@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 #include "game_protocol.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
-#include "contracts/runtime_config.h"
 
 namespace gb::game
 {

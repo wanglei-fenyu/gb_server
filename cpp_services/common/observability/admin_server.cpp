@@ -1,16 +1,6 @@
+module;
 #include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.misc;
-import gb.net.base;
-import gb.net.http;
-
-#include "observability/admin_server.h"
-
-#include "script/lua_reload.h"
-
-
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -21,6 +11,13 @@ import gb.net.http;
 #include <utility>
 #include <vector>
 
+module gb.runtime.admin;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
+import gb.net.http;
+import gb.runtime.worker;
 // ── glaze DTO（必须位于全局命名空间并具有外部链接）──────────────────────────
 
 struct AdminHealthBody

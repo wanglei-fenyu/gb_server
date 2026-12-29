@@ -3,10 +3,10 @@ import gb.base.define;
 import gb.base.log;
 import gb.net.base;
 import gb.net.io;
+import gb.runtime.network;
 
 #include "game_link_manager.h"
 
-#include "network/manager/network_manager.h"
 
 #include <map>
 #include <set>

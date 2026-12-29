@@ -1,9 +1,12 @@
-#include "contracts/nats_subject.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <charconv>
 #include <string_view>
 #include <vector>
 
+module gb.contracts;
+import gb.base.config;
+import gb.base.misc;
 namespace gb::nats
 {
 

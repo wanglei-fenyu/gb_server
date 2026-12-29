@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/gateway_route.h — gate 转发决策（纯逻辑，无 IO）
@@ -11,7 +14,6 @@
 // 决策结果只是一个结构体，怎么发（TCP 专线 / NATS / 本地回包）由适配层决定，
 // 因此这里可以完整单测所有分支，不需要网络。
 // ============================================================================
-#include "contracts/message_catalog.h"
 
 #include <cstdint>
 #include <map>

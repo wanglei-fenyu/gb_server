@@ -1,12 +1,18 @@
-#include "middleware/mongodb/lua_bson.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <bsoncxx/builder/basic/array.hpp>
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/types.hpp>
-
 #include <cstdint>
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 namespace gb::mongo
 {
 

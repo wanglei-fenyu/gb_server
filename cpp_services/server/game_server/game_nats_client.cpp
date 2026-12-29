@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
+import gb.contracts;
 import gb.middleware.nats;
 
 #include "game_nats_client.h"
@@ -7,8 +8,6 @@ import gb.middleware.nats;
 #include "game_protocol.h"
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "contracts/nats_subject.h"
-#include "contracts/message_type.h"
 
 #include <utility>
 #include <vector>

@@ -1,6 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
 import gb.middleware.nats;
+import gb.runtime.network;
+import gb.runtime.worker;
 
 // ============================================================================
 // tests/unit/observability/metrics_instrumentation_test.cpp — 埋点指标单元测试
@@ -12,8 +14,6 @@ import gb.middleware.nats;
 #include "common/test_common.h"
 
 #include "common/loopback_server.h"
-#include "network/rpc/rpc_call.h"
-#include "worker/worker.h"
 
 #include <chrono>
 #include <memory>

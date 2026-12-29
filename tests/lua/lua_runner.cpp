@@ -1,19 +1,17 @@
 #include "gb_base_prelude.h"
+import gb.assembly;
+import gb.assembly.middleware;
 import gb.base.log;
 import gb.base.misc;
 import gb.middleware.etcd;
 import gb.middleware.nats;
 import gb.net.io;
+import gb.runtime.http;
+import gb.runtime.worker;
 import gb.script.core;
 
 #include "lua/lua_runner.h"
 
-#include "app/server_assembly.h"
-#include "middleware/postgres/register_postgresql.h"
-#include "middleware/redis/register_redis.h"
-#include "network/http/register_http.h"
-#include "worker/worker.h"
-#include "worker/worker_manager.h"
 
 #include <sol/sol.hpp>
 
@@ -123,6 +121,10 @@ bool EnsureEnv()
     // 测试兼容模式：Lua 测试脚本使用 debug.traceback / dofile 等，需要完整标准库
     gb::lua_sandbox::SetTestCompat(true);
 
+    // 与 DefaultServerAssembly 构造一致：main worker 初始化 Lua 前先注入
+    // 中间件钩子与 Lua 绑定注册表（无 ServerApp 的测试入口）
+    gb::assembly::InstallMiddlewareRuntimeHooks();
+
     // InitLua 内的 require("socket.core") / 入口脚本可能抛异常，
     // 但此时 _lua_() 的全部绑定已经注册完毕，main worker 仍可用。
     try
@@ -139,10 +141,6 @@ bool EnsureEnv()
         g_init_error = "unknown exception during InitMainWorker";
         gb::log::Warn(std::source_location::current(), "[lua-test] InitMainWorker partial failure: unknown");
     }
-
-    // 与 DefaultServerAssembly::OnPreInit 一致：把 Worker / 路由 / 定时器注入
-    // 中间件，保证 NATS / etcd 回调投递回 main worker（无 ServerApp 的测试入口）
-    gb::assembly::InstallMiddlewareRuntimeHooks();
 
     g_worker = gb::WorkerManager::Instance()->GetMainWorker();
     if (!g_worker)

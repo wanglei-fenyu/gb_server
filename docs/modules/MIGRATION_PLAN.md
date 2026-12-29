@@ -65,7 +65,7 @@
 
 ### 3.2 库 target 清单
 
-common 侧 10 个库 + 1 个 proto 生成库：
+common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 
 | target | 类型 | 职责 |
 |---|---|---|
@@ -76,7 +76,7 @@ common 侧 10 个库 + 1 个 proto 生成库：
 | `gb_runtime` | STATIC | Worker、路由、RPC、网络管理、IO 池、生命周期、ServerApp 机制 |
 | `gb_assembly` | STATIC | 中间件注册、Lua 绑定、proto 适配、admin 服务等装配胶水 |
 | `gb_proto` | STATIC（非模块） | `cpp_services/protobuf/msg.pb.cc`，仅提供头文件 + 符号 |
-| 契约层 | 非库/生成物 | `message_type.h`、`MessageCatalog`、`misc/nats_subject.*`、`app/types.*`；待迁移时决定放 `gb_contracts` 或 assembly 头部目录，但**不得进入 gb_base/gb_net/gb_script/gb_runtime 的接口** |
+| `gb_contracts` | STATIC | 契约模块 `gb.contracts`：`MessageType`、`MessageCatalog`、`nats_subject`、`RuntimeConfig`、`AppTypes`；只依赖 `gb_base`，可被上层（runtime 等）向下 import |
 
 服务侧每个服务 2 个库（见第 4 节）：`gb_server_<svc>_core`、`gb_server_<svc>_app`。
 
@@ -86,6 +86,7 @@ common 侧 10 个库 + 1 个 proto 生成库：
 
 | 库 | 模块 | 主要源文件 |
 |---|---|---|
+| `gb_contracts` | `gb.contracts` | `cpp_services/contracts/`：`message_type.h`、`message_catalog.*`、`nats_subject.*`、`runtime_config.*`、`app_types.*` |
 | `gb_base` | `gb.base.define` | `define/define.h`、`define/def.h`（清理后：平台与编译期常量，不含 asio 别名/日志/计数器宏） |
 | | `gb.base.log`、`gb.base.log.net` | `log/log.h`、`log_config.*`、`log/net_log_help.h`；日志/断言宏改为导出函数模板 + `std::source_location` |
 | | `gb.base.misc` | `misc/{util_string,endpoint_help,res_path,singleton,atomic,timer_help,md5,snowflake,process_io_context,env_file}` |
@@ -99,23 +100,20 @@ common 侧 10 个库 + 1 个 proto 生成库：
 | | `gb.net.io` | `network/io/{session,server,client,listener,kcp_listener,timer_worker,message_meta,buffer_pack}` |
 | | `gb.net.http` | `network/http/{server_http,client_http,server_https,client_https,crypto,utility,status_code,json_response,http_coro}` |
 | `gb_script` | `gb.script.core` | `script/{script,lua_sandbox,lua_log_source}`、`script/lua_pb_parse.*`（若确认仅用 protobuf 反射；否则上移 assembly） |
-| | `gb.script.reload` | `script/lua_reload.*` |
 | 中间件 | `gb.middleware.redis` | `middleware/redis/{redis_config,redis_config_loader,redis_connection*,redis_pool,redis_value,slice_directory}*` |
 | | `gb.middleware.postgres` | `middleware/postgres/{db_config,db_connection,db_pool,db_result,db_value,pg_connection*,pg_connection_group}*` |
 | | `gb.middleware.nats` | `middleware/nats/{nats_manager*,nats_shard_dispatch}*`，Worker/路由/定时器改为 `NatsRuntimeHooks` 注入（分片槽位策略留在本模块） |
 | | `gb.middleware.etcd` | `middleware/etcd/{etcd_manager*,service_registry,service_directory}*`，Worker 投递改为 `EtcdRuntimeHooks` 注入 |
 | | `gb.middleware.mongodb` | `middleware/mongodb/{mongo_config*,mongo_manager}*` |
-| `gb_runtime` | `gb.runtime.worker` | `worker/{worker,worker_logic_interface,worker_manager,sharding,thread_pool,thread_pool_scheduler}` |
-| | `gb.runtime.network` | `network/manager/network_manager.*` |
-| | `gb.runtime.router` | `network/router/{router,route_table,lock_free_route_table,service_worker_type}`（`message_catalog` 外迁） |
-| | `gb.runtime.rpc` | `network/rpc/*`（`executor` 改为注入 Worker，`rpc_function/register_rpc` 依赖 script 的部分留在本模块并向下 import `gb_script`） |
-| | `gb.runtime.io` | `network/io/io_service_pool.*`（持有 `ScriptPtr`，归 runtime 解除 io↔script 环） |
-| | `gb.runtime.http` | `network/http/register_http.*` |
-| | `gb.runtime.app` | `app/{app,types,server_app}.*`（ServerApp 去中间件装配，改注入钩子） |
-| `gb_assembly` | `gb.assembly.middleware` | 全部 `middleware/*/register_*`、`middleware/nats/nats_shard_dispatch.*`、`middleware/mongodb/lua_bson.*`（`register_nats`/`register_etcd` 的 Worker 胶水归此） |
-| | `gb.assembly.script` | `script/register_script.*`、`script/register_proto_msg.cpp`（proto→Lua 绑定） |
-| | `gb.assembly.proto` | 仅当 `lua_pb_parse` 或服务 proto 适配需要独立模块时的 proto 适配模块（细节实施时确认） |
-| | `gb.assembly.admin` | `observability/{admin_server,admin_config}.*` |
+| `gb_runtime` | `gb.runtime.worker` | `worker/{worker,worker_logic_interface,worker_manager,worker_executor,service_worker_type,sharding,thread_pool,thread_pool_scheduler}` + `script/lua_reload.*`（`service_worker_type` 在 S3 已迁入 `worker/`） |
+| | `gb.runtime.router` | `network/router/{router,route_table,lock_free_route_table}` |
+| | `gb.runtime.network` | `network/manager/network_manager.*` + `network/rpc/*`（RPC 模板直接调用 `NetworkManager`，不单独拆模块） |
+| | `gb.runtime.http` | `network/http/{http_coro.h,client_http.hpp,client_https.hpp,register_http.*}` |
+| | `gb.runtime.admin` | `observability/{admin_server,admin_config}.*`（S3 从 assembly 归 runtime） |
+| | `gb.runtime.app` | `app/{app,server_assembly,server_app}.*`（ServerApp 去中间件装配，经 `ServerAssembly` 钩子注入） |
+| `gb_assembly` | `gb.assembly.middleware` | 全部 `middleware/*/register_*`、`middleware/mongodb/lua_bson.*`、`register_redis_internal.h`（`register_nats`/`register_etcd` 的 Worker 胶水归此） |
+| | `gb.assembly.script` | `script/register_script.*`、`script/register_proto_msg.cpp`、`timer/register_timer.cpp` |
+| | `gb.assembly` | `app/server_assembly_default.*`：`DefaultServerAssembly` + `InstallMiddlewareRuntimeHooks()` |
 | `gb_proto` | 无模块 | `cpp_services/protobuf/msg.pb.h/.cc` |
 
 实施顺序上，单个模块内允许先保留少量 partition 来承接私有头，但第一阶段完成后不保留任何对第一方头的 include。
@@ -197,6 +195,35 @@ common 侧 10 个库 + 1 个 proto 生成库：
   - `gb_base_prelude.h` 增补中间件 GMF 的第三方头并集（async_simple 4 头、hiredis 2 头、`libpq-fe.h`、`nats/nats.h`、bsoncxx 2 头、etcd 6 头）。
 - 测试适配：`nats_shard_dispatch_test.cpp` 的 `gb::kMaxWorkerSlots` → `gb::NatsMaxWorkerSlots`，`ResolveShardWorkerIndex` 调用改为通过 `ResolveShard(router, ...)` 辅助注入真实 `Router::ResolveWorkerIndex`。
 - 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；`[lua-integration]` 5 脚本 43 case 0 failure（Redis/PG/NATS/etcd/Mongo 全部实连通过）；4 个 server `--help` 退出码均为 1；`gb_mw_nats`/`gb_mw_etcd` 依赖仅 `gb_base`/`gb_net`，无环；被删旧头无残留 include（仅保留 S7 待迁移的 `lua_bson.h`）；Clang/Linux 端待验证。
+
+**S7 实际落点**（contracts 1 模块 + runtime 6 模块 + assembly 3 模块，共 10 个接口单元、33 个实现单元，删除 44 个旧头）：
+
+- 模块与接口单元：
+  - `gb.contracts` ← `cpp_services/contracts/contracts.cppm`（合并 5 个契约头；4 个实现单元 `app_types.cpp`/`message_catalog.cpp`/`nats_subject.cpp`/`runtime_config.cpp`）；`gb_contracts` 只依赖 `gb_base`，`gb_add_library` 的 `CXX_MODULES` `BASE_DIRS` 增加 `cpp_services/contracts`。
+  - `gb.runtime.worker` ← `worker/worker.cppm`（`worker.h`/`worker_manager.h`/`worker_logic_interface.h`/`worker_executor.h`/`service_worker_type.h`/`sharding.h`/`thread_pool.h`/`thread_pool_scheduler.h` + `script/lua_reload.h`；3 个实现单元：`worker.cpp`/`worker_manager.cpp`/`script/lua_reload.cpp`），导出 `gb.base.timer`（`Worker::GetTimerManager` 使用 `TimerManager`）。
+  - `gb.runtime.router` ← `network/router/router.cppm`（`router.h`/`route_table.h`/`lock_free_route_table.h`；1 个实现单元 `router.cpp`）。
+  - `gb.runtime.network` ← `network/manager/network.cppm`（`network_manager.h` + `network/rpc/{function.hpp,rpc_function.hpp,rpc_coro.h,rpc_function_help.h,rpc_reply.h,rpc_call.h,rpc_timer_pool.h,rpc_threadlocal.h,register_rpc.h}`；6 个实现单元：`network_manager.cpp`/`register_rpc.cpp`/`rpc_call.cpp`/`rpc_function_help.cpp`/`rpc_reply.cpp`/`rpc_timer_pool.cpp`）。`rpc_coro.h` 模板直接调 `NetworkManager::Instance()->Call`，故 rpc 与 `network_manager` 同模块，未单独建 `gb.runtime.rpc`。
+  - `gb.runtime.http` ← `network/http/runtime_http.cppm`（`http_coro.h`/`client_http.hpp`/`client_https.hpp`/`register_http.h`；1 个实现单元 `register_http.cpp`），导出 `register_http` 并 import `gb.script.core`。
+  - `gb.runtime.admin` ← `observability/admin.cppm`（`admin_config.h`/`admin_server.h`；2 个实现单元 `admin_config.cpp`/`admin_server.cpp`）。
+  - `gb.runtime.app` ← `app/runtime_app.cppm`（`app.h`/`server_assembly.h`/`server_app.h`；2 个实现单元 `app.cpp`/`server_app.cpp`）。
+  - `gb.assembly.middleware` ← `assembly/assembly_middleware.cppm`（`register_redis.h`/`register_redis_internal.h`/`register_postgresql.h`/`register_mongodb.h`/`lua_bson.h`；10 个实现单元：`register_redis{,_generic,_helpers,_kv,_zset}.cpp`、`register_postgresql.cpp`、`register_mongodb.cpp`、`lua_bson.cpp`、`register_nats.cpp`、`register_etcd.cpp`），导出 `register_redis`/`register_postgresql`/`register_mongodb`/`register_nats`/`register_etcd`/`CloseRedisPool` 等。
+  - `gb.assembly.script` ← `assembly/assembly_script.cppm`（`register_script.h`；3 个实现单元：`register_script.cpp`/`register_proto_msg.cpp`/`timer/register_timer.cpp`），导出 `RegisterLuaBindings`/`register_proto_msg`/`register_timer`。
+  - `gb.assembly` ← `assembly/assembly.cppm`（`server_assembly_default.h`；1 个实现单元 `server_assembly_default.cpp`），导出 `DefaultServerAssembly` 与 `gb::assembly::InstallMiddlewareRuntimeHooks()`。
+  - 源文件物理位置不变：`register_*` 仍在 `middleware/*/`、`script/`、`timer/`，`lua_bson` 仍在 `middleware/mongodb/`；仅编译归属改为 `gb_assembly`（`gb_runtime` 移除 `script/register_script.cpp`）。
+- **运行时依赖反转（收口 S6 遗留装配胶水）**：
+  - `worker.cpp` 去掉 `script/register_script.h`：`gb.runtime.worker` 新增 `gb::LuaBindingsRegistrar = void(*)(std::shared_ptr<Script>&)` 与 `gb::Set/GetLuaBindingsRegistrar`（`std::atomic` 存储），`Worker::SetupScript` 改调注入的 registrar。
+  - `worker_manager.cpp` 去掉 `network/manager/network_manager.h`：`gb.runtime.worker` 新增 `gb::WorkerRecoveredHook` 与 `gb::SetWorkerRecoveredHook`（`std::mutex` 保护），过载恢复改调注入钩子。
+  - `script/register_script.cpp` 的 `_lua_` 更名 `RegisterLuaBindings`，删除 8 条 `extern` 声明改为包含对应注册头；`register_etcd.cpp`/`register_nats.cpp` 去掉 `script/register_script.h`。
+  - `gb::assembly::InstallMiddlewareRuntimeHooks()` 在原有中间件钩子之外追加 Worker 恢复钩子与 Lua 绑定注册表（`&::RegisterLuaBindings`）；`DefaultServerAssembly` 新增默认构造函数调用它（保证 `App::Init`→`InitMainWorker` 之前注入点已就绪），`OnPreInit` 幂等再调；`tests/lua/lua_runner.cpp` 在 `InitMainWorker` 之前显式调用。
+  - `timer/timer_manager.h` 与 `gb.base.timer` 模块中的 `TimerManager` 完全重复且仅 `server_assembly_default.cpp` 引用，已删除；该实现单元改为 `import gb.runtime.worker`（导出 `gb.base.timer`）获得 `TimerManager`。
+- **MSVC 19.52 模块约束与修复（本轮新增）**：
+  - `google/protobuf/message.h` 即使放入 `network.cppm` 接口 GMF 仍触发 C1001；沿用 S5/S6 方案（接口只导出 `export namespace google::protobuf { class Message; }`），并把唯一对 `Message` 做非依赖成员调用的 `NetFunctionaTraits<sol::function,...>::make` 移到 `network_manager.cpp` 实现单元定义。
+  - 接口单元 `if constexpr` 分支顶层的 `using P2 = std::tuple_element_t<2, ArgsTuple>` 会被 MSVC 提前实例化（N<3 时 C2338 tuple index out of bounds）；新增边界安全别名 `tuple_elem_or_void_t<Tuple, I>`（越界返回 `void`）。
+  - `runtime_app.cppm`/`network.cppm` 中残留的 `class Worker;`/`class IoServicePool;` 前向声明会使实体归属错误模块（链接期出现 `gb::Worker[gb.runtime.app]` 与 `gb::Worker[gb.runtime.worker]` 不匹配的 LNK2019），已删除。
+  - `runtime_http.cppm` 的 GMF 去掉条件宏另一分支的 boost asio/`string_ref` 头（`USE_STANDALONE_ASIO` 由根 `CMakeLists.txt` 全局定义）；`router.cpp` 补 `<mutex>`/`<shared_mutex>`；`worker.cppm` 的钩子声明补 `namespace gb`；`assembly.cppm` 的 `InstallMiddlewareRuntimeHooks` 声明移入 `namespace gb::assembly` 并补 `<string>`。
+  - `s7_gen.py` 消费方转换按 basename 匹配会误把 `<spdlog/details/thread_pool.h>` 当作第一方头，已将 S4 已是实现单元的 `log.cpp` 还原。
+- 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出码仍受 S1 记录的 Windows 既有不稳定问题影响：3 次直跑 2 次 rc=0、1 次 rc=127）；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；`check_cycles.py` 无环（`gb_contracts → gb_base`、`gb_runtime → base/contracts/net/script`、`gb_assembly → 全部`）；被删 44 个旧头无残留 include，`cpp_services/common` 与 `cpp_services/contracts` 下仅剩 `gb_base_prelude.h`；Clang/Linux 端待验证。
+
 
 ## 4. 服务的模块化方案
 

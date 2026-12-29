@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 // ============================================================================
 // tests/unit/worker/worker_logic_interface_test.cpp — IWorkerLogic 生命周期契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "worker/worker_logic_interface.h"
 
 #include <vector>
 

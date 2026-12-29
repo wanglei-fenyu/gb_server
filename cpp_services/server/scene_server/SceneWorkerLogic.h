@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.runtime.worker;
 
 #pragma once
 // ============================================================================
@@ -10,8 +11,6 @@ import gb.base.metrics;
 // ============================================================================
 #include "scene_handlers.h"
 #include "scene_shard.h"
-#include "worker/sharding.h"
-#include "worker/worker_logic_interface.h"
 
 #include <memory>
 #include <string>

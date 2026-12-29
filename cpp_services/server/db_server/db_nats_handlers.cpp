@@ -1,16 +1,15 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.log;
+import gb.contracts;
 import gb.middleware.nats;
+import gb.runtime.worker;
 
 #include "db_nats_handlers.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "contracts/nats_subject.h"
-#include "contracts/message_type.h"
 #include "player_picker.h"
-#include "worker/worker_manager.h"
 
 #include <iterator>
 #include <utility>

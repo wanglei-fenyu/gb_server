@@ -1,8 +1,9 @@
+module;
 #include "gb_base_prelude.h"
-import gb.script.core;
-
 #include "cpp_services/protobuf/msg.pb.h"
 
+module gb.assembly.script;
+import gb.script.core;
 void register_proto_msg(std::shared_ptr<Script>& scriptPtr) {
 scriptPtr->new_usertype<TestMsg>("TestMsg"
 	,sol::base_classes

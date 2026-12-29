@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.runtime.network;
+
 // ============================================================================
 // tests/unit/network/rpc/rpc_function_help_test.cpp — 函数特征与载荷提取
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/rpc/rpc_function_help.h"
 
 #include <tuple>
 #include <type_traits>

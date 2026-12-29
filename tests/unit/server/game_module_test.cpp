@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/server/game_module_test.cpp — game_server 纯逻辑模块单测
 //
@@ -13,7 +16,6 @@
 #include "game_state.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
-#include "contracts/runtime_config.h"
 
 #include <cstdint>
 #include <memory>

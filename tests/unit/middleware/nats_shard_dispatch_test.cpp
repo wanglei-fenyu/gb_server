@@ -1,6 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.contracts;
 import gb.middleware.nats;
+import gb.runtime.router;
+import gb.runtime.worker;
 
 // ============================================================================
 // tests/unit/middleware/nats_shard_dispatch_test.cpp — NATS 分片订阅分发骨架单测
@@ -17,10 +20,6 @@ import gb.middleware.nats;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/message_type.h"
-#include "network/router/router.h"
-#include "worker/sharding.h"
-#include "worker/worker.h"
 
 #include <cstdint>
 #include <memory>

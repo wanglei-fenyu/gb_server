@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 // ============================================================================
 // tests/unit/worker/thread_pool_test.cpp — ThreadPool 执行 / 并发 / 停止测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "worker/thread_pool.h"
 
 #include <atomic>
 #include <chrono>

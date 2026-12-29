@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.nats;
 import gb.net.io;
@@ -16,7 +17,6 @@ import gb.net.io;
 #include "scene_store.h"
 
 #include "player_picker.h"
-#include "contracts/runtime_config.h"
 
 #include <google/protobuf/message.h>
 

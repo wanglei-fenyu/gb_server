@@ -1,11 +1,11 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.security;
+import gb.contracts;
 import gb.middleware.postgres;
 
 #include "auth_service.h"
 
-#include "contracts/app_types.h"
 
 #include <utility>
 #include <vector>

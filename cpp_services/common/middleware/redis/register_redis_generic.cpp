@@ -1,8 +1,14 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 // 泛型异步命令（AsyncCall/AsyncEval）与 Lua 协程桥接（Await）注册。
-#include "register_redis_internal.h"
 
 void RegisterRedisGeneric(sol::table& redis)
 {

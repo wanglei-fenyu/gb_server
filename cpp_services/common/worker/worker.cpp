@@ -1,18 +1,17 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.base.misc;
-import gb.script.core;
-
-#include "worker.h"
-#include "script/register_script.h"
-#include "script/lua_reload.h"
 #include <algorithm>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
-#include "worker/worker_executor.h"
-#include "worker/worker_manager.h"
 
+module gb.runtime.worker;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.timer;
+import gb.script.core;
 // OnTick(elapsed) 语义选择：固定步长（默认）。原 define/def.h 的 TICK_FIXED_STEP / TICK_REAL_INTERVAL
 // 宏不可跨模块导出，改为本实现单元内的本地开关；定义 TICK_REAL_INTERVAL 则改用真实间隔。
 #ifndef TICK_REAL_INTERVAL
@@ -21,6 +20,21 @@ import gb.script.core;
 
 namespace gb
 {
+
+namespace
+{
+std::atomic<LuaBindingsRegistrar> g_lua_bindings_registrar{nullptr};
+} // namespace
+
+void SetLuaBindingsRegistrar(LuaBindingsRegistrar fn)
+{
+    g_lua_bindings_registrar.store(fn, std::memory_order_release);
+}
+
+LuaBindingsRegistrar GetLuaBindingsRegistrar()
+{
+    return g_lua_bindings_registrar.load(std::memory_order_acquire);
+}
 
 Worker::Worker(WorkerType type)
 	: worker_type_(type)
@@ -397,8 +411,9 @@ bool Worker::SetupScript(const std::shared_ptr<Script>& target, const std::strin
             return false;
     }
 
-    // 2. C++ 绑定（log/msgpack/proto/net/rpc/redis/pg/nats/etcd/timer/http）
-    _lua_(sp);
+    // 2. C++ 绑定（由 gb_assembly 注入的 RegisterLuaBindings 统一注册）
+    if (auto registrar = GetLuaBindingsRegistrar())
+        registrar(sp);
 
     // 3. 开发/测试模式：保留 LuaPanda 调试器与 socket.core 加载
     if (legacy)

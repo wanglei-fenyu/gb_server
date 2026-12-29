@@ -1,14 +1,16 @@
+module;
 #include "gb_base_prelude.h"
+#include <filesystem>
+
+module gb.assembly.script;
+import gb.assembly.middleware;
 import gb.base.buffer;
 import gb.base.log;
 import gb.base.msgpack;
 import gb.net.io;
+import gb.runtime.http;
+import gb.runtime.network;
 import gb.script.core;
-
-#include "register_script.h"
-#include "network/manager/network_manager.h"
-#include <filesystem>
-#include "network/rpc/register_rpc.h"
 using namespace gb;
 
 
@@ -213,16 +215,7 @@ static void register_msgpack(std::shared_ptr<Script>& scriptPtr)
 	scriptPtr->new_usertype<std::vector<uint8_t>>("vec_uint8");
 }
 
-extern void register_proto_msg(std::shared_ptr<Script>& scriptPtr);
-extern void register_redis(std::shared_ptr<Script>& scriptPtr);
-extern void register_postgresql(std::shared_ptr<Script>& scriptPtr);
-extern void register_nats(std::shared_ptr<Script>& scriptPtr);
-extern void register_etcd(std::shared_ptr<Script>& scriptPtr);
-extern void register_timer(std::shared_ptr<Script>& scriptPtr);
-extern void register_http(std::shared_ptr<Script>& scriptPtr);
-extern void register_mongodb(std::shared_ptr<Script>& scriptPtr);
-
-void _lua_(std::shared_ptr<Script>& scriptPtr)
+void RegisterLuaBindings(std::shared_ptr<Script>& scriptPtr)
 {
 	register_log(scriptPtr);
 	register_msgpack(scriptPtr);

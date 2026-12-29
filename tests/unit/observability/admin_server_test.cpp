@@ -3,6 +3,7 @@ import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.net.base;
+import gb.runtime.admin;
 
 // ============================================================================
 // tests/unit/observability/admin_server_test.cpp — 运维管理面（admin HTTP）单元测试
@@ -17,7 +18,6 @@ import gb.net.base;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "observability/admin_server.h"
 
 #include <cctype>
 #include <cstdio>

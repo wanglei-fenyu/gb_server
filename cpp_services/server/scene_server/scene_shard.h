@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.net.io;
+import gb.runtime.worker;
 
 #pragma once
 // ============================================================================
@@ -17,7 +18,6 @@ import gb.net.io;
 //   Router(Stateful) 的 entity_route_table_ 记录 player_id -> owner worker。
 // 本文件只做状态变更与归属计算，不碰网络/路由表，方便单测。
 // ============================================================================
-#include "worker/sharding.h"
 
 #include <cstdint>
 #include <functional>

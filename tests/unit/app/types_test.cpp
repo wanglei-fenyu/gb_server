@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/app/types_test.cpp — APP_TYPE 枚举与名称表契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/app_types.h"
 
 TEST_CASE("app types: APP_TYPE 连续且与端口分块槽位一致", "[unit][app]")
 {

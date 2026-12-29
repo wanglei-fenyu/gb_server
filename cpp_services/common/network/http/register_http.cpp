@@ -1,11 +1,17 @@
+module;
 #include "gb_base_prelude.h"
-import gb.net.http;
-import gb.script.core;
-
-#include "register_http.h"
 #include <cctype>
 #include <string>
 
+module gb.runtime.http;
+import gb.base.log;
+import gb.base.trace;
+import gb.contracts;
+import gb.net.base;
+import gb.net.http;
+import gb.runtime.network;
+import gb.runtime.worker;
+import gb.script.core;
 namespace {
 
 using CaseInsensitiveMultimap = gb::http::CaseInsensitiveMultimap;

@@ -1,5 +1,6 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.contracts;
 import gb.middleware.etcd;
 import gb.net.io;
 
@@ -18,7 +19,6 @@ import gb.net.io;
 #include "game_player_data.h"
 #include "game_state.h"
 #include "slice_resolver.h"
-#include "contracts/message_catalog.h"
 
 #include <cstdint>
 #include <memory>

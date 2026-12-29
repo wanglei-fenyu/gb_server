@@ -1,8 +1,18 @@
+module;
 #include "gb_base_prelude.h"
+#include <cmath>
+#include <memory>
+#include <string>
+#include <utility>
+
+module gb.assembly.middleware;
 import gb.base.define;
 import gb.base.log;
 import gb.middleware.mongodb;
-
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 // MongoDB Lua API 注册：mongo 全局表的异步回调接口 + Lua 协程 Await。
 // 风格与 register_redis.cpp / register_postgresql.cpp 对齐：
 //   - 所有异步回调形如 callback(err, result)，err="" 成功，回调在发起 Worker 线程执行
@@ -15,15 +25,8 @@ import gb.middleware.mongodb;
 //   - mongo.Database() 读取当前默认库；mongo.Db(db) 返回绑定该库的句柄表
 //   - mongo.Db(db) 句柄上的 Async* / Await 固定使用该库，不受 mongo.Use 影响
 // 未设置库（且未用句柄）时异步调用立即回调错误，不会挂起 Await。
-#include "middleware/mongodb/register_mongodb.h"
 
-#include "middleware/mongodb/lua_bson.h"
-#include "worker/worker_manager.h"
 
-#include <cmath>
-#include <memory>
-#include <string>
-#include <utility>
 
 namespace
 {

@@ -1,9 +1,13 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+
+module gb.runtime.worker;
+import gb.base.define;
 import gb.base.log;
-
-#include "worker_manager.h"
-#include "network/manager/network_manager.h"
-
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.timer;
+import gb.script.core;
 namespace gb
 {
 
@@ -11,13 +15,27 @@ namespace
 {
 thread_local WorkerPtr tl_current_worker;
 
-/// 背压恢复回调：Worker 队列从过载恢复健康时，恢复所有被暂停接收的连接
-/// 在 Worker 帧循环（排干后）执行
+/// 背压恢复回调：Worker 队列从过载恢复健康时由装配层注入（恢复被暂停的连接）。
+std::mutex         g_recovered_hook_mutex;
+WorkerRecoveredHook g_recovered_hook;
+
 void OnWorkerRecovered()
 {
-    NetworkManager::Instance()->ResumeBackpressuredSessions();
+    WorkerRecoveredHook hook;
+    {
+        std::lock_guard<std::mutex> lock(g_recovered_hook_mutex);
+        hook = g_recovered_hook;
+    }
+    if (hook)
+        hook();
 }
 } // namespace
+
+void SetWorkerRecoveredHook(WorkerRecoveredHook hook)
+{
+    std::lock_guard<std::mutex> lock(g_recovered_hook_mutex);
+    g_recovered_hook = std::move(hook);
+}
 
  WorkerManager::WorkerManager()
 {

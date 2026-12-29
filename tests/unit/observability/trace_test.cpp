@@ -3,6 +3,7 @@ import gb.base.log;
 import gb.base.trace;
 import gb.net.base;
 import gb.net.http;
+import gb.runtime.http;
 
 // ============================================================================
 // tests/unit/observability/trace_test.cpp — trace_id 上下文、日志前缀与传播单元测试
@@ -17,7 +18,6 @@ import gb.net.http;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/http/client_http.hpp"
 
 #include <spdlog/sinks/base_sink.h>
 

@@ -1,9 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.net.base;
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.redis;
+import gb.net.base;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 // 注册辅助：全局 IO 上下文、连接池、配置解析与 Lua 值转换。
-#include "register_redis_internal.h"
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 全局 Redis IO 上下文（供 Lua 全局连接池使用）。

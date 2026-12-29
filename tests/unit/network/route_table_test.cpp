@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.runtime.router;
+
 // ============================================================================
 // tests/unit/network/route_table_test.cpp — LockFreeRouteTable 功能与并发快照测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/router/lock_free_route_table.h"
 
 #include <atomic>
 #include <thread>

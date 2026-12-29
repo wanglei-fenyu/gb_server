@@ -1,19 +1,18 @@
 #include "gb_base_prelude.h"
+import gb.assembly;
 import gb.base.config;
 import gb.base.log;
+import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.mongodb;
 import gb.net.io;
 
 #include "GameApp.h"
-#include "app/server_assembly_default.h"
 #include <memory>
 
 #include "game_player_data.h"
 #include "game_protocol.h"
 
-#include "contracts/app_types.h"
-#include "contracts/runtime_config.h"
 
 #include <string>
 #include <utility>

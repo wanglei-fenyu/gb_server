@@ -1,9 +1,10 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.contracts;
 import gb.base.config;
 import gb.base.log;
-
-#include "contracts/app_types.h"
-
+import gb.base.misc;
 AppTypeMgr::AppTypeMgr()
 {
 	_names.insert(std::make_pair(APP_DB, "db"));

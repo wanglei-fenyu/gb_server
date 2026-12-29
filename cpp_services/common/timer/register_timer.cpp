@@ -1,11 +1,11 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.assembly.script;
 import gb.base.log;
 import gb.base.timer;
+import gb.runtime.worker;
 import gb.script.core;
-
-#include "worker/worker_manager.h"
-#include "worker/worker.h"
-
 using namespace gb;
 
 void register_timer(std::shared_ptr<Script>& scriptPtr)

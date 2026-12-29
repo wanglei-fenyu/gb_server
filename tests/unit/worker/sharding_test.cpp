@@ -1,5 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.misc;
+import gb.contracts;
+import gb.runtime.network;
+import gb.runtime.router;
+import gb.runtime.worker;
 
 // ============================================================================
 // tests/unit/worker/sharding_test.cpp — 多逻辑 Worker 框架能力单测
@@ -8,11 +12,6 @@ import gb.base.misc;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/manager/network_manager.h"
-#include "contracts/message_type.h"
-#include "network/router/router.h"
-#include "worker/sharding.h"
-#include "worker/worker.h"
 
 #include <memory>
 

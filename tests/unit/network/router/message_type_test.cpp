@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/network/router/message_type_test.cpp — 消息号枚举常量
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/message_type.h"
 
 TEST_CASE("router enums: 进场景协议编号落在 game 段", "[unit][router][enum]")
 {

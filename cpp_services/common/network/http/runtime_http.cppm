@@ -1,22 +1,145 @@
-#include "gb_base_prelude.h"
-import gb.base.trace;
-import gb.net.base;
-import gb.net.http;
-
-#pragma once
-// Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
-// MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
-
-#include "http_coro.h"
+// ============================================================================
+// gb.runtime.http — 头文件合并模块（S7）
+// 源：common/network/http/http_coro.h, common/network/http/client_http.hpp, common/network/http/client_https.hpp, common/network/http/register_http.h
+// ============================================================================
+module;
+#include <async_simple/coro/Lazy.h>
+#include <sol/sol.hpp>
+#include <lua.hpp>
+#include <atomic>
+#include <coroutine>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <limits>
 #include <mutex>
 #include <random>
 #include <unordered_set>
 #include <vector>
-
-#ifdef USE_STANDALONE_ASIO
 #include <asio.hpp>
 #include <asio/steady_timer.hpp>
+#include <string_view>
+#include <asio/ssl.hpp>
+#include <cstdint>
+#include <cstdlib>
+#include <unordered_map>
+
+export module gb.runtime.http;
+export import gb.base.log;
+export import gb.base.trace;
+export import gb.contracts;
+export import gb.net.base;
+export import gb.net.http;
+export import gb.runtime.network;
+export import gb.runtime.worker;
+export import gb.script.core;
+export {
+namespace gb {namespace http
+{
+
+namespace detail
+{
+
+template <typename T>
+class HttpAwaitState
+{
+public:
+    void Bind(std::coroutine_handle<> handle, WorkerExecutor exec)
+    {
+        handle_   = handle;
+        executor_ = std::move(exec);
+    }
+
+    void Complete(std::shared_ptr<T> response, const std::error_code &ec)
+    {
+        response_ = std::move(response);
+        ec_       = ec;
+        NotifyCompleted();
+    }
+
+    bool FinishSuspend()
+    {
+        suspend_finished_.store(true, std::memory_order_release);
+        return completed_.load(std::memory_order_acquire);
+    }
+
+    std::shared_ptr<T> TakeResponse()
+    {
+        return std::move(response_);
+    }
+
+    std::error_code TakeError()
+    {
+        return ec_;
+    }
+
+private:
+    void NotifyCompleted()
+    {
+        if (completed_.exchange(true, std::memory_order_acq_rel))
+            return;
+        if (suspend_finished_.load(std::memory_order_acquire))
+        {
+            auto h = handle_;
+            executor_.schedule([h]() { h.resume(); });
+        }
+    }
+
+private:
+    std::shared_ptr<T>  response_{};
+    std::error_code          ec_{};
+    std::coroutine_handle<> handle_{};
+    WorkerExecutor      executor_;
+    std::atomic<bool>   suspend_finished_{false};
+    std::atomic<bool>   completed_{false};
+};
+
+template <typename T>
+struct HttpCallAwaiter
+{
+public:
+    using state_type = detail::HttpAwaitState<T>;
+    using binder_type = std::function<void(const std::shared_ptr<state_type> &)>;
+
+public:
+    explicit HttpCallAwaiter(binder_type binder) :
+        state_(std::make_shared<state_type>()), binder_(std::move(binder))
+    {
+    }
+
+public:
+    bool await_ready() noexcept { return false; }
+
+    bool await_suspend(std::coroutine_handle<> handle)
+    {
+        state_->Bind(handle, WorkerExecutor::Current(true));
+        binder_(state_);
+        return !state_->FinishSuspend();
+    }
+
+    std::shared_ptr<T> await_resume() { return state_->TakeResponse(); }
+
+    std::error_code await_error() { return state_->TakeError(); }
+
+private:
+    std::shared_ptr<state_type> state_;
+    binder_type                 binder_;
+};
+
+} // namespace detail
+
+} // namespace http
+
+}
+
+// Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
+// MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
+
+
+#ifdef USE_STANDALONE_ASIO
 namespace gb::http {
   using error_code = std::error_code;
   using errc = std::errc;
@@ -24,10 +147,6 @@ namespace gb::http {
   namespace make_error_code = std;
 } // namespace gb::http
 #else
-#include <boost/asio.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/asio/query.hpp>
-#include <boost/asio/execution/context.hpp>
 namespace gb::http {
   namespace asio = boost::asio;
   using error_code = boost::system::error_code;
@@ -38,12 +157,10 @@ namespace gb::http {
 #endif
 
 #if __cplusplus > 201402L || (defined(_MSC_VER) && _MSC_VER >= 1910)
-#include <string_view>
 namespace gb::http {
   using string_view = std::string_view;
 }
 #elif !defined(USE_STANDALONE_ASIO)
-#include <boost/utility/string_ref.hpp>
 namespace gb::http {
   using string_view = boost::string_ref;
 }
@@ -736,3 +853,377 @@ namespace gb::http {
   };
 } // namespace gb::http
 
+// Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
+// MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
+
+
+#ifdef USE_STANDALONE_ASIO
+#else
+#endif
+
+namespace gb::http {
+  using HTTPS = asio::ssl::stream<asio::ip::tcp::socket>;
+
+  template <>
+  class Client<HTTPS> : public ClientBase<HTTPS> {
+  public:
+    Client(const std::string &server_port_path, bool verify_certificate = true, const std::string &cert_file = std::string(),
+           const std::string &private_key_file = std::string(), const std::string &verify_file = std::string())
+        : ClientBase<HTTPS>::ClientBase(server_port_path, 443), context(asio::ssl::context::tlsv12) {
+      if(cert_file.size() > 0 && private_key_file.size() > 0) {
+        context.use_certificate_chain_file(cert_file);
+        context.use_private_key_file(private_key_file, asio::ssl::context::pem);
+      }
+
+      if(verify_certificate)
+        context.set_verify_callback(asio::ssl::host_name_verification(host));
+
+      if(verify_file.size() > 0)
+        context.load_verify_file(verify_file);
+      else
+        context.set_default_verify_paths();
+
+      if(verify_file.size() > 0 || verify_certificate)
+        context.set_verify_mode(asio::ssl::verify_peer);
+      else
+        context.set_verify_mode(asio::ssl::verify_none);
+    }
+
+    /// 协程风格的异步 HTTPS 请求。
+    /// 用法：auto resp = co_await client.CoRequest("GET", "/api/path");
+    async_simple::coro::Lazy<std::shared_ptr<Response>>
+    CoRequest(const std::string &method, const std::string &path = std::string("/"),
+              string_view content = "",
+              const CaseInsensitiveMultimap &header = CaseInsensitiveMultimap())
+    {
+      co_return co_await http::detail::HttpCallAwaiter<Response>{
+        [this, method, path, content, header](const std::shared_ptr<http::detail::HttpAwaitState<Response>> &state) {
+          this->request(method, path, content, header,
+            [state](std::shared_ptr<Response> response, const std::error_code &ec) {
+              state->Complete(std::move(response), ec);
+            });
+        }};
+    }
+
+  protected:
+    asio::ssl::context context;
+
+    std::shared_ptr<Connection> create_connection() noexcept override {
+      return std::make_shared<Connection>(handler_runner, config.timeout, *io_context, context);
+    }
+
+    void connect(const std::shared_ptr<Session> &session) override {
+      if(!session->connection->socket->lowest_layer().is_open()) {
+        auto resolver = std::make_shared<asio::ip::tcp::resolver>(*io_context);
+        resolver->async_resolve(query_host, query_service, [this, session, resolver](const error_code &ec, asio::ip::tcp::resolver::results_type results) {
+          auto lock = session->connection->handler_runner->continue_lock();
+          if(!lock)
+            return;
+          if(!ec) {
+            session->connection->set_timeout(this->config.timeout_connect);
+            asio::async_connect(session->connection->socket->lowest_layer(), results, [this, session, resolver](const error_code &ec, asio::ip::tcp::endpoint /*endpoint*/) {
+              session->connection->cancel_timeout();
+              auto lock = session->connection->handler_runner->continue_lock();
+              if(!lock)
+                return;
+              if(!ec) {
+                asio::ip::tcp::no_delay option(true);
+                error_code ec;
+                session->connection->socket->lowest_layer().set_option(option, ec);
+
+                if(!this->config.proxy_server.empty()) {
+                  auto write_buffer = std::make_shared<asio::streambuf>();
+                  std::ostream write_stream(write_buffer.get());
+                  auto host_port = this->host + ':' + std::to_string(this->port);
+                  write_stream << "CONNECT " + host_port + " HTTP/1.1\r\n"
+                               << "Host: " << host_port << "\r\n\r\n";
+                  session->connection->set_timeout(this->config.timeout_connect);
+                  asio::async_write(session->connection->socket->next_layer(), *write_buffer, [this, session, write_buffer](const error_code &ec, std::size_t /*bytes_transferred*/) {
+                    session->connection->cancel_timeout();
+                    auto lock = session->connection->handler_runner->continue_lock();
+                    if(!lock)
+                      return;
+                    if(!ec) {
+                      std::shared_ptr<Response> response(new Response(this->config.max_response_streambuf_size));
+                      session->connection->set_timeout(this->config.timeout_connect);
+                      asio::async_read_until(session->connection->socket->next_layer(), response->streambuf, "\r\n\r\n", [this, session, response](const error_code &ec, std::size_t /*bytes_transferred*/) {
+                        session->connection->cancel_timeout();
+                        auto lock = session->connection->handler_runner->continue_lock();
+                        if(!lock)
+                          return;
+                        if((!ec || ec == asio::error::not_found) && response->streambuf.size() == response->streambuf.max_size()) {
+                          session->callback(session->connection, make_error_code::make_error_code(errc::message_size));
+                          return;
+                        }
+                        if(!ec) {
+                          if(!ResponseMessage::parse(response->content, response->http_version, response->status_code, response->header))
+                            session->callback(session->connection, make_error_code::make_error_code(errc::protocol_error));
+                          else {
+                            if(response->status_code.empty() || response->status_code.compare(0, 3, "200") != 0)
+                              session->callback(session->connection, make_error_code::make_error_code(errc::permission_denied));
+                            else
+                              this->handshake(session);
+                          }
+                        }
+                        else
+                          session->callback(session->connection, ec);
+                      });
+                    }
+                    else
+                      session->callback(session->connection, ec);
+                  });
+                }
+                else
+                  this->handshake(session);
+              }
+              else
+                session->callback(session->connection, ec);
+            });
+          }
+          else
+            session->callback(session->connection, ec);
+        });
+      }
+      else
+        write(session);
+    }
+
+    void handshake(const std::shared_ptr<Session> &session) {
+      SSL_set_tlsext_host_name(session->connection->socket->native_handle(), this->host.c_str());
+
+      session->connection->set_timeout(this->config.timeout_connect);
+      session->connection->socket->async_handshake(asio::ssl::stream_base::client, [this, session](const error_code &ec) {
+        session->connection->cancel_timeout();
+        auto lock = session->connection->handler_runner->continue_lock();
+        if(!lock)
+          return;
+        if(!ec)
+          this->write(session);
+        else
+          session->callback(session->connection, ec);
+      });
+    }
+  };
+} // namespace gb::http
+
+// HTTP Lua 路由桥 —— 把 Lua 注册的 HTTP handler 接入现有网络框架
+//
+// 线程模型（与 net.Listen 同构，对齐 Router 两种路由形式）：
+//   - 注册（worker 线程，入口脚本 main.lua 广播执行）：sol::function 按 worker 分表存储，
+//     归属各自 Lua state；路由配置（uid 提取方式）全局一份（幂等写）。
+//   - 请求到达（IO 线程）：查路由配置 → 提取 uid → Router::GetExecutor(MT_Http, uid)
+//     路由（uid==0 → main_worker / Policy::Stateful → 实体绑定 / Policy::Stateless → hash）。
+//   - 执行（目标 worker 线程）：查【本 worker 自己的】func 表，owner 线程执行 Lua，
+//     杜绝跨线程调用 sol::function。
+
+
+namespace gb::http {
+
+template <class socket_type>
+class HttpLuaBridge
+{
+public:
+    using ServerType = Server<socket_type>;
+    using Response   = typename ServerType::Response;
+    using Request    = typename ServerType::Request;
+
+    static HttpLuaBridge& Instance()
+    {
+        static HttpLuaBridge instance;
+        return instance;
+    }
+
+    // 挂载兜底 handler 到 server 的 default_resource（必须在 accept 之前调用）
+    void BindServer(ServerType* server)
+    {
+        server_ = server;
+        if (!server_)
+            return;
+        static const char* kMethods[] = {"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"};
+        for (auto* m : kMethods)
+            server_->default_resource[m] = MakeFallbackHandler();
+    }
+
+    // 测试收尾：在 Lua state 仍存活时释放本 bridge 持有的所有 sol::function，
+    // 避免进程静态析构阶段单例析构到已关闭的 lua_State（堆损坏）。
+    void Clear()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        route_cfg_.clear();
+        worker_funcs_.clear();
+    }
+
+    // Lua 侧注册路由（worker 线程调用；广播注册，同 path 幂等）
+    void Register(const std::string& method, const std::string& path,
+                  sol::function func, const std::string& uid_source)
+    {
+        uint32_t worker_index = 0; // 默认 main_worker（主线程）
+        auto     cur          = WorkerManager::Instance()->GetCurWorker();
+        if (cur)
+            worker_index = cur->GetIndex();
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        route_cfg_[path][method]                 = RouteCfg{uid_source};
+        worker_funcs_[worker_index][path][method] = std::move(func);
+    }
+
+private:
+    HttpLuaBridge()                            = default;
+    HttpLuaBridge(const HttpLuaBridge&)        = delete;
+    HttpLuaBridge& operator=(const HttpLuaBridge&) = delete;
+
+    struct RouteCfg
+    {
+        std::string uid_source; // "query:xxx" / "header:xxx" / ""（默认 uid=0 → main_worker）
+    };
+
+    using RouteTable  = std::unordered_map<std::string, std::unordered_map<std::string, RouteCfg>>;
+    using FuncTable   = std::unordered_map<std::string, std::unordered_map<std::string, sol::function>>;
+    using WorkerTable = std::unordered_map<uint32_t, FuncTable>;
+
+    static uint64_t ExtractUid(const std::string& source, const std::shared_ptr<Request>& req)
+    {
+        if (source.empty() || !req)
+            return 0;
+        auto sep = source.find(':');
+        if (sep == std::string::npos)
+            return 0;
+        auto kind = source.substr(0, sep);
+        auto name = source.substr(sep + 1);
+        if (kind == "query")
+        {
+            std::string_view qs(req->query_string);
+            std::size_t      pos = 0;
+            while (pos < qs.size())
+            {
+                auto amp  = qs.find('&', pos);
+                auto part = qs.substr(pos, (amp == std::string_view::npos) ? std::string_view::npos : amp - pos);
+                auto eq   = part.find('=');
+                if (eq != std::string_view::npos && part.substr(0, eq) == name)
+                    return std::strtoull(std::string(part.substr(eq + 1)).c_str(), nullptr, 10);
+                if (amp == std::string_view::npos)
+                    break;
+                pos = amp + 1;
+            }
+            return 0;
+        }
+        if (kind == "header")
+        {
+            auto range = req->header.equal_range(name);
+            if (range.first == range.second)
+                return 0;
+            return std::strtoull(range.first->second.c_str(), nullptr, 10);
+        }
+        return 0;
+    }
+
+    void Send404(const std::shared_ptr<Response>& res) const
+    {
+        if (!res)
+            return;
+        res->write(StatusCode::client_error_not_found, "Not Found");
+        res->send();
+    }
+
+    std::function<void(std::shared_ptr<Response>, std::shared_ptr<Request>)> MakeFallbackHandler()
+    {
+        return [this](std::shared_ptr<Response> res, std::shared_ptr<Request> req) {
+            const auto& method = req->method;
+            const auto& path   = req->path;
+
+            // 查路由配置（IO 线程读）
+            RouteCfg cfg{};
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                auto pit = route_cfg_.find(path);
+                if (pit == route_cfg_.end())
+                {
+                    Send404(res);
+                    return;
+                }
+                auto mit = pit->second.find(method);
+                if (mit == pit->second.end())
+                {
+                    Send404(res);
+                    return;
+                }
+                cfg = mit->second;
+            }
+
+            // 提取路由键，按 Router 语义路由（uid==0→main / Stateful→实体 / Stateless→hash）
+            uint64_t uid = ExtractUid(cfg.uid_source, req);
+            auto executor = NetworkManager::Instance()->GetRouter().GetExecutor(MT_Http, uid);
+            if (!executor.HasWorker())
+            {
+                Send404(res); // Stateful 未绑定实体 / worker 集为空
+                return;
+            }
+
+            // 异步模式：handler 返回时不自动发送，由 Lua 侧（或 Response 析构兜底）发送
+            res->set_async();
+
+            // trace 上下文跨 Worker 线程传播（Request 已在 IO 线程解析 X-Trace-Id）
+            const std::string trace_id = req->trace_id();
+
+            executor.Dispatch([this, res, req, path, method, trace_id]() {
+                gb::trace::ScopedTrace trace_scope(trace_id);
+                sol::function func;
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    uint32_t idx = 0;
+                    auto     cur = WorkerManager::Instance()->GetCurWorker();
+                    if (cur)
+                        idx = cur->GetIndex();
+                    auto wit = worker_funcs_.find(idx);
+                    if (wit == worker_funcs_.end())
+                    {
+                        Send404(res);
+                        return;
+                    }
+                    auto pit = wit->second.find(path);
+                    if (pit == wit->second.end())
+                    {
+                        Send404(res);
+                        return;
+                    }
+                    auto mit = pit->second.find(method);
+                    if (mit == pit->second.end())
+                    {
+                        Send404(res);
+                        return;
+                    }
+                    func = mit->second;
+                }
+                // owner 线程执行本 worker 自己的 Lua state
+                try
+                {
+                    func(res, req);
+                }
+                catch (const std::exception& e)
+                {
+                    gb::log::Error(std::source_location::current(), "http lua handler error: {}", e.what());
+                    Send404(res);
+                }
+                catch (...)
+                {
+                    gb::log::Error(std::source_location::current(), "http lua handler unknown error");
+                    Send404(res);
+                }
+            });
+        };
+    }
+
+    ServerType*          server_{nullptr};
+    mutable std::mutex   mutex_;
+    RouteTable           route_cfg_;    // path → method → {uid_source}：路由配置表
+    WorkerTable          worker_funcs_; // worker_index → path → method → sol::function：Worker 处理器表
+};
+
+// HTTP / HTTPS 两套 bridge 的测试收尾清理（实现在 register_http.cpp）。
+void ClearHttpLuaBridges();
+
+} // namespace gb::http
+
+void register_http(std::shared_ptr<Script>& scriptPtr);
+
+} // export

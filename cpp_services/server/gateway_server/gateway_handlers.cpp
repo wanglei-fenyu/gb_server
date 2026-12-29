@@ -1,14 +1,13 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.log;
+import gb.contracts;
 import gb.middleware.nats;
+import gb.runtime.network;
 
 #include "gateway_handlers.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "contracts/nats_subject.h"
-#include "network/manager/network_manager.h"
-#include "contracts/message_type.h"
 
 #include <utility>
 #include <vector>

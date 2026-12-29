@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 // tests/unit/worker/scheduler_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
 // scheduler_test.cpp — 调度器模块单元测试
 //
@@ -13,9 +16,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "worker/thread_pool_scheduler.h"
-#include "worker/thread_pool.h"
-#include "worker/worker_executor.h"
 
 #include <atomic>
 #include <chrono>

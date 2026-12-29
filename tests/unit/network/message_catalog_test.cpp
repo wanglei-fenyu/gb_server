@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/network/message_catalog_test.cpp — 消息编号清单加载 / 校验 / 黑名单单测
 //
@@ -6,7 +9,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/message_catalog.h"
 
 #include <filesystem>
 #include <fstream>

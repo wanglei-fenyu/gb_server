@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/config/runtime_config_test.cpp — 配置段结构化读取单测
 // （分组不再写在 config.yml：由 game/gateway 的 -g/-w 启动参数声明，db 从 etcd 聚合）
@@ -9,8 +12,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/runtime_config.h"
-#include "contracts/message_catalog.h"
 
 #include <filesystem>
 #include <fstream>

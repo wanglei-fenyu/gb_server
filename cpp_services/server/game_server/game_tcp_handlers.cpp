@@ -1,15 +1,15 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.log;
+import gb.contracts;
 import gb.middleware.redis;
+import gb.runtime.network;
+import gb.runtime.worker;
 
 #include "game_tcp_handlers.h"
 
 #include "game_protocol.h"
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "network/manager/network_manager.h"
-#include "contracts/message_type.h"
-#include "worker/worker_manager.h"
 
 #include <algorithm>
 #include <string>

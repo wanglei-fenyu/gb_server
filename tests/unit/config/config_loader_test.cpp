@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.misc;
+import gb.contracts;
 
 // ============================================================================
 // tests/unit/config/config_loader_test.cpp — 统一配置加载器单元测试
@@ -15,7 +16,6 @@ import gb.base.misc;
 #include "common/test_common.h"
 
 #include "common/config_fixture.h"
-#include "contracts/app_types.h"
 
 #include <cstdlib>
 #include <string>

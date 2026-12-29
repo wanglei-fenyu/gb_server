@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.contracts;
 import gb.net.io;
 
 #pragma once
@@ -16,7 +17,6 @@ import gb.net.io;
 #include "gateway_route.h"
 #include "gateway_state.h"
 
-#include "contracts/message_catalog.h"
 
 #include <cstdint>
 #include <functional>

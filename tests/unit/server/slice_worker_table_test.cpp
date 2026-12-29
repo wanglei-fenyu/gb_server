@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 // ============================================================================
 // tests/unit/server/slice_worker_table_test.cpp — scene 片 ID → Worker 全局映射表
 // ============================================================================
 #include "common/test_common.h"
 
 #include "slice_worker_table.h"
-#include "worker/sharding.h" // kMaxShardWorkers 上限边界用例需要
 
 #include <cstdint>
 #include <thread>

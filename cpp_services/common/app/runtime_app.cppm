@@ -1,17 +1,106 @@
-#include "gb_base_prelude.h"
-import gb.net.io;
-
-#pragma once
-#include "app/app.h"
-#include "worker/worker_logic_interface.h"
-#include "network/manager/network_manager.h"
-#include "contracts/message_catalog.h"
-#include "contracts/runtime_config.h"
-#include "app/server_assembly.h"
-#include "observability/admin_server.h"
-#include <atomic>
+// ============================================================================
+// gb.runtime.app — 头文件合并模块（S7）
+// 源：common/app/app.h, common/app/server_assembly.h, common/app/server_app.h
+// ============================================================================
+module;
 #include <memory>
+#include <chrono>
+#include <atomic>
+#include <functional>
 #include <string>
+
+export module gb.runtime.app;
+export import gb.base.ctrl;
+export import gb.base.log;
+export import gb.contracts;
+export import gb.net.io;
+export import gb.runtime.admin;
+export import gb.runtime.network;
+export import gb.runtime.worker;
+export {
+class App{
+public:
+    App(int argc, char* argv[]);
+          virtual ~App();
+	APP_TYPE GetAppType() { return appType_; }
+    void SetFrameRate(int fps);
+    int Init();
+    void Stop();
+    void Run();
+
+protected:
+	virtual int OnInit() = 0;
+    virtual int OnStartup() = 0;
+    virtual int OnCleanup() = 0;
+    virtual int OnUnInit() = 0;
+
+    /// 子类可覆盖以定制日志配置（App::Init 初始化日志前调用）。
+    /// 默认：logs/test/test1_<时间戳>.log，info，控制台+文件，异步。
+    virtual GbLogOptions BuildLogOptions();
+
+    /// 关闭第 1 阶段：停止网络（关闭监听、断开连接、停止网络 IO 线程）。
+    /// 基类默认空实现；ServerApp 覆写为停止 gb::Server。
+    virtual void OnStopNetwork() {}
+
+protected:
+	APP_TYPE appType_{APP_None};
+private:
+    /// 主线程管理逻辑适配器：把 App::OnUpdate/OnTick 挂到 main_worker 的 IWorkerLogic 上
+    class MainWorkerLogic;
+    std::atomic<bool> runding_;
+    std::chrono::milliseconds frame_duration_;
+    std::unique_ptr<gb::SignalHandler> signal_handler_;
+    std::shared_ptr<gb::ShutdownManager> shutdown_manager_;
+    std::shared_ptr<gb::IoServicePool> io_service_pool_;
+    bool                               cleanup_done_ = false;
+    GbLog                log;
+
+private:
+    // 关闭阶段处理器
+    void OnPhaseStoppingIO(gb::ShutdownManager::ShutdownPhase phase);
+    void OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase);
+    void OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase);
+    void OnPhaseCleanup(gb::ShutdownManager::ShutdownPhase phase);
+};
+
+class ServerApp;
+
+namespace gb
+{
+
+/// ServerApp 与上层装配之间的接口。
+///
+/// gb_runtime 只调用这里的方法，不直接 include 任何 middleware：
+///   - OnPreInit：OnInit 早期、Worker 创建前的 fail-fast 初始化（如 MongoDB）
+///   - OnServicesReady：OnInit 末尾、网络与 admin 就绪后的尽力连接/注册（NATS/etcd）
+///   - OnWorkersStarted：OnStartup 所有 Worker 启动完成后的激活（NATS 分片订阅）
+///   - OnStopEndpoints：停止阶段先关闭中间件在共享 IO 池上的常驻操作
+///   - OnRelease：释放运行期资源（etcd 注销、NATS 断开等）
+///
+/// 具体实现由 gb_assembly 提供（DefaultServerAssembly），服务 App 显式注入。
+class ServerAssembly
+{
+public:
+    virtual ~ServerAssembly() = default;
+
+    virtual bool OnPreInit(ServerApp& app, std::string& err)
+    {
+        (void)app;
+        (void)err;
+        return true;
+    }
+    virtual void OnServicesReady(ServerApp& app) { (void)app; }
+    virtual void OnWorkersStarted(ServerApp& app) { (void)app; }
+    virtual void OnStopEndpoints(ServerApp& app) { (void)app; }
+    virtual void OnRelease(ServerApp& app) { (void)app; }
+
+    /// etcd 服务注册器（实际类型 gb::ServiceRegistry，由 gb.middleware.etcd 模块定义）；
+    /// 未装配时返回 nullptr。用 void* 避免 runtime 接口依赖中间件模块类型
+    /// （模块导出类型不能与全局模块前置声明共存）。
+    virtual void* Registry() { return nullptr; }
+};
+
+} // namespace gb
 
 /// 默认工作线程逻辑——子类可以覆盖或替换
 struct DefaultWorkerLogic : public gb::IWorkerLogic
@@ -132,3 +221,4 @@ protected:
     int    group_{kDefaultGroup};
     int    weight_{kDefaultWeight};
 };
+} // export

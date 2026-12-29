@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.net.base;
+import gb.runtime.network;
 
 // ============================================================================
 // tests/unit/network/rpc/rpc_timer_pool_test.cpp — IO 线程 timer 池
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/rpc/rpc_timer_pool.h"
 
 #include <thread>
 

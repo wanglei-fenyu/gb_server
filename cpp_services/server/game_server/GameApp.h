@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.runtime.app;
+import gb.runtime.worker;
+
 #pragma once
 // ============================================================================
 // server/game_server/GameApp.h — game 服务进程
@@ -16,8 +20,6 @@
 //   shard 0 GameWorkerLogic.OnTick -> EtcdLoadReporter (汇总全部分片负载给 route.pick)
 // ============================================================================
 #include "GameWorkerLogic.h"
-#include "app/server_app.h"
-#include "worker/sharding.h"
 
 #include "game_login_service.h"
 #include "game_nats_client.h"

@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
 import gb.net.io;
+import gb.runtime.worker;
 
 #pragma once
 // ============================================================================
@@ -37,7 +38,6 @@ import gb.net.io;
 #include <vector>
 
 #include "scene_shard.h"
-#include "worker/sharding.h"
 
 class SceneClientMessage;
 

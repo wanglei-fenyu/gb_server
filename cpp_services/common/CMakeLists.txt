@@ -1,5 +1,5 @@
 # ============================================================================
-# cpp_services/common — 公共能力库（S4-S6：base/net/script/五个中间件已模块化，runtime/assembly 待 S7）
+# cpp_services/common — 公共能力库（S4-S7：base/net/script/中间件/runtime/assembly 均已模块化）
 #
 # 分层（依赖只能向下，具体以 target_link_libraries 声明为准）：
 #   gb_base       稳定基础能力（不依赖任何第一方 target）
@@ -163,6 +163,8 @@ gb_add_library(gb_mw_mongodb
 )
 
 # ---------------------------------------------------------------- gb_runtime
+# S7：runtime 拆为 6 个模块（contracts 独立模块在 gb_contracts）。
+# register_script 归 gb_assembly（gb.assembly.script），runtime 通过注入的 Lua 绑定注册表调用。
 gb_add_library(gb_runtime
     app/app.cpp
     app/server_app.cpp
@@ -177,12 +179,19 @@ gb_add_library(gb_runtime
     observability/admin_config.cpp
     observability/admin_server.cpp
     script/lua_reload.cpp
-    script/register_script.cpp
     worker/worker.cpp
     worker/worker_manager.cpp
+    CXX_MODULES
+    app/runtime_app.cppm
+    network/manager/network.cppm
+    network/router/router.cppm
+    network/http/runtime_http.cppm
+    observability/admin.cppm
+    worker/worker.cppm
 )
 
 # ---------------------------------------------------------------- gb_assembly
+# S7：装配胶水（middleware register_* / lua_bson）与脚本注册统一归 assembly 模块。
 gb_add_library(gb_assembly
     app/server_assembly_default.cpp
     middleware/etcd/register_etcd.cpp
@@ -196,7 +205,12 @@ gb_add_library(gb_assembly
     middleware/redis/register_redis_kv.cpp
     middleware/redis/register_redis_zset.cpp
     script/register_proto_msg.cpp
+    script/register_script.cpp
     timer/register_timer.cpp
+    CXX_MODULES
+    assembly/assembly.cppm
+    assembly/assembly_middleware.cppm
+    assembly/assembly_script.cppm
 )
 
 # ============================================================================

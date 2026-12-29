@@ -1,8 +1,14 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 // Redis Lua API 注册入口：按命令组调用各注册函数。
-#include "register_redis_internal.h"
 
 // ═════════════════════════════════════════════════════════════════════════════
 // 注册函数

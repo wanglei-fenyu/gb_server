@@ -16,6 +16,8 @@ gb_add_library(gb_contracts
     message_catalog.cpp
     nats_subject.cpp
     runtime_config.cpp
+    CXX_MODULES
+    contracts.cppm
 )
 
 target_link_libraries(gb_contracts PUBLIC gb_base)

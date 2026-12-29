@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+import gb.runtime.admin;
+
 // ============================================================================
 // tests/unit/observability/admin_config_test.cpp — admin HTTP 配置加载与校验单元测试
 //
@@ -10,8 +14,6 @@
 #include "common/test_common.h"
 
 #include "common/config_fixture.h"
-#include "contracts/app_types.h"
-#include "observability/admin_config.h"
 
 #include <fstream>
 #include <string>

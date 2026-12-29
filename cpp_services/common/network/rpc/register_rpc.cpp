@@ -1,12 +1,17 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.runtime.network;
+import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
+import gb.base.misc;
 import gb.base.msgpack;
+import gb.net.base;
 import gb.net.io;
-
-#include "register_rpc.h"
-#include "network/manager/network_manager.h"
-#include "network/rpc/rpc_call.h"
-#include "network/rpc/rpc_reply.h"
-
+import gb.runtime.router;
+import gb.runtime.worker;
+import gb.script.core;
 namespace gb {void RegisterRpcLua(std::shared_ptr<Script>& scriptPtr)
 {
     // 获取 register_net() 创建的既有 "net" 表

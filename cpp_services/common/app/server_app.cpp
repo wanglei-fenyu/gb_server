@@ -1,22 +1,21 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.config;
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.misc;
-import gb.net.io;
-
-#include "server_app.h"
-#include "worker/worker_manager.h"
-#include "contracts/runtime_config.h"
-#include "contracts/message_catalog.h"
-#include "observability/admin_config.h"
-#include "worker/thread_pool_scheduler.h"
-#include "script/lua_reload.h"
 #include <cxxopts.hpp>
 #include <charconv>
 #include <filesystem>
 #include <utility>
 
+module gb.runtime.app;
+import gb.base.config;
+import gb.base.ctrl;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.contracts;
+import gb.net.io;
+import gb.runtime.admin;
+import gb.runtime.network;
+import gb.runtime.worker;
 #ifndef GB_GIT_SHA
 #define GB_GIT_SHA "unknown"
 #endif

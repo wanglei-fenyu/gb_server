@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.middleware.etcd;
+import gb.runtime.worker;
 
 #pragma once
 // ============================================================================
@@ -11,8 +12,6 @@ import gb.middleware.etcd;
 // ============================================================================
 #include "game_nats_client.h"
 #include "game_shard.h"
-#include "worker/sharding.h"
-#include "worker/worker_logic_interface.h"
 
 #include <memory>
 

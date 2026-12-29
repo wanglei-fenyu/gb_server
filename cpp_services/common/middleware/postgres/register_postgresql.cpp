@@ -1,17 +1,18 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.middleware.postgres;
-import gb.net.base;
-import gb.net.io;
-import gb.script.core;
-
-#include "register_postgresql.h"
-#include "worker/worker_manager.h"
 #include <map>
 #include <mutex>
 #include <thread>
 
+module gb.assembly.middleware;
+import gb.base.define;
+import gb.base.log;
+import gb.middleware.postgres;
+import gb.middleware.redis;
+import gb.net.base;
+import gb.net.io;
+import gb.runtime.worker;
+import gb.script.core;
 // ═════════════════════════════════════════════════════════════════════════════
 // 全局状态
 // ═════════════════════════════════════════════════════════════════════════════

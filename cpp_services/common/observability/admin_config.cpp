@@ -1,12 +1,11 @@
+module;
 #include "gb_base_prelude.h"
+#include <string>
+
+module gb.runtime.admin;
 import gb.base.config;
 import gb.base.log;
 import gb.base.misc;
-
-#include "observability/admin_config.h"
-
-#include <string>
-
 namespace gb::ops
 {
 

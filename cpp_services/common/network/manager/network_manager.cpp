@@ -1,12 +1,18 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+
+module gb.runtime.network;
+import gb.base.buffer;
+import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.net.base;
 import gb.net.io;
-
-#include "network_manager.h"
-#include "worker/worker.h"
-#include "worker/worker_manager.h"
-
+import gb.runtime.router;
+import gb.runtime.worker;
+import gb.script.core;
 namespace gb {size_t NetworkManager::CurrentWorkerSlot()
 {
     auto cur = WorkerManager::Instance()->GetCurWorker();
@@ -498,3 +504,48 @@ void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPt
 }
 
 }
+
+namespace gb
+{
+net_listen_fun NetFunctionaTraits<sol::function, sol::function>::make(sol::function fn, std::string_view protoName)
+{
+        sol::function main_func = BridgeCallback(std::move(fn));
+        lua_State*    lstate    = main_func.lua_state();
+        return [lstate, func = std::move(main_func), proto = std::string(protoName)](const SessionPtr& session, const ReadBufferPtr& buffer, Meta& meta, int meta_size, int64_t data_size) {
+            if (proto.empty())
+            {
+                func(session);
+                return;
+            }
+            int             top = lua_gettop(lstate);
+            sol::state_view lua_view(lstate);
+            auto            create_msg = lua_view["create_msg"];
+
+            if (!create_msg.valid())
+            {
+                lua_settop(lstate, top);
+                return;
+            }
+
+            sol::object                lua_messgae = create_msg(proto);
+            google::protobuf::Message* msg         = lua_messgae.as<google::protobuf::Message*>();
+            if (!msg)
+            {
+                lua_settop(lstate, top);
+                return;
+            }
+            if (meta.compress_type == CompressType::CompressTypeNone)
+            {
+                if (msg->ParsePartialFromZeroCopyStream(buffer.get()))
+                    func(session, lua_messgae);
+            }
+            else
+            {
+                std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
+                if (msg->ParsePartialFromZeroCopyStream(is.get()))
+                    func(session, lua_messgae);
+            }
+            lua_settop(lstate, top);
+        };
+    }
+} // namespace gb

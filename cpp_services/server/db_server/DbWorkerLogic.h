@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.middleware.etcd;
+import gb.runtime.worker;
 
 #pragma once
 // ============================================================================
@@ -9,8 +10,6 @@ import gb.middleware.etcd;
 // 与 DbNatsHandlers；共享的 AuthService/RouteStore/PlayerPicker 由 App 注入。
 // ============================================================================
 #include "db_shard.h"
-#include "worker/sharding.h"
-#include "worker/worker_logic_interface.h"
 
 #include <memory>
 

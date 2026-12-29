@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.assembly.middleware;
 import gb.middleware.mongodb;
 
 // ============================================================================
@@ -16,7 +17,6 @@ import gb.middleware.mongodb;
 #include "common/test_common.h"
 
 #include "common/config_fixture.h"
-#include "middleware/mongodb/lua_bson.h"
 
 #include <bsoncxx/builder/basic/array.hpp>
 #include <bsoncxx/builder/basic/document.hpp>

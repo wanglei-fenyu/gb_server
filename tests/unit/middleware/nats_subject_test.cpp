@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.contracts;
+
 // ============================================================================
 // tests/unit/middleware/nats_subject_test.cpp — NATS subject 命名规范单测
 //
@@ -8,7 +11,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/nats_subject.h"
 
 #include <yaml-cpp/yaml.h>
 

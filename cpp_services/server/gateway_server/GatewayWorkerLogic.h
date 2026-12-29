@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/GatewayWorkerLogic.h — gate 的逻辑 Worker（生命周期编排）
@@ -7,8 +10,6 @@
 // ============================================================================
 #include "game_discovery.h"
 #include "gateway_shard.h"
-#include "worker/sharding.h"
-#include "worker/worker_logic_interface.h"
 
 #include <memory>
 

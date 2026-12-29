@@ -1,20 +1,21 @@
+module;
 #include "gb_base_prelude.h"
+#include <thread>
+#include <cstdio>
+#include <windows.h>
+
+module gb.runtime.app;
 import gb.base.ctrl;
 import gb.base.define;
 import gb.base.log;
 import gb.base.misc;
+import gb.contracts;
 import gb.net.io;
-
-#include "app.h"
-#include "worker/worker_manager.h"
-#include "network/manager/network_manager.h"
-#include "worker/thread_pool_scheduler.h"
-#include <thread>
-#include <cstdio>
-
+import gb.runtime.admin;
+import gb.runtime.network;
+import gb.runtime.worker;
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #endif
 
 // ---------------------------------------------------------------------------

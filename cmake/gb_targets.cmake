@@ -17,7 +17,9 @@ function(gb_add_library target_name)
 
     if(ARG_CXX_MODULES)
         target_sources(${target_name} PUBLIC FILE_SET CXX_MODULES
-            BASE_DIRS ${CMAKE_SOURCE_DIR}/cpp_services/common
+            BASE_DIRS
+                ${CMAKE_SOURCE_DIR}/cpp_services/common
+                ${CMAKE_SOURCE_DIR}/cpp_services/contracts
             FILES ${ARG_CXX_MODULES}
         )
     endif()

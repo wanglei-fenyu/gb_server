@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.misc;
 import gb.base.msgpack;
+import gb.runtime.router;
 
 // ============================================================================
 // tests/microbench/route_hash_msgpack_bench.cpp — 路由 / 哈希 / msgpack 微基准
@@ -8,7 +9,6 @@ import gb.base.msgpack;
 #include "common/test_common.h"
 #include "common/bench_util.h"
 
-#include "network/router/lock_free_route_table.h"
 
 #include <map>
 #include <string>

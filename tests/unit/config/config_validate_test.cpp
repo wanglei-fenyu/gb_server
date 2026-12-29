@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.misc;
+import gb.contracts;
 
 // ============================================================================
 // tests/unit/config/config_validate_test.cpp — 配置解析/校验单元测试
@@ -10,7 +11,6 @@ import gb.base.misc;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "contracts/app_types.h"
 #include "common/config_fixture.h"
 
 #include <chrono>

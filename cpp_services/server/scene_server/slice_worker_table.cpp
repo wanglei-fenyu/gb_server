@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.runtime.worker;
+
 #include "slice_worker_table.h"
 
-#include "worker/sharding.h"
 
 namespace gb
 {

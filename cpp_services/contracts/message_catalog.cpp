@@ -1,9 +1,11 @@
-#include "contracts/message_catalog.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <yaml-cpp/yaml.h>
-
 #include <limits>
 
+module gb.contracts;
+import gb.base.config;
+import gb.base.misc;
 namespace gb::net
 {
 

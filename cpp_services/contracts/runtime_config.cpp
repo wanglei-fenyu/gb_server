@@ -1,10 +1,11 @@
-#include "contracts/runtime_config.h"
-#include "contracts/nats_subject.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <yaml-cpp/yaml.h>
-
 #include <sstream>
 
+module gb.contracts;
+import gb.base.config;
+import gb.base.misc;
 namespace gb::config
 {
 

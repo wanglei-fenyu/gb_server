@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.runtime.app;
+import gb.runtime.worker;
+
 #pragma once
-#include "app/server_app.h"
 #include "scene_shard.h"
-#include "worker/sharding.h"
 
 #include <memory>
 

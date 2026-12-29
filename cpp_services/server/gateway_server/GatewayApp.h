@@ -1,3 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.runtime.app;
+import gb.runtime.worker;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/GatewayApp.h — gate 服务进程
@@ -15,8 +19,6 @@
 //   mail/chat 段位 -> NatsManager 旁路
 // ============================================================================
 #include "GatewayWorkerLogic.h"
-#include "app/server_app.h"
-#include "worker/sharding.h"
 
 #include "game_discovery.h"
 #include "game_link_manager.h"

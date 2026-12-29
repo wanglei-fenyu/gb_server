@@ -1,18 +1,18 @@
 #include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
+import gb.assembly;
 import gb.base.config;
 import gb.base.log;
 import gb.base.misc;
 import gb.base.security;
+import gb.contracts;
 import gb.middleware.postgres;
 import gb.middleware.redis;
 import gb.net.base;
 import gb.net.http;
 
-#include "app/server_assembly_default.h"
 #include <memory>
 #include "DbServer.h"
-#include "contracts/app_types.h"
 #include "pg_catalog.h"
 #include "pg_cluster.h"
 #include <chrono>
