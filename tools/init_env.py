@@ -5,7 +5,7 @@
 幂等：已有 resource/config/.env 时保留已填值，只补缺失项并清理模板遗留项：
   1. 补 GB_ADVERTISE_IP（优先 --host-ip > 已有有效值 > 自动探测本机出口 IP），
      以及 GB_BIND_IP / 中间件 host、port、URL / GB_INSTANCE_ID 等缺失默认值；
-     共享开发中间件（PostgreSQL / Redis / MongoDB）默认指向 192.168.31.186；
+     共享开发中间件（NATS / etcd / PostgreSQL / Redis / MongoDB）默认指向 192.168.31.186；
   2. 移除 SVC_NAME / SVC_NATS_QUEUE（Go 服务按服务类型自动推导服务名与队列组，
      在共用 .env 里写死会让 login/mail/chat 串用同一个名字）；
   3. GB_ADMIN_TOKEN 缺失、短于 16 字符或仍是 gb-admin-smoke-token* 占位时
@@ -34,6 +34,9 @@ from env_source import (EnvSourceError, RemoteEnv, parse_remote_spec, read_env_t
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY_RE = re.compile(r"^\s*#?\s*([A-Za-z_][A-Za-z0-9_]*)=")
+# 共享开发中间件（NATS / etcd / PostgreSQL / Redis / MongoDB）统一部署在这台机器上；
+# Windows 与 Linux 通过 GB_CLUSTER 区分命名空间，共用同一套基础设施。
+SHARED_MW_HOST = "192.168.31.186"
 
 
 def parse_env(text: str) -> dict[str, str]:
@@ -153,22 +156,22 @@ def main() -> int:
     defaults = {
         "GB_CLUSTER": default_cluster,
         "GB_BIND_IP": "0.0.0.0",
-        "GB_PG_HOST": "192.168.31.186",
+        "GB_PG_HOST": SHARED_MW_HOST,
         "GB_PG_PORT": "5432",
         "GB_PG_USER": "fys",
         "GB_PG_PASSWORD": "fengyu",
         "GB_PG_DATABASE": "postgres",
         "GB_PG_POOL_SIZE": "1",
-        "GB_REDIS_HOST": "192.168.31.186",
+        "GB_REDIS_HOST": SHARED_MW_HOST,
         "GB_REDIS_PORT": "6379",
         "GB_REDIS_PASSWORD": "fengyu",
-        "GB_MONGO_HOST": "192.168.31.186",
+        "GB_MONGO_HOST": SHARED_MW_HOST,
         "GB_MONGO_PORT": "27017",
         "GB_MONGO_USER": "fys",
         "GB_MONGO_PASSWORD": "fengyu",
         "GB_MONGO_AUTH_SOURCE": "admin",
-        "GB_NATS_URL": f"nats://{host_ip}:4222",
-        "GB_ETCD_URL": f"http://{host_ip}:2379",
+        "GB_NATS_URL": f"nats://{SHARED_MW_HOST}:4222",
+        "GB_ETCD_URL": f"http://{SHARED_MW_HOST}:2379",
         "GB_INSTANCE_ID": "1",
         "SVC_REQUEST_TIMEOUT": "2s",
         "SVC_SHUTDOWN_TIMEOUT": "10s",

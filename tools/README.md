@@ -7,7 +7,7 @@
 | 路径 | 作用 |
 |---|---|
 | `gen_dev_certs.sh` / `.bat` | 生成**开发/测试用** CA + server + client 证书（SAN 含 `localhost/127.0.0.1`，默认 825 天） |
-| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`（也可直接补远端主机上的 `.env`）：补 `GB_ADVERTISE_IP` 等默认值（含共享开发 PG / Redis / MongoDB 连接）、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
+| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`（也可直接补远端主机上的 `.env`）：补 `GB_ADVERTISE_IP` 等默认值（含共享开发 NATS / etcd / PG / Redis / MongoDB 连接）、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
 | `conan/` | Conan 相关辅助文件 |
 | `protoc` / `protoc.exe` | protobuf 编译器，用来从 `resource/proto/*.proto` 生成 `cpp_services/protobuf/msg.pb.{h,cc}` |
 | `luasocket/` | LuaSocket 源码（LuaPanda 调试器依赖 `socket.core`） |
