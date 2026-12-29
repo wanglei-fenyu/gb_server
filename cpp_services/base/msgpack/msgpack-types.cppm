@@ -44,11 +44,18 @@ struct UnpackerErrorCategory : public std::error_category
     }
 };
 
-inline const UnpackerErrorCategory sUnpackerErrorCategory{};
+/// 错误类别单例：用函数内静态而不是 inline 变量。
+/// （clang 在模块分片里会给 inline 变量生成 .init_array → .text.startup 引用，
+///  该 COMDAT 段被链接器丢弃后会报 `defined in discarded section`。）
+inline const UnpackerErrorCategory &unpacker_error_category() noexcept
+{
+    static const UnpackerErrorCategory category;
+    return category;
+}
 
 inline std::error_code make_error_code(UnPackErrorType error_type)
 {
-    std::error_code ec(static_cast<int>(error_type), sUnpackerErrorCategory);
+    std::error_code ec(static_cast<int>(error_type), unpacker_error_category());
     return ec;
 }
 
