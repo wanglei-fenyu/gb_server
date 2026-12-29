@@ -21,7 +21,7 @@ Lua 侧通过 `cpp_services/assembly/script/assembly_script.cpp` 暴露的 `msgp
 
 - `cpp_services/runtime/rpc/`：RPC 调用参数序列化；
 - `cpp_services/assembly/script/assembly_script.cpp`：`msgpack` Lua 绑定；
-- `cpp_services/middleware/nats/`：NATS 的 msgpack 发布/订阅模式；
+- `cpp_services/component/middleware/nats/`：NATS 的 msgpack 发布/订阅模式；
 - `tests/lua/unit/msgpack_test.lua`：Lua 侧整数（±2^53 边界）、浮点、字符串分段长度、
   表/嵌套表、20 参数、多次 unpack 覆盖。
 

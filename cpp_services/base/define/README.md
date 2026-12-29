@@ -26,7 +26,7 @@
 | `cpp_services/runtime/worker/worker-lua_reload.cpp` | Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false` |
 | `cpp_services/runtime/worker/worker-core.cpp` | 决定 `socket.core` 从哪个构建目录加载，以及是否加载 LuaPanda 调试器 |
 
-Lua 沙箱与热重载的配置细节见 [Lua 与热重载](../../script/README.md)；
+Lua 沙箱与热重载的配置细节见 [Lua 与热重载](../../component/script/README.md)；
 构建模式与 profile 见 [构建配置](../../../profiles/README.md)。
 
 ## 代码约定（全项目通用）

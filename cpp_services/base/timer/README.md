@@ -48,7 +48,7 @@ timer.UnRegister(id)
 Lua 热重载切换时，新入口脚本会重新注册自己的定时器，框架随后调用
 `UnRegisterTimersByOwner(旧脚本代)` 清理旧回调——否则旧回调会指向已销毁的 `lua_State` 直接崩溃。
 实测沙箱模式下旧脚本代 60 秒定时器在重载时被 `cancelled_old_timers=1` 取消且未触发。
-详见 [Lua 与热重载](../../script/README.md)。
+详见 [Lua 与热重载](../../component/script/README.md)。
 
 ## 相关测试
 

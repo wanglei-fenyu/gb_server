@@ -107,6 +107,8 @@ function(gb_add_library target_name)
 endfunction()
 
 # 服务三件套：gb_server_<svc>_core / gb_server_<svc>_app / <svc>_server
+# 在 server/<svc>/CMakeLists.txt 调用：main.cpp 与服务根 CMakeLists.txt 同目录，
+# core/app 模块目录及其分片子目录由 MODULE_PREFIX 自动收拢。
 function(gb_add_server svc)
     set(_core gb_server_${svc}_core)
     set(_app  gb_server_${svc}_app)

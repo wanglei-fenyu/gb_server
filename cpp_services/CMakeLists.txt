@@ -4,9 +4,10 @@
 # 物理目录即依赖层次（低层不得依赖高层；越层由 tools/check_layers.py 校验）：
 #   base/        基础层   gb.base.*        → gb_base
 #   contracts/   契约     gb.contracts     → gb_contracts
-#   net/         中层     gb.net.*         → gb_net
-#   script/      中层     gb.script.*      → gb_script
-#   middleware/  中层     gb.middleware.*  → gb_mw_*（五个独立 target）
+#   component/   中层组件（物理归拢 net/script/middleware；模块前缀不变）
+#     net/               gb.net.*         → gb_net
+#     script/            gb.script.*      → gb_script
+#     middleware/        gb.middleware.*  → gb_mw_*（五个独立 target）
 #   runtime/     中上层   gb.runtime.*     → gb_runtime（worker/router/rpc/network/http/admin/app）
 #   assembly/    高层     gb.assembly.*    → gb_assembly（注册胶水 / Lua 绑定 / 中间件装配）
 #   server/      业务层   gb.server.<svc>  → 各服务

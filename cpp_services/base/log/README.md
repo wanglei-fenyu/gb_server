@@ -51,7 +51,7 @@ log:
 比如 `logs/gateway/gateway1_20261226_173000.log`。`dir` 写相对路径时按项目根解析（C++ 由 `-r` 资源根推上一级），
 `GB_LOG_ROOT` 可以覆盖根目录，`GB_LOG_STAMP` 可以指定文件名里的时间戳。
 文件 pattern 是 `[%l]|时间|t:线程|%s:%#|%v`，`%s:%#` 就是源码或 Lua 脚本的文件名和行号
-（Lua 侧见 `cpp_services/script/script-log_source.cpp`，用 Lua C API 取，关掉 `debug` 库也能拿到）。
+（Lua 侧见 `cpp_services/component/script/script-log_source.cpp`，用 Lua C API 取，关掉 `debug` 库也能拿到）。
 
 | 属性 | 默认 | 说明 |
 |---|---|---|

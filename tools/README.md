@@ -221,7 +221,7 @@ python tools/check_deps.py --strict     # 出现违规返回 1，适合放 pre-c
 
 - `tools/luasocket/` 是第三方源码目录，里面自带 `README`，不要手动改。
 - `socket.core` 只在开发模式（`debug=true`）被 `Worker::SetupScript` 加载，用于 LuaPanda 调试器；
-  生产沙箱下不加载，见 [Lua 与热重载](../cpp_services/script/README.md)。
+  生产沙箱下不加载，见 [Lua 与热重载](../cpp_services/component/script/README.md)。
 
 ## 相关文档
 

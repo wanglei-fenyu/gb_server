@@ -3,7 +3,7 @@
 一句话：**口令不落仓库、密码用 Argon2id、会话 token 只存哈希、登录注册有限流、admin 管理面带 Bearer 鉴权**。
 
 相关代码：`cpp_services/base/security/`（`password_hasher`、`token`、`rate_limiter`、`crypto_util`、`credentials`）、
-`cpp_services/base/config/config-config_value.cppm`、`cpp_services/server/db_core/`（`db_core-auth_service.cppm`）、`cpp_services/server/db_app/`（`db_app-nats_handlers.cppm`、`db_app-app-server.cpp` HTTP）、`cpp_services/runtime/admin/`（`admin-server.cpp`）。
+`cpp_services/base/config/config-config_value.cppm`、`cpp_services/server/db/core/`（`db_core-auth_service.cppm`）、`cpp_services/server/db/app/`（`db_app-nats_handlers.cppm`、`db_app-app-server.cpp` HTTP）、`cpp_services/runtime/admin/`（`admin-server.cpp`）。
 
 ## 目录里有什么
 

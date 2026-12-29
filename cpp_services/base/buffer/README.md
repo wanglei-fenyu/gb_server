@@ -1,7 +1,7 @@
 # 缓冲区与压缩（buffer）
 
 一句话：**网络收发用的分块缓冲区，以及 LZ4 / Gzip / Zlib 压缩流**。协议解析、消息序列化都靠它，
-配合 `cpp_services/net/message_stream/` 做分片重组与粘包处理。
+配合 `cpp_services/component/net/message_stream/` 做分片重组与粘包处理。
 
 ## 目录里有什么
 
@@ -33,8 +33,8 @@ auto block = in.Next();      // 取可读块
 in.BackUp(n);                // 退回多余字节（ReadMeta 就靠这个）
 ```
 
-`ReadMeta` 在 `cpp_services/net/io/message_meta.h` 里要求 `Next()` 返回的数据长度 ≥ `meta_size`，
-`memcpy` 只拷贝 `meta_size` 字节（固定 30 字节的 `Meta`），多余字节用 `BackUp` 退回。详见 [网络模块](../../net/README.md)。
+`ReadMeta` 在 `cpp_services/component/net/io/message_meta.h` 里要求 `Next()` 返回的数据长度 ≥ `meta_size`，
+`memcpy` 只拷贝 `meta_size` 字节（固定 30 字节的 `Meta`），多余字节用 `BackUp` 退回。详见 [网络模块](../../component/net/README.md)。
 
 ## 压缩
 

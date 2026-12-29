@@ -1,20 +1,38 @@
 # 服务器进程（server）
 
-一句话：**4 个 C++ 可执行程序，每个服务一个 `*_app/` 目录（含 `main.cpp` + `CMakeLists.txt` + App 模块）**。
+一句话：**4 个 C++ 可执行程序，每个服务收敛在自己的 `server/<svc>/` 目录内**（服务根放 `main.cpp` + `CMakeLists.txt`，`core/` 与 `app/` 是两个模块目录，分片再各自占一个子目录）。
 它们都继承 `gb.runtime.app` 模块（`runtime/app/runtime_app-server_app.cppm`）里的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
 （登录/邮件/聊天已经是 Go 服务，在 `go_services/`，不在这里。）
 
-## 模块与分片
+## 目录与分片
 
-每个服务由两个模块组成，各占一个扁平目录：`server/<svc>_core/`（`gb.server.<svc>.core`，纯逻辑，可单测）与 `server/<svc>_app/`（`gb.server.<svc>.app`，运行时装配 + `main.cpp` + `CMakeLists.txt`）。
-文件名编码身份：`<svc>_core.cppm` / `<svc>_core-<分片>.cppm` / `<svc>_core-<分片>[-<描述>].cpp`（app 同理）：
+每个服务一个目录 `server/<svc>/`：
 
-| 服务 | `core` 目录与分片 | `app` 目录与分片 |
+```
+server/<svc>/
+├── CMakeLists.txt          gb_add_server(<svc>)
+├── main.cpp                进程入口（ServerApp 子类）
+├── core/                   模块 gb.server.<svc>.core（纯逻辑，可单测）
+│   ├── <svc>_core.cppm     主接口（只聚合分片，不限业务）
+│   └── <分片>/
+│       ├── <svc>_core-<分片>.cppm
+│       └── <svc>_core-<分片>[-<描述>].cpp
+└── app/                    模块 gb.server.<svc>.app（运行时装配）
+    ├── <svc>_app.cppm      主接口
+    └── <分片>/
+        ├── <svc>_app-<分片>.cppm
+        └── <svc>_app-<分片>[-<描述>].cpp
+```
+
+模块根只放主接口 `<svc>_<kind>.cppm`；每个分片一个以分片名命名的子目录，存放该分片的接口与实现单元。
+文件名编码身份不变：`<svc>_core.cppm` / `<svc>_core-<分片>.cppm` / `<svc>_core-<分片>[-<描述>].cpp`（app 同理）。
+
+| 服务 | `core/` 分片子目录 | `app/` 分片子目录 |
 |---|---|---|
-| `db` | `server/db_core/`：`auth_types` / `gateway_directory` / `auth_service` / `player_picker` / `group_ring` / `pg_catalog` / `pg_cluster` / `route_store` / `scene_store` | `server/db_app/`：`nats_handlers` / `shard` / `app` |
-| `game` | `server/game_core/`：`state` / `login` / `protocol` / `data` | `server/game_app/`：`types` / `nats_handlers` / `adapters` / `tcp_handlers` / `shard` / `worker_logic` / `app` |
-| `scene` | `server/scene_core/`：`scene` / `slice_worker` | `server/scene_app/`：`handlers` / `app` |
-| `gateway` | `server/gateway_core/`：`game_link` / `forward` / `session` | `server/gateway_app/`：`link` / `handlers` / `shard` / `discovery` / `worker_logic` / `app` |
+| `db` | `auth_types` / `gateway_directory` / `auth_service` / `player_picker` / `group_ring` / `pg_catalog` / `pg_cluster` / `route_store` / `scene_store` | `nats_handlers` / `shard` / `app` |
+| `game` | `state` / `login` / `protocol` / `data` | `types` / `nats_handlers` / `adapters` / `tcp_handlers` / `shard` / `worker_logic` / `app` |
+| `scene` | `scene` / `slice_worker` | `handlers` / `app` |
+| `gateway` | `game_link` / `forward` / `session` | `link` / `handlers` / `shard` / `discovery` / `worker_logic` / `app` |
 
 外部统一 `import gb.server.<svc>.core;` / `import gb.server.<svc>.app;`；分片之间用 `import :<分片>;`。
 
@@ -22,10 +40,10 @@
 
 | 目录 | App 类 | APP_TYPE | 做什么 | 业务 TCP / HTTP（实例 1） | admin（实例 1） |
 |---|---|---|---|---|---|
-| `db_app/` | `DbServer` | 1 (`APP_DB`) | 数据库服：认证接口 + 共享花名册（NATS） | 11100 / 20100 | 30100 |
-| `game_app/` | `GameApp` | 2 (`APP_GAME`) | 游戏服：玩家表、处理 gateway 转来的客户端消息、掉线移出 | 11200 / — | 30200 |
-| `scene_app/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服：场景/实体分片、经 NATS 收场景事件、掉线移出玩家 | 11300 / — | 30300 |
-| `gateway_app/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关：客户端长连接、心跳、会话表、按路由转发给 game/scene | 11400 / — | 30400 |
+| `db/` | `DbServer` | 1 (`APP_DB`) | 数据库服：认证接口 + 共享花名册（NATS） | 11100 / 20100 | 30100 |
+| `game/` | `GameApp` | 2 (`APP_GAME`) | 游戏服：玩家表、处理 gateway 转来的客户端消息、掉线移出 | 11200 / — | 30200 |
+| `scene/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服：场景/实体分片、经 NATS 收场景事件、掉线移出玩家 | 11300 / — | 30300 |
+| `gateway/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关：客户端长连接、心跳、会话表、按路由转发给 game/scene | 11400 / — | 30400 |
 
 端口公式 `port_bases[kind] + app_type * port_stride + (instance_id - 1)`；2 号实例就是上表每个端口 +1。
 
@@ -119,5 +137,6 @@ curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 
 ## 构建约定
 
-所有可执行文件都会收集 `common/` 下**全部**源文件 + `cpp_services/protobuf/` 生成代码 + 自身目录源码，
-新增 `.cpp` 后重跑一次 cmake 让 glob 生效即可，不存在"按文件选择编译"。见 [构建配置](../../cmake/README.md)。
+服务根 `CMakeLists.txt` 只调 `gb_add_server(<svc>)`，一次生成 `gb_server_<svc>_core`、`gb_server_<svc>_app` 与 `<svc>_server` 三个 target；
+源文件按模块声明自动归属（`GLOB_RECURSE CONFIGURE_DEPENDS` 会收拢子目录），新增/移动文件不需要改 CMakeLists。
+见 [构建配置](../../cmake/README.md)。

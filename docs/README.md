@@ -19,7 +19,7 @@
 | 用面板看状态、翻日志、巡检、改分组 | [启服面板手册](PANEL.md) |
 | 起 Prometheus + Grafana、配告警 | [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
 | 改配置、端口、`.env` | [配置说明](../resource/config/README.md)、[运维手册](operations/README.md) |
-| 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/script/README.md) |
+| 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/component/script/README.md) |
 | 加一条消息、加一个新服务类型（C++ / Go，大白话步骤） | [怎么加消息、怎么加服务](HOWTO_ADD_MESSAGE_AND_SERVICE.md) |
 | 查 NATS subject、消息发给谁、队列组 | [NATS 路由规范](NATS_ROUTING.md) |
 | 查线程模型、消息格式、RPC、路由 | [架构与模块手册（深入篇）](ARCHITECTURE.md) |
@@ -46,9 +46,10 @@
 cpp_services/
 ├── base/         L0 基础层   gb.base.*        （define/log/misc/buffer/timer/ctrl/security/observability/msgpack）
 ├── contracts/    L1 契约     gb.contracts
-├── net/          L2 中层     gb.net.*         （io/message_stream/http/base）
-├── script/       L2 中层     gb.script.*
-├── middleware/   L2 中层     gb.middleware.*  （redis/postgres/nats/etcd/mongodb）
+├── component/    L2 中层组件（物理归拢，模块前缀保持不变）
+│   ├── net/          gb.net.*         （io/message_stream/http/base）
+│   ├── script/       gb.script.*
+│   └── middleware/   gb.middleware.*  （redis/postgres/nats/etcd/mongodb）
 ├── runtime/      L3 中上层   gb.runtime.*     （worker/router/rpc/network/http/admin/app）
 ├── assembly/     L4 高层     gb.assembly.*    （注册胶水 / Lua 绑定 / 中间件装配）
 ├── server/       L5 业务层   gb.server.<svc>.*
@@ -59,12 +60,12 @@ cpp_services/
 |---|---|---|
 | `app` | [应用生命周期](../cpp_services/runtime/app/README.md) | 启动、帧循环、生命周期钩子、优雅关闭 |
 | `worker` | [Worker 与线程模型](../cpp_services/runtime/worker/README.md) | 线程、任务队列、Lua 状态、分片 |
-| `network` | [网络与协议](../cpp_services/net/README.md) | 收发消息、拆包、路由分发、背压 |
-| `network/http` | [HTTP 与 JSON](../cpp_services/net/http/README.md) | HTTP 服务/客户端、统一 JSON 应答 |
-| `script` | [Lua 实现手册](../cpp_services/script/README.md) | Lua 绑定、沙箱、热重载、切换/回滚 |
+| `network` | [网络与协议](../cpp_services/component/net/README.md) | 收发消息、拆包、路由分发、背压 |
+| `network/http` | [HTTP 与 JSON](../cpp_services/component/net/http/README.md) | HTTP 服务/客户端、统一 JSON 应答 |
+| `script` | [Lua 实现手册](../cpp_services/component/script/README.md) | Lua 绑定、沙箱、热重载、切换/回滚 |
 | `timer` | [定时器](../cpp_services/base/timer/README.md) | 稳定时钟/系统时钟定时器 |
 | `log` | [日志](../cpp_services/base/log/README.md) | `LOG_*` 宏、文件轮转、运行时改级别 |
-| `middleware` | [中间件](../cpp_services/middleware/README.md) | Redis / PG / NATS / etcd 封装与重连 |
+| `middleware` | [中间件](../cpp_services/component/middleware/README.md) | Redis / PG / NATS / etcd 封装与重连 |
 | `observability` | [可观测模块](../cpp_services/base/observability/README.md) | admin 端口、trace_id、指标、Prometheus |
 | `security` | [安全模块](../cpp_services/base/security/README.md) | 凭据注入、密码哈希、会话、限流 |
 | `buffer` | [缓冲区与压缩](../cpp_services/base/buffer/README.md) | 零拷贝缓冲、gzip/zlib/LZ4 |
@@ -92,7 +93,7 @@ cpp_services/
 ## 看代码前先知道
 
 - **配置**：`.env` 放敏感信息（不入库），`config.yml` 放结构并写 `${KEY}`；进程环境变量优先于 `.env`。C++ 和 Go 共用。
-- **C++ 模块目录与分片**：一个模块独占一个目录，文件扁平放置并用文件名编码身份——主接口 `<模块名>.cppm`、实现单元 `<模块名>.cpp`、分片 `<模块名>-<分片>.cppm` / `<模块名>-<分片>[-<描述>].cpp`（分片内部 `export module <主模块> : <分片>;`，模块内 `import :<分片>;`）。只在本模块内用的主题做分片；要跨模块复用的拆成独立模块目录（如 `base/config`、`base/handoff`、`base/trace`、`server/db_core`）。外部统一 `import <主模块>;`，不直接引用分片；纯实现单元 `.cpp` 只写 `module <主模块>;`。目录子层级仅在分片多到扁平摆不下时作为文件归类手段，不改变模块声明和构建边界。每个分片的全局模块片段（`module;` 与 `export module` 之间）只包含该分片自己用到的头文件：MSVC 会把全局模块片段随 BMI 存进每个分片，全量照抄主接口的头文件列表会让每个分片都膨胀到几十 MB、编译时间飙升；聚合用的主接口只 `export import :<分片>;`，最多补 `<chrono>` / `<system_error>` / `<asio/error.hpp>` 供 `std::error_code` 的 ADL 查找。
+- **C++ 模块目录与分片**：一个模块独占一个目录，文件扁平放置并用文件名编码身份——主接口 `<模块名>.cppm`、实现单元 `<模块名>.cpp`、分片 `<模块名>-<分片>.cppm` / `<模块名>-<分片>[-<描述>].cpp`（分片内部 `export module <主模块> : <分片>;`，模块内 `import :<分片>;`）。只在本模块内用的主题做分片；要跨模块复用的拆成独立模块目录（如 `base/config`、`base/handoff`、`base/trace`、`server/db/core`）。外部统一 `import <主模块>;`，不直接引用分片；纯实现单元 `.cpp` 只写 `module <主模块>;`。公共层模块单目录扁平；`server/<svc>/` 下的业务模块按分片分子目录：`server/<svc>/core/`、`server/<svc>/app/` 模块根只放主接口 `<svc>_<kind>.cppm`，每个分片的 `.cppm` / `.cpp` 放进 `core/<分片>/`、`app/<分片>/`（子目录只是文件归类，不改变模块声明和构建边界）。每个分片的全局模块片段（`module;` 与 `export module` 之间）只包含该分片自己用到的头文件：MSVC 会把全局模块片段随 BMI 存进每个分片，全量照抄主接口的头文件列表会让每个分片都膨胀到几十 MB、编译时间飙升；聚合用的主接口只 `export import :<分片>;`，最多补 `<chrono>` / `<system_error>` / `<asio/error.hpp>` 供 `std::error_code` 的 ADL 查找。
 - **端口**：`port_bases[kind] + app_type * port_stride + (instance_id - 1)`，实例 1 时 db=11100/30100、game=11200/30200、scene=11300/30300、gateway=11400/30400，实例 2 各 +1。
 - **日志**：统一在 `logs/<服务名>/<服务名><实例号>_<时间戳>.log`，Lua 和 Go 也一样。
 - **测试**：`gb_tests` 不带筛选时按套件分进程跑，基线结果和用法看 [测试手册](../tests/README.md)。

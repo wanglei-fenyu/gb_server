@@ -95,10 +95,10 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 | 段 | 文档 |
 |---|---|
 | `log:` | [日志模块](../../cpp_services/base/log/README.md) |
-| `lua:` | [Lua 与热重载](../../cpp_services/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
+| `lua:` | [Lua 与热重载](../../cpp_services/component/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
 | `worker:` / `thread_pool:` | [Worker 与线程模型](../../cpp_services/runtime/worker/README.md)（线程池指标见 [可观测模块](../../cpp_services/base/observability/README.md)） |
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/base/observability/README.md) |
-| `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/middleware/README.md) |
+| `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/component/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../cpp_services/base/security/README.md) |
 | `message_ids.yml`（编号 + 段位路由） | [NATS 消息路由](../../docs/NATS_ROUTING.md#8-新增服务--新增事件怎么加) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |

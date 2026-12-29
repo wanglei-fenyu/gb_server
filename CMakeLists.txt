@@ -103,8 +103,8 @@ add_subdirectory(cpp_services/protobuf)
 # 独立测试与基准目录（单元测试 / 微基准 / 宏基准 / Lua 绑定测试）
 add_subdirectory(tests)
 
-# C++ game server processes (cpp_services/server/)
-add_subdirectory(cpp_services/server/db_app)
-add_subdirectory(cpp_services/server/game_app)
-add_subdirectory(cpp_services/server/gateway_app)
-add_subdirectory(cpp_services/server/scene_app)
+# C++ game server processes (cpp_services/server/<svc>/：main.cpp + CMakeLists.txt，core/ 与 app/ 为模块目录)
+add_subdirectory(cpp_services/server/db)
+add_subdirectory(cpp_services/server/game)
+add_subdirectory(cpp_services/server/gateway)
+add_subdirectory(cpp_services/server/scene)

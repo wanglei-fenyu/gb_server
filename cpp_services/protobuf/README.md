@@ -31,11 +31,11 @@ C++ 生成文件会被所有可执行目标通过 `collectAllSrcFiles` 一并编
 - Lua 侧通过 `cpp_services/assembly/script/assembly_script.cpp` 的 proto 绑定访问消息类型，
   `tests/lua/unit/proto_test.lua` 覆盖 `TestMsg.new()`、setter/getter、重复字段 `add_person`/`person_size`、
   `clear_*`、`create_msg` 等。
-- 协议里还有一层 **30 字节 `Meta`**（`cpp_services/net/io/message_meta.h`，`#pragma pack(1)`），
+- 协议里还有一层 **30 字节 `Meta`**（`cpp_services/component/net/io/message_meta.h`，`#pragma pack(1)`），
   那是框架自己的线协议头，和 protobuf 消息体是两回事；跨语言（Go）通信对齐的是 `Meta`。
-  详见 [网络模块](../net/README.md) 与 [Go 服务架构](../../go_services/README.md)。
+  详见 [网络模块](../component/net/README.md) 与 [Go 服务架构](../../go_services/README.md)。
 
 ## 相关文档
 
 - [构建配置](../../cmake/README.md)、[工具目录](../../tools/README.md)、[Go protobuf 生成物](../../go_services/protobuf/README.md)
-- [Lua 与热重载](../script/README.md)、[测试手册](../../tests/README.md)
+- [Lua 与热重载](../component/script/README.md)、[测试手册](../../tests/README.md)

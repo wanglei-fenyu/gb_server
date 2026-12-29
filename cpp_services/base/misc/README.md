@@ -1,7 +1,7 @@
 # 通用工具（misc）
 
 一句话：**各模块都会用到的零碎工具集合**：单例、路径、配置密钥解析、MD5、字符串/端点工具、原子量与时间辅助。
-业务专属策略不放这里：首次登录选址 `player_picker` 已归位到 `cpp_services/server/db_core/db_core-player_picker.cppm`；
+业务专属策略不放这里：首次登录选址 `player_picker` 已归位到 `cpp_services/server/db/core/player_picker/db_core-player_picker.cppm`；
 配置解析（`gb.base.config`）也独立成模块，见 `cpp_services/base/config/`。
 
 ## 目录里有什么

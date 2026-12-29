@@ -5,12 +5,15 @@
 
   L0 base/        基础层   gb.base.*        （define/log/misc/buffer/timer/ctrl/security/observability/msgpack）
   L1 contracts/   契约     gb.contracts     （被上层引用，不引用任何第一方模块）
-  L2 net/         中层     gb.net.*
-     script/      中层     gb.script.*
-     middleware/  中层     gb.middleware.*
+  L2 component/   中层组件（按子目录分组；模块前缀保持不变，避免 import 大规模改名）
+       net/       gb.net.*
+       script/    gb.script.*
+       middleware/ gb.middleware.*
   L3 runtime/     中上层   gb.runtime.*     （worker/router/rpc/network/http/admin/app）
   L4 assembly/    高层     gb.assembly.*    （注册胶水 / Lua 绑定 / 中间件装配）
-  L5 server/      业务层   gb.server.<svc>.{core,app}（目录 <svc>_core / <svc>_app）
+  L5 server/      业务层   gb.server.<svc>.{core,app}（每个服务收敛在 server/<svc>/：
+                          main.cpp + CMakeLists.txt 在服务根，core/ 与 app/ 是模块目录，
+                          模块根只放主接口 <svc>_<kind>.cppm，分片各自放进 <分片>/ 子目录）
   （protobuf/ 为生成代码，不参与检查）
 
 本脚本检查两件事：
@@ -34,16 +37,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "cpp_services"
 
-# 目录 -> (层号, 模块前缀)
-DIR_LAYERS: dict[str, tuple[int, str]] = {
+# 顶层目录 -> (层号, 模块前缀)；component/ 的前缀由 COMPONENT_LAYERS 细分
+DIR_LAYERS: dict[str, tuple[int, str | None]] = {
     "base": (0, "gb.base"),
     "contracts": (1, "gb.contracts"),
-    "net": (2, "gb.net"),
-    "script": (2, "gb.script"),
-    "middleware": (2, "gb.middleware"),
+    "component": (2, None),
     "runtime": (3, "gb.runtime"),
     "assembly": (4, "gb.assembly"),
     "server": (5, "gb.server"),
+}
+
+# component/<子目录> -> (层号, 模块前缀)
+COMPONENT_LAYERS: dict[str, tuple[int, str]] = {
+    "net": (2, "gb.net"),
+    "script": (2, "gb.script"),
+    "middleware": (2, "gb.middleware"),
 }
 
 # 模块前缀 -> 层号（含 server.<svc> 通配）
@@ -86,10 +94,19 @@ def scan() -> tuple[int, list[str], list[str]]:
         if path.suffix not in {".cppm", ".cpp"}:
             continue
         rel = path.relative_to(SRC).as_posix()
-        top = rel.split("/", 1)[0]
+        parts_all = rel.split("/")
+        top = parts_all[0]
         if top not in DIR_LAYERS:
             continue  # protobuf 生成代码等
         file_count += 1
+        layer_dir = top
+        if top == "component":
+            sub = parts_all[1] if len(parts_all) > 2 else ""
+            if sub not in COMPONENT_LAYERS:
+                mislayered.append(
+                    f"{rel}: component/ 下只允许 {'/'.join(COMPONENT_LAYERS)} 子目录")
+                continue
+            layer_dir = f"component/{sub}"
         text = path.read_text(encoding="utf-8", errors="replace")
         m = MODULE_RE.search(text)
         if not m:
@@ -97,16 +114,23 @@ def scan() -> tuple[int, list[str], list[str]]:
         mod = m.group(1)
         if top == "server":
             parts = rel.split("/")
-            dirname = parts[1] if len(parts) > 1 else ""
-            if dirname.endswith(("_core", "_app")):
-                svc, kind = dirname.rsplit("_", 1)
+            if len(parts) >= 3 and parts[2] in ("core", "app"):
+                svc, kind = parts[1], parts[2]
                 expected = f"gb.server.{svc}.{kind}"
+                # 模块根只允许主接口；分片（<svc>_<kind>-<分片>*）必须进各自的分片子目录
+                if len(parts) == 4 and parts[3] != f"{svc}_{kind}.cppm":
+                    mislayered.append(
+                        f"{rel}: 分片文件应放进 server/{svc}/{kind}/<分片>/ 子目录，不要平铺在模块根")
             else:
-                expected = f"gb.server.{dirname.removesuffix('_server')}"
+                expected = None
+                mislayered.append(
+                    f"{rel}: server 下模块文件须收敛到 server/<svc>/{core,app}/... 目录")
+        elif top == "component":
+            expected = COMPONENT_LAYERS[parts_all[1]][1]
         else:
             expected = DIR_LAYERS[top][1]
-        if not (mod == expected or mod.startswith(expected + ".")):
-            mislayered.append(f"{rel}: 模块 {mod} 应在 {expected}.* 目录层（当前 {top}/）")
+        if expected is not None and not (mod == expected or mod.startswith(expected + ".")):
+            mislayered.append(f"{rel}: 模块 {mod} 应在 {expected}.* 目录层（当前 {layer_dir}/）")
         src_layer = layer_of_module(mod)
         if src_layer is None:
             continue
@@ -130,7 +154,7 @@ def main() -> int:
 
     count, mislayered, upward = scan()
     print(f"扫描 cpp_services/：{count} 个模块文件")
-    print("分层目录：base(L0) < contracts(L1) < net|script|middleware(L2) "
+    print("分层目录：base(L0) < contracts(L1) < component/{net,script,middleware}(L2) "
           "< runtime(L3) < assembly(L4) < server(L5)")
 
     print(f"\n[落层] 违规 {len(mislayered)} 条（应为 0）")

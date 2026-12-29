@@ -69,8 +69,8 @@ login=18000+5*100=18500、mail=18600、chat=18700；2 号实例就是 +1。
 | 改日志级别 | `GET/POST /admin/log/level` | admin 端口同名端点 |
 | 指标 | `metrics`：`gb_go_http_*` / `gb_go_nats_*` / `gb_go_etcd_*` / `gb_go_build_info`，挂在业务端口 `/metrics` | `cpp_services/base/observability/metrics.*`（`gb_*`，独立 admin 端口） |
 | 探针 | `/healthz` `/readyz` | `/healthz` `/livez` `/readyz` |
-| 服务发现 | `etcdclient`：lease + KeepAlive，9 字段 `ServiceInstance` JSON | `cpp_services/middleware/etcd/service_registry.*` |
-| 线协议 | `protocol` + `tcpframe` | `cpp_services/net/io/message_meta.h`、`message_stream` |
+| 服务发现 | `etcdclient`：lease + KeepAlive，9 字段 `ServiceInstance` JSON | `cpp_services/component/middleware/etcd/service_registry.*` |
+| 线协议 | `protocol` + `tcpframe` | `cpp_services/component/net/io/message_meta.h`、`message_stream` |
 
 `/metrics` 与 `/admin/log/level` 在 `admin.token`（`GB_ADMIN_TOKEN`）非空时要求 `Authorization: Bearer <token>`。
 `GB_ETCD_URL` 为空不启用 etcd；连不上只告警，不阻断启动。
