@@ -159,11 +159,11 @@ def main() -> int:
         "GB_PG_POOL_SIZE": "1",
         "GB_REDIS_HOST": host_ip,
         "GB_REDIS_PORT": "6379",
-        "GB_MONGO_HOST": "",
+        "GB_MONGO_HOST": "192.168.31.186",
         "GB_MONGO_PORT": "27017",
-        "GB_MONGO_USER": "",
-        "GB_MONGO_PASSWORD": "",
-        "GB_MONGO_AUTH_SOURCE": "",
+        "GB_MONGO_USER": "fys",
+        "GB_MONGO_PASSWORD": "fengyu",
+        "GB_MONGO_AUTH_SOURCE": "admin",
         "GB_NATS_URL": f"nats://{host_ip}:4222",
         "GB_ETCD_URL": f"http://{host_ip}:2379",
         "GB_INSTANCE_ID": "1",
@@ -234,6 +234,8 @@ def main() -> int:
     for key in ("GB_PG_PASSWORD", "GB_REDIS_PASSWORD"):
         if not (values.get(key) or "").strip():
             warnings.append(key)
+    if (values.get("GB_MONGO_HOST") or "").strip() and not (values.get("GB_MONGO_PASSWORD") or "").strip():
+        warnings.append("GB_MONGO_PASSWORD")
 
     print(f"env    : {env_label} (source: {source})")
     print(f"host_ip: {host_ip}")
