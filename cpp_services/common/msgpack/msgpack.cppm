@@ -1171,6 +1171,13 @@ private:
     template <typename T>
     void unpack_stack_proxy(T &state)
     {
+        // Lua C API 约定：连续向栈压入超过 LUA_MINSTACK(20) 个值前必须确保栈空间，
+        // 否则会写越界踩坏 Lua 栈块（mimalloc 下表现为堆损坏）。
+        if (!lua_checkstack(state.lua_state(), 4))
+        {
+            ec = make_error_code(UnPackErrorType::eOutRange);
+            return;
+        }
         uint8_t byte = safe_data();
         switch (byte)
         {
@@ -1307,6 +1314,11 @@ private:
     template <typename T>
     void unpack_table(T &state)
     {
+        if (!lua_checkstack(state.lua_state(), 4))
+        {
+            ec = make_error_code(UnPackErrorType::eOutRange);
+            return;
+        }
         uint8_t byte = safe_data();
         if (byte == (uint8_t)format_t::array32)
         {

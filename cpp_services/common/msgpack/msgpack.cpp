@@ -74,13 +74,16 @@ sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, cons
 	int i = 0;
 	while (!unpacker.empty())
 	{
+		lua_checkstack(state.lua_state(), 8);
 		unpacker(state);
 		i++;
 		if (unpacker.ec)
 			break;
 	}
 	ec = unpacker.ec;
-	sol::variadic_args ret(state.lua_state(),-i);
+	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
+	lua_checkstack(state.lua_state(), i + 8);
+	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
 	return ret;
 }
 
@@ -90,12 +93,15 @@ sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, cons
 	int i = 0;
 	while (!unpacker.empty())
 	{
+		lua_checkstack(state.lua_state(), 8);
 		unpacker(state);
 		i++;
 		if (unpacker.ec)
 			break;
 	}
-	sol::variadic_args ret(state.lua_state(),-i);
+	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
+	lua_checkstack(state.lua_state(), i + 8);
+	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
 	return ret;
 }
 
@@ -105,13 +111,16 @@ sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& da
 	int i = 0;
 	while (!unpacker.empty())
 	{
+		lua_checkstack(state.lua_state(), 8);
 		unpacker(state);
 		i++;
 		if (unpacker.ec)
 			break;
 	}
 	ec = unpacker.ec;
-	sol::variadic_args ret(state.lua_state(),-i);
+	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
+	lua_checkstack(state.lua_state(), i + 8);
+	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
 	return ret;
 
 }
@@ -122,12 +131,15 @@ sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& da
 	int i = 0;
 	while (!unpacker.empty())
 	{
+		lua_checkstack(state.lua_state(), 8);
 		unpacker(state);
 		i++;
 		if (unpacker.ec)
 			break;
 	}
-	sol::variadic_args ret(state.lua_state(),-i);
+	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
+	lua_checkstack(state.lua_state(), i + 8);
+	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
 	return ret;
 }
 
