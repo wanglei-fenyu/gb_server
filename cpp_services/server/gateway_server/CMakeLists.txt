@@ -8,41 +8,9 @@
 # S9：移除服务目录 include 路径（模块接口单元已不再依赖本地头）。
 #     game_link_table（纯逻辑）归 core；game_discovery 因持有 GameLinkManager
 #     由 core 迁入 app，避免 core<->app 模块环。
+# S10：由 gb_add_server(gateway) 统一创建 core / app / exe 并自动收拢模块源文件。
 # ============================================================
-
-set(TARGET_NAME gateway_server)
-set(CORE_TARGET gb_server_gateway_core)
-set(APP_TARGET  gb_server_gateway_app)
 
 cmake_policy(SET CMP0144 NEW)
 
-# ========== 纯逻辑 core 库 ==========
-gb_add_library(${CORE_TARGET}
-    gateway_route.cpp
-    gateway_state.cpp
-    CXX_MODULES
-    gateway_core.cppm
-)
-target_link_libraries(${CORE_TARGET} PUBLIC gb_assembly gb_proto)
-
-# ========== 运行时 app 库 ==========
-gb_add_library(${APP_TARGET}
-    GatewayApp.cpp
-    GatewayWorkerLogic.cpp
-    game_discovery.cpp
-    game_link_manager.cpp
-    gateway_handlers.cpp
-    CXX_MODULES
-    gateway_app.cppm
-)
-target_link_libraries(${APP_TARGET} PUBLIC ${CORE_TARGET})
-
-# ========== 可执行文件 ==========
-add_executable(${TARGET_NAME} main.cpp)
-
-if(MSVC)
-    target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
-endif()
-
-target_link_libraries(${TARGET_NAME} PRIVATE ${APP_TARGET})
-conan_link_libraries(${TARGET_NAME} PRIVATE)
+gb_add_server(gateway)

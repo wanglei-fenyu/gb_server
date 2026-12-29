@@ -2,7 +2,6 @@ cmake_minimum_required(VERSION 4.2)
 add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 # 项目定义（必须在 def.cmake 之前，使 MSVC/WIN32/LINUX 变量生效）
 include(cmake/def.cmake)
-include(cmake/base.cmake)
 include(cmake/gb_targets.cmake)
 project(GBServer)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

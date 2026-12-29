@@ -21,10 +21,10 @@
 #   gb_tests [lua-integration]
 #   gb_tests            （全部）
 #
-# S1：不再自行全量编译 common/protobuf 与服务纯逻辑源码，
-#     改为链接公共库 target 与 4 个服务的 core 库（测试仍为 include 模式）。
-# S8：测试改为 import 服务 core 模块（gb.server.<svc>.core），移除 4 个服务 include 路径。
+# S1：不再自行全量编译 common/protobuf 与服务纯逻辑源码，改为链接公共库 target。
+# S8：测试改为 import 服务 core 模块（gb.server.<svc>.core）。
 # S9：测试辅助头合并为 gb.test.common / gb.test.lua 模块并删除，取消全部 include 路径。
+# S10：测试源码与测试模块改为 GLOB_RECURSE + CONFIGURE_DEPENDS 自动收集。
 # ============================================================================
 
 set(TARGET_NAME gb_tests)
@@ -37,30 +37,16 @@ if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集当前测试目录全部源文件（含子目录）==========
-if(NOT MAIN_CPP_DIR)
-    set(MAIN_CPP_DIR ${CMAKE_CURRENT_LIST_DIR})
-endif()
-set(ALL_MY_FILE_MAIN ${MAIN_CPP_DIR})
+# ========== 自动收集当前测试目录全部源文件（含子目录）==========
+# 新增 .cpp / .cppm 无需修改本文件；CONFIGURE_DEPENDS 会在文件增删时触发重配。
+file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.cpp")
+file(GLOB_RECURSE TEST_MODULES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/*.cppm")
 
-collectHeadFiles(MY_INC_MAIN ALL_MY_FILE_MAIN)
-collectSrcFiles(MY_INC_SRC_MAIN ALL_MY_FILE_MAIN)
-collectAllSrcFiles(MY_INC_SRC_MAIN ALL_MY_FILE_MAIN)
-
-# ========== 添加源文件 ==========
-target_sources(${TARGET_NAME} PRIVATE
-    ${MY_INC_SRC_MAIN}
-)
-
-# ========== 模块文件集 ==========
-# S9：测试辅助头全部改为模块；不再设置任何测试/库 include 目录
-#     （protobuf/msg.pb.h 路径经 gb_proto 的 PUBLIC include 传递）。
+target_sources(${TARGET_NAME} PRIVATE ${TEST_SOURCES})
 target_sources(${TARGET_NAME} PRIVATE
     FILE_SET CXX_MODULES
     BASE_DIRS ${CMAKE_CURRENT_LIST_DIR}
-    FILES
-        common/test_common.cppm
-        lua/lua_runner.cppm
+    FILES ${TEST_MODULES}
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

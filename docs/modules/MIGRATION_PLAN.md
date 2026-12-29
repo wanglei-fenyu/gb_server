@@ -340,6 +340,7 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 | S7 | `refactor: modularize gb_runtime and gb_assembly` | runtime / assembly 模块化，`register_*` 统一由 assembly 显式引导 | 全量测试通过，服务启动链路冒烟通过 |
 | S8 | `refactor: modularize four servers and switch tests to import` | 4 个 core/app 库模块化；`main.cpp` 只 import；`gb_tests` 改链接 core 库 + import；处理 core 中的 pb 类型 | 全量测试与基线一致（用例数不降），4 server 可启动 |
 | S9 | `chore: delete legacy first-party headers and include paths` | 删除全部第一方 `.h`、旧 include 目录、兼容宏头；仓库内仅 GMF 与第三方头存在 `#include` | 构建通过；静态检查确认无第一方头残留、无 `#ifdef` 双路径 |
+| S10 | `build: derive target sources from module declarations` | `gb_targets.cmake` 按源码模块声明自动归属 `.cppm/.cpp`；`gb_add_server` 收敛服务三件套；`tests` 自动收集；删除 `cmake/base.cmake`；业务 CMakeLists 不再出现源文件名 | Windows MSVC 与 Linux Clang 两端 configure/构建/全部测试与 S9 一致；未归属文件被 configure 拦截；新增文件不改 CMake |
 
 ## 7. 每阶段验收命令（Linux 主测环境）
 
@@ -368,8 +369,41 @@ GB_TEST_REDIS_PASSWORD=... GB_TEST_PG_PASSWORD=... python3 tests/scripts/run_tes
 | 构建/测试耗时或 IDE 体验退化 | 每阶段记录耗时与 BMI 体积；若试点后收益不明显，停在已完成层级不强行推进（并在提交说明中记录数据） |
 | 回退 | 每个阶段独立提交；单阶段问题 `git revert` 该提交；整体回退到 `main`（基线提交 `8cd97f4`）即可，基线文档保证能力对比可复现 |
 
-## 9. 参考
+## 9. S10 实际落点：CMake 精简（模块声明驱动自动归属）
+
+**动机**：S9 之后每个 target 需在 CMakeLists 中显式列出全部 `.cppm` / `.cpp`（共 188 行），
+新增文件必须改 CMake，维护成本高。
+
+**做法**（`cmake/gb_targets.cmake`）：
+
+- `gb_add_library(<target> MODULE_PREFIX <prefix>)`：扫描 `cpp_services/**/*.{cppm,cpp}`，
+  读源码中的 `export module X;` / `module X;`，模块名等于前缀或以「前缀.」开头即归属该 target；
+  `.cppm` 进 `PUBLIC FILE_SET CXX_MODULES`（`BASE_DIRS` 统一为 `cpp_services`），`.cpp` 作普通源。
+  逃生口保留显式 `SOURCES` / `CXX_MODULES`。
+- `gb_add_server(<svc>)`：一次创建 `gb_server_<svc>_core`（链接 `gb_assembly gb_proto`）、
+  `gb_server_<svc>_app`（链接 core）、`<svc>_server`（`main.cpp` 显式列出），四个服务
+  CMakeLists 缩为 1 行调用。
+- `cmake_language(DEFER CALL gb_verify_module_ownership)`：configure 收尾校验——`.cppm` 必须有
+  模块声明；每个模块文件必须恰好命中 1 个 target 前缀；`cpp_services` 下无模块声明的 `.cpp`
+  必须显式列入 target；否则 `FATAL_ERROR` 并列出文件路径。
+- 测试：`tests/CMakeLists.txt` 改为 `GLOB_RECURSE CONFIGURE_DEPENDS` 收集 `*.cpp` / `*.cppm`，
+  删除 `collect*` 三连；`cmake/base.cmake` 整文件删除（8 个函数已无调用方），根 `CMakeLists.txt`
+  去掉对应 include。
+- 依赖声明与 `conan_link_libraries` 不变；`gb_proto`（生成代码 `msg.pb.cc`）仍单独 `add_library`。
+- 新增/删除文件会由 `CONFIGURE_DEPENDS` 触发自动重配；仅当已有文件内**修改模块名**时才需手动重跑 configure。
+
+**结果**：显式源文件清单 188 行 → 0；业务 CMake（根 + `cmake/` + contracts + 4 服务 + tests）498 行
+（其中 `gb_targets.cmake` 172 行承载发现与校验逻辑）；四个服务 CMakeLists 各 13–31 行（主要是注释）；
+新增模块、实现单元与测试文件均无需改 CMake。
+
+**验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）**：configure 与全量构建通过，
+5 个可执行文件产物齐全；`[unit]` 450/450（65121 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；
+`[lua-integration]` 5 脚本 43 case 0 failure；负向验证：临时放入无模块声明的 `.cppm` 时 configure 报
+`接口单元缺少模块声明` 并失败；增量验证：新增 `gb.base.zztest` 的 `.cppm` / `.cpp` 不改 CMake 直接构建，
+Ninja 自动 `Re-running CMake` 并编译通过；Linux Clang 验证见能力基线 S10 行。
+
+## 10. 参考
 
 - 能力基线：[CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md)
 - 架构与测试入口：`docs/ARCHITECTURE.md`、`tests/README.md`、`docs/SCRIPTS.md`
-- 构建入口：`CMakeLists.txt`、`cmake/def.cmake`、`cmake/base.cmake`、`profiles/*`
+- 构建入口：`CMakeLists.txt`、`cmake/def.cmake`、`cmake/gb_targets.cmake`、`profiles/*`

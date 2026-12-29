@@ -66,7 +66,7 @@ set_target_properties(gbluasocket PROPERTIES
     ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>/lib
 )
 
-# ALIAS target — 供 cmake/base.cmake 的 collect_dlls 查找
+# ALIAS target — Conan CMakeDeps / 消费方统一以 gbluasocket::gbluasocket 引用
 add_library(gbluasocket::gbluasocket ALIAS gbluasocket)
 
 # 复制 Lua 脚本到 socket 目录

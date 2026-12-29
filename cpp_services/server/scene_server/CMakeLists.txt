@@ -6,39 +6,9 @@
 # S8：core/app 各归一个模块（gb.server.scene.core / gb.server.scene.app），
 #     实现单元改 module 模式，服务头已合并进接口单元并删除。
 # S9：移除服务目录 include 路径（模块接口单元已不再依赖本地头）。
+# S10：由 gb_add_server(scene) 统一创建 core / app / exe 并自动收拢模块源文件。
 # ============================================================
-
-set(TARGET_NAME scene_server)
-set(CORE_TARGET gb_server_scene_core)
-set(APP_TARGET  gb_server_scene_app)
 
 cmake_policy(SET CMP0144 NEW)
 
-# ========== 纯逻辑 core 库 ==========
-gb_add_library(${CORE_TARGET}
-    scene_shard.cpp
-    slice_worker_table.cpp
-    CXX_MODULES
-    scene_core.cppm
-)
-target_link_libraries(${CORE_TARGET} PUBLIC gb_assembly gb_proto)
-
-# ========== 运行时 app 库 ==========
-gb_add_library(${APP_TARGET}
-    SceneApp.cpp
-    SceneWorkerLogic.cpp
-    scene_handlers.cpp
-    CXX_MODULES
-    scene_app.cppm
-)
-target_link_libraries(${APP_TARGET} PUBLIC ${CORE_TARGET})
-
-# ========== 可执行文件 ==========
-add_executable(${TARGET_NAME} main.cpp)
-
-if(MSVC)
-    target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
-endif()
-
-target_link_libraries(${TARGET_NAME} PRIVATE ${APP_TARGET})
-conan_link_libraries(${TARGET_NAME} PRIVATE)
+gb_add_server(scene)

@@ -1,14 +1,17 @@
 # 构建脚本（cmake）
 
 一句话：**CMake 的公共函数与编译选项**，`CMakeLists.txt` 会 include 这里两个文件。
-改编译选项、加新目标时看这里。
+改编译选项、加新目标、加新模块时看这里。
 
 ## 目录里有什么
 
 | 文件 | 作用 |
 |---|---|
-| `base.cmake` | 源文件收集与 DLL 拷贝：`collectHeadFiles`、`collectSrcFiles`、`collectAllSrcFiles`、`copy_dlls_to_target` |
-| `def.cmake` | 编译配置：`CMAKE_CXX_STANDARD 23`、MSVC 的 `/utf-8` `/EHa` `/bigobj`、Linux/Clang/GCC 选项、`conan_link_libraries` 宏 |
+| `def.cmake` | 编译配置：`CMAKE_CXX_STANDARD 23`、MSVC 的 `/utf-8` `/bigobj`、Linux/Clang/GCC 选项、`conan_link_libraries` 宏、C++20 Modules 扫描开关 |
+| `gb_targets.cmake` | target 辅助：`gb_add_library`（按 `MODULE_PREFIX` 自动收拢 `.cppm/.cpp`）、`gb_add_server`（服务 core/app/exe 三件套）、`configure` 收尾的模块归属校验 |
+
+> S10 起删除了旧的 `base.cmake`（`collect*` / DLL 拷贝函数已无调用方），
+> 业务 CMakeLists 不再逐个罗列源文件。
 
 ## 构建流程（Quick start）
 
@@ -43,18 +46,43 @@ cmake --build --preset conan-debug --parallel
 - **`Could not find toolchain file: generators/conan_toolchain.cmake`**：
   generators 目录被清掉了，先重跑 `conan install`，不要直接手工 `cmake -S/-B` 指定相对 toolchain。
 
-## 每个可执行目标的标准套路
+## target 与模块归属写法
 
-1. include `cmake/base.cmake` 与 `cmake/def.cmake`；
-2. `collectAllSrcFiles` 收集 `cpp_services/common/` 下**全部** `.h/.cpp`；
-3. `collectAllSrcFiles` 收集 `cpp_services/protobuf/` 生成代码；
-4. `collectSrcFiles` + `collectHeadFiles` 收集目标自身目录；
-5. `conan_link_libraries(target)`；
-6. `copy_dlls_to_target(target)`（Windows 拷 DLL）。
+**约定：源码里的模块声明即归属**，CMakeLists 只声明 target 拥有的模块名前缀。
+
+| 文件类型 | 源码头部 | 归属规则 |
+|---|---|---|
+| 接口单元 `.cppm` | `export module gb.net.io;` | 模块名等于前缀或以「前缀.」开头 |
+| 实现单元 `.cpp` | `module gb.net.io;` | 同上 |
+| 非模块源文件 | 无模块声明（如服务 `main.cpp`） | 必须显式列在 `SOURCES` 或 `add_executable` 中 |
+
+```cmake
+# 普通库：自动收拢 cpp_services 下所有 gb.base.* 模块的 .cppm / .cpp
+gb_add_library(gb_base MODULE_PREFIX gb.base)
+
+# 服务：一次创建 gb_server_db_core / gb_server_db_app / db_server 三个目标
+cmake_policy(SET CMP0144 NEW)
+gb_add_server(db)
+```
+
+- `gb_add_library(name MODULE_PREFIX <prefix> [SOURCES ...] [CXX_MODULES ...])`：
+  以 `PUBLIC FILE_SET CXX_MODULES` 注册接口单元（`BASE_DIRS` 统一为 `cpp_services`），
+  MSVC 自动加 `/bigobj`，并调用 `conan_link_libraries(name PUBLIC)`。
+  需要显式列文件时仍可用 `SOURCES` / `CXX_MODULES` 逃生口。
+- `gb_add_server(<svc>)`：core 链接 `gb_assembly gb_proto`，app 链接 core，
+  可执行目标只含 `main.cpp` 并 `conan_link_libraries(... PRIVATE)`。
+- 新增文件/模块**不需要改 CMakeLists**：`GLOB_RECURSE CONFIGURE_DEPENDS` 会在下次构建时
+  自动重跑 configure 并把新文件纳入对应 target。
+- configure 收尾会校验：接口单元必须声明模块；每个模块文件必须恰好命中 1 个 target 前缀；
+  `cpp_services` 下未声明模块的 `.cpp` 必须显式列入 target。不满足时 `FATAL_ERROR`
+  并列出文件路径，不会静默漏编。
+- `tests/CMakeLists.txt` 用 `GLOB_RECURSE CONFIGURE_DEPENDS` 收集 `tests/**/*.cpp`
+  与 `tests/**/*.cppm`，新增用例无需改 CMake。
+- `gb_proto`（`protobuf/msg.pb.cc` 生成代码）仍由 `cpp_services/protobuf/CMakeLists.txt`
+  手工 `add_library` 声明，不属于模块发现范围。
 
 产出的可执行文件：`gb_tests`（统一测试）与 `db_server`、`game_server`、
-`scene_server`、`gateway_server` 四个服务进程；旧 `test/` 目录及其 6 个目标已删除。
-登录服务已迁移到 Go（`go_services/cmd/login`）。
+`gateway_server`、`scene_server` 四个服务进程。登录服务已迁移到 Go（`go_services/cmd/login`）。
 
 ## mimalloc 接管（仅 Linux 开启）
 
@@ -81,13 +109,16 @@ ASan 等 sanitizer 构建需要关闭覆盖：`conan install ... -o "mimalloc/*:
 
 - **`CMakePresets.json` 由 Conan 生成**到 `build/<config>/generators/`，`CMakeUserPresets.json` 只是 include 它。
   **不要把生成的 preset 提交进仓库**；没跑 `conan install` 前 preset 不存在。
-- **C++23 必需**，无编译器扩展；MSVC 需要 `/EHa` 和 `/utf-8`。
-- **protobuf 在 Windows 用 DLL**：`PROTOBUF_USE_DLLS` 必须定义（各目标用 `add_definitions(-DPROTOBUF_USE_DLLS)`）。
-- 所有二进制都会 glob 收集 `cpp_services/common/` 全部源码，**新增源文件后要重新跑 `cmake --preset`** 才会被纳入。
+- **C++23 必需**，无编译器扩展；MSVC 保持默认 `/EHsc`，全局加 `/utf-8 /bigobj`。
+- **protobuf 为静态链接**（`PROTOBUF_USE_DLLS` 不再定义）；统一 `#include "protobuf/msg.pb.h"`，
+  include 路径由 `gb_proto` 的 PUBLIC include（`cpp_services`）传递。
+- 模块文件按源码声明自动归属（见上节）；**改模块名或换前缀需手动重跑一次 configure**，
+  新增/删除文件则会自动触发重配。
 - Conan 依赖清单在 `conanfile.py`，profile 在 `profiles/`，见 [Conan profiles](../profiles/README.md)。
 
 ## 相关文档
 
 - [项目快速开始与架构](../README.md)、[AGENTS.md](../AGENTS.md)
 - [测试构建与运行](../tests/README.md)
+- [模块化迁移记录](../docs/modules/MIGRATION_PLAN.md)
 - [运维手册（发布流程）](../docs/operations/README.md)
