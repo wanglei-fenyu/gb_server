@@ -48,6 +48,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from service_catalog import CatalogError, load_catalog  # noqa: E402
+from env_source import EnvSourceError, parse_remote_spec, read_env_text  # noqa: E402
 
 MAX_APP_TYPE = 64
 KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
@@ -452,7 +453,9 @@ def main() -> int:
                         help="通用写法，可重复；覆盖同名 --NAME 参数")
     parser.add_argument("--out", default="deploy", help="输出目录（默认 deploy/）")
     parser.add_argument("--config", default="resource/config/config.yml", help="源 config.yml")
-    parser.add_argument("--env", default="", help="源 .env（默认 <config 目录>/.env，缺失时用 .env.example）")
+    parser.add_argument("--env", default="",
+                        help="源 .env（默认 <config 目录>/.env，缺失时用 .env.example；"
+                             "也支持远端 host:/path 或 ssh://user@host[:port]/path）")
     parser.add_argument("--bin-dir", default="build/Debug/Debug/bin",
                         help="C++ 可执行文件目录（默认 build/Debug/Debug/bin）")
     parser.add_argument("--go-bin-dir", default="",
@@ -491,13 +494,30 @@ def main() -> int:
     if not config_src.exists():
         raise SystemExit(f"找不到源 config.yml: {config_src}")
     cfg = read_port_config(config_src)
-    env_src = Path(args.env) if args.env else config_src.parent / ".env"
-    if not env_src.is_absolute():
-        env_src = (root / env_src).resolve()
-    if not env_src.exists():
-        env_src = config_src.parent / ".env.example"
-    if not env_src.exists():
-        raise SystemExit(f"找不到源 .env / .env.example: {env_src}")
+    env_arg = args.env.strip()
+    if not env_arg:
+        env_src = config_src.parent / ".env"
+        if not env_src.exists():
+            env_src = config_src.parent / ".env.example"
+        if not env_src.exists():
+            raise SystemExit(f"找不到源 .env / .env.example: {env_src}")
+        env_text, env_label = env_src.read_text(encoding="utf-8"), str(env_src)
+    else:
+        try:
+            remote = parse_remote_spec(env_arg)
+            if remote is not None:
+                env_text, env_label = read_env_text(env_arg)
+            else:
+                env_src = Path(env_arg)
+                if not env_src.is_absolute():
+                    env_src = (root / env_src).resolve()
+                if not env_src.exists():
+                    env_src = config_src.parent / ".env.example"
+                if not env_src.exists():
+                    raise SystemExit(f"找不到源 .env / .env.example: {env_src}")
+                env_text, env_label = env_src.read_text(encoding="utf-8"), str(env_src)
+        except EnvSourceError as e:
+            raise SystemExit(str(e))
     def resolve_dir(value: str) -> Path:
         p = Path(value)
         return p if p.is_absolute() else (root / p).resolve()
@@ -545,7 +565,7 @@ def main() -> int:
         raise SystemExit(f"找不到 Lua 脚本目录: {script_src}")
     shutil.copytree(script_src, out / "script", dirs_exist_ok=True)
 
-    base_env = parse_env_text(env_src.read_text(encoding="utf-8"))
+    base_env = parse_env_text(env_text)
     for key in ("GB_INSTANCE_ID", "GB_ENV_FILE", "GB_CONFIG_FILE"):
         base_env.pop(key, None)
     (cfg_dir / ".env").write_text(
@@ -638,6 +658,7 @@ def main() -> int:
     (out / "README.md").write_text("\n".join(readme), encoding="utf-8")
 
     print(f"生成完成: {out}")
+    print(f"源 .env: {env_label}")
     print(f"平台: {platform}  实例数: {sum(counts.values())}  端口数: {len(used)}  "
           f"port_stride={cfg['stride']}  port_bases={cfg['bases']}")
     for label, start in all_starts:

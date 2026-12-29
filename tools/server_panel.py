@@ -24,6 +24,7 @@ pid 仍记在 <out>/.pids.json，和命令行工具互通。面板不常驻状�
 
 用法：
   python tools/server_panel.py [--port 8899] [-t Debug] [-o tools/quickstart]
+                               [-e resource/config/.env | -e host:/path/.env]
                                [--no-browser] [--delay 0.3]
 """
 from __future__ import annotations
@@ -1137,7 +1138,8 @@ def main() -> int:
     ap.add_argument("-t", "--build-type", default="Debug", choices=["Debug", "Release"])
     ap.add_argument("-o", "--out", default="tools/quickstart")
     ap.add_argument("-c", "--config", default="resource/config/config.yml")
-    ap.add_argument("-e", "--env", default="resource/config/.env")
+    ap.add_argument("-e", "--env", default="resource/config/.env",
+                    help="源 .env（本地路径，或远端 host:/path / ssh://user@host[:port]/path）")
     ap.add_argument("--delay", type=float, default=0.3)
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args()
@@ -1152,9 +1154,22 @@ def main() -> int:
         q = Path(p)
         return q if q.is_absolute() else (ROOT / q).resolve()
 
+    out_path = resolve(args.out)
+    try:
+        remote_env = qs.parse_remote_spec(args.env)
+        if remote_env is not None:
+            env_path, env_label = qs.resolve_local(args.env, out_path)
+            print(f"源 .env: {env_label} -> {env_path}")
+        else:
+            env_path = resolve(args.env)
+    except qs.EnvSourceError as e:
+        log_line(f"[env] {e}")
+        print("[ERROR] " + str(e), file=sys.stderr)
+        return 1
+
     global PANEL
-    PANEL = Panel(args.host, args.port, resolve(args.out), args.build_type,
-                  resolve(args.config), resolve(args.env), args.delay)
+    PANEL = Panel(args.host, args.port, out_path, args.build_type,
+                  resolve(args.config), env_path, args.delay)
     try:
         server = ThreadingHTTPServer((args.host, args.port), Handler)
     except OSError as e:

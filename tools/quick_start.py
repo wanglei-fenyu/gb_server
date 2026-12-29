@@ -33,7 +33,8 @@ tools/services.json，不写在本脚本里；LAYOUT 只维护两处参数：
 选项：
   -t, --build-type TYPE   Debug / Release（默认 Debug）
   -o, --out DIR           生成目录（默认 tools/quickstart）
-  -e, --env FILE          源 .env（默认 resource/config/.env）
+  -e, --env FILE          源 .env（默认 resource/config/.env；也支持远端
+                          host:/path 或 ssh://user@host[:port]/path，经 ssh 拉取）
   -c, --config FILE       源 config.yml（默认 resource/config/config.yml）
   -b, --background        后台运行并写日志到项目根 logs/<服务名>/（Windows 默认开新窗口）
   --delay SEC             每个进程启动间隔（默认 0.3）
@@ -80,6 +81,7 @@ groups:
 # 服务目录（服务类型清单）放在 tools/services.json，quick_start / gen_deploy / server_panel
 # 共用同一份；数组顺序就是启动顺序。读不到或内容有错时记下 CATALOG_ERROR，入口处再报。
 from service_catalog import CatalogError, load_catalog
+from env_source import EnvSourceError, parse_remote_spec, resolve_local
 
 CATALOG_ERROR = ""
 try:
@@ -1145,7 +1147,8 @@ def main() -> int:
                     choices=["start", "plan", "status", "check", "stop"])
     ap.add_argument("-t", "--build-type", default="Debug", choices=["Debug", "Release"])
     ap.add_argument("-o", "--out", default="tools/quickstart")
-    ap.add_argument("-e", "--env", default="resource/config/.env")
+    ap.add_argument("-e", "--env", default="resource/config/.env",
+                    help="源 .env（本地路径，或远端 host:/path / ssh://user@host[:port]/path）")
     ap.add_argument("-c", "--config", default="resource/config/config.yml")
     ap.add_argument("-b", "--background", action="store_true")
     ap.add_argument("--delay", type=float, default=0.3)
@@ -1172,7 +1175,12 @@ def main() -> int:
         out.mkdir(parents=True, exist_ok=True)
         res_dir = out / "resource"
         if args.action == "start":
-            materialize(out, resolve(args.config), resolve(args.env), instances, groups)
+            if parse_remote_spec(args.env) is not None:
+                env_path, env_label = resolve_local(args.env, out)
+                print(f"源 .env: {env_label} -> {env_path}")
+            else:
+                env_path = resolve(args.env)
+            materialize(out, resolve(args.config), env_path, instances, groups)
         rows = expand(instances, groups, cfg, res_dir, args.build_type)
         if args.action == "start":
             check_exes(rows, args.build_type)
@@ -1189,7 +1197,7 @@ def main() -> int:
                 print(line)
             return rc
         return 0
-    except LayoutError as e:
+    except (LayoutError, EnvSourceError) as e:
         print(f"[配置错误] {e}", file=sys.stderr)
         return 2
     except OSError as e:

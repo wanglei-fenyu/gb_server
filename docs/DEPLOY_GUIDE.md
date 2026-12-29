@@ -289,7 +289,16 @@ resource/sql/
 
 ```bash
 cp resource/config/.env.example resource/config/.env
+# 或由脚本生成/补全（推荐；可重复执行，只补缺失键，不覆盖已有值）
+tools/init_env.sh --host-ip 192.168.31.186
+# .env 在远端主机时直接走 ssh 读回补全并写回（远端缺新键也可这样补齐）
+python tools/init_env.py --env 192.168.31.186:~/workspace/gb_server/resource/config/.env
 ```
+
+`quick_start.py` / `server_panel.py` / `gen_deploy.py` 的 `-e` / `--env` 同样支持远端地址：
+`[user@]host:/abs/path`、`[user@]host:~/path` 或 `ssh://[user@]host[:port]/abs/path`，
+沿用 `~/.ssh/config` 与系统 `ssh`（交互输密码或密钥/agent 免密），详见
+[tools/README.md](../tools/README.md)。
 
 按机器实际填（下面是结构示例，值请替换）：
 

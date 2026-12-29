@@ -43,6 +43,10 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
 `.env` 不用手写：在仓库根运行 `./tools/init_env.sh`（Windows `tools\init_env.bat`）即可，
 它会从 `.env.example` 生成/补全 `.env`（含 `GB_ADVERTISE_IP`、随机 `GB_ADMIN_TOKEN`），
 并同步写 `deploy/prometheus/secrets/admin_token`。可以重复执行，不会覆盖已有有效值。
+如果 `.env` 在别的机器上，`--env` 也可以直接写远端地址（走系统 `ssh`，例如
+`--env 192.168.31.186:~/workspace/gb_server/resource/config/.env`），会读回远端 `.env` 补全后写回；
+`quick_start` / `gen_deploy` / 面板的 `-e` / `--env` 同样支持这种写法，详见
+[tools/README.md](../tools/README.md)。
 
 ### 1.2 端口是算出来的
 
@@ -150,7 +154,7 @@ quick_start.bat stop                 :: 停掉本次启动的实例
 | `-t Debug\|Release` | 构建类型，默认 Debug |
 | `-b` | 后台运行，控制台输出写到 `logs/<服务名>/*.console.log`；Windows 不加则每个实例开窗口 |
 | `-o DIR` | 生成目录，默认 `tools/quickstart`（已 gitignore，可随便删） |
-| `-e` / `-c` | 源 `.env` / `config.yml`，默认取 `resource/config/` 下 |
+| `-e` / `-c` | 源 `.env` / `config.yml`，默认取 `resource/config/` 下；`-e` 可写远端 `host:/path` 或 `ssh://user@host[:port]/path`（经 ssh 拉取，缓存到 `<out>/.env.remote`） |
 | `--delay` | 相邻实例启动间隔，默认 0.3 秒 |
 | `--ready-timeout` | 启动后等端口就绪的超时秒数，默认 10（全部就绪会提前结束） |
 | `--retries` | 未就绪实例自动补起次数，默认 2 |
@@ -233,7 +237,7 @@ python3 tools/gen_deploy.py \
 | `--<服务名> N` | 每类服务开几个实例；一个都不传时默认 3 个 login |
 | `--service NAME:N` | 通用写法，可写多次 |
 | `--out` | 输出目录，默认 `deploy/`；建议用 `deploy_prod` 这类新目录，别覆盖仓库自带的 `deploy/` |
-| `--config` / `--env` | 源配置，默认取 `resource/config/` 下 |
+| `--config` / `--env` | 源配置，默认取 `resource/config/` 下；`--env` 也支持远端 `host:/path` 或 `ssh://user@host[:port]/path` |
 | `--bin-dir` / `--go-bin-dir` | C++ / Go 可执行文件目录 |
 | `--platform` | `auto` / `windows` / `linux` |
 | `--group N` | 生成的 game / gateway 都带 `-g N`，默认 1 |

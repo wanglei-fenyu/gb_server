@@ -7,7 +7,7 @@
 | 路径 | 作用 |
 |---|---|
 | `gen_dev_certs.sh` / `.bat` | 生成**开发/测试用** CA + server + client 证书（SAN 含 `localhost/127.0.0.1`，默认 825 天） |
-| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`：补 `GB_ADVERTISE_IP` 等默认值、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
+| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`（也可直接补远端主机上的 `.env`）：补 `GB_ADVERTISE_IP` 等默认值、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
 | `conan/` | Conan 相关辅助文件 |
 | `protoc` / `protoc.exe` | protobuf 编译器，用来从 `resource/proto/*.proto` 生成 `protobuf/msg.pb.{h,cc}` |
 | `luasocket/` | LuaSocket 源码（LuaPanda 调试器依赖 `socket.core`） |
@@ -15,6 +15,7 @@
 | `check_deps.py` | 模块依赖方向检查（防劣化守卫） |
 | `services.json` | 服务目录：工具链认识的服务类型清单（名字、app_type、exe、cpp/go、端点类别、分类、分组），见下面「新增一种服务类型」 |
 | `service_catalog.py` | 读取并校验 `services.json`，`quick_start` / `gen_deploy` / `server_panel` 共用 |
+| `env_source.py` | `.env` 来源解析（本地路径 / 远端 ssh）；`quick_start` / `server_panel` / `gen_deploy` / `init_env` 共用，见下面「远端主机上的 .env」 |
 | `gen_deploy.py` | 生成多实例部署目录（`config.yml` / `.env` / `message_ids.yml` / `script/` / exe / 启动脚本） |
 | `quick_start.py` | 改顶部 LAYOUT 的 instances / groups 后启动任意多实例（plan/start/status/check/stop）；groups 只是布局便签，用于生成 game/gateway 的 `-g` 和 game 的 `-w`，不写进 config.yml。启动后会校验 pid 与端口监听，偶发没起来的实例自动补起；进程/端口探测实现也供面板复用。生成目录默认 `tools/quickstart`（已加入 `.gitignore`，可随时删），用法见 [启动与部署脚本手册](../docs/SCRIPTS.md#3-自定义多实例quick_start) |
 | `server_panel.py` | 本地启服面板后端（`127.0.0.1:8899`）：状态探测、单实例/整批启停、日志尾部、巡检、布局配置、单实例增删、分组编辑，用法见 [启服面板手册](../docs/PANEL.md) |
@@ -36,6 +37,37 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 
 > ⚠️ 旧证书与旧口令 `fengyu` 曾进入 Git 历史，需要人工轮换；生产证书应由部署系统在部署期注入，
 > 不要用这个脚本生成生产凭据。见 [安全模块](../cpp_services/common/security/README.md)。
+
+## 远端主机上的 `.env`（ssh）
+
+`quick_start.py`、`server_panel.py`、`gen_deploy.py`、`init_env.py` 的 `.env` 参数（`-e` / `--env`）
+除了本地路径，也可以直接写远端主机上的文件，统一由 `env_source.py` 走系统 `ssh` 读写：
+
+```bash
+# scp 风格（推荐）：[user@]host:/绝对路径 或 [user@]host:~/相对路径
+192.168.31.186:~/workspace/gb_server/resource/config/.env
+fys@192.168.31.186:/home/fys/workspace/gb_server/resource/config/.env
+# URL 风格：ssh://[user@]host[:port]/绝对路径（可显式指定端口）
+ssh://fys@192.168.31.186:22/home/fys/workspace/gb_server/resource/config/.env
+```
+
+- `quick_start` / `server_panel` / `gen_deploy`：从远端拉取 `.env` 内容再物化到生成目录；
+  `quick_start` 和面板会把内容缓存到生成目录的 `.env.remote`（每次执行 `start` 重新拉取）。
+- `init_env.py`：读取远端 `.env`、按 `.env.example` 补全缺失键（如新加的 `GB_MONGO_*`）后原子写回；
+  若远端路径是 `<根>/resource/config/.env`，还会同步写 `<根>/deploy/prometheus/secrets/admin_token`。
+- `host` / `user` / `port` 可写在 `~/.ssh/config` 里，命令里只保留 `host:~/...` 即可复用别名。
+- 远端连接复用当前终端的 `ssh`：交互场景会正常提示输入密码；面板等无终端场景请配置密钥或 ssh-agent 免密。
+- 本地 Windows 盘符路径（`C:\...` / `D:/...`）不会被误判为远端。
+
+```bash
+# 直接补全远端 186 上的 .env（例如远端缺新键导致启动 fail-fast）
+python tools/init_env.py --env 192.168.31.186:~/workspace/gb_server/resource/config/.env
+# 用远端 .env 起本地服务
+python tools/quick_start.py start -e 192.168.31.186:~/workspace/gb_server/resource/config/.env
+# 用远端 .env 生成部署包
+python tools/gen_deploy.py --login 3 --out deploy_prod --force \
+    --env 192.168.31.186:~/workspace/gb_server/resource/config/.env
+```
 
 ## 重新生成 protobuf 代码
 
@@ -68,7 +100,7 @@ python tools/gen_deploy.py --login 3 --gateway 1 --scene 1 --mail 1 --chat 1 \
 | `--login N` / `--gateway N` / `--scene N` / `--game N` / `--db N` / `--mail N` / `--chat N` | 各类服务的实例数（不给参数默认 `--login 3`） |
 | `--service NAME:N` | 通用写法，可重复，覆盖同名快捷参数 |
 | `--out DIR` | 输出目录，默认 `deploy/` |
-| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `resource/config/` 下） |
+| `--config` / `--env` | 源 `config.yml` / `.env`（默认 `resource/config/` 下）；`--env` 也支持远端 `host:/path` 或 `ssh://user@host[:port]/path` |
 | `--bin-dir DIR` | **C++** 可执行文件目录（默认 `build/Debug/Debug/bin`） |
 | `--go-bin-dir DIR` | **Go** 可执行文件目录；不指定时依次查 `--bin-dir` 与 `go_services/bin` |
 | `--platform windows\|linux` | 决定 exe 后缀与启动脚本格式（默认按当前系统） |

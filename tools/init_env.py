@@ -15,6 +15,8 @@
   python tools/init_env.py --host-ip 192.168.31.186
   python tools/init_env.py --force-token
   python tools/init_env.py --env resource/config/.env --example resource/config/.env.example
+  # 直接补全远端主机上的 .env（经 ssh 读、合并、原子写回；Prometheus token 也写到远端对应路径）
+  python tools/init_env.py --env 192.168.31.186:~/workspace/gb_server/resource/config/.env
 """
 from __future__ import annotations
 
@@ -25,6 +27,9 @@ import secrets
 import socket
 import sys
 from pathlib import Path
+
+from env_source import (EnvSourceError, RemoteEnv, parse_remote_spec, read_env_text,
+                        write_env_text, write_remote)
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY_RE = re.compile(r"^\s*#?\s*([A-Za-z_][A-Za-z0-9_]*)=")
@@ -74,10 +79,21 @@ def detect_lan_ip() -> str:
     return "127.0.0.1"
 
 
+def remote_prometheus_token_env(remote: RemoteEnv) -> RemoteEnv | None:
+    """远端 .env 位于 <root>/resource/config/.env 时，推导同根目录下的 Prometheus token 路径。"""
+    suffix = "/resource/config/.env"
+    if not remote.path.endswith(suffix):
+        return None
+    root = remote.path[:-len(suffix)]
+    return RemoteEnv(host=remote.host, user=remote.user, port=remote.port,
+                     path=root + "/deploy/prometheus/secrets/admin_token")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成/补全 resource/config/.env 并同步 Prometheus token")
     ap.add_argument("--env", default=str(ROOT / "resource" / "config" / ".env"),
-                    help="目标 .env（默认 resource/config/.env）")
+                    help="目标 .env（默认 resource/config/.env；支持远端 host:/path 或 "
+                         "ssh://user@host[:port]/path，经 ssh 读写）")
     ap.add_argument("--example", default=str(ROOT / "resource" / "config" / ".env.example"),
                     help="模板路径（默认 resource/config/.env.example）")
     ap.add_argument("--host-ip", default="", help="对外宣告 IP（写入 GB_ADVERTISE_IP，并作为各中间件默认 host）")
@@ -89,15 +105,23 @@ def main() -> int:
                     help="Prometheus token 文件路径")
     args = ap.parse_args()
 
-    env_path = Path(args.env).expanduser().resolve()
     example_path = Path(args.example).expanduser().resolve()
     if not example_path.is_file():
         print(f"ERROR: 模板不存在: {example_path}", file=sys.stderr)
         return 1
 
+    try:
+        remote_env = parse_remote_spec(args.env)
+        env_path = Path(args.env).expanduser().resolve() if remote_env is None else None
+        existing_text, existing_label = read_env_text(args.env, missing_ok=True)
+    except EnvSourceError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    env_label = str(env_path) if env_path is not None else existing_label
+
     template_text = example_path.read_text(encoding="utf-8")
-    if env_path.is_file():
-        values = parse_env(env_path.read_text(encoding="utf-8"))
+    if existing_text is not None:
+        values = parse_env(existing_text)
         source = "existing .env"
     else:
         values = parse_env(template_text)
@@ -128,7 +152,9 @@ def main() -> int:
         "GB_PG_HOST": host_ip,
         "GB_PG_PORT": "5432",
         "GB_PG_USER": "fys",
-        "GB_PG_DATABASE": "mydb",
+        "GB_PG_DATABASE": "postgres",
+        "GB_PG_SCHEMA": "dev",
+        "GB_PG_POOL_SIZE": "1",
         "GB_REDIS_HOST": host_ip,
         "GB_REDIS_PORT": "6379",
         "GB_MONGO_HOST": "",
@@ -144,8 +170,11 @@ def main() -> int:
         "SVC_LOG_LEVEL": "info",
     }
     for key, val in defaults.items():
-        if not (values.get(key) or "").strip():
-            values[key] = val
+        if key not in values:
+            values[key] = val  # 缺失键补全（空串默认值也会落一行占位）
+            changed.append(key)
+        elif val and not (values.get(key) or "").strip():
+            values[key] = val  # 已有键但为空，且默认值非空时补默认值
             changed.append(key)
 
     token = (values.get("GB_ADMIN_TOKEN") or "").strip()
@@ -164,34 +193,46 @@ def main() -> int:
     order = template_order(template_text)
     keys = [k for k in order if k in values] + [k for k in values if k not in order]
 
-    env_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# 由 tools/init_env.* 生成/补全；仅本机使用，.gitignore 已忽略，禁止提交到仓库",
         "# GB_ADVERTISE_IP 必须是本机真实可达 IP；GB_ADMIN_TOKEN 需与 Prometheus admin_token 一致",
     ]
     lines += [f"{k}={values[k]}" for k in keys]
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     try:
-        os.chmod(env_path, 0o600)
-    except OSError:
-        pass
+        write_env_text(args.env, "\n".join(lines) + "\n")
+    except EnvSourceError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
 
     if not args.skip_prometheus_token:
-        tok_path = Path(args.prometheus_token_file).expanduser().resolve()
-        tok_path.parent.mkdir(parents=True, exist_ok=True)
-        tok_path.write_text(token, encoding="utf-8", newline="")
-        try:
-            os.chmod(tok_path, 0o644)  # 644：Prometheus 容器以 nobody 运行，600 会 permission denied
-        except OSError:
-            pass
-        print(f"prometheus token: {tok_path}")
+        if remote_env is not None:
+            token_env = remote_prometheus_token_env(remote_env)
+            if token_env is None:
+                print("WARN: 远端 .env 路径不是 <根>/resource/config/.env，跳过远端 Prometheus token 同步；"
+                      "可加 --skip-prometheus-token 跳过该步骤后自行同步", file=sys.stderr)
+            else:
+                try:
+                    write_remote(token_env, token, mode=0o644)
+                except EnvSourceError as e:
+                    print(f"ERROR: {e}", file=sys.stderr)
+                    return 1
+                print(f"prometheus token: {token_env.display}")
+        else:
+            tok_path = Path(args.prometheus_token_file).expanduser().resolve()
+            tok_path.parent.mkdir(parents=True, exist_ok=True)
+            tok_path.write_text(token, encoding="utf-8", newline="")
+            try:
+                os.chmod(tok_path, 0o644)  # 644：Prometheus 容器以 nobody 运行，600 会 permission denied
+            except OSError:
+                pass
+            print(f"prometheus token: {tok_path}")
 
     warnings: list[str] = []
     for key in ("GB_PG_PASSWORD", "GB_REDIS_PASSWORD"):
         if not (values.get(key) or "").strip():
             warnings.append(key)
 
-    print(f"env    : {env_path} (source: {source})")
+    print(f"env    : {env_label} (source: {source})")
     print(f"host_ip: {host_ip}")
     print("changed:", ", ".join(changed) if changed else "无（已完整）")
     if removed:

@@ -14,6 +14,9 @@
 
 启动时通过 `-r <res_path>` 指定资源根目录，程序读 `<resource>/config/config.yml` 与 `<resource>/config/.env`。
 部署生成器 `tools/gen_deploy.py` 会按实例数量重写 `instances:` 段，并为每个实例生成专属 `.env`。
+工具脚本（`quick_start` / `server_panel` / `gen_deploy` / `init_env`）的 `-e` / `--env` 除本地路径外，
+也支持远端主机上的 `.env`：`[user@]host:/abs/path`、`[user@]host:~/path` 或 `ssh://[user@]host[:port]/abs/path`
+（走系统 `ssh`，详见 [tools/README.md](../../tools/README.md)）。
 
 ## 取值规则（C++ / Go 完全一致）
 
