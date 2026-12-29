@@ -19,7 +19,7 @@
 | 用面板看状态、翻日志、巡检、改分组 | [启服面板手册](PANEL.md) |
 | 起 Prometheus + Grafana、配告警 | [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
 | 改配置、端口、`.env` | [配置说明](../resource/config/README.md)、[运维手册](operations/README.md) |
-| 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/common/script/README.md) |
+| 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/script/README.md) |
 | 加一条消息、加一个新服务类型（C++ / Go，大白话步骤） | [怎么加消息、怎么加服务](HOWTO_ADD_MESSAGE_AND_SERVICE.md) |
 | 查 NATS subject、消息发给谁、队列组 | [NATS 路由规范](NATS_ROUTING.md) |
 | 查线程模型、消息格式、RPC、路由 | [架构与模块手册（深入篇）](ARCHITECTURE.md) |
@@ -27,8 +27,8 @@
 | 跑测试、加用例 | [测试手册](../tests/README.md) |
 | 查 C++20 Modules 迁移计划 / 能力基线 | [迁移计划](modules/MIGRATION_PLAN.md)、[能力基线](modules/CAPABILITY_BASELINE.md) |
 | 跑「注册→登录→网关→game」全链路自测 | [Go 使用手册·全链路自测](../go_services/USAGE.md)、根 `start_robot.sh` / `start_robot.bat` |
-| 查日志、链路 id、指标含义 | [可观测模块](../cpp_services/common/observability/README.md) |
-| 认证、登录、会话、限流 | [安全模块](../cpp_services/common/security/README.md) |
+| 查日志、链路 id、指标含义 | [可观测模块](../cpp_services/base/observability/README.md) |
+| 认证、登录、会话、限流 | [安全模块](../cpp_services/base/security/README.md) |
 | 加协议字段 / 重生成 protobuf | [protobuf 说明](../cpp_services/protobuf/README.md)、[Go protobuf](../go_services/protobuf/README.md)、[工具说明](../tools/README.md) |
 | 生成开发证书 | [resource/ssl 说明](../resource/ssl/README.md)、`tools/gen_dev_certs.sh` |
 | 检查模块依赖方向 | `python tools/check_deps.py`，见 [工具说明](../tools/README.md) |
@@ -40,23 +40,36 @@
 
 每个主要目录下都有一个 `README.md`，讲“这块是干什么的、平时怎么用、有什么坑”。
 
-**C++ 运行时（`cpp_services/common/`）**
+**C++ 运行时（`cpp_services/`，目录即分层：低层不得依赖高层，`python tools/check_deps.py --strict` 守卫）**
+
+```
+cpp_services/
+├── base/         L0 基础层   gb.base.*        （define/log/misc/buffer/timer/ctrl/security/observability/msgpack）
+├── contracts/    L1 契约     gb.contracts
+├── net/          L2 中层     gb.net.*         （io/message_stream/http/base）
+├── script/       L2 中层     gb.script.*
+├── middleware/   L2 中层     gb.middleware.*  （redis/postgres/nats/etcd/mongodb）
+├── runtime/      L3 中上层   gb.runtime.*     （worker/router/rpc/network/http/admin/app）
+├── assembly/     L4 高层     gb.assembly.*    （注册胶水 / Lua 绑定 / 中间件装配）
+├── server/       L5 业务层   gb.server.<svc>.*
+└── protobuf/     生成的 protobuf 代码（gb_proto）
+```
 
 | 模块 | 手册 | 一句话 |
 |---|---|---|
-| `app` | [应用生命周期](../cpp_services/common/app/README.md) | 启动、帧循环、生命周期钩子、优雅关闭 |
-| `worker` | [Worker 与线程模型](../cpp_services/common/worker/README.md) | 线程、任务队列、Lua 状态、分片 |
-| `network` | [网络与协议](../cpp_services/common/network/README.md) | 收发消息、拆包、路由分发、背压 |
-| `network/http` | [HTTP 与 JSON](../cpp_services/common/network/http/README.md) | HTTP 服务/客户端、统一 JSON 应答 |
-| `script` | [Lua 实现手册](../cpp_services/common/script/README.md) | Lua 绑定、沙箱、热重载、切换/回滚 |
-| `timer` | [定时器](../cpp_services/common/timer/README.md) | 稳定时钟/系统时钟定时器 |
-| `log` | [日志](../cpp_services/common/log/README.md) | `LOG_*` 宏、文件轮转、运行时改级别 |
-| `middleware` | [中间件](../cpp_services/common/middleware/README.md) | Redis / PG / NATS / etcd 封装与重连 |
-| `observability` | [可观测模块](../cpp_services/common/observability/README.md) | admin 端口、trace_id、指标、Prometheus |
-| `security` | [安全模块](../cpp_services/common/security/README.md) | 凭据注入、密码哈希、会话、限流 |
-| `buffer` | [缓冲区与压缩](../cpp_services/common/buffer/README.md) | 零拷贝缓冲、gzip/zlib/LZ4 |
-| `msgpack` | [msgpack 封装](../cpp_services/common/msgpack/README.md) | RPC/NATS 序列化 |
-| `ctrl` / `misc` / `define` | [关闭与信号](../cpp_services/common/ctrl/README.md)、[通用工具](../cpp_services/common/misc/README.md)、[全局定义](../cpp_services/common/define/README.md) | 四阶段关闭、单例/路径/工具、平台宏与代码约定 |
+| `app` | [应用生命周期](../cpp_services/runtime/app/README.md) | 启动、帧循环、生命周期钩子、优雅关闭 |
+| `worker` | [Worker 与线程模型](../cpp_services/runtime/worker/README.md) | 线程、任务队列、Lua 状态、分片 |
+| `network` | [网络与协议](../cpp_services/net/README.md) | 收发消息、拆包、路由分发、背压 |
+| `network/http` | [HTTP 与 JSON](../cpp_services/net/http/README.md) | HTTP 服务/客户端、统一 JSON 应答 |
+| `script` | [Lua 实现手册](../cpp_services/script/README.md) | Lua 绑定、沙箱、热重载、切换/回滚 |
+| `timer` | [定时器](../cpp_services/base/timer/README.md) | 稳定时钟/系统时钟定时器 |
+| `log` | [日志](../cpp_services/base/log/README.md) | `LOG_*` 宏、文件轮转、运行时改级别 |
+| `middleware` | [中间件](../cpp_services/middleware/README.md) | Redis / PG / NATS / etcd 封装与重连 |
+| `observability` | [可观测模块](../cpp_services/base/observability/README.md) | admin 端口、trace_id、指标、Prometheus |
+| `security` | [安全模块](../cpp_services/base/security/README.md) | 凭据注入、密码哈希、会话、限流 |
+| `buffer` | [缓冲区与压缩](../cpp_services/base/buffer/README.md) | 零拷贝缓冲、gzip/zlib/LZ4 |
+| `msgpack` | [msgpack 封装](../cpp_services/base/msgpack/README.md) | RPC/NATS 序列化 |
+| `ctrl` / `misc` / `define` | [关闭与信号](../cpp_services/base/ctrl/README.md)、[通用工具](../cpp_services/base/misc/README.md)、[全局定义](../cpp_services/base/define/README.md) | 四阶段关闭、单例/路径/工具、平台宏与代码约定 |
 
 **服务、脚本与部署**
 

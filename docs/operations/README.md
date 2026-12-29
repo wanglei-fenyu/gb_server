@@ -24,7 +24,7 @@ token 文件。必须确认的几项：
 | `GB_NATS_URL` / `GB_ETCD_URL` | 各进程 | 中间件地址 |
 
 缺关键变量或 token 太短，进程会直接退出（退出码 1）并在日志写明原因，不会带病运行。
-口令、token 不要写进 `config.yml`，也不要用环境变量以外的方式注入（细节见 [安全模块](../../cpp_services/common/security/README.md)）。
+口令、token 不要写进 `config.yml`，也不要用环境变量以外的方式注入（细节见 [安全模块](../../cpp_services/base/security/README.md)）。
 
 ## 2. 端口和进程速查
 

@@ -200,7 +200,7 @@ def main():
     header_files = get_header_filenames_from_descriptors(file_descs)
     sol2_code = generate_sol2_code(file_descs)
 
-    output_file = '../../cpp_services/common/script/register_proto_msg.cpp'
+    output_file = '../../cpp_services/assembly/script/register_proto_msg.cpp'
     with open(output_file, 'w') as f:
         f.write('#include "script.h"\n')
         for head_file in header_files:

@@ -1,7 +1,7 @@
 # 服务器进程（server）
 
 一句话：**4 个 C++ 可执行程序，每个目录一个 `main.cpp` + 一个 `App` 子类 + `CMakeLists.txt`**。
-它们都继承 `cpp_services/common/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
+它们都继承 `cpp_services/runtime/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
 （登录/邮件/聊天已经是 Go 服务，在 `go_services/`，不在这里。）
 
 ## 四个进程

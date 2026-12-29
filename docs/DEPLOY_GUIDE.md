@@ -140,7 +140,7 @@ build/Debug/Debug/bin/
 |---|---|
 | `CMakePresets.json` 找不到 | 必须先 `conan install`，preset 由它生成到 `build/<config>/generators/`，且**不要提交** |
 | Windows `LNK1104: 无法打开 psapi.lib` | 漏了 MSVC 的 `INCLUDE`/`LIB`，用 `build.bat` 或 vcvarsall 环境 |
-| 新增 `cpp_services/common/` 源文件不生效 | 全量 glob，需重新 `cmake --preset conan-debug` |
+| 新增 `cpp_services/` 源文件不生效 | 全量 glob，需重新 `cmake --preset conan-debug` |
 | `conan install` 报 profile 相关 | Linux 必须显式 `-pr=profiles/clang_debug_pr` |
 
 ### 2.5 Go 服务（可选）
@@ -1113,9 +1113,9 @@ sleep 3 && python tools/check_health.py --ports 30100,30200,30300,30400
 | 部署生成器 / 巡检脚本 | [tools/README.md](../tools/README.md) |
 | Prometheus 接入 | [deploy/prometheus/README.md](../deploy/prometheus/README.md) |
 | Grafana 看板接入（预置数据源 / 看板 / compose） | [deploy/grafana/README.md](../deploy/grafana/README.md)、[deploy/prometheus/README.md 第 7 节](../deploy/prometheus/README.md#7-grafana-看板接入) |
-| admin / trace / 指标全表 | [cpp_services/common/observability/README.md](../cpp_services/common/observability/README.md) |
-| 中间件与自动重连 | [cpp_services/common/middleware/README.md](../cpp_services/common/middleware/README.md) |
-| Lua 沙箱与热重载 | [cpp_services/common/script/README.md](../cpp_services/common/script/README.md) |
+| admin / trace / 指标全表 | [cpp_services/base/observability/README.md](../cpp_services/base/observability/README.md) |
+| 中间件与自动重连 | [cpp_services/middleware/README.md](../cpp_services/middleware/README.md) |
+| Lua 沙箱与热重载 | [cpp_services/script/README.md](../cpp_services/script/README.md) |
 | Go 服务从零上手 | [go_services/USAGE.md](../go_services/USAGE.md) |
 | 测试体系 | [tests/README.md](../tests/README.md) |
 | 构建脚本与 profiles | [cmake/README.md](../cmake/README.md)、[profiles/README.md](../profiles/README.md) |

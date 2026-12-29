@@ -23,7 +23,7 @@
 1. **进程环境变量优先**，`.env` 兜底（容器 / CI 注入同名变量即可覆盖文件中的值；也可不放 `.env` 直接注入）
 2. `config.yml` 的值用 `${KEY}` 引用 `.env`；支持递归展开（最多 8 层）
 3. 缺 key 立即 **fail-fast**，错误信息含 `config.yml: <yml 路径> 引用了未定义的键 ${KEY}`
-4. `file:PATH` 仍可作为 Docker secrets 通道（见 [通用工具 config_value](../../cpp_services/common/misc/README.md)）
+4. `file:PATH` 仍可作为 Docker secrets 通道（见 [通用工具 config_value](../../cpp_services/base/misc/README.md)）
 5. 历史 `env:VAR` 写法保留兼容，等价于 `${VAR}`
 
 首次使用：
@@ -94,12 +94,12 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 
 | 段 | 文档 |
 |---|---|
-| `log:` | [日志模块](../../cpp_services/common/log/README.md) |
-| `lua:` | [Lua 与热重载](../../cpp_services/common/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
-| `worker:` / `thread_pool:` | [Worker 与线程模型](../../cpp_services/common/worker/README.md)（线程池指标见 [可观测模块](../../cpp_services/common/observability/README.md)） |
-| `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/common/observability/README.md) |
-| `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/common/middleware/README.md) |
-| `session:`、token 规则 | [安全模块](../../cpp_services/common/security/README.md) |
+| `log:` | [日志模块](../../cpp_services/base/log/README.md) |
+| `lua:` | [Lua 与热重载](../../cpp_services/script/README.md)（脚本分层见 [script/README.md](../../script/README.md)） |
+| `worker:` / `thread_pool:` | [Worker 与线程模型](../../cpp_services/runtime/worker/README.md)（线程池指标见 [可观测模块](../../cpp_services/base/observability/README.md)） |
+| `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/base/observability/README.md) |
+| `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/middleware/README.md) |
+| `session:`、token 规则 | [安全模块](../../cpp_services/base/security/README.md) |
 | `message_ids.yml`（编号 + 段位路由） | [NATS 消息路由](../../docs/NATS_ROUTING.md#8-新增服务--新增事件怎么加) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |
 | 分层与依赖守卫 | [工具手册](../../tools/README.md) |
@@ -110,7 +110,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 port = port_bases[kind] + app_type * port_stride + (instance_id - 1)
 ```
 
-- `app_type` 为 C++ `cpp_services/common/app/types.h` 中的连续 `APP_TYPE` 枚举值（1..64，0=APP_None 不占端口块），
+- `app_type` 为 C++ `cpp_services/runtime/app/types.h` 中的连续 `APP_TYPE` 枚举值（1..64，0=APP_None 不占端口块），
   C++ 与 Go 服务使用同一张端口表
 - `kind` ∈ `tcp / kcp / http / admin / go_http`（`kcp` 是 scene 的可靠 UDP 客户端直连端点）；每类服务在 `service_types.<type>.kinds` 中声明自己监听哪些端点
 - `instance_id` **从 1 开始**（1..100），每一类服务都独立编号，同类中第 N 个实例端口依次 +1；

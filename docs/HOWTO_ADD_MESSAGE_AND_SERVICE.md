@@ -181,7 +181,7 @@ bash resource/proto/proto.sh
 **第 1 步：登记 APP_TYPE 编号**
 
 - `cpp_services/contracts/app_types.h`：加 `APP_PAY = 8`（假设新服务叫 pay），并把 `APP_MAX = APP_PAY`；
-- `cpp_services/common/app/types.cpp`：在 `AppTypeMgr` 构造函数里加 `_names.insert(std::make_pair(APP_PAY, "pay"));`；
+- `cpp_services/runtime/app/types.cpp`：在 `AppTypeMgr` 构造函数里加 `_names.insert(std::make_pair(APP_PAY, "pay"));`；
 - `go_services/internal/common/appconst/app_type.go`：加 `AppPay = 8`，并把 `AppMax = AppPay`。
 
 **第 2 步：告诉配置系统有这个服务**

@@ -36,7 +36,7 @@ tools/gen_dev_certs.sh     # Windows: tools\gen_dev_certs.bat
 **禁止入库**。说明见 [resource/ssl/README.md](../resource/ssl/README.md)。
 
 > ⚠️ 旧证书与旧口令 `fengyu` 曾进入 Git 历史，需要人工轮换；生产证书应由部署系统在部署期注入，
-> 不要用这个脚本生成生产凭据。见 [安全模块](../cpp_services/common/security/README.md)。
+> 不要用这个脚本生成生产凭据。见 [安全模块](../cpp_services/base/security/README.md)。
 
 ## 远端主机上的 `.env`（ssh）
 
@@ -188,42 +188,40 @@ token 取值顺序：`--token` > `--token-file` > `GB_ADMIN_TOKEN` 环境变量 
 退出码 `0` 全通过、`1` 有 FAIL、`2` 参数错误；适合放 cron / systemd timer / CI 冒烟。
 完整接入方式见 [全流程教程·运维检测](../docs/DEPLOY_GUIDE.md)。
 
-## 模块依赖方向检查：`check_deps.py`
+## 分层依赖检查：`check_deps.py`
 
-所有可执行目标都用 CMake 的 `collectAllSrcFiles` 把 `common/` 下每个源文件全量 glob 进来，
-**构建系统里没有模块边界**。这个脚本用静态扫描守住依赖方向：
+`cpp_services/` 的物理目录就是依赖层次，源码里的模块名前缀与目录一一对应（见
+`cpp_services/CMakeLists.txt` 顶部说明）。这个脚本用静态扫描守住两件事：
 
 ```bash
-python tools/check_deps.py              # 报告：跨模块边、禁止边、头文件双向 include、向上边
+python tools/check_deps.py              # 报告：落层违规 + 越层 import
 python tools/check_deps.py --strict     # 出现违规返回 1，适合放 pre-commit / CI
-python tools/check_deps.py --upward     # 列出所有"低层引用高层"的边
 ```
 
-分层（低层不得引用高层）：
+1. **落层**：每个 `.cppm/.cpp` 声明的模块前缀必须与所在目录层一致
+   （如 `base/` 下只能是 `gb.base.*`，`runtime/` 下只能是 `gb.runtime.*`）；
+2. **方向**：模块 `import` / `export import` 的目标层不得高于源文件所在层。
 
-| 层 | 模块 | 说明 |
-|---|---|---|
-| L0 | `define` `misc` `log` `buffer` `timer` `ctrl` `observability` `security` | 基础与横切能力，各层都会用 |
-| L1 | `network` `worker` `script` `middleware` | 能力层 |
-| L2 | `app` | 编排层（进程入口、配置解析） |
+分层（低层不得依赖高层）：
 
-脚本里三类清单要一起维护：
+| 层 | 目录 | 模块前缀 | target |
+|---|---|---|---|
+| L0 | `base/` | `gb.base.*` | `gb_base` |
+| L1 | `contracts/` | `gb.contracts` | `gb_contracts` |
+| L2 | `net/` `script/` `middleware/` | `gb.net.*` / `gb.script.*` / `gb.middleware.*` | `gb_net` / `gb_script` / `gb_mw_*` |
+| L3 | `runtime/` | `gb.runtime.*` | `gb_runtime` |
+| L4 | `assembly/` | `gb.assembly.*` | `gb_assembly` |
+| L5 | `server/` | `gb.server.<svc>.*` | 各服务 core/app |
 
-- `FORBIDDEN_EDGES` —— 已经切断的反向依赖，重新加回来即告警；
-- `ALLOWED_EXCEPTIONS` —— 现存且经评估保留的向上边，每条都写了原因（如 timer 注册胶水、
-  admin 管理面复用 HTTP 层、日志前缀取 `trace::Current()`）；
-- `ALLOWED_HEADER_CYCLES` —— 头文件级双向 include 白名单，目前为空，新增任何一对都报警。
-
-> 现状（2026-12-25）：304 条项目内 include、211 条跨模块边、8 条向上边全部登记在案、
-> 0 对头文件双向 include、严格模式通过。它防的是"新增反向依赖"，**不等于**已经拆出静态库边界；
-> 真正让边界变成编译期约束，需要按 [构建脚本](../cmake/README.md) 把 `common/` 拆成
-> `core/net/middleware/script/obs` 几个静态库。
+> 现状：194 个模块文件，落层违规 0、越层 import 0、严格模式通过。
+> 新增文件放在哪一层、起什么模块名，跑一次 `--strict` 即可确认；它防的是"放错层 / 反向依赖"，
+> 与 CMake 的 target 链接约束（`target_link_libraries`）共同构成两层守卫。
 
 ## 需要注意
 
 - `tools/luasocket/` 是第三方源码目录，里面自带 `README`，不要手动改。
 - `socket.core` 只在开发模式（`debug=true`）被 `Worker::SetupScript` 加载，用于 LuaPanda 调试器；
-  生产沙箱下不加载，见 [Lua 与热重载](../cpp_services/common/script/README.md)。
+  生产沙箱下不加载，见 [Lua 与热重载](../cpp_services/script/README.md)。
 
 ## 相关文档
 

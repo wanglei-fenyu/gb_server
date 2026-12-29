@@ -35,7 +35,7 @@ cd res/proto && ./proto_go.sh       # Windows: proto_go.bat
 
 - Go 生成物**不参与 C++ CMake 构建**：C++ 的 `cpp_services/protobuf/*.pb.{h,cc}` 由
   `collectAllSrcFiles` 编进每个可执行目标，Go 侧由 `go_services/go.mod` 管理，二者互不影响。
-- 协议里还有一层 **30 字节 `Meta`**（C++ `cpp_services/common/network/io/message_meta.h`，`#pragma pack(1)`；
+- 协议里还有一层 **30 字节 `Meta`**（C++ `cpp_services/net/io/message_meta.h`，`#pragma pack(1)`；
   Go `internal/common/protocol`），那是框架自己的线协议头，和 protobuf 消息体是两回事。
   NATS 消息 = `Meta(30B) + protobuf/JSON body`，Go 侧用 `protocol.Wrap/Unwrap` 对齐。
 - 单测 `internal/common/protocol/proto_interop_test.go` 验证 `msgpb.TestMsg` 与

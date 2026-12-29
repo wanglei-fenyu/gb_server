@@ -96,7 +96,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>/bin)
 add_subdirectory(tools/luasocket)
 
 # C++ 公共库 target（S1：只建库与链接边界，源码仍为 include 模式）
-add_subdirectory(cpp_services/common)
+add_subdirectory(cpp_services)
 add_subdirectory(cpp_services/contracts)
 add_subdirectory(cpp_services/protobuf)
 
