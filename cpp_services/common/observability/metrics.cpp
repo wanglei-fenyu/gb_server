@@ -1,11 +1,15 @@
 module;
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <deque>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -152,9 +156,99 @@ Registry::Family* Registry::AcquireFamily(std::map<std::string, Family>& familie
     return &it->second;
 }
 
+Registry::Cell* Registry::AcquirePlainCell(std::string_view name, Kind kind)
+{
+    const uint64_t h    = static_cast<uint64_t>(HashName(name));
+    const size_t   base = static_cast<size_t>(h) & (kFastSlots - 1);
+
+    // 热路径：按内容命中的缓存条目（无锁、无分配、无分片锁）
+    for (size_t i = 0; i < kFastProbes; ++i)
+    {
+        const FastSlot&  slot = fast_[(base + i) & (kFastSlots - 1)];
+        const FastEntry* e    = slot.entry.load(std::memory_order_acquire);
+        if (!e)
+            break;
+        if (e->hash == h && e->name.size() == name.size() &&
+            std::memcmp(e->name.data(), name.data(), name.size()) == 0)
+        {
+            return e->cell->kind == kind ? e->cell : nullptr;
+        }
+    }
+
+    // 慢路径：分片锁内按名字查/建 Family 与 Cell，再回填缓存
+    Shard& shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    Family* fam = AcquireFamily(shard.families, std::string(name), kind);
+    if (!fam)
+        return nullptr;
+    if (!fam->plain)
+    {
+        auto cell  = std::make_unique<Cell>();
+        cell->kind = kind;
+        fam->plain = cell.get();
+        shard.cells.push_back(std::move(cell));
+    }
+    Cell* cell = fam->plain;
+
+    // 回填缓存：CAS 占空槽（并发插入同一指标时只有一个赢家，条目都留在 arena 里无害）
+    for (size_t i = 0; i < kFastProbes; ++i)
+    {
+        FastSlot& slot = fast_[(base + i) & (kFastSlots - 1)];
+        if (slot.entry.load(std::memory_order_acquire) != nullptr)
+            continue;
+        auto e = std::make_unique<FastEntry>();
+        e->hash = h;
+        e->cell = cell;
+        e->name.assign(name);
+        const FastEntry* raw = e.get();
+        const FastEntry* expected = nullptr;
+        if (slot.entry.compare_exchange_strong(expected, raw, std::memory_order_release,
+                                               std::memory_order_relaxed))
+        {
+            shard.fast_entries.push_back(std::move(e));
+            break;
+        }
+        // CAS 失败（别的写者刚占了槽）：继续找下一个空槽，原 entry 随 unique_ptr 析构
+    }
+    return cell;
+}
+
+bool Registry::ReadPlainValue(std::string_view name, Kind kind, double& out) const
+{
+    out = 0.0;
+    const uint64_t h    = static_cast<uint64_t>(HashName(name));
+    const size_t   base = static_cast<size_t>(h) & (kFastSlots - 1);
+    for (size_t i = 0; i < kFastProbes; ++i)
+    {
+        const FastSlot&  slot = fast_[(base + i) & (kFastSlots - 1)];
+        const FastEntry* e    = slot.entry.load(std::memory_order_acquire);
+        if (!e)
+            break;
+        if (e->hash == h && e->name.size() == name.size() &&
+            std::memcmp(e->name.data(), name.data(), name.size()) == 0)
+        {
+            if (e->cell->kind == kind)
+                out = e->cell->value.load(std::memory_order_relaxed);
+            return true;
+        }
+    }
+
+    const Shard& shard = ShardFor(name);
+    std::lock_guard<std::mutex> lock(shard.mutex);
+    auto it = shard.families.find(std::string(name));
+    if (it == shard.families.end() || it->second.kind != kind)
+        return false;
+    if (it->second.plain)
+        out = it->second.plain->value.load(std::memory_order_relaxed);
+    return true;
+}
+
 void Registry::Inc(std::string_view name, double delta)
 {
-    Inc(name, {}, delta);
+    if (name.empty() || delta < 0.0)
+        return;
+    if (Cell* cell = AcquirePlainCell(name, Kind::Counter))
+        cell->value.fetch_add(delta, std::memory_order_relaxed);
 }
 
 void Registry::Inc(std::string_view name, std::initializer_list<Label> labels, double delta)
@@ -162,6 +256,12 @@ void Registry::Inc(std::string_view name, std::initializer_list<Label> labels, d
     if (name.empty() || delta < 0.0)
         return;
     const std::string key = RenderLabels(labels);
+    if (key.empty())
+    {
+        if (Cell* cell = AcquirePlainCell(name, Kind::Counter))
+            cell->value.fetch_add(delta, std::memory_order_relaxed);
+        return;
+    }
     Shard&            shard = ShardFor(name);
     std::lock_guard<std::mutex> lock(shard.mutex);
     Family* fam = AcquireFamily(shard.families, std::string(name), Kind::Counter);
@@ -172,7 +272,10 @@ void Registry::Inc(std::string_view name, std::initializer_list<Label> labels, d
 
 void Registry::SetGauge(std::string_view name, double value)
 {
-    SetGauge(name, {}, value);
+    if (name.empty())
+        return;
+    if (Cell* cell = AcquirePlainCell(name, Kind::Gauge))
+        cell->value.store(value, std::memory_order_relaxed);
 }
 
 void Registry::SetGauge(std::string_view name, std::initializer_list<Label> labels, double value)
@@ -180,6 +283,12 @@ void Registry::SetGauge(std::string_view name, std::initializer_list<Label> labe
     if (name.empty())
         return;
     const std::string key = RenderLabels(labels);
+    if (key.empty())
+    {
+        if (Cell* cell = AcquirePlainCell(name, Kind::Gauge))
+            cell->value.store(value, std::memory_order_relaxed);
+        return;
+    }
     Shard&            shard = ShardFor(name);
     std::lock_guard<std::mutex> lock(shard.mutex);
     Family* fam = AcquireFamily(shard.families, std::string(name), Kind::Gauge);
@@ -229,12 +338,20 @@ void Registry::SetHelp(std::string_view name, std::string_view help)
 
 double Registry::CounterValue(std::string_view name) const
 {
-    return CounterValue(name, {});
+    double v = 0.0;
+    ReadPlainValue(name, Kind::Counter, v);
+    return v;
 }
 
 double Registry::CounterValue(std::string_view name, std::initializer_list<Label> labels) const
 {
     const std::string key = RenderLabels(labels);
+    if (key.empty())
+    {
+        double v = 0.0;
+        ReadPlainValue(name, Kind::Counter, v);
+        return v;
+    }
     const Shard&      shard = ShardFor(name);
     std::lock_guard<std::mutex> lock(shard.mutex);
     auto it = shard.families.find(std::string(name));
@@ -246,12 +363,20 @@ double Registry::CounterValue(std::string_view name, std::initializer_list<Label
 
 double Registry::GaugeValue(std::string_view name) const
 {
-    return GaugeValue(name, {});
+    double v = 0.0;
+    ReadPlainValue(name, Kind::Gauge, v);
+    return v;
 }
 
 double Registry::GaugeValue(std::string_view name, std::initializer_list<Label> labels) const
 {
     const std::string key = RenderLabels(labels);
+    if (key.empty())
+    {
+        double v = 0.0;
+        ReadPlainValue(name, Kind::Gauge, v);
+        return v;
+    }
     const Shard&      shard = ShardFor(name);
     std::lock_guard<std::mutex> lock(shard.mutex);
     auto it = shard.families.find(std::string(name));
@@ -280,6 +405,9 @@ double Registry::HistogramCount(std::string_view name, std::initializer_list<Lab
 
 void Registry::Reset()
 {
+    // 先让热路径缓存失效，再清分片；旧 Cell 留在 arena 里（地址稳定），并发读不会 UAF
+    for (auto& slot : fast_)
+        slot.entry.store(nullptr, std::memory_order_release);
     for (auto& shard : shards_)
     {
         std::lock_guard<std::mutex> lock(shard.mutex);
@@ -378,6 +506,14 @@ std::string Registry::Render() const
         }
         else
         {
+            // 无标签值（原子 Cell）+ 带标签序列；旧格式里 key="" 排最前，这里保持同样顺序
+            if (fam.plain)
+            {
+                out += name;
+                out += ' ';
+                AppendValue(out, fam.plain->value.load(std::memory_order_relaxed));
+                out += '\n';
+            }
             for (const auto& [key, value] : fam.values)
             {
                 out += name;

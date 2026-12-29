@@ -5,11 +5,14 @@
 module;
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -102,19 +105,45 @@ private:
         uint64_t                                        count = 0;
     };
 
+    /// 无标签 Counter/Gauge 的原子存储单元：热路径直接 fetch_add / store，
+    /// 不取分片锁、不构造 key 字符串。单元由 Shard::cells 拥有，地址稳定到 Registry 析构；
+    /// Reset 后旧单元留作孤儿（值不再可达），保证并发读不会 UAF。
+    struct Cell
+    {
+        Kind                kind = Kind::Counter;
+        std::atomic<double> value{0.0};
+    };
+
     struct Family
     {
-        Kind                                 kind = Kind::Counter;
-        std::map<std::string, double>        values;
+        Kind                                  kind  = Kind::Counter;
+        Cell*                                 plain = nullptr; // 无标签值（Cell 由 Shard::cells 拥有）
+        std::map<std::string, double>         values;          // 带标签序列（key 非空）
         std::map<std::string, HistogramState> histograms;
     };
+
+    /// 无标签热路径的按名缓存条目（内容匹配：hash + len + memcmp，不依赖字符串地址稳定）
+    struct FastEntry
+    {
+        uint64_t    hash = 0;
+        Cell*       cell = nullptr;
+        std::string name;
+    };
+    struct FastSlot
+    {
+        std::atomic<const FastEntry*> entry{nullptr};
+    };
+    static constexpr size_t kFastSlots  = 1024; // 2 的幂
+    static constexpr size_t kFastProbes = 6;
 
     /// 一个分片：独立锁 + 自己的指标族与 HELP，按指标名哈希归属。
     struct Shard
     {
-        mutable std::mutex                 mutex;
-        std::map<std::string, Family>      families;
-        std::map<std::string, std::string> helps;
+        mutable std::mutex                         mutex;
+        std::map<std::string, Family>              families;
+        std::map<std::string, std::string>         helps;
+        std::deque<std::unique_ptr<Cell>>          cells;        // 无标签 Cell arena（生命周期 = Registry）
+        std::deque<std::unique_ptr<FastEntry>>     fast_entries; // 热路径缓存条目 arena
     };
 
     /// Render 用的快照：在分片锁内拷贝出来，渲染阶段不持锁。
@@ -135,7 +164,14 @@ private:
     static Family* AcquireFamily(std::map<std::string, Family>& families,
                                  const std::string& name, Kind kind);
 
+    /// 无标签写入热路径：查/建 Cell（命中缓存时零锁零分配）；类型冲突返回 nullptr。
+    Cell* AcquirePlainCell(std::string_view name, Kind kind);
+
+    /// 无标签读取路径：未找到或类型不符时 out = 0 并返回 false。
+    bool ReadPlainValue(std::string_view name, Kind kind, double& out) const;
+
     std::array<Shard, kShardCount> shards_;
+    std::array<FastSlot, kFastSlots> fast_;
 };
 
 } // namespace gb::metrics
