@@ -394,7 +394,9 @@ GB_TEST_REDIS_PASSWORD=... GB_TEST_PG_PASSWORD=... python3 tests/scripts/run_tes
 
 **结果**：显式源文件清单 188 行 → 0；业务 CMake（根 + `cmake/` + contracts + 4 服务 + tests）498 行
 （其中 `gb_targets.cmake` 172 行承载发现与校验逻辑）；四个服务 CMakeLists 各 13–31 行（主要是注释）；
-新增模块、实现单元与测试文件均无需改 CMake。
+新增模块、实现单元与测试文件均无需改 CMake。基线（`8cd97f4`）与当前分支在 186 上的全量构建耗时对比见
+[CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) 第 6、7 节：1151.80 s → 425.83 s（快约 2.7×），
+configure 1.97 s → 5.12 s（自动发现的扫描开销）。
 
 **验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）**：configure 与全量构建通过，
 5 个可执行文件产物齐全；`[unit]` 450/450（65121 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；
