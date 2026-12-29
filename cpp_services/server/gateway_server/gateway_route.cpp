@@ -1,11 +1,10 @@
+module;
 #include "gb_base_prelude.h"
-import gb.contracts;
-
-#include "gateway_route.h"
-
-
 #include <utility>
 
+module gb.server.gateway.core;
+import gb.contracts;
+import gb.net.io;
 namespace gb::gateway
 {
 

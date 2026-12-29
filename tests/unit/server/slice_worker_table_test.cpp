@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.runtime.worker;
+import gb.server.scene.core;
 
 // ============================================================================
 // tests/unit/server/slice_worker_table_test.cpp — scene 片 ID → Worker 全局映射表
 // ============================================================================
 #include "common/test_common.h"
 
-#include "slice_worker_table.h"
 
 #include <cstdint>
 #include <thread>

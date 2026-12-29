@@ -1,11 +1,14 @@
-﻿#include "gb_base_prelude.h"
-import gb.base.log;
-
-#include "SceneWorkerLogic.h"
-
-
+module;
+#include "gb_base_prelude.h"
 #include <utility>
 
+module gb.server.scene.app;
+import gb.base.log;
+import gb.base.metrics;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.scene.core;
 int SceneWorkerLogic::OnStartup()
 {
     if (deps_.shards)

@@ -1,5 +1,9 @@
-#include "scene_shard.h"
+module;
+#include "gb_base_prelude.h"
 
+module gb.server.scene.core;
+import gb.net.io;
+import gb.runtime.worker;
 namespace gb::scene
 {
 

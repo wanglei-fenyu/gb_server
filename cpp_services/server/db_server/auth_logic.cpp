@@ -1,9 +1,14 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.db.core;
+import gb.base.metrics;
+import gb.base.misc;
 import gb.base.security;
-
-#include "auth_logic.h"
-
-
+import gb.middleware.etcd;
+import gb.middleware.postgres;
+import gb.middleware.redis;
+import gb.net.base;
 namespace gb::db
 {
 

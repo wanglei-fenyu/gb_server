@@ -1,17 +1,21 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.net.base;
-import gb.net.io;
-import gb.runtime.network;
-
-#include "game_link_manager.h"
-
-
 #include <map>
 #include <set>
 #include <utility>
 
+module gb.server.gateway.app;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.net.base;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.network;
+import gb.runtime.worker;
+import gb.server.gateway.core;
 namespace gb::gateway
 {
 

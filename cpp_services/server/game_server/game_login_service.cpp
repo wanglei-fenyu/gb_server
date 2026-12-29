@@ -1,9 +1,9 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.game.core;
 import gb.base.log;
-
-#include "game_login_service.h"
-
-
+import gb.middleware.etcd;
 namespace gb::game
 {
 

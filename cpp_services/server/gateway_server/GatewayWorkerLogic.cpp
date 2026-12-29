@@ -1,13 +1,17 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.gateway.app;
 import gb.base.define;
 import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
 import gb.net.base;
-
-#include "GatewayWorkerLogic.h"
-
-#include "gateway_state.h"
-
-
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.gateway.core;
 namespace
 {
 

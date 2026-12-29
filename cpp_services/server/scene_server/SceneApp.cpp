@@ -1,20 +1,20 @@
+module;
 #include "gb_base_prelude.h"
+#include <memory>
+#include <utility>
+
+module gb.server.scene.app;
 import gb.assembly;
 import gb.base.config;
 import gb.base.log;
+import gb.base.metrics;
 import gb.contracts;
+import gb.net.io;
+import gb.runtime.app;
 import gb.runtime.network;
 import gb.runtime.router;
-
-#include "SceneApp.h"
-#include <memory>
-
-#include "SceneWorkerLogic.h"
-
-#include "slice_worker_table.h"
-
-#include <utility>
-
+import gb.runtime.worker;
+import gb.server.scene.core;
 SceneApp::SceneApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {

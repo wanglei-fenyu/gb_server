@@ -1,9 +1,9 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.scene.core;
+import gb.net.io;
 import gb.runtime.worker;
-
-#include "slice_worker_table.h"
-
-
 namespace gb
 {
 

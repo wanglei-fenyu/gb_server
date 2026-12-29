@@ -1,7 +1,10 @@
-#include "gateway_state.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <chrono>
 
+module gb.server.gateway.core;
+import gb.contracts;
+import gb.net.io;
 namespace gb::gateway
 {
 

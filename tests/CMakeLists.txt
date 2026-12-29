@@ -23,6 +23,7 @@
 #
 # S1：不再自行全量编译 common/protobuf 与服务纯逻辑源码，
 #     改为链接公共库 target 与 4 个服务的 core 库（测试仍为 include 模式）。
+# S8：测试改为 import 服务 core 模块（gb.server.<svc>.core），移除 4 个服务 include 路径。
 # ============================================================================
 
 set(TARGET_NAME gb_tests)
@@ -51,15 +52,12 @@ target_sources(${TARGET_NAME} PRIVATE
 )
 
 # ========== 包含目录 ==========
+# S8：服务 core/app 全部改为模块 import，不再需要 4 个服务源码目录作为 include 路径。
 target_include_directories(${TARGET_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/cpp_services/common
     ${CMAKE_SOURCE_DIR}/cpp_services
     ${CMAKE_SOURCE_DIR}
     ${CMAKE_CURRENT_LIST_DIR}
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server
 )
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)

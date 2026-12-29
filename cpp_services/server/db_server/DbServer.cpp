@@ -1,24 +1,29 @@
+module;
 #include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
-import gb.assembly;
-import gb.base.config;
-import gb.base.log;
-import gb.base.misc;
-import gb.base.security;
-import gb.contracts;
-import gb.middleware.postgres;
-import gb.middleware.redis;
-import gb.net.base;
-import gb.net.http;
-
 #include <memory>
-#include "DbServer.h"
-#include "pg_catalog.h"
-#include "pg_cluster.h"
 #include <chrono>
 #include <cstdint>
 #include <utility>
 
+module gb.server.db.app;
+import gb.assembly;
+import gb.base.config;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.security;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.nats;
+import gb.middleware.postgres;
+import gb.middleware.redis;
+import gb.net.base;
+import gb.net.http;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.db.core;
 /// POST /api/login 与 /api/register 的 JSON 请求体。
 /// glaze 反射要求外部链接，故定义在全局命名空间。
 struct LoginBody

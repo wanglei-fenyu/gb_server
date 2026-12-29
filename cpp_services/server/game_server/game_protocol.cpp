@@ -1,10 +1,10 @@
+module;
 #include "gb_base_prelude.h"
-import gb.contracts;
-
-#include "game_protocol.h"
-
 #include "cpp_services/protobuf/msg.pb.h"
 
+module gb.server.game.core;
+import gb.contracts;
+import gb.middleware.etcd;
 namespace gb::game
 {
 

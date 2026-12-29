@@ -1,9 +1,16 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.game.app;
 import gb.base.log;
-
-#include "GameWorkerLogic.h"
-
-
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.game.core;
 int GameWorkerLogic::OnStartup()
 {
     if (deps_.shards)

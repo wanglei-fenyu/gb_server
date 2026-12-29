@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.server.db.core;
+
 // ============================================================================
 // tests/unit/server/player_picker_test.cpp — 首次登录选址（一致性 hash + 组内负载/权重）单测
 // ============================================================================
 #include "common/test_common.h"
 
-#include "player_picker.h"
 
 #include <map>
 #include <string>

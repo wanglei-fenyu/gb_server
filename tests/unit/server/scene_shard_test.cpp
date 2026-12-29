@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.server.scene.core;
+
 // ============================================================================
 // tests/unit/server/scene_shard_test.cpp — scene 分片状态纯逻辑单测
 //
@@ -9,7 +12,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "scene_shard.h"
 
 #include <algorithm>
 #include <vector>

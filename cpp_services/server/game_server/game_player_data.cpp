@@ -1,19 +1,17 @@
+module;
 #include "gb_base_prelude.h"
-import gb.middleware.mongodb;
-
-#include "game_player_data.h"
-
-
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>
 #include <bsoncxx/types.hpp>
-
 #include <chrono>
 #include <cstdint>
 #include <exception>
 #include <string>
 #include <utility>
 
+module gb.server.game.core;
+import gb.middleware.etcd;
+import gb.middleware.mongodb;
 namespace gb::game
 {
 

@@ -1,17 +1,20 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.contracts;
-import gb.middleware.nats;
-
-#include "game_nats_client.h"
-
-#include "game_protocol.h"
 #include "cpp_services/protobuf/msg.pb.h"
-
-
 #include <utility>
 #include <vector>
 
+module gb.server.game.app;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.nats;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.game.core;
 namespace gb::game
 {
 

@@ -1,19 +1,23 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.config;
-import gb.base.log;
-import gb.contracts;
-import gb.middleware.nats;
-import gb.runtime.worker;
-
-#include "db_nats_handlers.h"
-
 #include "cpp_services/protobuf/msg.pb.h"
-
-#include "player_picker.h"
-
 #include <iterator>
 #include <utility>
 
+module gb.server.db.app;
+import gb.base.config;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.security;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.nats;
+import gb.middleware.redis;
+import gb.net.http;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.db.core;
 namespace gb::db
 {
 

@@ -1,15 +1,16 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.middleware.etcd;
-
-#include "gateway_directory.h"
-
-#include "group_ring.h"
-#include "player_picker.h"
-
 #include <utility>
 #include <vector>
 
+module gb.server.db.core;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.middleware.etcd;
+import gb.middleware.postgres;
+import gb.middleware.redis;
+import gb.net.base;
 namespace gb::db
 {
 

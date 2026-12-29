@@ -1,5 +1,8 @@
-#include "game_state.h"
+module;
+#include "gb_base_prelude.h"
 
+module gb.server.game.core;
+import gb.middleware.etcd;
 namespace gb::game
 {
 

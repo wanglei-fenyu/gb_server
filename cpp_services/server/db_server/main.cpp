@@ -1,7 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
-
-#include "DbServer.h"
+import gb.server.db.app;
 
 int main(int argc, char* argv[])
 {

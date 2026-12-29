@@ -2,6 +2,7 @@
 import gb.contracts;
 import gb.middleware.etcd;
 import gb.net.base;
+import gb.server.gateway.core;
 
 // ============================================================================
 // tests/unit/server/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
@@ -13,9 +14,6 @@ import gb.net.base;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "game_link_table.h"
-#include "gateway_route.h"
-#include "gateway_state.h"
 
 
 

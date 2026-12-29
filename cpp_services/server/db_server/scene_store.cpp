@@ -1,7 +1,14 @@
-#include "scene_store.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
 
+module gb.server.db.core;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.middleware.etcd;
+import gb.middleware.postgres;
+import gb.middleware.redis;
+import gb.net.base;
 namespace gb::db
 {
 

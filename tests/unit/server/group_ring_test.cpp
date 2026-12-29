@@ -1,13 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.middleware.etcd;
+import gb.server.db.core;
 
 // ============================================================================
 // tests/unit/server/group_ring_test.cpp — db 从在线 game 实时聚合组权重并重建选组环单测
 // ============================================================================
 #include "common/test_common.h"
 
-#include "group_ring.h"
-#include "player_picker.h"
 
 #include <map>
 #include <memory>

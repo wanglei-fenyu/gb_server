@@ -1,23 +1,23 @@
+module;
 #include "gb_base_prelude.h"
-import gb.assembly;
-import gb.base.config;
-import gb.base.log;
-import gb.contracts;
-import gb.middleware.etcd;
-import gb.middleware.mongodb;
-import gb.net.io;
-
-#include "GameApp.h"
 #include <memory>
-
-#include "game_player_data.h"
-#include "game_protocol.h"
-
-
 #include <string>
 #include <utility>
 #include <vector>
 
+module gb.server.game.app;
+import gb.assembly;
+import gb.base.config;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.mongodb;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.game.core;
 GameApp::GameApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {

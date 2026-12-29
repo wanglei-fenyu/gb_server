@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.contracts;
+import gb.server.game.core;
 
 // ============================================================================
 // tests/unit/server/game_module_test.cpp — game_server 纯逻辑模块单测
@@ -10,10 +11,6 @@ import gb.contracts;
 // ============================================================================
 #include <catch2/catch_test_macros.hpp>
 
-#include "game_login_service.h"
-#include "game_player_data.h"
-#include "game_protocol.h"
-#include "game_state.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
 

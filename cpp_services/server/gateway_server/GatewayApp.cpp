@@ -1,17 +1,20 @@
+module;
 #include "gb_base_prelude.h"
-import gb.assembly;
-import gb.base.config;
-import gb.base.log;
-import gb.contracts;
-import gb.runtime.worker;
-
-#include "GatewayApp.h"
 #include <memory>
-
-
 #include <string>
 #include <utility>
 
+module gb.server.gateway.app;
+import gb.assembly;
+import gb.base.config;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.gateway.core;
 GatewayApp::GatewayApp(int argc, char* argv[])
     : ServerApp(argc, argv)
 {

@@ -1,7 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
-
-#include "SceneApp.h"
+import gb.server.scene.app;
 
 int main(int argc, char* argv[])
 {

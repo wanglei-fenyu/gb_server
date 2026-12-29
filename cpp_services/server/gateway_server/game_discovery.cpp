@@ -1,10 +1,15 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.gateway.app;
 import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
 import gb.middleware.etcd;
-
-#include "game_discovery.h"
-
-
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.gateway.core;
 namespace gb::gateway
 {
 

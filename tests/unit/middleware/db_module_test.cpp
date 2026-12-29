@@ -1,12 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.server.db.core;
+
 // ============================================================================
 // tests/unit/middleware/db_module_test.cpp — db 服务纯逻辑模块单测
 //   auth_logic（输入校验）、route_store（花名册值与内存视图）、scene_store（片归属/玩家场景位置）
 // ============================================================================
 #include "common/test_common.h"
 
-#include "auth_logic.h"
-#include "route_store.h"
-#include "scene_store.h"
 
 #include <string>
 

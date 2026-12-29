@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.middleware.etcd;
+import gb.server.db.core;
 
 // ============================================================================
 // tests/unit/server/gateway_directory_test.cpp — db 侧在线 gateway 目录单测
@@ -10,9 +11,6 @@ import gb.middleware.etcd;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "gateway_directory.h"
-#include "group_ring.h"
-#include "player_picker.h"
 
 #include <cstdint>
 #include <map>

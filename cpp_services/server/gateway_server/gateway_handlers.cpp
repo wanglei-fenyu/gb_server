@@ -1,17 +1,20 @@
-﻿#include "gb_base_prelude.h"
-import gb.base.log;
-import gb.contracts;
-import gb.middleware.nats;
-import gb.runtime.network;
-
-#include "gateway_handlers.h"
-
+module;
+#include "gb_base_prelude.h"
 #include "cpp_services/protobuf/msg.pb.h"
-
-
 #include <utility>
 #include <vector>
 
+module gb.server.gateway.app;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.nats;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.network;
+import gb.runtime.worker;
+import gb.server.gateway.core;
 namespace gb::gateway
 {
 

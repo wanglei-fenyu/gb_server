@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.server.db.core;
+
 // ============================================================================
 // tests/unit/server/pg_catalog_test.cpp — SQL 目录契约（纯逻辑，不连 PG）
 // 覆盖：标识符白名单、migration 文件名解析、目录扫描、版本排序与连续性校验。
 // ============================================================================
 #include "common/test_common.h"
 
-#include "pg_catalog.h"
 
 #include <filesystem>
 #include <fstream>

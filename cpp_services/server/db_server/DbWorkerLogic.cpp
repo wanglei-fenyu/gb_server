@@ -1,9 +1,19 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.server.db.app;
 import gb.base.log;
-
-#include "DbWorkerLogic.h"
-
-
+import gb.base.metrics;
+import gb.base.security;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.nats;
+import gb.middleware.redis;
+import gb.net.http;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.db.core;
 int DbWorkerLogic::OnStartup()
 {
     if (deps_.shards)

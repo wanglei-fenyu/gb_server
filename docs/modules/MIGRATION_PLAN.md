@@ -224,6 +224,28 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
   - `s7_gen.py` 消费方转换按 basename 匹配会误把 `<spdlog/details/thread_pool.h>` 当作第一方头，已将 S4 已是实现单元的 `log.cpp` 还原。
 - 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出码仍受 S1 记录的 Windows 既有不稳定问题影响：3 次直跑 2 次 rc=0、1 次 rc=127）；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；`check_cycles.py` 无环（`gb_contracts → gb_base`、`gb_runtime → base/contracts/net/script`、`gb_assembly → 全部`）；被删 44 个旧头无残留 include，`cpp_services/common` 与 `cpp_services/contracts` 下仅剩 `gb_base_prelude.h`；Clang/Linux 端待验证。
 
+**S8 实际落点**（4 个服务 core/app 共 8 个模块，8 个接口单元、35 个实现单元，删除 38 个服务头）：
+
+- 模块与接口单元（每个 core/app 库 target 1 个接口单元，命名 `gb.server.<svc>.core` / `gb.server.<svc>.app`，接口单元放在各服务源码目录，`gb_add_library` 的 `BASE_DIRS` 增加 4 个服务目录）：
+  - `gb.server.db.core` ← `db_server/db_core.cppm`（合并 `auth_logic`/`auth_service`/`gateway_directory`/`group_ring`/`pg_catalog`/`pg_cluster`/`player_picker`/`route_store`/`scene_store` 9 个旧头；9 个实现单元）。
+  - `gb.server.db.app` ← `db_server/db_app.cppm`（`db_nats_handlers`/`db_shard`/`DbWorkerLogic`/`DbServer` 4 个旧头；3 个实现单元 `DbServer.cpp`/`DbWorkerLogic.cpp`/`db_nats_handlers.cpp`），import `gb.server.db.core`。
+  - `gb.server.game.core` ← `game_server/game_core.cppm`（`game_state`/`game_login_service`/`game_protocol`/`game_player_data`；4 个实现单元）。
+  - `gb.server.game.app` ← `game_server/game_app.cppm`（`slice_resolver`/`game_nats_handlers`/`game_nats_client`/`game_tcp_handlers`/`game_shard`/`GameWorkerLogic`/`GameApp`；5 个实现单元），import `gb.server.game.core`。
+  - `gb.server.gateway.core` ← `gateway_server/gateway_core.cppm`（`game_link_table`/`gateway_route`/`gateway_state`；2 个实现单元）。
+  - `gb.server.gateway.app` ← `gateway_server/gateway_app.cppm`（`game_link_manager`/`gateway_handlers`/`gateway_shard`/`game_discovery`/`GatewayWorkerLogic`/`GatewayApp`；5 个实现单元），import `gb.server.gateway.core`。
+  - `gb.server.scene.core` ← `scene_server/scene_core.cppm`（`scene_shard`/`slice_worker_table`；2 个实现单元）。
+  - `gb.server.scene.app` ← `scene_server/scene_app.cppm`（`scene_handlers`/`SceneWorkerLogic`/`SceneApp`；3 个实现单元），import `gb.server.scene.core`。
+- 与 §4 方案的差异与原因：
+  - 每个 core/app target 只建 1 个模块，未按 §4 表继续拆成 `.auth`/`.picker` 等子模块：一个 target 内多模块不能减少链接依赖，却增加接口单元与 import 维护成本；模块与链接边界保持 1:1，测试只需 `import gb.server.<svc>.core`。后续若单服务规模变大，再从 `.cppm` 拆 partition 或子模块。
+  - `game_discovery.*` 从 `gb_server_gateway_core` 移入 `gb_server_gateway_app`：`GameDiscovery` 持有 `std::shared_ptr<GameLinkManager>`，而 `game_link_manager` 依赖 network/etcd 属 app 层，留在 core 会形成 core↔app 模块环；`game_link_table.h` 纯逻辑留在 core（测试 `gateway_module_test.cpp` 也 import core 使用 `DiffGameLinks`）。
+  - `gb_tests` 保持链接 4 个 core 库；8 个服务单测文件（`tests/unit/server/*.cpp` 与 `tests/unit/middleware/db_module_test.cpp`）由 include 改为 `import gb.server.<svc>.core`；`tests/CMakeLists.txt` 删除 4 个服务目录 include 路径。
+  - 4 个服务 `main.cpp` 只保留 `#include "gb_base_prelude.h"` + `import gb.base.log;` + `import gb.server.<svc>.app;`；`main.cpp` 仍是普通翻译单元（不是模块），其余第一方 include 清理留待 S9。
+- protobuf 类型处理（按 §4 要求显式记录，未静默保留）：
+  - 接口单元不引入完整 `google/protobuf/message.h` / `msg.pb.h`：`db_app.cppm`/`gateway_app.cppm` 仅在模块后导出 `export namespace google::protobuf { class Message; }`；服务头中顶层的 pb 类前向声明（`game_protocol.h` 6 个、`game_tcp_handlers.h` 8 个、`game_nats_handlers.h` 1 个、`gateway_handlers.h` 12 个、`scene_handlers.h` 1 个）移入接口单元 GMF（与 `msg.pb.h` 中的定义同属全局模块）。
+  - **暂缓清单（技术债）**：`gb.server.game.core` 的 `game_protocol` 导出函数仍在签名中按值/引用使用 6 个 pb 类型（`PlayerLoginReq`/`PlayerLoginResp`/`PlayerLoadResp`/`ClientMessage`/`EchoMessage`/`RouteRequest`），未转 DTO；`msg.pb.h` 只出现在 `game_protocol.cpp` 等实现单元与 `game_module_test.cpp` 的文本包含中。后续需按 §4 在 core 转 DTO 才能彻底去除公共接口的 pb 类型。
+- 生成器：`build/tmp/s8_gen.py`（按头文件 include 关系拓扑排序合并；服务头 basename 唯一匹配消费方；顶层 `class X;` pb 前向声明自动移入 GMF）。
+- **MSVC 19.52 本轮约束**：服务接口单元的导出类/成员签名引用 `gb.runtime.app`/`gb.middleware.*` 等模块的 asio 相关类型时，若接口 GMF 缺少 `<asio.hpp>`/`<asio/error.hpp>`，会在实例化 `std::error_code<asio::error::basic_errors>` 时报 C2660（`std::_Ensure_adl::make_error_code` 不接受 1 个参数）；8 个服务接口单元 GMF 统一补这两个头后通过（与 S7 `assembly_middleware.cppm` 同因）。
+- 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；`[lua-integration]` 5 脚本 43 case 0 failure；4 个 server `--help` 退出码均为 1；`python tools/quick_start.py start` 10 实例全部就绪、`stop` 正常；38 个被删服务旧头无残留 include；服务模块内无第一方 `#include`（仅实现单元 GMF 的 `gb_base_prelude.h` 与 `msg.pb.h`）；依赖图无环；Clang/Linux 端待验证。
 
 ## 4. 服务的模块化方案
 

@@ -1,21 +1,22 @@
-﻿#include "gb_base_prelude.h"
-import gb.base.log;
-import gb.contracts;
-import gb.middleware.redis;
-import gb.runtime.network;
-import gb.runtime.worker;
-
-#include "game_tcp_handlers.h"
-
-#include "game_protocol.h"
+module;
+#include "gb_base_prelude.h"
 #include "cpp_services/protobuf/msg.pb.h"
-
-
 #include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
 
+module gb.server.game.app;
+import gb.base.log;
+import gb.base.metrics;
+import gb.contracts;
+import gb.middleware.etcd;
+import gb.middleware.redis;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.network;
+import gb.runtime.worker;
+import gb.server.game.core;
 namespace gb::game
 {
 

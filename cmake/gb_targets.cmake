@@ -20,6 +20,10 @@ function(gb_add_library target_name)
             BASE_DIRS
                 ${CMAKE_SOURCE_DIR}/cpp_services/common
                 ${CMAKE_SOURCE_DIR}/cpp_services/contracts
+                ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server
+                ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server
+                ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server
+                ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server
             FILES ${ARG_CXX_MODULES}
         )
     endif()
