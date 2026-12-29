@@ -334,11 +334,6 @@ private:
 
 } // namespace gb
 
-namespace async_simple
-{
-class Executor;
-}
-
 namespace gb
 {
 class WorkerExecutor;
