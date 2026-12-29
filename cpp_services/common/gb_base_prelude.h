@@ -11,7 +11,9 @@
 // 放在 GMF 里）包含本头。这样 import 之前的文本包含已覆盖 gb_base 各模块 GMF
 // 的全部头，import 之后再出现 #include <vector> 之类的语句也是安全的空操作。
 //
-// 维护规则：gb_base 某模块的 GMF 若新增了标准库/第三方头，需要同步加到这里。
+// 维护规则：任一模块（gb.base.* / gb.net.* / gb.script.*）的 GMF 若新增了标准库/
+// 第三方头，需要同步加到这里。例外：<glaze/glaze.hpp> 体积大不放进 prelude，
+// 需要同时 import gb.net.http 又直接包含 glaze 的文件，把 glaze 放在 import 之前。
 // ============================================================================
 
 #ifdef _WIN32
@@ -30,6 +32,13 @@
 #ifdef min
 #undef min
 #endif
+// Windows 头把 GetMessage/SendMessage 定义成宏，会撞上 protobuf 方法与业务函数名
+#ifdef GetMessage
+#undef GetMessage
+#endif
+#ifdef SendMessage
+#undef SendMessage
+#endif
 #else
 #include <limits.h>
 #include <pthread.h>
@@ -46,6 +55,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <climits>
 #include <condition_variable>
 #include <csignal>
@@ -60,7 +70,9 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <iomanip>
 #include <iostream>
+#include <istream>
 #include <limits>
 #include <list>
 #include <map>
@@ -68,13 +80,17 @@
 #include <memory>
 #include <memory_resource>
 #include <mutex>
+#include <optional>
 #include <queue>
+#include <regex>
 #include <set>
+#include <sstream>
 #include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -82,9 +98,21 @@
 #include <utility>
 #include <vector>
 
-// 第三方（= gb_base 各 .cppm 的 GMF 并集）
+// 第三方（= gb_base / gb_net / gb_script 各 .cppm 的 GMF 并集，glaze 除外）
 #include <spdlog/spdlog.h>
 #include <sol/sol.hpp>
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream.h>
+#include <google/protobuf/io/zero_copy_stream_impl.h>
+#include <google/protobuf/message.h>
 #include <zlib.h>
+#include <asio.hpp>
+#include <asio/ssl.hpp>
+#include <asio/steady_timer.hpp>
+#include <openssl/evp.h>
+#include <openssl/md5.h>
+#include <openssl/sha.h>
+#include <openssl/ssl.h>
+#include <lua.hpp>
+#include <ikcp.h>
+#include <concurrentqueue.h>

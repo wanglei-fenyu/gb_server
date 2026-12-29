@@ -1,9 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.net.base;
 
 #include "db_pool.h"
-#include "network/asio_def.h"
 #include "pg_connection.h"
 #include <async_simple/coro/FutureAwaiter.h>
 

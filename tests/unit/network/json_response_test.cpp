@@ -1,4 +1,7 @@
-#include "network/http/json_response.h"
+#include "gb_base_prelude.h"
+#include <glaze/glaze.hpp>
+import gb.net.http;
+
 #include <catch2/catch_test_macros.hpp>
 #include <string>
 

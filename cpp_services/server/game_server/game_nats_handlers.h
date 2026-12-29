@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // server/game_server/game_nats_handlers.h — game 侧 NATS 订阅适配层（薄）
@@ -7,7 +10,6 @@
 // ============================================================================
 #include "game_login_service.h"
 
-#include "network/io/message_meta.h"
 
 #include <cstdint>
 #include <memory>

@@ -1,10 +1,9 @@
-#include "lua_sandbox.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
 
-#include <atomic>
-#include <cctype>
-#include <stdexcept>
-#include <string_view>
-
+module gb.script.core;
+import gb.base.buffer;
 namespace gb::lua_sandbox
 {
 

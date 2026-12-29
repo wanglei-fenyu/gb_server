@@ -1,11 +1,11 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.net.stream;
+import gb.base.buffer;
+import gb.base.define;
 import gb.base.log.net;
-
-#include "network/asio_def.h"
-#include "kcp_transport.h"
-#include <cstring>
-#include "network/message_stream/byte_stream.h"
-
+import gb.net.base;
 namespace gb
 {
 

@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/game_link_manager.h — gate → 同组 game 的 TCP 专线管理
@@ -10,8 +13,6 @@
 // ============================================================================
 #include "game_link_table.h"
 #include "middleware/etcd/service_registry.h"
-#include "network/io/client.h"
-#include "network/io/message_meta.h"
 
 #include <google/protobuf/message.h>
 #include <cstdint>

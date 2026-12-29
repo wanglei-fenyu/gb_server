@@ -1,8 +1,10 @@
 #include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.base;
+import gb.net.io;
+import gb.net.stream;
 
 #pragma once
-#include "network/asio_def.h"
 // ============================================================================
 // tests/common/echo_client.h — 基于真实 MessageStream 的 TCP 测试客户端
 //
@@ -13,8 +15,6 @@ import gb.base.buffer;
 
 #include "common/test_common.h"
 
-#include "network/io/message_meta.h"
-#include "network/message_stream/message_stream.h"
 
 #include <atomic>
 #include <functional>

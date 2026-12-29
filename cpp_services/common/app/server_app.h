@@ -1,7 +1,9 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 #include "app/app.h"
 #include "worker/worker_logic_interface.h"
-#include "network/io/server.h"
 #include "network/manager/network_manager.h"
 #include "contracts/message_catalog.h"
 #include "contracts/runtime_config.h"

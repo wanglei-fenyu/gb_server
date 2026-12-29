@@ -1,13 +1,17 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
+
+module gb.net.io;
 import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
 import gb.base.log.net;
 import gb.base.metrics;
 import gb.base.misc;
-
-
-#include "network/asio_def.h"
-#include "session.h"
-#include "network/io/buffer_pack.hpp"
+import gb.base.msgpack;
+import gb.net.base;
+import gb.net.stream;
 namespace gb
 {
 

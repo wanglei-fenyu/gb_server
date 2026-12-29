@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
+import gb.net.http;
 
 #pragma once
 // HTTP Lua 路由桥 —— 把 Lua 注册的 HTTP handler 接入现有网络框架
@@ -12,7 +13,6 @@ import gb.base.log;
 //   - 执行（目标 worker 线程）：查【本 worker 自己的】func 表，owner 线程执行 Lua，
 //     杜绝跨线程调用 sol::function。
 
-#include "server_http.hpp"
 #include "network/manager/network_manager.h"
 #include "contracts/message_type.h"
 #include "worker/worker_manager.h"

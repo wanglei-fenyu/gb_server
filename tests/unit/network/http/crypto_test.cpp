@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.http;
+
 // ============================================================================
 // tests/unit/network/http/crypto_test.cpp — Base64 / hex / 摘要算法
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/http/crypto.hpp"
 
 #include <sstream>
 #include <string>

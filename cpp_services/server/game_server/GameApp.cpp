@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.log;
+import gb.net.io;
 
 #include "GameApp.h"
 #include "app/server_assembly_default.h"
@@ -14,7 +15,6 @@ import gb.base.log;
 #include "middleware/etcd/service_directory.h"
 #include "middleware/etcd/service_registry.h"
 #include "middleware/mongodb/mongo_manager.h"
-#include "network/io/io_service_pool.h"
 
 #include <string>
 #include <utility>

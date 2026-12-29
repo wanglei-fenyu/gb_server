@@ -3,10 +3,10 @@ import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.trace;
+import gb.net.base;
 
 // 生命周期 / 自动重连：RedisConnection 核心状态机。
 #include "redis_connection.h"
-#include "network/asio_def.h"
 #include "redis_value.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>

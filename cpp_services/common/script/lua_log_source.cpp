@@ -1,9 +1,9 @@
-#include "script/lua_log_source.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
 
-#include <sol/sol.hpp>
-
-#include <algorithm>
-
+module gb.script.core;
+import gb.base.buffer;
 namespace gb
 {
 

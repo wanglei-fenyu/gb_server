@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // server/scene_server/scene_shard.h — scene 单个逻辑 Worker 的分片状态（纯逻辑）
@@ -14,7 +17,6 @@
 //   Router(Stateful) 的 entity_route_table_ 记录 player_id -> owner worker。
 // 本文件只做状态变更与归属计算，不碰网络/路由表，方便单测。
 // ============================================================================
-#include "network/io/session.h"
 #include "worker/sharding.h"
 
 #include <cstdint>

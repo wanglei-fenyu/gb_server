@@ -1,5 +1,6 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.net.io;
 
 #pragma once
 // ============================================================================
@@ -17,8 +18,6 @@ import gb.base.metrics;
 #include "game_state.h"
 #include "slice_resolver.h"
 #include "middleware/etcd/service_directory.h"
-#include "network/io/message_meta.h"
-#include "network/io/session.h"
 #include "contracts/message_catalog.h"
 
 #include <cstdint>

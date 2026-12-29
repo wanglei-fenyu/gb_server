@@ -84,6 +84,11 @@ gb_add_library(gb_net
     network/message_stream/transport/kcp_transport.cpp
     network/message_stream/transport/ssl_transport.cpp
     network/message_stream/transport/tcp_transport.cpp
+    CXX_MODULES
+    network/base.cppm
+    network/http/http.cppm
+    network/io/io.cppm
+    network/message_stream/stream.cppm
 )
 
 # ---------------------------------------------------------------- gb_script
@@ -92,6 +97,8 @@ gb_add_library(gb_script
     script/lua_pb_parse.cpp
     script/lua_sandbox.cpp
     script/script.cpp
+    CXX_MODULES
+    script/script.cppm
 )
 
 # ---------------------------------------------------------------- middleware
@@ -194,7 +201,7 @@ target_link_libraries(gb_mw_postgres PUBLIC gb_base gb_net)
 # nats 分片调度 / etcd 回调投递当前仍使用 Worker/Executor，S6 解耦后移除 gb_runtime
 target_link_libraries(gb_mw_nats PUBLIC gb_base gb_net gb_runtime)
 target_link_libraries(gb_mw_etcd PUBLIC gb_base gb_runtime)
-target_link_libraries(gb_mw_mongodb PUBLIC gb_base)
+target_link_libraries(gb_mw_mongodb PUBLIC gb_base gb_net)
 
 target_link_libraries(gb_runtime PUBLIC
     gb_base

@@ -1,8 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.misc;
+#include <google/protobuf/message.h>
 
-#include "network/asio_def.h"
-#include "timer_worker.h"
+module gb.net.io;
+import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.net.base;
+import gb.net.stream;
 namespace gb
 {
 

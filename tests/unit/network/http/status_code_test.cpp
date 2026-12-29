@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.http;
+
 // ============================================================================
 // tests/unit/network/http/status_code_test.cpp — HTTP 状态码双向映射
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/http/status_code.hpp"
 
 using gb::http::StatusCode;
 

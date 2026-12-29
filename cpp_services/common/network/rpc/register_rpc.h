@@ -1,8 +1,10 @@
+#include "gb_base_prelude.h"
+import gb.script.core;
+
 #pragma once
 #include <sol/sol.hpp>
 #include <lua.hpp>
 #include "worker/worker_manager.h"
-#include "script/script.h"
 #include <memory>
 
 namespace gb {/// 把 sol::function 从协程的 lua_State 迁移到 Worker 的主 lua_State。

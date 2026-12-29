@@ -1,13 +1,13 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.net.io;
 
 // Redis Lua API 注册内部共享声明（仅 register_redis*.cpp 使用，不对外暴露）。
 #pragma once
 #include "redis_connection.h"
 #include "register_redis.h"
 #include "redis_pool.h"
-#include "network/io/process_io_context.h"
 #include "worker/worker_manager.h"
 #include <mutex>
 #include <thread>

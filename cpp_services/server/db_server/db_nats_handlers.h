@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // server/db_server/db_nats_handlers.h — db 侧 NATS 订阅适配层（薄）
@@ -14,7 +17,6 @@
 #include "middleware/nats/nats_manager.h"
 #include "player_picker.h"
 #include "contracts/runtime_config.h"
-#include "network/io/message_meta.h"
 
 #include <google/protobuf/message.h>
 

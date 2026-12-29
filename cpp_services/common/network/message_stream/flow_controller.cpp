@@ -1,8 +1,11 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.net.stream;
+import gb.base.buffer;
+import gb.base.define;
 import gb.base.misc;
-
-#include "flow_controller.h"
-
+import gb.net.base;
 namespace gb
 {
 

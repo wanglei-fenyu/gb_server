@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 // ============================================================================
 // tests/unit/misc/process_io_context_test.cpp — 进程级共享 IO 池注册表未注册态
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/io/process_io_context.h"
 
 TEST_CASE("process_io_context: 未注册时 HasPool/TryGet 与 Clear 幂等", "[unit][ioctx]")
 {

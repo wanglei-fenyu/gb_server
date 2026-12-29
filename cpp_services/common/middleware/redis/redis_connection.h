@@ -1,9 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.net.base;
 
 #pragma once
-#include "network/asio_def.h"
 #include "redis_config.h"
 #include "redis_value.h"
 #include <hiredis/hiredis.h>

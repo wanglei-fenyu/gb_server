@@ -5,10 +5,10 @@ import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
 import gb.base.security;
+import gb.script.core;
 
 #include "lua_reload.h"
 
-#include "script/lua_sandbox.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 

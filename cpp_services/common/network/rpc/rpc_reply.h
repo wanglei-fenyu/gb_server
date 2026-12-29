@@ -1,9 +1,9 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.msgpack;
+import gb.net.io;
 
 #pragma once 
 #include <sol/sol.hpp>
-#include "network/io/session.h"
 
 namespace gb
 {

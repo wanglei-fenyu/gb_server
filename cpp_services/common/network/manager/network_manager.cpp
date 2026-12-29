@@ -1,9 +1,9 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.metrics;
+import gb.net.io;
 
 #include "network_manager.h"
-#include "network/io/server.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 

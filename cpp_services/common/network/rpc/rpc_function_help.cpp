@@ -1,8 +1,8 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
 
 #include "rpc_function_help.h"
-#include "network/io/message_meta.h"
 #include <google/protobuf/io/zero_copy_stream_impl_lite.h>
 #include <google/protobuf/message.h>
 namespace gb

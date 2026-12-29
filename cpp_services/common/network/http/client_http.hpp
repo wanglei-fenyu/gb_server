@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.base.trace;
+import gb.net.base;
+import gb.net.http;
 
 #pragma once
-#include "network/asio_def.h"
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
 
-#include "utility.hpp"
 #include "http_coro.h"
 #include <limits>
 #include <mutex>

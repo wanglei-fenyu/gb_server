@@ -1,10 +1,15 @@
+module;
 #include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
+
+module gb.net.io;
+import gb.base.buffer;
+import gb.base.define;
+import gb.base.log;
 import gb.base.log.net;
-
-#include "network/asio_def.h"
-#include "listener.h"
-#include "misc/endpoint_help.h"
-
+import gb.base.msgpack;
+import gb.net.base;
+import gb.net.stream;
 namespace gb
 {
 Listener::Listener(IoService& io, IoServicePoolPtr& io_service_pool, const Endpoint& endpoint, TRANSPORT_TYPE transport_type)

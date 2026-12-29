@@ -1,8 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
+import gb.net.base;
 
 #pragma once
-#include "network/asio_def.h"
 #include "db_connection.h"
 #include "db_config.h"
 #include "db_result.h"

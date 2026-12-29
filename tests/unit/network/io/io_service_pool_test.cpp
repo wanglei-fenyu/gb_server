@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 // ============================================================================
 // tests/unit/network/io/io_service_pool_test.cpp — IO 池只读与轮询接口
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/io/io_service_pool.h"
 
 #include <set>
 

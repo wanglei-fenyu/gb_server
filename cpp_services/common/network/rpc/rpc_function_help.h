@@ -1,8 +1,8 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
 
 #pragma once 
-#include "network/io/message_meta.h"
 #include <tuple>
 #include <type_traits>
 #include <utility>

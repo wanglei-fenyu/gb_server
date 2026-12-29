@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 // tests/unit/network/route_test.cpp — 由 test/unit_test 迁入（统一 [unit] tag，覆盖细粒度回归）
 // route_test.cpp — 路由模块单元测试：实体路由、服务路由、RPC 序列号
 //
@@ -9,7 +12,6 @@
 #include "network/router/route_table.h"
 #include "network/router/router.h"
 #include "contracts/message_type.h"
-#include "network/io/message_meta.h"
 #include "network/rpc/rpc_call.h"
 #include "worker/worker_manager.h"
 

@@ -1,4 +1,9 @@
-#include "lua_pb_parse.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
+
+module gb.script.core;
+import gb.base.buffer;
 void protobuf_new_table(lua_State* L, const google::protobuf::Message* msg)
 {
 	const google::protobuf::Descriptor* des = msg->GetDescriptor();

@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.net.http;
+import gb.script.core;
+
 #include "register_http.h"
-#include "server_https.hpp"
-#include "script/script.h"
 #include <cctype>
 #include <string>
 

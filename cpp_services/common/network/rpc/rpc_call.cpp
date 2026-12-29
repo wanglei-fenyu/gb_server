@@ -3,8 +3,8 @@ import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
 import gb.base.trace;
+import gb.net.base;
 
-#include "network/asio_def.h"
 #include "rpc_call.h"
 #include "rpc_timer_pool.h"
 #include "worker/worker.h"

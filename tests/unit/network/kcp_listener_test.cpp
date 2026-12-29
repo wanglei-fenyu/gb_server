@@ -1,6 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.buffer;
 import gb.base.log;
+import gb.net.base;
+import gb.net.io;
+import gb.net.stream;
 
 // tests/unit/network/kcp_listener_test.cpp — 由 test/kcp_listener_test/main.cpp 迁入
 // 验证阶段 3:ServerImpl 的 KCP 分支 + KcpListener 多连接分发
@@ -9,7 +12,6 @@ import gb.base.log;
 // 原为独立可执行（退出码 0=PASS），现由下方 Catch2 用例调用 RunKcpListenerTest()，
 // 保留全部原始检查点与清理路径，仅把结果映射为一条 REQUIRE 断言。
 
-#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include <cstdio>
@@ -24,12 +26,8 @@ import gb.base.log;
 #include <mutex>
 #include <condition_variable>
 
-#include "network/io/server.h"
-#include "network/io/message_meta.h"
 #include <spdlog/spdlog.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
-#include "network/message_stream/message_header.h"
-#include "network/message_stream/message_stream.h"
 
 using namespace gb;
 

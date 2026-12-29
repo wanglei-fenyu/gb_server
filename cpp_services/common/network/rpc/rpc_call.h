@@ -1,5 +1,7 @@
-﻿#pragma once 
-#include "network/io/session.h"
+﻿#include "gb_base_prelude.h"
+import gb.net.io;
+
+#pragma once 
 #include "rpc_function.hpp"
 #include "network/rpc/function.hpp"
 #include "worker/worker_executor.h"

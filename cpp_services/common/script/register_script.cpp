@@ -2,13 +2,11 @@
 import gb.base.buffer;
 import gb.base.log;
 import gb.base.msgpack;
+import gb.net.io;
+import gb.script.core;
 
-#include "script.h"
 #include "register_script.h"
-#include "network/io/session.h"
 #include "network/manager/network_manager.h"
-#include "script/lua_log_source.h"
-#include "network/io/message_meta.h"
 #include <filesystem>
 #include "network/rpc/register_rpc.h"
 using namespace gb;

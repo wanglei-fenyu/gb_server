@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.script.core;
+
 #pragma once
-#include "script/script.h"
 
 /// 注册 Redis Lua API（在 _lua_() 中调用）。
 ///

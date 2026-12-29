@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
 
 // ============================================================================
 // tests/unit/network/protocol_test.cpp — 协议头校验 / ReadMeta 边界测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/io/message_meta.h"
 
 #include <cstddef>
 #include <memory>

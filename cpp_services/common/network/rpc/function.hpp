@@ -1,14 +1,13 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
+import gb.script.core;
 
 #pragma once
 #include <functional>
 #include <type_traits>
-#include "network/io/session.h"
 #include <sol/sol.hpp>
 #include <lua.hpp>
-#include "script/script.h"
-#include "network/io/message_meta.h"
 #include "network/rpc/rpc_function_help.h"
 #include "network/rpc/register_rpc.h"
 

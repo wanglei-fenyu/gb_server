@@ -1,14 +1,14 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.net.base;
+import gb.net.io;
+import gb.script.core;
 
 #include "register_postgresql.h"
-#include "network/asio_def.h"
 #include "pg_connection.h"          // PgConnection（异步回调 API）
 #include "db_config.h"              // DbConfig
-#include "network/io/process_io_context.h"
 #include "worker/worker_manager.h"
-#include "script/script.h"          // Script（用于 lua_xmove 迁移到主状态）
 #include <map>
 #include <mutex>
 #include <thread>

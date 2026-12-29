@@ -3,10 +3,10 @@ import gb.base.ctrl;
 import gb.base.define;
 import gb.base.log;
 import gb.base.misc;
+import gb.net.io;
 
 #include "app.h"
 #include "worker/worker_manager.h"
-#include "network/io/io_service_pool.h"
 #include "network/manager/network_manager.h"
 #include "worker/thread_pool_scheduler.h"
 #include <thread>

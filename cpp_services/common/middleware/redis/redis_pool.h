@@ -1,8 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
+import gb.net.base;
 
 #pragma once
-#include "network/asio_def.h"
 #include "redis_config.h"
 #include "redis_connection.h"
 #include <memory>

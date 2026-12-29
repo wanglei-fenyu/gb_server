@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
 
 // ============================================================================
 // tests/microbench/protocol_bench.cpp — 协议层微基准
@@ -7,7 +8,6 @@ import gb.base.buffer;
 #include "common/test_common.h"
 #include "common/bench_util.h"
 
-#include "network/io/message_meta.h"
 
 #include <memory>
 #include <string>

@@ -164,6 +164,24 @@ common 侧 10 个库 + 1 个 proto 生成库：
 - 另外两处必要调整：`misc.cppm` 中导出在全局命名空间的 `namespace MD5` 改为 `gb::md5`（避免与 OpenSSL `MD5` 符号冲突，仅 8 个调用点改名）；`buffer.cppm` 删除从未有实现、也无人使用的 `SnappyOutputStream` 声明（导出类 vtable 触发 LNK2001，原 include 模式因未 odr-use 而未暴露）。
 - 与 §3.3 的差异：`metrics` 与 `trace` 保持两个模块（trace 被 log.net/misc/worker 广泛使用，合并会拉大依赖）；`config`（`ConfigLoader`/`ConfigValue`）单独成模块，与 `misc` 分离；`define.cppm` 的 GMF 仍保留平台头，但不再定义函数式宏。
 - 验证（Windows MSVC 19.52 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出挂起/0xC0000374 仍为 S1 记录的既有 Windows 问题）；4 个 server `--help`/`-h` 退出码均为 1；`gb_base` 内已无第一方 `#include`；Clang/Linux 端待验证。
+**S5 实际落点**（`gb_net` 4 个模块 + `gb_script` 1 个模块）：
+
+- `gb_net` 拆成 4 个模块（较 §3.3 多一个 `gb.net.base`，用于打破 stream↔io 相互引用并承载 asio 适配层）：
+  - `gb.net.base` ← `network/asio_def.h`、`misc/endpoint_help.h/.cpp`（`Asio`/`ec` 命名空间别名与 `IoService`/`Socket`/`Endpoint` 等别名，只依赖 gb.base.define）。
+  - `gb.net.stream` ← `network/message_stream/**`（`message_header.h`、`flow_controller`、`byte_stream`、`message_stream`、`transport/{itransport,tcp,ssl,kcp}`，共 6 个实现单元），import `gb.net.base`。
+  - `gb.net.io` ← `network/io/{message_meta,buffer_pack,io_service_pool,process_io_context,timer_worker,session,handle_interface,listener,kcp_listener,server,client}`（8 个实现单元），import `gb.net.base`、`gb.net.stream`。
+  - `gb.net.http` ← `network/http/{status_code,utility,crypto,json_response,server_http,server_https}`（头文件模板库，无实现单元），import `gb.net.base`。
+  - `network/http/client_http.hpp`、`client_https.hpp`、`http_coro.h` 因协程辅助 `http_coro.h` 依赖 `WorkerExecutor`（runtime 层），S5 保留为过渡头（S7 归 `gb.runtime.http`）；`register_http.h/.cpp` 仍属 runtime，仅把 `server_http.hpp` 包含改为 `import gb.net.http`。
+- `gb_script` 合并为 1 个模块 `gb.script.core` ← `script/{script,lua_sandbox,lua_log_source,lua_pb_parse}`（4 个实现单元，接口单元 `script/script.cppm`，import `gb.base.buffer`）。§3.3 的 `gb.script.reload` 未在 S5 建立：`script/lua_reload.*` 在 S3 已归 `gb_runtime` 目标，随 S7 runtime 模块化处理；`script/register_script.*` 仍属 assembly/runtime。
+- 实现方式与 S4 一致：模块接口单元 GMF 只放该模块头文件显式包含的标准库/第三方头；实现单元 GMF 先 `#include "gb_base_prelude.h"` 再保留原 `#include`，接口单元**不**包含 prelude。消费方 116 个文件改为 `import gb.net.*` / `gb.script.core`（共 141 处 import），30 个旧头删除，`gb_net`/`gb_script` 内不再有第一方 `#include`。
+- **MSVC 19.52 新增约束**（实测）：
+  - `google/protobuf/message.h` 放进**接口单元** GMF 时，即使模块体为空也会触发 C1001 内部编译器错误。因此 `gb.net.io` 与 `gb.script.core` 接口改为导出前置声明 `export namespace google::protobuf { class Message; }`，完整头在实现单元与消费方 TU 中文本包含（`gb_base_prelude.h` 已包含 `message.h` 与 `zero_copy_stream_impl.h`，prelude 也会在接口 GMF 中引发同一 C1001，故接口 GMF 不引 prelude）。
+  - Windows 头会把 `GetMessage`/`SendMessage` 定义成宏，与 protobuf `Reflection::GetMessage` 及测试函数重名；prelude 在 `Windows.h` 之后统一 `#undef GetMessage` / `#undef SendMessage`。
+  - 文本头不会跨模块传递：`gb.net.stream`/`gb.net.io` 在自身 GMF 显式包含 `<asio.hpp>`/`<asio/ssl.hpp>`/`<asio/steady_timer.hpp>`（原经 `asio_def.h` 传递）。
+  - `<glaze/glaze.hpp>` 未放入 prelude（体积考虑）；`json_response_test.cpp` 直接使用 `glz::read_json`，把 glaze 包含放在 `import gb.net.http` 之前。
+- 其他必要调整：`message_header.h` 的 `#define MESSAGE_HEAD_MAGIC` 改为导出常量 `gb::MESSAGE_HEAD_MAGIC`（仓库内无外部使用）；`gb_mw_mongodb` 链接补充 `gb_net`（`mongo_manager.cpp` 通过 `import gb.net.base` 使用 asio）。
+- 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出码受 S1 记录的 Windows 既有不稳定问题影响：runner 偶发 0xC0000374，直跑 3 次中 2 次 rc=0，用例全过）；4 个 server `--help`/`-h` 退出码均为 1；被删除旧头无残留 include；Clang/Linux 端待验证。
+
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：

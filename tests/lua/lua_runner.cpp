@@ -1,17 +1,16 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.misc;
+import gb.net.io;
+import gb.script.core;
 
 #include "lua/lua_runner.h"
 
-#include "network/io/process_io_context.h"
 #include "middleware/etcd/etcd_manager.h"
 #include "middleware/nats/nats_manager.h"
 #include "middleware/postgres/register_postgresql.h"
 #include "middleware/redis/register_redis.h"
 #include "network/http/register_http.h"
-#include "script/script.h"
-#include "script/lua_sandbox.h"
 #include "worker/worker.h"
 #include "worker/worker_manager.h"
 

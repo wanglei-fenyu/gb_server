@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.script.core;
+
 // ============================================================================
 // tests/unit/script/lua_sandbox_reload_test.cpp — Lua 沙箱与热重载预检测试
 //
@@ -10,7 +13,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "script/lua_sandbox.h"
 #include "script/lua_reload.h"
 
 #include <sol/sol.hpp>

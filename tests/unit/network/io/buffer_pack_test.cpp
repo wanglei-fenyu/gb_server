@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 // ============================================================================
 // tests/unit/network/io/buffer_pack_test.cpp — PackBuffer 各分支
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/io/buffer_pack.hpp"
 #include "cpp_services/protobuf/msg.pb.h"
 
 #include <string>

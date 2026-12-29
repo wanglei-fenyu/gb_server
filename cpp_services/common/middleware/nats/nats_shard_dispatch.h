@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // common/middleware/nats/nats_shard_dispatch.h — NATS 分片订阅的分发骨架
@@ -17,7 +20,6 @@
 // 由一次性 inbox（OnNatsInboxMsg）直接唤醒发起方，不进 type 表。
 // ============================================================================
 #include "middleware/nats/nats_manager.h"
-#include "network/io/message_meta.h"
 #include "network/router/router.h"
 #include "worker/sharding.h"
 

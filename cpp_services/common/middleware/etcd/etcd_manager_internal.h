@@ -1,10 +1,10 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.metrics;
+import gb.net.base;
 
 // EtcdManager 内部实现共享定义（仅 etcd_manager*.cpp 使用，不对外暴露）。
 #pragma once
-#include "network/asio_def.h"
 #include "middleware/etcd/etcd_manager.h"
 
 

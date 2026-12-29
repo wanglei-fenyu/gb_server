@@ -1,4 +1,6 @@
-#include "script.h"
+#include "gb_base_prelude.h"
+import gb.script.core;
+
 #include "cpp_services/protobuf/msg.pb.h"
 
 void register_proto_msg(std::shared_ptr<Script>& scriptPtr) {

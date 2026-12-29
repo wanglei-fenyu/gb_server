@@ -1,5 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
+import gb.net.base;
+import gb.net.io;
+import gb.net.stream;
 
 #pragma once
 // ============================================================================
@@ -14,9 +17,6 @@ import gb.base.define;
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
-#include "network/asio_def.h"
-#include "network/message_stream/message_header.h"
-#include "network/io/message_meta.h"
 
 #include <atomic>
 #include <chrono>

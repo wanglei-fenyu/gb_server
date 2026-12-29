@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.net.io;
 
 #pragma once
 // ============================================================================
@@ -35,8 +36,6 @@ import gb.base.metrics;
 #include <string>
 #include <vector>
 
-#include "network/io/message_meta.h"
-#include "network/io/session.h"
 #include "scene_shard.h"
 #include "worker/sharding.h"
 

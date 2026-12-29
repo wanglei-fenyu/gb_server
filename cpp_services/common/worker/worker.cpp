@@ -1,10 +1,10 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.misc;
+import gb.script.core;
 
 #include "worker.h"
 #include "script/register_script.h"
-#include "script/lua_sandbox.h"
 #include "script/lua_reload.h"
 #include <algorithm>
 #include <fstream>

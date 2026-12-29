@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.stream;
+
 // ============================================================================
 // tests/unit/network/flow_controller_test.cpp — FlowController 配额与背压暂停测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/message_stream/flow_controller.h"
 
 #include <atomic>
 #include <thread>

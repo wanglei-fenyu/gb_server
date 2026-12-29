@@ -1,11 +1,11 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.net.base;
+import gb.net.io;
 
 #include "game_link_manager.h"
 
-#include "network/asio_def.h"
-#include "network/io/session.h"
 #include "network/manager/network_manager.h"
 
 #include <map>

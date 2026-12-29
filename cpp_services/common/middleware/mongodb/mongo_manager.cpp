@@ -2,10 +2,10 @@
 import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
+import gb.net.base;
 
 #include "middleware/mongodb/mongo_manager.h"
 
-#include "network/asio_def.h"
 
 #include <asio/thread_pool.hpp>
 #include <asio/post.hpp>

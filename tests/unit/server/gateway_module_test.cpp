@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.base;
+
 // ============================================================================
 // tests/unit/server/gateway_module_test.cpp — gateway_server 纯逻辑模块单测
 //
@@ -6,7 +9,6 @@
 //       GameLink 差异计算（game 发现结果 → 链路表增删改）。
 // 时间全部由调用方传入，不启动网络 / NATS / etcd。
 // ============================================================================
-#include "network/asio_def.h"
 #include "common/test_common.h"
 
 #include "game_link_table.h"

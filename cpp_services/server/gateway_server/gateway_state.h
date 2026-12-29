@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.net.io;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/gateway_state.h — gate 的三块纯逻辑状态
@@ -9,7 +12,6 @@
 //
 // 均无时钟/网络依赖：时间由调用方以毫秒传入，便于单测覆盖超时分支。
 // ============================================================================
-#include "network/io/session.h"
 
 #include <cstdint>
 #include <map>

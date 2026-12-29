@@ -1,8 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.timer;
+import gb.script.core;
 
-#include "script/script.h"
 #include "worker/worker_manager.h"
 #include "worker/worker.h"
 

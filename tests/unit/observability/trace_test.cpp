@@ -1,6 +1,8 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.trace;
+import gb.net.base;
+import gb.net.http;
 
 // ============================================================================
 // tests/unit/observability/trace_test.cpp — trace_id 上下文、日志前缀与传播单元测试
@@ -13,10 +15,8 @@ import gb.base.trace;
 //   - 真实回环 HTTP：请求头 X-Trace-Id 归一化、handler 上下文、响应头回写、
 //     缺省自动生成、非法输入忽略；HTTP Client 自动附带当前 trace_id
 // ============================================================================
-#include "network/asio_def.h"
 #include "common/test_common.h"
 
-#include "network/http/server_http.hpp"
 #include "network/http/client_http.hpp"
 
 #include <spdlog/sinks/base_sink.h>

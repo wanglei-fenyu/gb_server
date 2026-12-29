@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.script.core;
+
 // ============================================================================
 // tests/unit/script/lua_log_source_test.cpp — Lua 日志调用点（文件名 + 行号）单元测试
 //
@@ -6,8 +9,6 @@
 // ============================================================================
 #include "common/test_common.h"
 
-#include "script/lua_log_source.h"
-#include "script/lua_sandbox.h"
 
 #include <sol/sol.hpp>
 

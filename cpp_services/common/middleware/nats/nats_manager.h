@@ -1,9 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.misc;
 import gb.base.msgpack;
+import gb.net.io;
 
 #pragma once
-#include "network/io/message_meta.h"
 #include "worker/sharding.h"
 #include <array>
 #include <unordered_map>

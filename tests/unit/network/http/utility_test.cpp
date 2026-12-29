@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.net.http;
+
 // ============================================================================
 // tests/unit/network/http/utility_test.cpp — HTTP 工具（大小写/百分号/查询串/作用域）
 // ============================================================================
 #include "common/test_common.h"
 
-#include "network/http/utility.hpp"
 
 #include <atomic>
 #include <thread>

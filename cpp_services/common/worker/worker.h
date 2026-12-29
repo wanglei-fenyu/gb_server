@@ -3,10 +3,10 @@ import gb.base.define;
 import gb.base.metrics;
 import gb.base.misc;
 import gb.base.timer;
+import gb.script.core;
 
 #pragma once
 #include <functional>
-#include "script/script.h"
 #include <concurrentqueue.h>
 #include <atomic>
 #include <condition_variable>

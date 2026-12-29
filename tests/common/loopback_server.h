@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.buffer;
+import gb.net.io;
 
 #pragma once
 // ============================================================================
@@ -12,9 +13,6 @@ import gb.base.buffer;
 
 #include "common/test_common.h"
 
-#include "network/io/message_meta.h"
-#include "network/io/server.h"
-#include "network/io/session.h"
 
 #include <atomic>
 #include <mutex>

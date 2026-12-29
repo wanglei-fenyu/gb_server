@@ -1,10 +1,10 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
 import gb.base.security;
+import gb.net.http;
 
 #pragma once
 #include "app/server_app.h"
-#include "network/http/server_http.hpp"
 #include "middleware/etcd/service_directory.h"
 #include "middleware/redis/redis_pool.h"
 #include "pg_cluster.h"

@@ -1,5 +1,7 @@
+#include "gb_base_prelude.h"
+import gb.net.base;
+
 #pragma once
-#include "network/asio_def.h"
 // Ported from Simple-Web-Server (https://github.com/eidheim/Simple-Web-Server)
 // MIT License - Copyright (c) 2014-2018 Ole Christian Eidheim
 

@@ -3,10 +3,10 @@ import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.trace;
+import gb.net.base;
 
 // 异步回调 API：供 Lua 桥接使用，IO 线程从不阻塞。
 #include "pg_connection.h"
-#include "network/asio_def.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
 #include <algorithm>

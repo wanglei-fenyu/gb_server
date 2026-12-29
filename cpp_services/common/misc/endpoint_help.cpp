@@ -1,10 +1,9 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.net.base;
+import gb.base.define;
 import gb.base.log.net;
-
-#include "network/asio_def.h"
-#include "endpoint_help.h"
-#include <sstream>
-
 namespace gb
 {
 

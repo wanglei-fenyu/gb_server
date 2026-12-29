@@ -1,10 +1,10 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.misc;
+import gb.net.base;
 
 #pragma once
 #include "worker/worker_executor.h"
-#include "network/asio_def.h"
 #include <async_simple/coro/Lazy.h>
 #include <atomic>
 #include <cstdint>

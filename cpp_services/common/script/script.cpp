@@ -1,9 +1,10 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+#include <google/protobuf/message.h>
+
+module gb.script.core;
+import gb.base.buffer;
 import gb.base.log;
-
-#include "script.h"
-#include "lua_pb_parse.h"
-
 void Script::StackDump()
 {
 	lua_State* L = this->lua_state();
