@@ -109,7 +109,7 @@ func TestLoadFromBasics(t *testing.T) {
 	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":18600" || cfg.Cluster != "win_dev" {
 		t.Errorf("unexpected cfg: %+v", cfg)
 	}
-	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "win_dev-mail-svc" {
+	if cfg.NatsURL != "nats://127.0.0.1:4222" || cfg.NatsQueueGroup != "mail-svc" {
 		t.Errorf("unexpected nats cfg: %+v", cfg)
 	}
 	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {
@@ -174,7 +174,7 @@ func TestDifferentAppTypesDifferentPorts(t *testing.T) {
 	if loginCfg.HTTPAddr != ":18500" || chatCfg.HTTPAddr != ":18700" {
 		t.Errorf("login=%q chat=%q, want :18500 / :18700", loginCfg.HTTPAddr, chatCfg.HTTPAddr)
 	}
-	if loginCfg.NatsQueueGroup != "win_dev-login-svc" || chatCfg.NatsQueueGroup != "win_dev-chat-svc" {
+	if loginCfg.NatsQueueGroup != "login-svc" || chatCfg.NatsQueueGroup != "chat-svc" {
 		t.Errorf("queue groups: login=%q chat=%q", loginCfg.NatsQueueGroup, chatCfg.NatsQueueGroup)
 	}
 }
@@ -331,7 +331,7 @@ func TestEnvOnlyFallback(t *testing.T) {
 	if cfg.AppType != appMail || cfg.ServiceName != "mail" || cfg.HTTPAddr != ":8080" || cfg.Cluster != "default" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.NatsQueueGroup != "default-mail-svc" {
+	if cfg.NatsQueueGroup != "mail-svc" {
 		t.Errorf("unexpected default queue group: %q", cfg.NatsQueueGroup)
 	}
 	if cfg.DBHTTPAddr != "http://127.0.0.1:20100" {

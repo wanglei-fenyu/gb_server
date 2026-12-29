@@ -125,8 +125,8 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 	cfg.DBHTTPAddr = es.Get("GB_LOGIN_DB_HTTP_ADDR", deriveDBHTTPAddr(flat, endpoints, cfg.ServiceID))
 	cfg.ServiceName = es.Get("SVC_NAME", firstNonEmpty(flat["service_types."+strconv.Itoa(appType)+".name"], defaultName))
 	cfg.NatsURL = firstNonEmpty(flat["nats.url"], es.Get("SVC_NATS_URL", "nats://127.0.0.1:4222"))
-	// 队列组默认带集群前缀：<cluster>-<服务名>-svc（与 C++ NatsManager 的 wire 队列一致）
-	cfg.NatsQueueGroup = es.Get("SVC_NATS_QUEUE", cfg.Cluster+"-"+cfg.ServiceName+"-svc")
+	// 队列组默认用逻辑名 <服务名>-svc；natsclient 订阅时统一前置集群名（wire: <cluster>-<服务名>-svc）
+	cfg.NatsQueueGroup = es.Get("SVC_NATS_QUEUE", cfg.ServiceName+"-svc")
 	// 日志段与 C++ 共用 config.yml 的 log:，SVC_* 可覆盖；解析失败交给 Validate 报错。
 	cfg.LogLevel = es.Get("SVC_LOG_LEVEL", firstNonEmpty(flat["log.level"], "info"))
 	// GB_LOG_ROOT 覆盖 log.dir：quick_start 等编排脚本用它把各套实例的日志
@@ -173,8 +173,8 @@ func loadFromEnvOnly(appType int, defaultName string) (Config, error) {
 		HTTPAddr:    es.Get("SVC_HTTP_ADDR", ":8080"),
 		DBHTTPAddr:  es.Get("GB_LOGIN_DB_HTTP_ADDR", "http://127.0.0.1:20100"),
 		NatsURL:     es.Get("SVC_NATS_URL", "nats://127.0.0.1:4222"),
-		// 队列组默认带集群前缀（与 C++ NatsManager 的 wire 队列一致）
-		NatsQueueGroup:  es.Get("SVC_NATS_QUEUE", cluster+"-"+name+"-svc"),
+		// 队列组默认逻辑名 <服务名>-svc，由 natsclient 前置集群名
+		NatsQueueGroup:  es.Get("SVC_NATS_QUEUE", name+"-svc"),
 		RequestTimeout:  durationFrom(es, "SVC_REQUEST_TIMEOUT", 2*time.Second),
 		ShutdownTimeout: durationFrom(es, "SVC_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        es.Get("SVC_LOG_LEVEL", "info"),

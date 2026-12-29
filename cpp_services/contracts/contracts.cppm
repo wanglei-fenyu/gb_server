@@ -211,7 +211,7 @@ private:
 // 订阅自己的 <svc>.*.<id>，不带队列组。不能用一条 <svc>.<action>.* 的
 // 队列订阅同时承担两种语义，否则定向消息会被队列组随机分走，或出现
 // 「队列组 + 专属订阅各收一份」的重复处理。
-// 队列名逻辑值为 <svc>-svc，wire 值为 <cluster>-<svc>-svc（Go SVC_NATS_QUEUE 默认值与之一致）。
+// 队列名逻辑值为 <svc>-svc（Go SVC_NATS_QUEUE 默认值同），wire 值为 <cluster>-<svc>-svc。
 // 保留词 broadcast / group / all 不得出现在服务名或动作/主题的任意一段；
 // 动作/主题任一段都不允许是纯数字，以免与组号、实例号段位混淆。
 // 发布端永远发具体 subject；通配符 * / > 仅允许出现在订阅端：
