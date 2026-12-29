@@ -1,7 +1,7 @@
 ﻿#include "game_tcp_handlers.h"
 
 #include "game_protocol.h"
-#include "protobuf/msg.pb.h"
+#include "cpp_services/protobuf/msg.pb.h"
 
 #include "log/log.h"
 #include "network/manager/network_manager.h"

@@ -9,8 +9,9 @@ case "$(uname -s)" in
     *)                    PROTOC="../../tools/protoc" ;;
 esac
 
-# 生成 C++ 代码到 ../../protobuf/ 目录
-"$PROTOC" --proto_path=. --cpp_out=../../protobuf/ $SRC_PROTO
+# 生成 C++ 代码到 ../../cpp_services/protobuf/ 目录
+mkdir -p ../../cpp_services/protobuf
+"$PROTOC" --proto_path=. --cpp_out=../../cpp_services/protobuf/ $SRC_PROTO
 
 # 生成 Go 代码到 ../../go_services/protobuf/ 目录（protoc-gen-go 按需编译，不入库）
 bash ./proto_go.sh

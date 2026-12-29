@@ -105,5 +105,5 @@ curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
 
 ## 构建约定
 
-所有可执行文件都会收集 `common/` 下**全部**源文件 + `protobuf/` 生成代码 + 自身目录源码，
+所有可执行文件都会收集 `common/` 下**全部**源文件 + `cpp_services/protobuf/` 生成代码 + 自身目录源码，
 新增 `.cpp` 后重跑一次 cmake 让 glob 生效即可，不存在"按文件选择编译"。见 [构建配置](../../cmake/README.md)。

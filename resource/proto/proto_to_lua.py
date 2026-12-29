@@ -204,7 +204,7 @@ def main():
     with open(output_file, 'w') as f:
         f.write('#include "script.h"\n')
         for head_file in header_files:
-            f.write(f'#include "protobuf/{head_file}"\n')
+            f.write(f'#include "cpp_services/protobuf/{head_file}"\n')
         f.write('\nvoid register_proto_msg(std::shared_ptr<Script>& scriptPtr) {\n')
         for line in sol2_code:
             f.write(line)

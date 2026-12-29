@@ -47,7 +47,7 @@ cmake --build --preset conan-debug --parallel
 
 1. include `cmake/base.cmake` 与 `cmake/def.cmake`；
 2. `collectAllSrcFiles` 收集 `cpp_services/common/` 下**全部** `.h/.cpp`；
-3. `collectAllSrcFiles` 收集 `protobuf/` 生成代码；
+3. `collectAllSrcFiles` 收集 `cpp_services/protobuf/` 生成代码；
 4. `collectSrcFiles` + `collectHeadFiles` 收集目标自身目录；
 5. `conan_link_libraries(target)`；
 6. `copy_dlls_to_target(target)`（Windows 拷 DLL）。

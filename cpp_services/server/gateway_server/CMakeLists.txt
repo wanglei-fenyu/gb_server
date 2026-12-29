@@ -22,7 +22,7 @@ collectSrcFiles(ALL_SRC ALL_FILE)
 collectAllSrcFiles(ALL_INC_SRC ALL_FILE)
 
 # ========== 收集 protobuf 生成代码 ==========
-set(PROTOBUF_DIR ${CMAKE_SOURCE_DIR}/protobuf)
+set(PROTOBUF_DIR ${CMAKE_SOURCE_DIR}/cpp_services/protobuf)
 set(PROT_FILE ${PROTOBUF_DIR})
 collectHeadFiles(PROT_INC PROT_FILE)
 collectSrcFiles(PROT_SRC PROT_FILE)

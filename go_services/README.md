@@ -119,5 +119,5 @@ C++ 做游戏玩法与转发，Go 做外部业务与渠道集成；两边只通�
 ## 相关文档
 
 - [使用手册 USAGE.md](USAGE.md)：参数、配置项、日志/指标、排障、自测机器人
-- [go protobuf 生成物](protobuf/README.md)、[C++ protobuf](../protobuf/README.md)
+- [go protobuf 生成物](protobuf/README.md)、[C++ protobuf](../cpp_services/protobuf/README.md)
 - [部署指南](../docs/DEPLOY_GUIDE.md)、[监控配置](../deploy/prometheus/README.md)、[配置说明](../resource/config/README.md)

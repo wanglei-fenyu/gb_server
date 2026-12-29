@@ -59,7 +59,7 @@ start_process.bat -s scene -t Debug
 Every executable (test or server) follows the same pattern:
 1. Include `cmake/base.cmake` and `cmake/def.cmake`
 2. `collectAllSrcFiles` from `cpp_services/common/` (glob ALL .h/.cpp)
-3. `collectAllSrcFiles` from `protobuf/` (generated code)
+3. `collectAllSrcFiles` from `cpp_services/protobuf/` (generated code)
 4. `collectSrcFiles` + `collectHeadFiles` from the target's own dir
 5. `conan_link_libraries(target)` — links via the macro in `def.cmake`
 6. `copy_dlls_to_target(target)` — copies DLLs on Windows
@@ -95,7 +95,7 @@ cpp_services/server/scene_server/main.cpp  ← scene server (SceneApp extends Se
        │    ├─ RPC system (msgpack + protobuf + coroutine via async_simple)
        │    ├─ ThreadLocalRpcContext (per-thread RPC pending map)
        │    └─ IoServicePool → N io_service threads
-       ├─ Protobuf (protobuf/)  ← generated .pb.h/.pb.cc from resource/proto/*.proto
+       ├─ Protobuf (cpp_services/protobuf/)  ← generated .pb.h/.pb.cc from resource/proto/*.proto
        ├─ Lua scripting (entry: script/server/<service>/main.lua; Main Worker entry: script/common/main_worker.lua via lua.main_entry, cpp_services/common/script/)
         ├─ Middleware modules (cpp_services/common/middleware/redis/, cpp_services/common/middleware/postgres/, cpp_services/common/middleware/nats/, cpp_services/common/middleware/etcd/)
         ├─ HTTP client/server (cpp_services/common/network/http/)
@@ -322,7 +322,7 @@ script/               — Lua business scripts (top level, moved from resource/s
   debug/start_debug.lua   — LuaPanda debugger starter (127.0.0.1:8828, debug mode only)
   debug/LuaPanda.lua      — LuaPanda debugger
 
-protobuf/             — **NEW at root**: generated .pb.h/.pb.cc output directory
+cpp_services/protobuf/ — generated .pb.h/.pb.cc output directory (mirrors go_services/protobuf/)
 build/                — Build output (gitignored)
 3rd/                  — 3rd-party bootstrap (packages.json, setup scripts)
 ```
@@ -361,10 +361,10 @@ The current `src/` layout has been restructured from an older layout:
 
 ```bash
 cd resource/proto
-proto.bat   # generates descriptors.pb + ../../protobuf/*.pb.h/.pb.cc
+proto.bat   # generates C++ output: ../../cpp_services/protobuf/*.pb.h/.pb.cc
 ```
 
-The bat file calls `tools/protoc.exe` twice: once for descriptor set, once for C++ output into the root `protobuf/` directory.
+The bat file calls `tools/protoc.exe` to write C++ output into `cpp_services/protobuf/`, then calls `proto_go.bat` for Go output into `go_services/protobuf/`.
 
 Also available:
 - `resource/proto/proto_to_sol.py` — Python codegen for sol2 bindings from .proto

@@ -921,7 +921,7 @@ lua:
 
 - `cpp_services/common/script/lua_pb_parse.h/.cpp` — protobuf 消息与 Lua table 互转；
 - `register_proto_msg.cpp` — 由 `resource/proto/proto_to_sol.py` 生成的 sol2 绑定（`create_msg` 取 `_G[proto_name]`）；
-- 协议代码生成：`resource/proto/proto.sh`（protoc 生成 descriptors.pb + `protobuf/*.pb.h/.pb.cc`）→ `proto_to_sol.py` 生成 Lua 绑定 → `register_proto_msg.cpp`。
+- 协议代码生成：`resource/proto/proto.sh`（protoc 生成 `cpp_services/protobuf/*.pb.h/.pb.cc`）→ `proto_to_lua.py` 生成 Lua 绑定 → `register_proto_msg.cpp`。
 
 ---
 

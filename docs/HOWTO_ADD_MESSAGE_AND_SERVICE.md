@@ -107,7 +107,7 @@ resource\proto\proto.bat
 bash resource/proto/proto.sh
 ```
 
-**千万不要手改 `protobuf/` 和 `go_services/protobuf/` 里的文件**，那些都是机器生成的，下次生成会被覆盖。
+**千万不要手改 `cpp_services/protobuf/` 和 `go_services/protobuf/` 里的文件**，那些都是机器生成的，下次生成会被覆盖。
 
 **第 5 步：接收方注册处理函数**
 
@@ -357,7 +357,7 @@ python tools/quick_start.py start -b
 1. **编号改了含义或复用老编号**：绝对不行。老客户端/老进程发来的旧编号会被新代码当新业务执行，而且 C++ 和 Go 混跑时更难查。废弃就标 `deprecated: true`。
 2. **只改了账本，忘了改 C++ 枚举或 Go 常量**：两边数字对不上，请求发出去没人认。加完消息把三处对着看一眼。
 3. **同一段位的路由字段写得不一样**：启动直接报「同段位路由字段不一致」。要换传输或主题，整段一起换。
-4. **改了 proto 没重新生成**：`protobuf/` 是生成物，手改没用，而且改动会被覆盖。
+4. **改了 proto 没重新生成**：`cpp_services/protobuf/` 是生成物，手改没用，而且改动会被覆盖。
 5. **新增主题但没改 `tests/fixtures/nats_subjects.yml`**：C++ 和 Go 的 subject 单测会各写各的，联调时才发现拼出来的主题不一样。
 6. **C++ 和 Go 新旧版本混跑**：协议变更后必须全量重编、一起重启。只重启一边，另一边还按老主题/老编号收发，会莫名其妙超时。
 7. **APP_TYPE 复用老号**：端口段会撞车，而且 etcd 注册、监控标签都会串。永远往后排新号。

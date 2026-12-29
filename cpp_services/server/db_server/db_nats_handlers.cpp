@@ -1,6 +1,6 @@
 #include "db_nats_handlers.h"
 
-#include "protobuf/msg.pb.h"
+#include "cpp_services/protobuf/msg.pb.h"
 
 #include "log/log.h"
 #include "middleware/nats/nats_manager.h"

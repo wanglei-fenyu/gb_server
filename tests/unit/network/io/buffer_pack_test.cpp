@@ -4,7 +4,7 @@
 #include "common/test_common.h"
 
 #include "network/io/buffer_pack.hpp"
-#include "protobuf/msg.pb.h"
+#include "cpp_services/protobuf/msg.pb.h"
 
 #include <string>
 #include <tuple>
@@ -57,7 +57,7 @@ TEST_CASE("buffer_pack: ReadBufferPtr 直接透传", "[unit][bufferpack]")
 
 TEST_CASE("buffer_pack: protobuf Message 序列化分支", "[unit][bufferpack]")
 {
-    // 生成的消息类型见 protobuf/msg.pb.h；用最小可用消息覆盖 Message 分支
+    // 生成的消息类型见 cpp_services/protobuf/msg.pb.h；用最小可用消息覆盖 Message 分支
     TestMsg msg;
     msg.set_msg("packed");
     msg.set_index(123);

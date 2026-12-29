@@ -1,6 +1,6 @@
 # Go protobuf 生成代码（go_services/protobuf）
 
-一句话：**由 `res/proto/*.proto` 生成的 Go 代码**，与 C++ 侧的 `protobuf/` 目录对应，
+一句话：**由 `resource/proto/*.proto` 生成的 Go 代码**，与 C++ 侧的 `cpp_services/protobuf/` 目录对应，
 不要手动改这个目录里的文件。
 
 ## 目录里有什么
@@ -17,7 +17,7 @@ Go 侧 import 路径为 `gbserver/go_services/protobuf`（包名 `msgpb`）。
 改了 `res/proto/` 下的 `.proto` 后，在项目根执行任一入口：
 
 ```bash
-# 推荐：一次生成 C++（protobuf/）与 Go（go_services/protobuf/）
+# 推荐：一次生成 C++（cpp_services/protobuf/）与 Go（go_services/protobuf/）
 cd res/proto && ./proto.sh          # Windows: proto.bat
 
 # 只生成 Go
@@ -33,7 +33,7 @@ cd res/proto && ./proto_go.sh       # Windows: proto_go.bat
 
 ## 需要注意
 
-- Go 生成物**不参与 C++ CMake 构建**：C++ 的 `protobuf/*.pb.{h,cc}` 由
+- Go 生成物**不参与 C++ CMake 构建**：C++ 的 `cpp_services/protobuf/*.pb.{h,cc}` 由
   `collectAllSrcFiles` 编进每个可执行目标，Go 侧由 `go_services/go.mod` 管理，二者互不影响。
 - 协议里还有一层 **30 字节 `Meta`**（C++ `cpp_services/common/network/io/message_meta.h`，`#pragma pack(1)`；
   Go `internal/common/protocol`），那是框架自己的线协议头，和 protobuf 消息体是两回事。
@@ -43,5 +43,5 @@ cd res/proto && ./proto_go.sh       # Windows: proto_go.bat
 
 ## 相关文档
 
-- [C++ protobuf 生成代码](../../protobuf/README.md)、[工具目录](../../tools/README.md)
+- [C++ protobuf 生成代码](../../cpp_services/protobuf/README.md)、[工具目录](../../tools/README.md)
 - [Go 服务架构](../README.md)、[Go 服务使用手册](../USAGE.md)

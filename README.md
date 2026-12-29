@@ -143,7 +143,7 @@ docker compose -f deploy/grafana/docker-compose.yml up -d   # 浏览器打开 ht
 | `go_services/` | Go 服务：`login` / `mail` / `chat`，公共层在 `internal/common` |
 | `script/` | Lua 业务脚本 |
 | `resource/` | 配置（`config.yml`、`.env.example`）、协议 `.proto`、证书等资源 |
-| `protobuf/` | 由 `resource/proto/*.proto` 生成的 C++ 代码（别手改） |
+| `cpp_services/protobuf/` | 由 `resource/proto/*.proto` 生成的 C++ 代码（别手改） |
 | `deploy/` | 监控：Prometheus 抓取/告警、Grafana 数据源与看板、上线清单 |
 | `tests/` | C++ 单测与基准、Lua 单测与集成测试 |
 | `tools/` | 工具脚本：`init_env`、`quick_start`、`gen_deploy`、`check_health`、启服面板、证书/协议生成 |

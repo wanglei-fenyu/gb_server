@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-// protobuf 生成类位于全局命名空间（见 protobuf/msg.pb.h），此处只做前向声明，
+// protobuf 生成类位于全局命名空间（见 cpp_services/protobuf/msg.pb.h），此处只做前向声明，
 // 避免把重型生成头扩散到所有 include 方；实现文件与单测自行包含。
 class PlayerLoginReq;
 class PlayerLoginResp;

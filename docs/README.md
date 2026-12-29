@@ -28,7 +28,7 @@
 | 跑「注册→登录→网关→game」全链路自测 | [Go 使用手册·全链路自测](../go_services/USAGE.md)、根 `start_robot.sh` / `start_robot.bat` |
 | 查日志、链路 id、指标含义 | [可观测模块](../cpp_services/common/observability/README.md) |
 | 认证、登录、会话、限流 | [安全模块](../cpp_services/common/security/README.md) |
-| 加协议字段 / 重生成 protobuf | [protobuf 说明](../protobuf/README.md)、[Go protobuf](../go_services/protobuf/README.md)、[工具说明](../tools/README.md) |
+| 加协议字段 / 重生成 protobuf | [protobuf 说明](../cpp_services/protobuf/README.md)、[Go protobuf](../go_services/protobuf/README.md)、[工具说明](../tools/README.md) |
 | 生成开发证书 | [resource/ssl 说明](../resource/ssl/README.md)、`tools/gen_dev_certs.sh` |
 | 检查模块依赖方向 | `python tools/check_deps.py`，见 [工具说明](../tools/README.md) |
 | 生成一套多实例部署目录 | [工具说明 · gen_deploy](../tools/README.md) |
@@ -70,7 +70,7 @@
 | `tests` | [测试手册](../tests/README.md) | 测试套件、按模块找用例、怎么跑 |
 | `tools` | [工具说明](../tools/README.md) | 启停/巡检/生成/证书等脚本 |
 | `cmake` / `profiles` | [构建脚本](../cmake/README.md)、[Conan profiles](../profiles/README.md) | 构建目标套路、编译器 profile |
-| `protobuf` | [protobuf 说明](../protobuf/README.md) | 生成代码方式、DLL 宏 |
+| `protobuf`（C++） | [protobuf 说明](../cpp_services/protobuf/README.md) | 生成代码方式、DLL 宏 |
 | `docs/operations` | [运维手册](operations/README.md) | 启动前置、端口表、配置、发布回滚、排障 |
 
 ---
