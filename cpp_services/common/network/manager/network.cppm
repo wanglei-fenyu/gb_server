@@ -4,6 +4,7 @@
 // ============================================================================
 module;
 #include <cstddef>
+#include <source_location>
 #include <map>
 #include <string_view>
 #include <asio.hpp>
