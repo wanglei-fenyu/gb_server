@@ -1,0 +1,129 @@
+# 能力基线（C++20 Modules 迁移前）
+
+> 分支：`feat/cxx20-modules`，基线提交：`8cd97f4`（原 `main`）。
+> 对应计划：[MIGRATION_PLAN.md](MIGRATION_PLAN.md)。
+> 本文记录“改造前已经存在的能力”和“改造后必须仍然存在的能力”。每个阶段提交后在第 7 节追加验证记录；改造不得降低本文第 4、5 节的任何一项。
+
+## 1. 构建入口与工具链
+
+| 项 | 基线值 | 位置/说明 |
+|---|---|---|
+| 最低 CMake | 4.2 | `CMakeLists.txt:1` |
+| C++ 标准 | C++23（不允许编译器扩展） | `cmake/def.cmake:5-6` |
+| 主验证工具链 | Clang 22 + Ninja（Linux）、MSVC 19.5 / VS2026 + Ninja（Windows） | `profiles/clang_debug_pr`、`profiles/msvc_debug_pr` |
+| 参考工具链 | GCC 16（Linux） | `profiles/gcc_debug_pr` 当前未设置 Ninja，模块化前需补 `tools.cmake.cmaketoolchain:generator=Ninja`，仅作参考不作门禁 |
+| Linux 构建入口 | `./build.sh [venv] [rebuild]` 或 `conan install . -pr=profiles/clang_debug_pr --build=missing` + `cmake --preset conan-debug` + `cmake --build --preset conan-debug --parallel` | `build.sh`、`AGENTS.md` |
+| Windows 构建入口 | `conan install . -pr=profiles/msvc_debug_pr --build=missing` + 同上 preset 命令 | `AGENTS.md` |
+| 产物目录 | `build/<config>/<config>/bin/<二进制名>`；库目录 `build/<config>/<config>/lib` | 根 `CMakeLists.txt:92-94` |
+| 现有构建目标 | 可执行文件 5 个：`db_server`、`game_server`、`gateway_server`、`scene_server`、`gb_tests`；第一方库 target 为 0（仅 `tools/luasocket` 的 C 共享库） | 根 `CMakeLists.txt:100-106`、`cpp_services/server/*/CMakeLists.txt`、`tests/CMakeLists.txt` |
+| 现有编译方式 | 5 个可执行文件各自 `collectAllSrcFiles` 全量编译 `cpp_services/common` 与 `cpp_services/protobuf` | 各 server `CMakeLists.txt:15-47`；`tests/CMakeLists.txt:35-82` |
+| 测试运行入口 | `python tests/scripts/run_tests.py [all|unit|microbench|macrobench|lua-unit|lua-integration]`（支持多套件、`--bin`、`--extra`） | `tests/scripts/run_tests.py` |
+| 测试产物定位 | 自动查找 `build/Debug/Debug/bin/gb_tests[.exe]` 与 `build/Release/Release/bin/gb_tests[.exe]` | `tests/scripts/run_tests.py:32-37` |
+
+## 2. 源码与测试静态清点（基线提交 `8cd97f4`）
+
+| 项 | 数量 | 统计口径 |
+|---|---|---|
+| `cpp_services/common` 文件 | 257（其中 `.cpp` 113、`.h/.hpp` 144） | `find cpp_services/common -name '*.h' -o -name '*.hpp' -o -name '*.cpp'` |
+| `cpp_services/server` 文件 | 75（4 个服务目录合计，含 `main.cpp`） | 同上规则 |
+| `tests/` 下 `.cpp` 文件 | 84 | `find tests -name '*.cpp'` |
+| `tests/unit` 中 `TEST_CASE(` 定义 | 450（其中单行带 `[unit]` 标签 438） | 静态 grep，正式基线以 `gb_tests --list-tests` 为准 |
+| `tests/microbench` | 3 个文件、6 个 `TEST_CASE` | 静态 grep |
+| `tests/macrobench` | 1 个文件、3 个 `TEST_CASE` | 静态 grep |
+| `tests/lua/unit` Lua 脚本 | 7 | `find tests/lua/unit -name '*.lua'` |
+| `tests/lua/integration` Lua 脚本 | 5 | `find tests/lua/integration -name '*.lua'` |
+| 测试套件标签 | `[unit]`、`[microbench]`、`[macrobench]`、`[lua-unit]`、`[lua-integration]` | `tests/README.md` |
+
+> 静态统计只用作防倒退参考；首次在 Linux 跑起 `gb_tests --list-tests` 与五套用例后，把实际数字补进第 6 节。
+
+## 3. 当前功能面（按子系统）
+
+- **基础层**：平台/宏定义（`common/define`）、日志与配置（`common/log`）、加密/口令/token/限流（`common/security`）、缓冲与压缩（`common/buffer`：LZ4/Gzip）、msgpack 编解码（`common/msgpack`）、定时器（`common/timer`）、关停与信号（`common/ctrl`）、配置与资源路径（`common/misc`：`config_value`/`config_loader`/`runtime_config`/`res_path`/`env_file`/`snowflake`/`nats_subject` 等）。
+- **网络层**：消息流/分包与 4 种传输（`network/message_stream/transport`：tcp/ssl/kcp + itransport）、会话/服务器/客户端/监听（`network/io`）、HTTP 服务/客户端/HTTPS/JSON 响应（`network/http`）、网络管理、RPC（`network/rpc`）、路由与路由表（`network/router`）。
+- **脚本层**：Lua 执行、沙箱、日志源、热重载、proto 解析（`common/script`）。
+- **中间件**：Redis、PostgreSQL、NATS、ETCD、MongoDB 的连接/池/命令/配置/服务发现（`common/middleware/*`）及对应 Lua 绑定与 `register_*` 装配。
+- **运行时**：Worker/分片/线程池（`common/worker`）、`App`/`ServerApp` 生命周期与 CLI（`common/app`）、IO 服务池（`network/io/io_service_pool`）、可观测性（`observability`：metrics/trace、admin HTTP `/healthz` `/metrics` `/version` `/admin/lua/reload`）。
+- **服务实现**：
+  - `db_server`：注册/登录/会话/登出等 HTTP 接口（`/api/register`、`/api/login`、`/api/session/verify`、`/api/logout`），`gb.db.req` 等 NATS 接口，PostgreSQL 账号数据、Redis 路由/场景位置，多库集群与 migration，玩家选址（组环 + 负载权重）。
+  - `game_server`：分片玩家状态、登录链路（Go login → NATS → 分片 → `gb.db.req` 读写玩家/路由 → gateway 选择）、TCP 专线、负载上报。
+  - `gateway_server`：客户端接入、路由转发、gateway 状态、game 发现与连接管理。
+  - `scene_server`：场景分片、片归属表与场景内玩家管理。
+
+## 4. 必须保持的外部能力契约
+
+改造只允许改变 C++ 内部的组织方式，下列对外能力不得退化：
+
+| 能力 | 基线内容 | 验证方式 |
+|---|---|---|
+| 二进制与输出路径 | 5 个产物名称及 `build/<Config>/<Config>/bin` 路径不变；`gb_tests` 仍能被 `run_tests.py` 默认路径找到 | 构建后检查产物；跑 `run_tests.py unit` |
+| 启动方式与脚本 | `start_all.sh/.bat`、`start_process.sh/.bat`、`quick_start.sh/.bat`、`stop_all.sh/.bat`、`server_panel.sh/.bat`、`build.sh/.bat` 的用法不变 | 启动脚本冒烟；对照 `docs/SCRIPTS.md` |
+| 服务 CLI | `-t/--type`、`-r/--resource`、`-i/--instance`、`-g/--group`、`-w/--weight`、`-e/--env` 语义与校验规则不变 | `cpp_services/common/app/server_app.cpp:169-176`；直接运行各 server 验证 |
+| 端口与配置 | `port = port_bases[类型] + APP_TYPE * port_stride + (instance - 1)`；`resource/config/config.yml` 字段与 `.env` 键不删不改名；端口冲突检查保留 | `docs/SCRIPTS.md`、`resource/config/config.yml`、启动冒烟 |
+| 日志 | `LOG_*` 级别、日志目录 `logs/<服务名>/`、trace 前缀与调用位置、`GB_TEST_LOG_LEVEL` 行为不退化 | 日志相关单测、`tests/lua/unit/log_test.lua`、启动后人工核对一条日志 |
+| Admin HTTP | `/healthz`、`/metrics`、`/version`、`/admin/lua/reload` 路径、方法、返回结构和鉴权行为不变 | `cpp_services/common/observability/admin_server.cpp:463-482`；`tests/unit/observability/*`；admin 冒烟 |
+| 业务 HTTP（db） | `POST /api/register`、`/api/login`、`/api/session/verify`、`/api/logout`，以及 JSON 响应格式不变 | `cpp_services/server/db_server/CMakeLists.txt:13-14`、`auth_service.*`、`tests/lua/unit` 与 db 冒烟 |
+| NATS 接口 | 各服务 subject 命名、队列组、请求/应答与推送语义不变 | `docs/NATS_ROUTING.md`、`tests/lua/integration/nats_test.lua`、`tests/unit/middleware/nats_shard_dispatch_test.cpp` |
+| ETCD 服务发现 | 键路径与注册/租约/监听行为不变（如 `/gb/groups/<组号>/<服务>/<实例号>`、`/gb/services/scene/` 等） | `docs/SCRIPTS.md`、`tests/lua/integration/etcd_test.lua`、`tests/unit/middleware/service_registry_test.cpp`、`service_directory_test.cpp` |
+| Lua 绑定 | redis/postgres/nats/etcd/mongodb/http/timer/script/proto 的绑定函数、参数与回调约定不变；沙箱与热重载能力不变 | `tests/lua/unit/**`、`tests/lua/integration/**`、`tests/unit/script/*` |
+| 消息编号与路由 | `resource/config/message_ids.yml` 加载、校验与 `MessageCatalog` 报错行为不变；消息路由/分片结果不变 | `tests/unit/network/router/message_type_test.cpp`、`message_catalog_test.cpp`、`route_test.cpp`、`route_table_test.cpp` |
+| 消息流与协议 | 帧头校验、分片重组、流控、编解码往返语义不变 | `tests/unit/network/protocol_test.cpp`、`framing_test.cpp`、`flow_controller_test.cpp`、`tests/unit/msgpack/*` |
+| 生命周期 | 信号处理、优雅关停四阶段顺序、Worker/分片/线程池调度与指标不变 | `tests/unit/ctrl/*`、`tests/unit/worker/*`、`tests/unit/app/*` |
+| 可观测指标 | 指标名、标签与聚合口径不变 | `tests/unit/observability/metrics_test.cpp`、`metrics_facade_test.cpp`、`metric_groups_test.cpp` |
+| 服务端到端 | 4 个服务使用 `start_all.sh` 拉起后，登录/路由/网关/场景链路可用（含 robot 自测） | `docs/SCRIPTS.md` 第 9 节、`start_robot.sh` |
+
+## 5. 改造后验收清单（逐阶段勾选）
+
+| 编号 | 验收项 | 方法 | 期望 |
+|---|---|---|---|
+| A1 | 5 个产物同名同路径 | 构建后 `ls build/<Config>/<Config>/bin` | 与基线一致 |
+| A2 | 全量构建通过 | Clang 22 + Ninja、MSVC 19.5 + Ninja 各一次 `--fresh` 配置 + 全量构建 | 均成功，无新增 error |
+| A3 | 单元测试不降级 | `python3 tests/scripts/run_tests.py unit` | 用例数 ≥ 基线，全部通过 |
+| A4 | Lua 单测不降级 | `python3 tests/scripts/run_tests.py lua-unit` | 全部通过 |
+| A5 | 集成与基准套件可运行 | 有中间件环境时 `run_tests.py lua-integration`；`microbench`、`macrobench` 可运行 | 行为与基线一致（允许时间波动，不允许失败/崩溃） |
+| A6 | 服务可启动 | 4 个 server 用原命令行参数启动，检查监听端口与日志 | 正常启动、可关停 |
+| A7 | 外部契约不退化 | 按第 4 节逐项抽查 + 跑对应测试 | 全部符合 |
+| A8 | 模块边界达成 | 阶段结束静态检查：库模块接口单元被消费方 `import`，模块内不再 include 第一方 `.h`（最终阶段为零） | 符合阶段说明 |
+| A9 | 无 `#ifdef` 双路径 | 检查迁移相关代码 | 无长期并存开关 |
+| A10 | 构建质量记录 | 记录每个阶段的全量构建时间、增量构建时间、BMI 体积到第 7 节 | 用于判断是否继续推进下一层 |
+
+## 6. 运行期基线采集（Linux，改造前先跑一次）
+
+```bash
+git fetch origin
+git switch --track origin/feat/cxx20-modules
+conan install . -pr=profiles/clang_debug_pr --build=missing
+cmake --preset conan-debug --fresh
+/usr/bin/time -f "configure: %e s" cmake --preset conan-debug
+/usr/bin/time -f "build: %e s" cmake --build --preset conan-debug --parallel 2>&1 | tee /tmp/gb-baseline-build.log
+python3 tests/scripts/run_tests.py unit
+python3 tests/scripts/run_tests.py microbench
+python3 tests/scripts/run_tests.py macrobench
+python3 tests/scripts/run_tests.py lua-unit
+# 具备 Redis/PG/NATS/ETCD 环境时：
+# GB_TEST_REDIS_PASSWORD=... GB_TEST_PG_PASSWORD=... python3 tests/scripts/run_tests.py lua-integration
+./build/Debug/Debug/bin/gb_tests --list-tests | tee /tmp/gb-baseline-tests.txt
+```
+
+首次运行后把实测值补入下表（当前为待填）：
+
+| 项 | 基线实测 | 环境 |
+|---|---|---|
+| 编译器 / CMake / Conan 版本 | 待填 | — |
+| 全量 configure 耗时 | 待填 | Linux Clang 22 + Ninja |
+| 全量构建耗时 | 待填 | 同上 |
+| `gb_tests --list-tests` 用例总数 | 待填（静态参考：unit 450 个 TEST_CASE 定义） | 同上 |
+| `[unit]` 通过/总数 | 待填 | 同上 |
+| `[lua-unit]` 通过/总数 | 待填 | 同上 |
+| `[microbench]` / `[macrobench]` | 待填 | 同上 |
+| `[lua-integration]` | 待填（无环境时记“未执行”，不得算作失败） | 同上 |
+| Windows MSVC 19.5 全量构建 | 待填 | Windows |
+
+> 注：部分 `[unit]` 用例在设置 `GB_TEST_*` 环境变量时会额外连接真实中间件（见 `tests/README.md` 与 `tests/unit/middleware/*`）；基线与后续对比必须使用相同的环境变量组合，未开环境时记为条件跳过。
+
+## 7. 阶段验证记录
+
+每次在 `feat/cxx20-modules` 提交后追加一行；未通过 A1–A9 不得进入下一阶段。
+
+| 提交/阶段 | 结果 | 差异/说明 |
+|---|---|---|
+| S0 基线文档 | 待 S0 提交后填写 Linux 实测基线 | 本文件初版 |

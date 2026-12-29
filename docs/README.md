@@ -25,6 +25,7 @@
 | 查线程模型、消息格式、RPC、路由 | [架构与模块手册（深入篇）](ARCHITECTURE.md) |
 | 写/查 Go 服务（login/mail/chat） | [Go 服务约定](../go_services/README.md)、[Go 使用手册](../go_services/USAGE.md) |
 | 跑测试、加用例 | [测试手册](../tests/README.md) |
+| 查 C++20 Modules 迁移计划 / 能力基线 | [迁移计划](modules/MIGRATION_PLAN.md)、[能力基线](modules/CAPABILITY_BASELINE.md) |
 | 跑「注册→登录→网关→game」全链路自测 | [Go 使用手册·全链路自测](../go_services/USAGE.md)、根 `start_robot.sh` / `start_robot.bat` |
 | 查日志、链路 id、指标含义 | [可观测模块](../cpp_services/common/observability/README.md) |
 | 认证、登录、会话、限流 | [安全模块](../cpp_services/common/security/README.md) |

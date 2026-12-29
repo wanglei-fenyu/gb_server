@@ -1,0 +1,218 @@
+# C++20 Modules 迁移计划
+
+> 分支：`feat/cxx20-modules`，起点 `main` @ `8cd97f4`。
+> 能力基线与改造后的验收清单见 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md)。
+> 本文是实施约束，不是调研草稿：提交与验收都按第 6 节的阶段推进。
+
+## 1. 目标与非目标
+
+**目标**
+
+- `cpp_services/common` 全量改为命名模块：接口单元 `.cppm`（`export module`）+ 原 `.cpp` 改实现单元，删除第一方公共头文件，不长期维护 `#ifdef` 双路径。
+- 4 个服务实现（db / game / gateway / scene）同样模块化：纯逻辑 core 库、运行时 app 库、只含 `main` 的可执行文件，测试改为链接 core 库并 `import`。
+- 引入库 target 作为模块与链接边界：模块接口单元和 BMI 只在库 target 编译一次，4 个 server 与 `gb_tests` 共享。
+- 消息编号、协议、proto、装配胶水等易变内容移出基础库，只留在契约层/装配层。
+- 改造后 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) 中的现有能力全部保留。
+
+**非目标**
+
+- 不把 Conan 管理的第三方库（asio / spdlog / sol2 / glaze / protobuf / hiredis / libpq / mongocxx / cnats / etcd-cpp 等）改造成模块；它们只出现在模块的全局模块片段（GMF）或消费者的 `#include` 中。
+- 不修改对外协议、不重命名二进制、不改变 `build/<Config>/<Config>/bin` 产物布局、不改 CLI 与启动脚本。
+- 不要求 GCC 作为门禁；Clang 22 + Ninja、MSVC 19.5 + Ninja 必过，GCC 16 作为参考项（其 profile 目前未设置 Ninja，需先补齐再测）。
+- 不在本次迁移里重构业务规则。
+
+## 2. 现状审计摘要
+
+| 维度 | 现状 | 判定 |
+|---|---|---|
+| 构建模型 | 只有 4 个 server 可执行文件 + `gb_tests`；每个 target 用 `collectAllSrcFiles` 把 `cpp_services/common` 与 `cpp_services/protobuf` 全量编入（如 `cpp_services/server/game_server/CMakeLists.txt:15-47`、`tests/CMakeLists.txt:35-82`） | 缺少库边界，无法共享 BMI，先建 target |
+| 工具链 | 根 `CMakeLists.txt:1` 要求 CMake 4.2；`cmake/def.cmake:5` 为 C++23；`profiles/clang_debug_pr` 与 `profiles/msvc_debug_pr` 已设置 Ninja；`profiles/gcc_debug_pr` 为 GCC 16 且未设置 Ninja | Clang/MSVC 满足门槛；GCC 补 Ninja 后仅作参考 |
+| 模块设施 | 无 `.cppm/.ixx`、无 `FILE_SET CXX_MODULES`、无 `CMAKE_CXX_SCAN_FOR_MODULES`；`cmake/base.cmake` 只收集 `.h/.hpp/.cpp/.cc/.c` | 全部空白，需搭建 |
+| 全局宏 | `common/define/define.h` 定义 `_`、`NETWORK_LOG`、`RESOURCE_COUNTER_*` 等并带 asio 别名；`common/log/log.h` 的 `LOG_*`/`CHECK*` 被约 80 个文件使用；`common/log/net_log_help.h` 的 `NET_LOG_*`；`common/msgpack/msgpack.hpp` 的 `REGISTER_PACKER` | 最大障碍，宏不能跨模块导出 |
+| 包级循环 | `worker` ↔ `network/rpc`（`network/rpc/executor.h` 引用 `worker/worker_manager.h`，`worker/worker.cpp` 引用 `rpc_call.h`/`executor.h`）；`network/io` ↔ `script`（`network/io/io_service_pool.h` 持有 `ScriptPtr`，`script/register_script.cpp` 引用 `session.h`/`network_manager.h`）；`worker` ↔ `router`（`router.h` 引用 `worker.h`，`worker.h` 引用 `router/service_worker_type.h`） | 模块图必须严格 DAG，先破环 |
+| 前向声明 | `app/app.h`、`worker/worker.h`、`msgpack/msgpack.hpp` 等处约 20 余处 | 同一实体声明与定义必须同模块，跨模块的改为 import |
+| 第三方类型泄漏接口 | `define.h` 的 `Asio`/`IoService`/`Socket` 别名；`RedisConnectionPool(Asio::io_context&)`、`Script` 的 Lua 状态、消息流类型等直接出现在公共头文件签名 | GMF 可临时承接，但消费方必须自行 include；核心接口优先收口 |
+| protobuf | 1 个 `msg.proto` 生成 `cpp_services/protobuf/msg.pb.h`（约 1.3 万行）+ `msg.pb.cc`；`common/script/register_proto_msg.cpp` 与各服务 handlers 使用；单测直接 include `msg.pb.h` | 不进 export 块，不导出 protobuf 类型 |
+| 静态注册 | 散见全局注册对象与 `register_*` 函数；`gb_tests` 与各 exe 各自链接全部实现 | 迁移到模块后显式调用，避免静态库剥离丢弃注册 |
+| ABI 敏感共享库 | 现有 C++ 产物均为可执行文件，唯一共享库是 C 的 `tools/luasocket`；C++ 服务与 Go 走 NATS/HTTP | 无需保留对外 C++ ABI 头，可彻底替换 |
+
+## 3. 目标架构
+
+### 3.1 分层与依赖方向
+
+```
+                gb_base
+              /    |     \
+        gb_net  gb_script  (第三方)
+              \    |      \
+            gb_mw_redis/postgres/nats/etcd/mongodb
+                   |
+               gb_runtime
+                   |
+               gb_assembly  (register_* / lua 绑定 / proto 适配 / admin)
+                   |
+        gb_server_<svc>_app -> 可执行文件 main
+                   ^
+        gb_server_<svc>_core（只依赖 base/net/script/middleware 的公开接口）
+```
+
+规则：
+
+- 只能向下依赖；`gb_base` 不得依赖其他第一方库；`gb_runtime` 不得依赖 middleware / assembly；`gb_assembly` 是唯一允许同时依赖 runtime、middleware、script、proto 的库。
+- **一个模块只属于一个 target，import 边界等于链接边界**；模块接口单元与实现单元都在所属库 target 内。
+- 库内私有头改为模块分区（partition），模块之间不再 include 第一方 `.h`。
+- 只有一种合法 `#include "..."`：模块 GMF 中引入第三方头与 `protobuf/msg.pb.h`；第一方头在最终阶段全部删除。
+
+### 3.2 库 target 清单
+
+common 侧 10 个库 + 1 个 proto 生成库：
+
+| target | 类型 | 职责 |
+|---|---|---|
+| `gb_base` | STATIC | 不依赖第一方的稳定基础能力 |
+| `gb_net` | STATIC | 消息流/帧、io 基础、http 基础 |
+| `gb_script` | STATIC | Lua 执行、沙箱、热重载 |
+| `gb_mw_redis`、`gb_mw_postgres`、`gb_mw_nats`、`gb_mw_etcd`、`gb_mw_mongodb` | STATIC ×5 | 每个中间件独立链接目标，分别携带第三方依赖 |
+| `gb_runtime` | STATIC | Worker、路由、RPC、网络管理、IO 池、生命周期、ServerApp 机制 |
+| `gb_assembly` | STATIC | 中间件注册、Lua 绑定、proto 适配、admin 服务等装配胶水 |
+| `gb_proto` | STATIC（非模块） | `cpp_services/protobuf/msg.pb.cc`，仅提供头文件 + 符号 |
+| 契约层 | 非库/生成物 | `message_type.h`、`MessageCatalog`、`misc/nats_subject.*`、`app/types.*`；待迁移时决定放 `gb_contracts` 或 assembly 头部目录，但**不得进入 gb_base/gb_net/gb_script/gb_runtime 的接口** |
+
+服务侧每个服务 2 个库（见第 4 节）：`gb_server_<svc>_core`、`gb_server_<svc>_app`。
+
+### 3.3 模块目录（common）
+
+每个模块 = `export module 名称;` 的接口单元（可带 partition）+ 原 `.cpp` 改为 `module 名称;` 的实现单元。
+
+| 库 | 模块 | 主要源文件 |
+|---|---|---|
+| `gb_base` | `gb.base.define` | `define/define.h`、`define/def.h`（清理后：平台与编译期常量，不含 asio 别名/日志/计数器宏） |
+| | `gb.base.log`、`gb.base.log.net` | `log/log.h`、`log_config.*`、`log/net_log_help.h`；日志/断言宏改为导出函数模板 + `std::source_location` |
+| | `gb.base.misc` | `misc/{util_string,endpoint_help,res_path,singleton,atomic,timer_help,md5,snowflake,process_io_context,env_file}` |
+| | `gb.base.config` | `misc/{config_value,config_loader,runtime_config}`、`log/log_config.*` 中纯配置部分（实施时确认是否合并） |
+| | `gb.base.security` | `security/{credentials,crypto_util,password_hasher,rate_limiter,token}` |
+| | `gb.base.buffer` | `buffer/{buffer,buffer_handle,block_wrappers,compressed_stream,gzip_stream,lz4,tran_buf_pool}` |
+| | `gb.base.msgpack` | `msgpack/msgpack.*`（`REGISTER_PACKER` 改导出 trait/模板） |
+| | `gb.base.timer`、`gb.base.ctrl` | `timer/{timer,timer_manager}`、`ctrl/{shutdown,signal_handler}`；`register_timer` 属 assembly |
+| | `gb.base.trace`、`gb.base.metrics` | `observability/{trace,metrics,metrics_facade,metric_*}`；`metric_worker` 若依赖 Worker 则上移 runtime |
+| `gb_net` | `gb.net.stream` | `network/message_stream/**`（含 4 种 transport） |
+| | `gb.net.io` | `network/io/{session,server,client,listener,kcp_listener,timer_worker,message_meta,buffer_pack}` |
+| | `gb.net.http` | `network/http/{server_http,client_http,server_https,client_https,crypto,utility,status_code,json_response,http_coro}` |
+| `gb_script` | `gb.script.core` | `script/{script,lua_sandbox,lua_log_source}`、`script/lua_pb_parse.*`（若确认仅用 protobuf 反射；否则上移 assembly） |
+| | `gb.script.reload` | `script/lua_reload.*` |
+| 中间件 | `gb.middleware.redis` | `middleware/redis/{redis_config,redis_config_loader,redis_connection*,redis_pool,redis_value,slice_directory}*` |
+| | `gb.middleware.postgres` | `middleware/postgres/{db_config,db_connection,db_pool,db_result,db_value,pg_connection*,pg_connection_group}*` |
+| | `gb.middleware.nats` | `middleware/nats/{nats_manager*,...}`，去掉 Worker 分片/调度接口（上移 assembly） |
+| | `gb.middleware.etcd` | `middleware/etcd/{etcd_manager*,service_registry,service_directory}*`，去掉 `network/rpc/executor.h` 依赖（改回调/执行器注入） |
+| | `gb.middleware.mongodb` | `middleware/mongodb/{mongo_config*,mongo_manager}*` |
+| `gb_runtime` | `gb.runtime.worker` | `worker/{worker,worker_logic_interface,worker_manager,sharding,thread_pool,thread_pool_scheduler}` |
+| | `gb.runtime.network` | `network/manager/network_manager.*` |
+| | `gb.runtime.router` | `network/router/{router,route_table,lock_free_route_table,service_worker_type}`（`message_catalog` 外迁） |
+| | `gb.runtime.rpc` | `network/rpc/*`（`executor` 改为注入 Worker，`rpc_function/register_rpc` 依赖 script 的部分留在本模块并向下 import `gb_script`） |
+| | `gb.runtime.io` | `network/io/io_service_pool.*`（持有 `ScriptPtr`，归 runtime 解除 io↔script 环） |
+| | `gb.runtime.http` | `network/http/register_http.*` |
+| | `gb.runtime.app` | `app/{app,types,server_app}.*`（ServerApp 去中间件装配，改注入钩子） |
+| `gb_assembly` | `gb.assembly.middleware` | 全部 `middleware/*/register_*`、`middleware/nats/nats_shard_dispatch.*`、`middleware/mongodb/lua_bson.*`（`register_nats`/`register_etcd` 的 Worker 胶水归此） |
+| | `gb.assembly.script` | `script/register_script.*`、`script/register_proto_msg.cpp`（proto→Lua 绑定） |
+| | `gb.assembly.proto` | 仅当 `lua_pb_parse` 或服务 proto 适配需要独立模块时的 proto 适配模块（细节实施时确认） |
+| | `gb.assembly.admin` | `observability/{admin_server,admin_config}.*` |
+| `gb_proto` | 无模块 | `cpp_services/protobuf/msg.pb.h/.cc` |
+
+实施顺序上，单个模块内允许先保留少量 partition 来承接私有头，但第一阶段完成后不保留任何对第一方头的 include。
+
+## 4. 服务的模块化方案
+
+4 个服务互不 include（无跨服务头依赖），各自成树：
+
+| 服务 | core 库（纯逻辑，无 HTTP/网络；原 `tests/CMakeLists.txt:66-81` 直接编的 15 个 cpp 全部归这里） | app 库（依赖 runtime/assembly/proto） | exe |
+|---|---|---|---|
+| db | `gb_server_db_core`：`gb.server.db.auth`（auth_logic、auth_service）、`.picker`（player_picker、group_ring）、`.pg`（pg_catalog、pg_cluster）、`.routing`（gateway_directory、route_store、scene_store） | `gb_server_db_app`：`gb.server.db.app`（DbServer、DbWorkerLogic）、`.handlers`（db_nats_handlers，pb 适配） | `db_server/main.cpp` 只 `main` + `import gb.server.db.app` |
+| game | `gb_server_game_core`：`gb.server.game.state`（game_state、game_player_data）、`.protocol`（game_protocol）、`.login`（game_login_service）、`.slice`（slice_resolver） | `gb_server_game_app`：`.app`（GameApp、GameWorkerLogic）、`.net`（game_nats_client、game_nats_handlers、game_tcp_handlers） | 同上 |
+| gateway | `gb_server_gateway_core`：`gb.server.gateway.state`（gateway_state）、`.route`（gateway_route）、`.links`（game_link_table）、`.discovery`（game_discovery；`gateway_shard` 归属实施时确认） | `gb_server_gateway_app`：`.app`（GatewayApp、GatewayWorkerLogic、game_link_manager）、`.handlers`（gateway_handlers） | 同上 |
+| scene | `gb_server_scene_core`：`gb.server.scene.shard`（scene_shard）、`.slices`（slice_worker_table） | `gb_server_scene_app`：`.app`（SceneApp、SceneWorkerLogic）、`.handlers`（scene_handlers） | 同上 |
+
+规则：
+
+- 服务 core 模块的公开接口只使用自有结构体/标准库/基础模块类型；**不得导出 protobuf 类型**。当前若 `game_protocol.h`/`game_state.h` 等签名直接出现 `msg.pb.h` 类型（`tests/unit/server/game_module_test.cpp` 直接 include 了 `msg.pb.h`），需在 core 转成 DTO，或把该模块显式列入“暂缓（header 路径）”清单并在阶段提交中写明，不能静默保留。
+- 与 proto 打交道的转换集中到 `.handlers` / `.net` 适配模块，`msg.pb.h` 只出现在其 GMF。
+- 测试切到 import：删除 `tests/CMakeLists.txt` 中直接 `target_sources` 的服务源文件与 4 个服务 include 路径，改为链接 4 个 core 库并 `import` 对应模块；测试断言内容不删减。
+- 服务专属消息编号/subject 常量放 `.contracts`（或各自 `.handlers`），服务之间不共享程序内头。
+- `main.cpp` 为唯一非模块翻译单元（或后续改为导入小引导模块，不强制）。
+- 服务 app 库链接 `gb_assembly` 完成中间件/Lua/proto 注册，不再让 `ServerApp` 隐式装配。
+
+## 5. 必须同步完成的结构性改造
+
+1. **宏治理**（对应能力：日志、断言、指标、资源计数、错误码）
+   - `LOG_*`/`CHECK*`/`NET_LOG_*` 改为导出的函数模板 + `std::source_location::current()`，保留级别、模块前缀、调用位置与原有输出格式；`define.h` 中 `_`、`NETWORK_LOG`、`NON_COPYABLE`、`NAMESPACE_BEGIN/END` 改为导出模板或调用方直接写法。
+   - `RESOURCE_COUNTER_*`、`REGISTER_PACKER` 改导出模板/trait 或极薄兼容宏头（兼容头只允许在阶段过渡期存在，最终删除）。
+2. **契约外迁与 Router 接口**
+   - `MessageType` 枚举从 `network/router/router.h`、`route_table.h`、`register_http.h` 的接口中收敛为 `uint32_t`；`MessageCatalog` 随 `resource/config/message_ids.yml` 外迁；`misc/nats_subject.*`、`app/types.*` 移出基础层，`gb_base`/`gb_net` 不再 include。
+   - `ServerApp` 对中间件、消息清单、Lua 注册的装配上移 `gb_assembly`。
+3. **破环**
+   - `network/router/service_worker_type.h` 抽成独立最小模块（`gb.runtime.worker` 内的类型分区或 `gb.runtime.worker.type`），消除 worker↔router 环。
+   - `network/rpc/executor.h` 去掉 `worker/worker_manager.h`，改注入 `async_simple::Executor`/回调；`rpc_call` 对 Worker 的反向依赖改为接口或回调。
+   - `network/io/io_service_pool.*` 归 `gb_runtime`（`gb.runtime.io`），`gb_net` 不认识 Script。
+   - `nats_manager*`、`etcd_manager*` 去掉 Worker/Executor 依赖；分片调度与注册胶水上移 assembly。
+4. **第三方类型与 protobuf 的接口策略**
+   - 短期：`GB_BASE` 模块在接口单元 GMF 中 include 第三方头，消费者若在签名中使用相应类型需自行 include 同一头（不同编译器对 GMF 类型导出的诊断不同，需要 Clang/MSVC 双端验证）。
+   - 长期（本次内完成）：对频繁出现在接口上的 asio 类型（`io_context`、socket 别名）收口为项目自有类型/句柄或前向声明 + PIMPL；`msg.pb.h` 永远不作为接口导出类型。
+5. **模块机制**
+   - 根 `CMakeLists.txt`：`set(CMAKE_CXX_SCAN_FOR_MODULES ON)`、`cmake_policy(SET CMP0155 NEW)`，继续要求 Ninja。
+   - 库 target：`add_library(gb_x STATIC)`；接口单元进 `target_sources(gb_x PUBLIC FILE_SET CXX_MODULES BASE_DIRS <dir> FILES ...)`，实现单元与 partitions 按 CMake 4.2 规则声明；不再使用 `collectAllSrcFiles` 全量收集。
+   - 第三方链接（`conan_link_libraries`）按最小依赖分配：每个 target 只链接自己用到的库，尤其 4 个中间件库分离。
+   - 模块名全局唯一（`gb.*` 第一方，`gb.server.<svc>.*` 服务），一个模块只在一个 target 内定义。
+   - `CMAKE_RUNTIME_OUTPUT_DIRECTORY` 等输出目录、二进制名、conan preset 名保持不变。
+6. **静态初始化与注册**
+   - 模块导出/导入不保证隐式触达未引用的实现单元，且有静态库剥离风险；所有 `register_*` 保持显式调用（由 app/assembly 引导函数统一调用），不依赖全局构造副作用。单例统一用函数内局部静态。
+7. **CI / 缓存约束**（后续脚本化）
+   - BMI 绑定编译器/版本/宏/Debug-Release，切换分支或编译器时 `--fresh` 或清理 `build/`；缓存粒度按“接口单元 + BMI + 导入方”。
+
+## 6. 阶段、提交与退出条件
+
+每个阶段一个提交、独立可编译可测，在 `feat/cxx20-modules` 上顺序推进；前一阶段退出条件未满足不进入下一阶段。
+
+| 阶段 | 提交信息 | 内容 | 退出条件 |
+|---|---|---|---|
+| S0 | `docs: add module migration plan and capability baseline` | 本文件与能力基线（当前提交） | 文档评审通过，Linux 基线已按基线文档记录 |
+| S1 | `build: introduce library targets without behavior change` | 只建 target（含 `gb_proto`、`gb_server_*_core/app`）、改 5 个 exe 为链接 target；文件位置与源码不动，仍为 include 模式 | 4 server + `gb_tests` 构建通过，`[unit]`/`[lua-unit]` 与基线一致，产物名与路径不变 |
+| S2 | `refactor: remove global macros from public interfaces` | 日志/断言/计数/注册宏模板化，`define.h` 清理 asio 别名/宏 | 全量构建通过，单元测试 / Lua 单测通过，日志字段与级别不退化 |
+| S3 | `refactor: extract contracts and break package cycles` | MessageType 改 `uint32_t`、契约外迁、ServerApp 去装配、三组环解除 | 全量构建通过，路由/消息/配置相关单测通过；依赖图检查无环 |
+| S4 | `refactor: modularize gb_base` | 按 3.3 表把 base 子模块逐个改 `.cppm` + 实现单元，消费方改 `import`，删对应头 | `gb_base` 无第一方 include；全量测试通过；Clang+MSVC 双端通过 |
+| S5 | `refactor: modularize gb_net and gb_script` | `gb_net`、`gb_script` 模块化，收口 io/script 边界 | 同上，网络/脚本/Lua 绑定测试通过 |
+| S6 | `refactor: modularize five middleware modules` | 5 个中间件模块 + 5 个 target，装配胶水留 assembly | 中间件单测与 `[lua-unit]`/可用的 `[lua-integration]` 通过 |
+| S7 | `refactor: modularize gb_runtime and gb_assembly` | runtime / assembly 模块化，`register_*` 统一由 assembly 显式引导 | 全量测试通过，服务启动链路冒烟通过 |
+| S8 | `refactor: modularize four servers and switch tests to import` | 4 个 core/app 库模块化；`main.cpp` 只 import；`gb_tests` 改链接 core 库 + import；处理 core 中的 pb 类型 | 全量测试与基线一致（用例数不降），4 server 可启动 |
+| S9 | `chore: delete legacy first-party headers and include paths` | 删除全部第一方 `.h`、旧 include 目录、兼容宏头；仓库内仅 GMF 与第三方头存在 `#include` | 构建通过；静态检查确认无第一方头残留、无 `#ifdef` 双路径 |
+
+## 7. 每阶段验收命令（Linux 主测环境）
+
+```bash
+git fetch origin && git switch feat/cxx20-modules && git pull --ff-only
+conan install . -pr=profiles/clang_debug_pr --build=missing
+cmake --preset conan-debug --fresh
+cmake --build --preset conan-debug --parallel
+python3 tests/scripts/run_tests.py unit lua-unit
+# 有外部中间件环境时再加：
+GB_TEST_REDIS_PASSWORD=... GB_TEST_PG_PASSWORD=... python3 tests/scripts/run_tests.py lua-integration
+```
+
+- 每个阶段提交前在 Windows 用 `profiles/msvc_debug_pr` 同样跑通（不要求本机可跑集成测试）。
+- `--fresh` 或清 `build/` 是模块阶段的强制要求，不跨分支复用旧 BMI。
+- 能力保持项逐条对照 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) 第 4 节，未通过不得标记阶段完成。
+
+## 8. 风险与回退
+
+| 风险 | 应对 |
+|---|---|
+| 编译器在 GMF 导出类型、模块分区、MSVC/Clang 扫描行为上的差异 | 每个阶段双端实测；出问题优先调整接口收口（PIMPL/自有类型），不用 `#ifdef` 双路径掩盖 |
+| 某模块因循环依赖无法成模块 | 回到 S3 破环，不把模块合并成大模块绕过；必要时该模块暂缓并写入阶段说明 |
+| protobuf 类型在 core 接口中 | 优先转 DTO；确实来不及的列入“暂缓 header 路径”清单，作为明确技术债，不混入模块导出 |
+| 静态库剥离注册代码 | `register_*` 显式调用；必要时检查链接 map，禁止仅靠全局构造 |
+| 构建/测试耗时或 IDE 体验退化 | 每阶段记录耗时与 BMI 体积；若试点后收益不明显，停在已完成层级不强行推进（并在提交说明中记录数据） |
+| 回退 | 每个阶段独立提交；单阶段问题 `git revert` 该提交；整体回退到 `main`（基线提交 `8cd97f4`）即可，基线文档保证能力对比可复现 |
+
+## 9. 参考
+
+- 能力基线：[CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md)
+- 架构与测试入口：`docs/ARCHITECTURE.md`、`tests/README.md`、`docs/SCRIPTS.md`
+- 构建入口：`CMakeLists.txt`、`cmake/def.cmake`、`cmake/base.cmake`、`profiles/*`
