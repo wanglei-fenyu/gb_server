@@ -7,7 +7,7 @@
 | 路径 | 作用 |
 |---|---|
 | `gen_dev_certs.sh` / `.bat` | 生成**开发/测试用** CA + server + client 证书（SAN 含 `localhost/127.0.0.1`，默认 825 天） |
-| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`（也可直接补远端主机上的 `.env`）：补 `GB_ADVERTISE_IP` 等默认值、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
+| `init_env.sh` / `.bat`（逻辑 `init_env.py`） | 从 `.env.example` 生成/补全 `resource/config/.env`（也可直接补远端主机上的 `.env`）：补 `GB_ADVERTISE_IP` 等默认值（含共享开发 PG / Redis / MongoDB 连接）、清理模板遗留 `SVC_NAME`/`SVC_NATS_QUEUE`、占位 token 自动换随机值、同步 `deploy/prometheus/secrets/admin_token`；可重复执行 |
 | `conan/` | Conan 相关辅助文件 |
 | `protoc` / `protoc.exe` | protobuf 编译器，用来从 `resource/proto/*.proto` 生成 `cpp_services/protobuf/msg.pb.{h,cc}` |
 | `luasocket/` | LuaSocket 源码（LuaPanda 调试器依赖 `socket.core`） |
@@ -53,7 +53,7 @@ ssh://fys@192.168.31.186:22/home/fys/workspace/gb_server/resource/config/.env
 
 - `quick_start` / `server_panel` / `gen_deploy`：从远端拉取 `.env` 内容再物化到生成目录；
   `quick_start` 和面板会把内容缓存到生成目录的 `.env.remote`（每次执行 `start` 重新拉取）。
-- `init_env.py`：读取远端 `.env`、按 `.env.example` 补全缺失键（如新加的 `GB_MONGO_*`）后原子写回；
+- `init_env.py`：读取远端 `.env`、按 `.env.example` 补全缺失键（如新加的 `GB_MONGO_*` / `GB_PG_*` / `GB_REDIS_*`）后原子写回；
   若远端路径是 `<根>/resource/config/.env`，还会同步写 `<根>/deploy/prometheus/secrets/admin_token`。
 - `host` / `user` / `port` 可写在 `~/.ssh/config` 里，命令里只保留 `host:~/...` 即可复用别名。
 - 远端连接复用当前终端的 `ssh`：交互场景会正常提示输入密码；面板等无终端场景请配置密钥或 ssh-agent 免密。

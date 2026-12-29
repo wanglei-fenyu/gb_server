@@ -41,7 +41,8 @@ Windows 用 `.bat`，Linux / macOS 用 `.sh`；文中 `python` 在 Linux 上换�
 想归到别的组再加 `-g <组号>`，想调机器权重加 `-w <权重>`。
 
 `.env` 不用手写：在仓库根运行 `./tools/init_env.sh`（Windows `tools\init_env.bat`）即可，
-它会从 `.env.example` 生成/补全 `.env`（含 `GB_ADVERTISE_IP`、随机 `GB_ADMIN_TOKEN`），
+它会从 `.env.example` 生成/补全 `.env`（含 `GB_ADVERTISE_IP`、随机 `GB_ADMIN_TOKEN`，
+以及共享开发中间件的 PostgreSQL / Redis / MongoDB 连接默认值），
 并同步写 `deploy/prometheus/secrets/admin_token`。可以重复执行，不会覆盖已有有效值。
 如果 `.env` 在别的机器上，`--env` 也可以直接写远端地址（走系统 `ssh`，例如
 `--env 192.168.31.186:~/workspace/gb_server/resource/config/.env`），会读回远端 `.env` 补全后写回；
