@@ -1,56 +1,43 @@
 # ============================================================
 # game_server
 # ============================================================
+# S1：拆出 core（纯逻辑，供 gb_tests 链接）与 app（运行时装配）两个库 target，
+#     可执行文件只保留 main.cpp；文件位置与 include 路径均未变化。
+# ============================================================
 
 set(TARGET_NAME game_server)
+set(CORE_TARGET gb_server_game_core)
+set(APP_TARGET  gb_server_game_app)
 
 cmake_policy(SET CMP0144 NEW)
 
-add_executable(${TARGET_NAME})
+# ========== 纯逻辑 core 库 ==========
+gb_add_library(${CORE_TARGET}
+    game_login_service.cpp
+    game_player_data.cpp
+    game_protocol.cpp
+    game_state.cpp
+)
+target_include_directories(${CORE_TARGET} PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(${CORE_TARGET} PUBLIC gb_assembly gb_proto)
+
+# ========== 运行时 app 库 ==========
+gb_add_library(${APP_TARGET}
+    GameApp.cpp
+    GameWorkerLogic.cpp
+    game_nats_client.cpp
+    game_nats_handlers.cpp
+    game_tcp_handlers.cpp
+)
+target_include_directories(${APP_TARGET} PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(${APP_TARGET} PUBLIC ${CORE_TARGET})
+
+# ========== 可执行文件 ==========
+add_executable(${TARGET_NAME} main.cpp)
 
 if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
 
-# ========== 收集公共源码（cpp_services/common 目录）==========
-if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/cpp_services/common)
-endif()
-set(ALL_FILE ${COMMON_CPP_DIR})
-collectHeadFiles(ALL_INC ALL_FILE)
-collectSrcFiles(ALL_SRC ALL_FILE)
-collectAllSrcFiles(ALL_INC_SRC ALL_FILE)
-
-# ========== 收集 protobuf 生成代码 ==========
-set(PROTOBUF_DIR ${CMAKE_SOURCE_DIR}/cpp_services/protobuf)
-set(PROT_FILE ${PROTOBUF_DIR})
-collectHeadFiles(PROT_INC PROT_FILE)
-collectSrcFiles(PROT_SRC PROT_FILE)
-collectAllSrcFiles(PROT_INC_SRC PROT_FILE)
-
-# ========== 收集当前子工程源码 ==========
-if(NOT MAIN_CPP_DIR)
-    set(MAIN_CPP_DIR ${CMAKE_CURRENT_LIST_DIR})
-endif()
-set(ALL_MY_FILE_MAIN ${MAIN_CPP_DIR})
-
-collectHeadFiles(MY_INC_MAIN ALL_MY_FILE_MAIN)
-collectSrcFiles(MY_INC_SRC_MAIN ALL_MY_FILE_MAIN)
-collectAllSrcFiles(MY_INC_SRC_MAIN ALL_MY_FILE_MAIN)
-
-
-# ========== 添加源文件 ==========
-target_sources(${TARGET_NAME} PRIVATE
-    ${ALL_INC_SRC}
-    ${PROT_INC_SRC}
-    ${MY_INC_SRC_MAIN}
-)
-
-# ========== 包含目录 ==========
-target_include_directories(${TARGET_NAME} PRIVATE
-    ${CMAKE_SOURCE_DIR}/cpp_services/common
-    ${CMAKE_SOURCE_DIR}
-    ${CMAKE_CURRENT_LIST_DIR}
-)
-
+target_link_libraries(${TARGET_NAME} PRIVATE ${APP_TARGET})
 conan_link_libraries(${TARGET_NAME} PRIVATE)

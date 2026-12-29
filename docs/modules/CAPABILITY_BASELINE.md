@@ -127,3 +127,4 @@ python3 tests/scripts/run_tests.py lua-unit
 | 提交/阶段 | 结果 | 差异/说明 |
 |---|---|---|
 | S0 基线文档 | 待 S0 提交后填写 Linux 实测基线 | 本文件初版 |
+| S1 `build: introduce library targets without behavior change` | Windows MSVC 19.5 + Ninja（`--preset conan-debug --fresh`）：5 个可执行文件（4 server + `gb_tests`）构建通过；`[unit]` 450/450 通过（58953 assertions，含环境变量未设置时的条件跳过测试）；4 个 server 无参/`--help`/`-h`/未知参数退出码与基线一致（均为 1）；`[lua-unit]` 7 个脚本 48 个 case 全部通过 | 新增 19 个第一方静态库 target（10 common + `gb_proto` + 8 服务库），源码位置与 include 模式未变。**既有问题**：Windows 上 `gb_tests [lua-unit]` 用例全过后进程退出码不稳定（偶发 0xC0000374 或挂起超时）；在基线 `8cd97f4` 独立 worktree 复现（8 次：2 次 0、5 次 0xC0000374、1 次超时），不是 S1 引入，单列跟踪。Linux/GCC 尚未跑。 |

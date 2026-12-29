@@ -20,6 +20,9 @@
 #   gb_tests [lua-unit]
 #   gb_tests [lua-integration]
 #   gb_tests            （全部）
+#
+# S1：不再自行全量编译 common/protobuf 与服务纯逻辑源码，
+#     改为链接公共库 target 与 4 个服务的 core 库（测试仍为 include 模式）。
 # ============================================================================
 
 set(TARGET_NAME gb_tests)
@@ -31,22 +34,6 @@ add_executable(${TARGET_NAME})
 if(MSVC)
     target_compile_options(${TARGET_NAME} PRIVATE /bigobj)
 endif()
-
-# ========== 收集公共源码（cpp_services/common 目录）==========
-if(NOT COMMON_CPP_DIR)
-    set(COMMON_CPP_DIR ${CMAKE_SOURCE_DIR}/cpp_services/common)
-endif()
-set(ALL_FILE ${COMMON_CPP_DIR})
-collectHeadFiles(ALL_INC ALL_FILE)
-collectSrcFiles(ALL_SRC ALL_FILE)
-collectAllSrcFiles(ALL_INC_SRC ALL_FILE)
-
-# ========== 收集 protobuf 生成代码 ==========
-set(PROTOBUF_DIR ${CMAKE_SOURCE_DIR}/cpp_services/protobuf)
-set(PROT_FILE ${PROTOBUF_DIR})
-collectHeadFiles(PROT_INC PROT_FILE)
-collectSrcFiles(PROT_SRC PROT_FILE)
-collectAllSrcFiles(PROT_INC_SRC PROT_FILE)
 
 # ========== 收集当前测试目录全部源文件（含子目录）==========
 if(NOT MAIN_CPP_DIR)
@@ -60,25 +47,7 @@ collectAllSrcFiles(MY_INC_SRC_MAIN ALL_MY_FILE_MAIN)
 
 # ========== 添加源文件 ==========
 target_sources(${TARGET_NAME} PRIVATE
-    ${ALL_INC_SRC}
-    ${PROT_INC_SRC}
     ${MY_INC_SRC_MAIN}
-    # 服务专属纯逻辑模块：单测直接链接（不含网络/HTTP 依赖）
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/auth_logic.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/pg_catalog.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/player_picker.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/gateway_directory.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/group_ring.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/route_store.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/db_server/scene_store.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_state.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_protocol.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_login_service.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/game_server/game_player_data.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_state.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/gateway_server/gateway_route.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server/scene_shard.cpp
-    ${CMAKE_SOURCE_DIR}/cpp_services/server/scene_server/slice_worker_table.cpp
 )
 
 # ========== 包含目录 ==========
@@ -94,5 +63,13 @@ target_include_directories(${TARGET_NAME} PRIVATE
 
 conan_link_libraries(${TARGET_NAME} PRIVATE)
 
-# ========== Catch2 链接 ==========
-target_link_libraries(${TARGET_NAME} PRIVATE Catch2::Catch2)
+# ========== 公共库 / 服务纯逻辑库 / Catch2 链接 ==========
+target_link_libraries(${TARGET_NAME} PRIVATE
+    gb_assembly
+    gb_proto
+    gb_server_db_core
+    gb_server_game_core
+    gb_server_gateway_core
+    gb_server_scene_core
+    Catch2::Catch2
+)

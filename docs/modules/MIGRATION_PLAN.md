@@ -120,6 +120,15 @@ common 侧 10 个库 + 1 个 proto 生成库：
 
 实施顺序上，单个模块内允许先保留少量 partition 来承接私有头，但第一阶段完成后不保留任何对第一方头的 include。
 
+**S1 实际落点与临时归属**（源码不动，因此部分文件暂不按上表归位，S3/S7 解耦后迁回）：
+
+- common 已建 10 个库 target（`gb_base`、`gb_net`、`gb_script`、`gb_mw_redis/postgres/nats/etcd/mongodb`、`gb_runtime`、`gb_assembly`）+ `gb_proto`；4 个服务各建 `gb_server_<svc>_core` / `gb_server_<svc>_app` 共 8 个库 target；5 个可执行文件只保留 `main.cpp`。
+- `app/server_app.cpp` 目前直接调用 `NatsManager`、`MongoManager` 等中间件，暂归 `gb_assembly`。
+- `network/io/io_service_pool.*`、`script/register_script.*`、`script/lua_reload.*`、`misc/process_io_context.*` 与 Worker/Script/IO 相互引用，暂归 `gb_runtime`（`register_script` 最终目标是 `gb_assembly`）。
+- `middleware/nats/nats_shard_dispatch.*` 依赖 Router/Worker，暂随 `gb_mw_nats`。
+- 目标依赖中 `gb_net ↔ gb_runtime` 存在静态库环（对应 `io_service_pool.h` 被 net 头文件包含），CMake 对 STATIC 库环路会自动重复归档；S3 解耦后消除。
+- 各 target 的精确源文件清单与上述临时归属以 `cpp_services/common/CMakeLists.txt` 注释为准。
+
 ## 4. 服务的模块化方案
 
 4 个服务互不 include（无跨服务头依赖），各自成树：
@@ -197,7 +206,7 @@ GB_TEST_REDIS_PASSWORD=... GB_TEST_PG_PASSWORD=... python3 tests/scripts/run_tes
 ```
 
 - 每个阶段提交前在 Windows 用 `profiles/msvc_debug_pr` 同样跑通（不要求本机可跑集成测试）。
-- `--fresh` 或清 `build/` 是模块阶段的强制要求，不跨分支复用旧 BMI。
+- `--fresh` 或清 `build/` 是模块阶段的强制要求，不跨分支复用旧 BMI/旧缓存。Windows 旧 `build/Debug` 缓存曾出现 `CMAKE_CXX_FLAGS` 为空、丢 `/EHsc` 的情况（异常路径会崩），必须 `cmake --preset conan-debug --fresh` 干净配置。
 - 能力保持项逐条对照 [CAPABILITY_BASELINE.md](CAPABILITY_BASELINE.md) 第 4 节，未通过不得标记阶段完成。
 
 ## 8. 风险与回退

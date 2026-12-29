@@ -3,6 +3,7 @@ add_definitions(-D_CRT_SECURE_NO_WARNINGS)
 # 项目定义（必须在 def.cmake 之前，使 MSVC/WIN32/LINUX 变量生效）
 include(cmake/def.cmake)
 include(cmake/base.cmake)
+include(cmake/gb_targets.cmake)
 project(GBServer)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 list(APPEND CMAKE_PREFIX_PATH "${CMAKE_BINARY_DIR}/generators")
@@ -95,6 +96,10 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/$<CONFIG>/bin)
 
 #tools
 add_subdirectory(tools/luasocket)
+
+# C++ 公共库 target（S1：只建库与链接边界，源码仍为 include 模式）
+add_subdirectory(cpp_services/common)
+add_subdirectory(cpp_services/protobuf)
 
 # 独立测试与基准目录（单元测试 / 微基准 / 宏基准 / Lua 绑定测试）
 add_subdirectory(tests)
