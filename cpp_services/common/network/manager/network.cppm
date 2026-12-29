@@ -30,6 +30,7 @@ module;
 export module gb.runtime.network;
 export import gb.base.buffer;
 export import gb.base.define;
+export import gb.base.handoff;
 export import gb.base.log;
 export import gb.base.misc;
 export import gb.base.msgpack;
@@ -1004,14 +1005,19 @@ public:
     void Complete(T value)
     {
         result_.emplace(std::move(value));
-        NotifyCompleted();
+        if (!handoff_.TryComplete())
+            return; // 尚未挂起（await_suspend 会看到已完成），或已完成过
+        auto h = handle_;
+        if (!executor_.schedule([h]() { h.resume(); }))
+        {
+            gb::log::Error(std::source_location::current(),
+                "RpcCallAwaiter: 回投发起 Worker 失败（Worker 已关停或队列过载），改为回调线程内联恢复协程");
+            h.resume();
+        }
     }
 
-    bool FinishSuspend()
-    {
-        suspend_finished_.store(true, std::memory_order_release);
-        return completed_.load(std::memory_order_acquire);
-    }
+    /// 返回 true 表示已挂起（等待 Complete），false 表示已经完成、不挂起。
+    bool TrySuspend() noexcept { return handoff_.TrySuspend(); }
 
     T TakeResult()
     {
@@ -1021,23 +1027,10 @@ public:
     }
 
 private:
-    void NotifyCompleted()
-    {
-        if (completed_.exchange(true, std::memory_order_acq_rel))
-            return;
-        if (suspend_finished_.load(std::memory_order_acquire))
-        {
-            auto h = handle_;
-            executor_.schedule([h]() { h.resume(); });
-        }
-    }
-
-private:
     std::optional<T>        result_{};
     std::coroutine_handle<> handle_{};
-    WorkerExecutor                executor_;
-    std::atomic<bool>       suspend_finished_{false};
-    std::atomic<bool>       completed_{false};
+    WorkerExecutor          executor_;
+    gb::Handoff             handoff_;
 };
 
 template <typename Tuple>
@@ -1072,7 +1065,7 @@ public:
     {
         state_->Bind(handle, WorkerExecutor::Current(true));
         binder_(state_);
-        return !state_->FinishSuspend();
+        return state_->TrySuspend();
     }
 
     T await_resume() { return state_->TakeResult(); }

@@ -171,6 +171,17 @@ void App::OnPhaseCompletingTimers(gb::ShutdownManager::ShutdownPhase phase)
 {
     gb::log::Info(std::source_location::current(), "=== Phase 2: Stopping workers ===");
 
+    // 先 Drain 线程池：重度任务结束时把回投/回调 Post 到仍处于运行态的 Worker 队列；
+    // 必须在 EnterShutdownMode（拒绝新 Post）/ StopAndJoinWorkers 之前完成，
+    // 否则池任务结束时回投会被 shutting_down_ 拒绝而丢回调。
+    auto* tp = gb::ThreadPoolScheduler::Instance();
+    if (tp->Running())
+    {
+        gb::log::Info(std::source_location::current(), "Draining ThreadPool (threads: {}, pending: {})", tp->ThreadCount(), tp->PendingCount());
+        tp->Stop();
+        gb::log::Info(std::source_location::current(), "ThreadPool drained");
+    }
+
     // 阻止新任务进入 worker；普通 worker 线程会排干队列、在自身线程执行 OnCleanup 后退出
     auto main_worker = gb::WorkerManager::Instance()->GetMainWorker();
     if (main_worker)
@@ -193,7 +204,7 @@ void App::OnPhaseProcessingTasks(gb::ShutdownManager::ShutdownPhase phase)
 {
     gb::log::Info(std::source_location::current(), "=== Phase 3: Processing pending tasks ===");
 
-    // 未启用（size=0）时无需 Drain；启用时先把重度任务的回投排干再停池。
+    // 线程池已在阶段 2 关闭前 Drain（此时 Running() 为 false，这里仅作兜底幂等调用）
     auto* tp = gb::ThreadPoolScheduler::Instance();
     if (tp->Running())
     {

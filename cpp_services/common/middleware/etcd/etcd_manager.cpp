@@ -51,6 +51,7 @@ const EtcdRuntimeHooks& DefaultEtcdHooks()
             return [](std::function<void()> fn) {
                 if (fn)
                     fn();
+                return true;
             };
         };
         return h;

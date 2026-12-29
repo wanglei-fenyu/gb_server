@@ -211,18 +211,18 @@ void Worker::ProcessFrame(float elapsed) {
             │    └─ IoServicePool::GracefulStop()
             │        → 所有 IoWorker 停止 accept/read/write，完成待处理 IO
             │
-            ├─ Phase 2: CompletingTimers
-            │    ├─ 主线程 + 所有 Normal Worker 的 TimerManager EnterShutdownMode
-            │    └─ 执行最后一次 ProcessFrame（定时器回调 + 剩余任务）
+            ├─ Phase 2: CompletingTimers（停止 Worker）
+            │    ├─ ★ 启用了线程池才先 Drain —— 重度任务完成后的回投进入仍在运行的 Worker 队列（size=0 时跳过）
+            │    ├─ 主线程 + 所有 Normal Worker EnterShutdownMode（不再接受新外部任务）
+            │    └─ 停止并 join 所有 Worker（各自排空队列、执行 OnCleanup）
             │
             ├─ Phase 3: ProcessingTasks
-            │    ├─ ★ 启用了线程池才 Drain —— 重度任务完成后回调投递到 Worker 队列（size=0 时跳过）
-            │    ├─ 所有 Worker EnterShutdownMode（不再接受新任务）
-            │    └─ 等待所有 Worker 待处理任务清空（最长 5s）
+            │    ├─ ThreadPoolScheduler::Stop() 幂等兜底（此时通常已停）
+            │    └─ 等待主 Worker 剩余任务清空
             │
             └─ Phase 4: Cleaning
                  ├─ App::OnCleanup()
-                 ├─ ThreadPoolScheduler::Stop()（幂等，未启用则为空操作）+ 关闭 Redis / PG / Mongo 连接池
+                 ├─ 关闭 Redis / PG / Mongo 连接池
                  ├─ 每个 Normal Worker CleanupInWorkerThread(5s)，超时强制 Stop()
                  ├─ join 所有 worker 线程
                  ├─ main_worker->OnCleanup()
@@ -230,7 +230,7 @@ void Worker::ProcessFrame(float elapsed) {
                  └─ SignalHandler::Cleanup()
 ```
 
-**关闭顺序关键：** 本进程启用了 ThreadPool 时先于 Worker drain，确保 ThreadPool 回调已投递到 Worker 队列后才进入 Worker 关闭流程；未启用该服务的线程池时 Phase 3 不做 Drain。
+**关闭顺序关键：** 本进程启用了 ThreadPool 时，必须在 `EnterShutdownMode` / `StopAndJoinWorkers` **之前**先 `ThreadPoolScheduler::Stop()` 排干线程池——Worker 进入 shutting_down 后会拒绝新的 `Post`，池任务结束时的回投/回调会因此被丢弃；未启用线程池时跳过。
 
 ---
 

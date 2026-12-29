@@ -25,11 +25,14 @@ module;
 #include <mutex>
 module gb.middleware.redis;
 import gb.base.define;
+import gb.base.handoff;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.trace;
 import gb.net.base;
 // 协程接口：回调到 Lazy<T> 的桥接 + 各 CoXxx 命令。
+// 桥接统一走 gb::CallbackAwaiter：完成回调在 Redis IO 线程触发，
+// 由 gb::ResumeCoroutine 经 CoroRuntimeHooks 回投到发起协程的 Worker 线程再恢复。
 
 // ════════════════════════════════════════════════════════════════════════
 // 协程辅助
@@ -38,78 +41,82 @@ import gb.net.base;
 async_simple::coro::Lazy<bool> RedisConnection::CbToLazyBool(
     std::function<void(AsyncCb)> invoker)
 {
-    async_simple::Promise<bool> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err) mutable {
-        promise.setValue(!err);
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<bool>(
+        [invoker = std::move(invoker)](std::function<void(bool)> done) {
+            invoker([done = std::move(done)](RedisError err) { done(!err); });
+        });
 }
 
 async_simple::coro::Lazy<std::string> RedisConnection::CbToLazyStr(
     std::function<void(AsyncCbStr)> invoker)
 {
-    async_simple::Promise<std::string> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, std::string val) mutable {
-        promise.setValue(std::move(val));
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<std::string>(
+        [invoker = std::move(invoker)](std::function<void(std::string)> done) {
+            invoker([done = std::move(done)](RedisError err, std::string val) {
+                (void)err;
+                done(std::move(val));
+            });
+        });
 }
 
 async_simple::coro::Lazy<int64_t> RedisConnection::CbToLazyInt(
     std::function<void(AsyncCbInt)> invoker)
 {
-    async_simple::Promise<int64_t> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, int64_t val) mutable {
-        promise.setValue(val);
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<int64_t>(
+        [invoker = std::move(invoker)](std::function<void(int64_t)> done) {
+            invoker([done = std::move(done)](RedisError err, int64_t val) {
+                (void)err;
+                done(val);
+            });
+        });
 }
 
 async_simple::coro::Lazy<double> RedisConnection::CbToLazyDouble(
     std::function<void(AsyncCbDouble)> invoker)
 {
-    async_simple::Promise<double> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, double val) mutable {
-        promise.setValue(val);
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<double>(
+        [invoker = std::move(invoker)](std::function<void(double)> done) {
+            invoker([done = std::move(done)](RedisError err, double val) {
+                (void)err;
+                done(val);
+            });
+        });
 }
 
 async_simple::coro::Lazy<bool> RedisConnection::CbToLazyBoolCb(
     std::function<void(AsyncCbBool)> invoker)
 {
-    async_simple::Promise<bool> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, bool val) mutable {
-        promise.setValue(val);
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<bool>(
+        [invoker = std::move(invoker)](std::function<void(bool)> done) {
+            invoker([done = std::move(done)](RedisError err, bool val) {
+                (void)err;
+                done(val);
+            });
+        });
 }
 
 async_simple::coro::Lazy<std::vector<std::string>> RedisConnection::CbToLazyStrVec(
     std::function<void(AsyncCbStrVec)> invoker)
 {
-    async_simple::Promise<std::vector<std::string>> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, std::vector<std::string> val) mutable {
-        promise.setValue(std::move(val));
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<std::vector<std::string>>(
+        [invoker = std::move(invoker)](std::function<void(std::vector<std::string>)> done) {
+            invoker([done = std::move(done)](RedisError err, std::vector<std::string> val) {
+                (void)err;
+                done(std::move(val));
+            });
+        });
 }
 
 async_simple::coro::Lazy<std::vector<std::pair<std::string, double>>> RedisConnection::CbToLazyPairs(
     std::function<void(AsyncCbPairs)> invoker)
 {
-    async_simple::Promise<std::vector<std::pair<std::string, double>>> promise;
-    auto future = promise.getFuture();
-    invoker([promise = std::move(promise)](RedisError err, std::vector<std::pair<std::string, double>> val) mutable {
-        promise.setValue(std::move(val));
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<std::vector<std::pair<std::string, double>>>(
+        [invoker = std::move(invoker)](std::function<void(std::vector<std::pair<std::string, double>>)> done) {
+            invoker([done = std::move(done)](RedisError err, std::vector<std::pair<std::string, double>> val) {
+                (void)err;
+                done(std::move(val));
+            });
+        });
 }
 
 // ════════════════════════════════════════════════════════════════════════

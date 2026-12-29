@@ -55,6 +55,7 @@ module;
 #include <bsoncxx/document/value.hpp>
 module gb.middleware.mongodb;
 import gb.base.define;
+import gb.base.handoff;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.misc;
@@ -471,23 +472,24 @@ namespace
 template <typename T, typename Start>
 async_simple::coro::Lazy<std::pair<MongoStatus, T>> CoCall(Start start)
 {
-    async_simple::Promise<std::pair<MongoStatus, T>> promise;
-    auto future = promise.getFuture();
-    start([promise = std::move(promise)](MongoStatus status, T value) mutable {
-        promise.setValue(std::make_pair(std::move(status), std::move(value)));
-    });
-    co_return co_await std::move(future);
+    using Result = std::pair<MongoStatus, T>;
+    co_return co_await gb::CallbackAwaiter<Result>(
+        [start = std::move(start)](std::function<void(Result)> done) mutable {
+            start([done = std::move(done)](MongoStatus status, T value) mutable {
+                done(Result{std::move(status), std::move(value)});
+            });
+        });
 }
 
 template <typename Start>
 async_simple::coro::Lazy<MongoStatus> CoCallStatus(Start start)
 {
-    async_simple::Promise<MongoStatus> promise;
-    auto future = promise.getFuture();
-    start([promise = std::move(promise)](MongoStatus status) mutable {
-        promise.setValue(std::move(status));
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<MongoStatus>(
+        [start = std::move(start)](std::function<void(MongoStatus)> done) mutable {
+            start([done = std::move(done)](MongoStatus status) mutable {
+                done(std::move(status));
+            });
+        });
 }
 
 } // namespace
@@ -1841,12 +1843,12 @@ std::pair<MongoStatus, std::optional<bsoncxx::document::value>> MongoManager::Sy
 
 async_simple::coro::Lazy<MongoStatus> MongoManager::CoPing()
 {
-    async_simple::Promise<MongoStatus> promise;
-    auto future = promise.getFuture();
-    AsyncPing([promise = std::move(promise)](MongoStatus status) mutable {
-        promise.setValue(std::move(status));
-    });
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<MongoStatus>(
+        [this](std::function<void(MongoStatus)> done) mutable {
+            AsyncPing([done = std::move(done)](MongoStatus status) mutable {
+                done(std::move(status));
+            });
+        });
 }
 
 async_simple::coro::Lazy<std::pair<MongoStatus, bool>> MongoManager::CoInsertOne(

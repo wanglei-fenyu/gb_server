@@ -14,6 +14,7 @@ module gb.assembly;
 import gb.assembly.middleware;
 import gb.assembly.script;
 import gb.base.config;
+import gb.base.handoff;
 import gb.base.log;
 import gb.contracts;
 import gb.middleware.etcd;
@@ -72,16 +73,31 @@ void InstallMiddlewareRuntimeHooks()
             return {};
         gb::WorkerExecutor executor(worker);
         return [executor](std::function<void()> fn) mutable {
-            executor.Dispatch(std::move(fn));
+            return executor.Dispatch(std::move(fn));
         };
     };
     eh.main_poster = []() -> gb::EtcdPoster {
         gb::WorkerExecutor executor = gb::WorkerExecutor::Main(true);
         return [executor](std::function<void()> fn) mutable {
-            executor.Dispatch(std::move(fn));
+            return executor.Dispatch(std::move(fn));
         };
     };
     gb::SetEtcdRuntimeHooks(std::move(eh));
+
+    // 中间件协程（Redis / PG / MongoDB 的 Co* 接口）恢复回投：
+    // 完成回调在中间件 IO 线程触发，经 poster 回到发起协程的 Worker 线程再 resume。
+    // inline_fallback=false：投递失败由 ResumeCoroutine 打 Error 日志后内联降级，不静默在错误线程执行。
+    gb::CoroRuntimeHooks ch;
+    ch.current_poster = []() -> gb::CoroResumePoster {
+        auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!worker)
+            return {};
+        gb::WorkerExecutor executor(worker, /*inline_fallback=*/false);
+        return [executor](std::function<void()> fn) mutable {
+            return executor.Dispatch(std::move(fn));
+        };
+    };
+    gb::SetCoroRuntimeHooks(std::move(ch));
 
     // Worker 过载恢复：恢复被背压暂停的连接（原先 worker_manager 直接调用 NetworkManager）
     gb::SetWorkerRecoveredHook([]() {

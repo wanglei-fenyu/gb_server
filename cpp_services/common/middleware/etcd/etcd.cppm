@@ -32,6 +32,7 @@ module;
 
 export module gb.middleware.etcd;
 export import gb.base.define;
+export import gb.base.handoff;
 export import gb.base.log;
 export import gb.base.metrics;
 export import gb.base.misc;
@@ -43,8 +44,9 @@ export {
 namespace gb {
 
 // ── 运行时注入点（Worker 投递由 gb_assembly 启动时注入）──────────────────
-// 投递器：接收一个任务并把它调度到目标 Worker/线程执行。
-using EtcdPoster = std::function<void(std::function<void()>)>;
+// 投递器：接收一个任务并把它调度到目标 Worker/线程执行；
+// 返回 false 表示投递失败（目标 Worker 已关停/过载/不存在）。
+using EtcdPoster = std::function<bool(std::function<void()>)>;
 
 struct EtcdRuntimeHooks
 {
@@ -327,9 +329,7 @@ namespace gb {namespace detail
 // ────────────────────────────────────────────────────────────────────────
 
 /// Etcd 协程等待的共享状态。
-/// 原子双重校验模式：提交任务后先记录 suspend 状态，线程池完成时
-/// 若已 suspend 则回投恢复，若尚未 suspend 则标记完成，
-/// 由 await_suspend 检查后决定是否挂起。
+/// 挂起/完成由单个 gb::Handoff 原子状态机裁决（杜绝双重恢复与丢失唤醒）。
 template <typename T>
 class EtcdPoolAwaitState
 {
@@ -348,33 +348,26 @@ public:
     }
 
     /// 在 EtcdManager 自有线程池上执行，执行完后回投到发起 Worker。
+    /// 任务异常（含 void 任务）捕获后保存，由 TakeResult 在 await_resume 处重抛。
     void ExecuteOnPool()
     {
-        if constexpr (std::is_void_v<T>)
+        try
         {
-            task_();
-        }
-        else
-        {
-            try
-            {
+            if constexpr (std::is_void_v<T>)
+                task_();
+            else
                 result_.emplace(task_());
-            }
-            catch (...)
-            {
-                exception_ = std::current_exception();
-            }
+        }
+        catch (...)
+        {
+            exception_ = std::current_exception();
         }
         NotifyCompleted();
     }
 
     /// 在 await_suspend 中调用。返回 true 表示协程需要挂起，
     /// false 表示任务已经完成不需要挂起。
-    bool FinishSuspend()
-    {
-        suspend_finished_.store(true, std::memory_order_release);
-        return !completed_.load(std::memory_order_acquire);
-    }
+    bool TrySuspend() noexcept { return handoff_.TrySuspend(); }
 
     T TakeResult()
     {
@@ -389,19 +382,19 @@ public:
 private:
     void NotifyCompleted()
     {
-        if (completed_.exchange(true, std::memory_order_acq_rel))
-            return; // 已处理过
+        if (!handoff_.TryComplete())
+            return; // 尚未挂起（await_suspend 会看到已完成），或已完成过
 
-        if (suspend_finished_.load(std::memory_order_acquire))
+        auto h = handle_;
+        auto p = std::move(poster_);
+        if (p && p([h]() { h.resume(); }))
+            return;
+        if (p)
         {
-            auto h = handle_;
-            auto p = std::move(poster_);
-            if (p)
-                p([h]() { h.resume(); });
-            else
-                h.resume();
+            gb::log::Error(std::source_location::current(),
+                "EtcdPoolAwaiter: 回投发起 Worker 失败（Worker 已关停或队列过载），改为池线程内联恢复协程");
         }
-        // 否则: FinishSuspend() 中的 completed_ 检查会发现并返回 false
+        h.resume();
     }
 
 private:
@@ -410,8 +403,7 @@ private:
     std::exception_ptr           exception_{};
     std::coroutine_handle<>      handle_{};
     EtcdPoster                   poster_;
-    std::atomic<bool>            suspend_finished_{false};
-    std::atomic<bool>            completed_{false};
+    gb::Handoff                  handoff_;
 };
 
 /// Etcd 协程可等待对象。
@@ -442,7 +434,7 @@ struct EtcdPoolAwaiter
         }
         state_->Bind(handle, std::move(poster));
         Asio::post(pool_, [state = state_]() { state->ExecuteOnPool(); });
-        return state_->FinishSuspend();
+        return state_->TrySuspend();
     }
 
     T await_resume() { return state_->TakeResult(); }

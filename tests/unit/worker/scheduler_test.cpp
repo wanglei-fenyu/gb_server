@@ -507,3 +507,61 @@ TEST_CASE("scheduler: WorkerExecutor 多次 Dispatch 全部执行", "[unit][sche
         exec.Dispatch([&]() { counter.fetch_add(1); });
     REQUIRE(counter.load() == 10);
 }
+
+// ============================================================
+// ThreadPool 生命周期：Execute 返回值 / 并发 Stop 竞态
+// ============================================================
+
+TEST_CASE("scheduler: ThreadPool Execute 返回是否入队", "[unit][scheduler][threadpool]")
+{
+    ThreadPool tp;
+    REQUIRE_FALSE(tp.Execute([]() {}));  // 未启用
+    tp.Init(1);
+    REQUIRE(tp.Execute([]() {}));
+    tp.Stop();
+    REQUIRE_FALSE(tp.Execute([]() {}));  // Stop 后拒绝入队，不再产生「迟到任务」
+    REQUIRE(tp.PendingCount() == 0);
+}
+
+TEST_CASE("scheduler: ThreadPool 并发 Execute 与 Stop 不遗留 pending", "[unit][scheduler][threadpool]")
+{
+    for (int round = 0; round < 20; ++round)
+    {
+        ThreadPool tp;
+        tp.Init(2);
+        std::atomic<int> ran{0};
+        std::atomic<bool> go{false};
+        std::vector<std::thread> producers;
+        for (int p = 0; p < 4; ++p)
+        {
+            producers.emplace_back([&]() {
+                while (!go.load(std::memory_order_acquire))
+                    std::this_thread::yield();
+                for (int i = 0; i < 300; ++i)
+                    tp.Execute([&]() { ran.fetch_add(1, std::memory_order_relaxed); });
+            });
+        }
+        go.store(true, std::memory_order_release);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        tp.Stop();
+        for (auto& t : producers)
+            t.join();
+        REQUIRE(tp.PendingCount() == 0);
+        REQUIRE(tp.ThreadCount() == 0);
+    }
+}
+
+TEST_CASE("scheduler: ThreadPoolScheduler 未启用时 Execute 返回 false，Dispatch/Post 内联兜底", "[unit][scheduler][scheduler]")
+{
+    ThreadPoolScheduler sched;
+    REQUIRE_FALSE(sched.Execute([]() {}));
+    REQUIRE_FALSE(sched.schedule([]() {}));
+
+    std::atomic<int> dispatched{0};
+    sched.Dispatch<int>([]() { return 7; }, [&](int v) { dispatched.store(v); });
+    REQUIRE(dispatched.load() == 7);
+
+    std::atomic<bool> posted{false};
+    sched.Post([&]() { posted.store(true); });
+    REQUIRE(posted.load());
+}

@@ -27,9 +27,11 @@ module;
 #include <coroutine>
 #include <optional>
 #include <type_traits>
+#include <stdexcept>
 
 export module gb.runtime.worker;
 export import gb.base.define;
+export import gb.base.handoff;
 export import gb.base.log;
 export import gb.base.metrics;
 export import gb.base.misc;
@@ -160,20 +162,22 @@ namespace gb
 ///   - ThreadPool 线程跑重度计算（允许数十毫秒）
 ///   - 任务执行完后通过 Worker::Post 回到 Worker 线程
 ///
-/// 用法示例（Worker 内）：
-///   ThreadPool::Instance()->Execute([this]() {
-///       // ── 在 ThreadPool 线程上执行 ──
-///       auto result = Pathfind(start, end);
-///
-///       // 不能直接写 Worker 成员，回投到 Worker 线程
-///       WorkerManager::Instance()->GetCurWorker()->Post([result]() {
+/// 用法示例（Worker 内，经 ThreadPoolScheduler 投递，完成后自动回投 Worker）：
+///   ThreadPoolScheduler::Instance()->Dispatch<PathResult>(
+///       [start, end]() {
+///           // ── 在 ThreadPool 线程上执行 ──
+///           return Pathfind(start, end);
+///       },
+///       [this](PathResult result) {
 ///           // ── 回到 Worker 线程 ──
 ///           HandlePathResult(result);
 ///       });
-///   });
 ///
-/// 线程安全：是（可被任何线程调用）。
-class ThreadPool : public Singleton<ThreadPool>
+/// 说明：全局单例 ThreadPool::Instance() 已移除 —— 每个进程唯一启用的实例是
+/// ThreadPoolScheduler 内嵌的 thread_pool_；直接构造的局部实例只用于单元测试。
+///
+/// 线程安全：是（可被任何线程调用）；Init/Stop 与并发 Execute 由 lifecycle_mutex_ 串行裁决。
+class ThreadPool
 {
 public:
     ThreadPool() = default;
@@ -189,8 +193,9 @@ public:
     /// 线程数由 config.yml 的 thread_pool.<服务名> 决定（按服务配置），启动时一次性确定，不支持运行中热改。
     void Init(size_t thread_count = 0)
     {
-        if (!threads_.empty())
-            return; // 已初始化
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        if (!threads_.empty() || stopping_)
+            return; // 已初始化或正在停止
         if (thread_count == 0)
         {
             metrics_.OnStarted(0); // 明确记录「未启用」，Prometheus 上能看到 0
@@ -203,7 +208,7 @@ public:
             thread_count = kMaxThreads;
         }
 
-        running_ = true;
+        running_.store(true, std::memory_order_release);
         thread_ids_.reserve(thread_count);
         for (size_t i = 0; i < thread_count; ++i)
         {
@@ -219,35 +224,54 @@ public:
     }
 
     /// 投递一个任务到线程池。
-    /// task 会在任意一个线程池线程上异步执行；未启用（size=0）或已 Stop 时丢弃并计数。
-    void Execute(std::function<void()> task)
+    /// @return true = 已入队（Stop 时会排干）；false = 未启用（size=0）或已 Stop，
+    ///         任务被丢弃并计入 discarded 指标，调用方据此决定降级策略。
+    ///
+    /// 判定与入队在 lifecycle_mutex_ 内完成：Stop 置 running_=false 之后不会再有任何入队，
+    /// 入队成功的任务一定在队列里，会被池线程执行或被关闭时的 drain 排干，不会「永久丢失」。
+    bool Execute(std::function<void()> task)
     {
-        if (!running_)
         {
-            metrics_.OnDiscarded();
-            gb::log::Warn(std::source_location::current(), "ThreadPool not running, discarding task");
-            return;
+            std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+            if (!running_.load(std::memory_order_acquire))
+            {
+                metrics_.OnDiscarded();
+                gb::log::Warn(std::source_location::current(), "ThreadPool not running, discarding task");
+                return false;
+            }
+            const size_t pending = pending_.fetch_add(1, std::memory_order_release) + 1;
+            queue_.enqueue(std::move(task));
+            metrics_.OnSubmitted(pending);
         }
-        const size_t pending = pending_.fetch_add(1, std::memory_order_release) + 1;
-        queue_.enqueue(std::move(task));
-        metrics_.OnSubmitted(pending);
         WakeOne();
+        return true;
     }
 
     /// 等待所有剩余任务完成并停止线程池。
     void Stop()
     {
-        if (!running_)
-            return;
-        running_ = false;
+        // 串行化并发/重复 Stop：第二个调用方等第一个 join 完成后才返回
+        std::lock_guard<std::mutex> serial(stop_mutex_);
+        std::vector<std::thread> threads;
+        {
+            std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+            if (!running_.load(std::memory_order_acquire) && threads_.empty())
+                return;
+            running_.store(false, std::memory_order_release);
+            stopping_ = true;
+            threads.swap(threads_);
+        }
         WakeAll();
-        for (auto& t : threads_)
+        for (auto& t : threads)
         {
             if (t.joinable())
                 t.join();
         }
-        threads_.clear();
-        thread_ids_.clear();
+        {
+            std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+            thread_ids_.clear();
+            stopping_ = false;
+        }
         metrics_.OnStopped();
         gb::log::Info(std::source_location::current(), "ThreadPool stopped");
     }
@@ -256,11 +280,18 @@ public:
     size_t PendingCount() const { return pending_.load(std::memory_order_acquire); }
 
     /// 线程池线程数。
-    size_t ThreadCount() const { return threads_.size(); }
+    size_t ThreadCount() const
+    {
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
+        return threads_.size();
+    }
 
     /// 当前线程是否为 ThreadPool 线程。
     bool IsThreadPoolThread() const
     {
+        // 池线程归属本线程（在任务内调用）时不会与 Stop 的清理并发冲突；
+        // 加锁仅用于避免与 Stop 中 thread_ids_.clear() 构成 data race。
+        std::lock_guard<std::mutex> lock(lifecycle_mutex_);
         auto id = std::this_thread::get_id();
         return thread_ids_.find(id) != thread_ids_.end();
     }
@@ -298,7 +329,20 @@ private:
     {
         const auto start = std::chrono::steady_clock::now();
         if (task)
-            task();
+        {
+            try
+            {
+                task();
+            }
+            catch (const std::exception& e)
+            {
+                gb::log::Error(std::source_location::current(), "ThreadPool task threw exception: {}", e.what());
+            }
+            catch (...)
+            {
+                gb::log::Error(std::source_location::current(), "ThreadPool task threw unknown exception");
+            }
+        }
         const double seconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         metrics_.OnExecuted(seconds, pending_.load(std::memory_order_acquire));
@@ -308,21 +352,30 @@ private:
     {
         std::unique_lock<std::mutex> lock(wake_mutex_);
         wake_cv_.wait_for(lock, std::chrono::milliseconds(100),
-                          [this]() { return !running_ || pending_.load(std::memory_order_acquire) > 0; });
+                          [this]() { return !running_.load(std::memory_order_acquire) ||
+                                            pending_.load(std::memory_order_acquire) > 0; });
     }
 
     void WakeOne()
     {
+        // 持 wake_mutex_ 通知，配合 WaitForTask 的谓词检查，避免唤醒落在「判空后、wait 前」窗口
+        { std::lock_guard<std::mutex> lock(wake_mutex_); }
         wake_cv_.notify_one();
     }
 
     void WakeAll()
     {
+        { std::lock_guard<std::mutex> lock(wake_mutex_); }
         wake_cv_.notify_all();
     }
 
     std::atomic<bool>                         running_{false};
     std::atomic<size_t>                       pending_{0};
+    /// 生命周期互斥：保护 threads_ / thread_ids_ / stopping_，并裁决 Execute 与 Stop 的先后
+    mutable std::mutex                        lifecycle_mutex_;
+    /// 串行化 Stop（多次/并发调用时后到者等待前者的 join 完成）
+    std::mutex                                stop_mutex_;
+    bool                                      stopping_{false};
     std::vector<std::thread>                  threads_;
     std::unordered_set<std::thread::id>       thread_ids_;
     moodycamel::ConcurrentQueue<std::function<void()>> queue_;
@@ -700,6 +753,11 @@ public:
         }
         if (inline_fallback_)
         {
+            // 兜底路径：目标 Worker 已失效且无自定义投递器 —— 只应出现在未接入 Worker 的
+            // 单测/离线工具里；生产中走到这里说明回调会落在错误线程（如 IO/中间件线程），
+            // 打 Error 日志便于暴露误用（不 assert：单测与默认构造依赖该兜底）。
+            gb::log::Error(std::source_location::current(),
+                "WorkerExecutor::Dispatch: 目标 Worker 不存在或已失效，回退到调用线程内联执行（inline_fallback）");
             fn();
             return true;
         }
@@ -786,9 +844,10 @@ public:
 
     /// 在 ThreadPool 上执行 task，不保证回投到哪个线程。
     /// 调用者需自行处理线程安全。
-    void Execute(std::function<void()> task)
+    /// @return true = 已入队；false = 线程池未启用或已 Stop（任务未执行）。
+    bool Execute(std::function<void()> task)
     {
-        thread_pool_.Execute(std::move(task));
+        return thread_pool_.Execute(std::move(task));
     }
 
     // ── 回调风格 ───────────────────────────────────────
@@ -815,16 +874,25 @@ public:
             callback(task());
             return;
         }
-        thread_pool_.Execute([
-            worker = std::move(worker),
-            task   = std::move(task),
-            cb     = std::move(callback)
-        ]() mutable {
-            auto result = task();
+        // 任务与回调放进共享 Job：入队失败（未启用/已 Stop）时原样内联执行，不静默丢回调
+        struct Job
+        {
+            std::function<T()>      task;
+            std::function<void(T)>  cb;
+        };
+        auto job = std::make_shared<Job>(Job{std::move(task), std::move(callback)});
+        const bool queued = thread_pool_.Execute([worker = std::move(worker), job]() mutable {
+            T result = job->task();
+            auto cb = std::move(job->cb);
             worker->Post([result = std::move(result), cb = std::move(cb)]() mutable {
                 cb(std::move(result));
             });
         });
+        if (!queued) {
+            gb::log::Warn(std::source_location::current(), "ThreadPoolScheduler::Dispatch: ThreadPool not running, running inline");
+            T result = job->task();
+            if (job->cb) job->cb(std::move(result));
+        }
     }
 
     // void 版本：普通成员函数重载（非模板）
@@ -836,16 +904,24 @@ public:
             if (callback) callback();
             return;
         }
-        thread_pool_.Execute([
-            worker = std::move(worker),
-            task   = std::move(task),
-            cb     = std::move(callback)
-        ]() mutable {
-            task();
+        struct Job
+        {
+            std::function<void()> task;
+            std::function<void()> cb;
+        };
+        auto job = std::make_shared<Job>(Job{std::move(task), std::move(callback)});
+        const bool queued = thread_pool_.Execute([worker = std::move(worker), job]() mutable {
+            job->task();
+            auto cb = std::move(job->cb);
             worker->Post([cb = std::move(cb)]() mutable {
                 if (cb) cb();
             });
         });
+        if (!queued) {
+            gb::log::Warn(std::source_location::current(), "ThreadPoolScheduler::Dispatch: ThreadPool not running, running inline");
+            job->task();
+            if (job->cb) job->cb();
+        }
     }
     /// 在 ThreadPool 上执行重度任务，执行完后自动回投
     /// 到发起 Worker 线程（不关心返回值）。
@@ -854,20 +930,20 @@ public:
     void Post(std::function<void()> task)
     {
         auto worker = WorkerManager::Instance()->GetCurWorker();
-        if (!worker)
-        {
-            thread_pool_.Execute(std::move(task));
-            return;
-        }
-        thread_pool_.Execute([
-            worker = std::move(worker),
-            task   = std::move(task)
-        ]() mutable {
-            task();
+        auto job    = std::make_shared<std::function<void()>>(std::move(task));
+        const bool queued = thread_pool_.Execute([worker, job]() mutable {
+            (*job)();
             // 即使没有返回值，也回投一个空回调以确保在 Worker
             // 线程上产生一次帧循环触碰（便于清除线程局部状态）。
-            worker->Post([]() {});
+            if (worker)
+                worker->Post([]() {});
         });
+        if (!queued) {
+            gb::log::Warn(std::source_location::current(), "ThreadPoolScheduler::Post: ThreadPool not running, running inline");
+            (*job)();
+            if (worker)
+                worker->Post([]() {});
+        }
     }
 
     // ── 协程风格 ───────────────────────────────────────
@@ -889,8 +965,7 @@ public:
     /// 语义：在 TP 线程上异步执行 func，由调用者管理协程上下文。
     bool schedule(Func func) override
     {
-        thread_pool_.Execute(std::move(func));
-        return true;
+        return thread_pool_.Execute(std::move(func));
     }
 
     /// 当前线程是否为 ThreadPool 线程。
@@ -922,9 +997,9 @@ private:
 // ────────────────────────────────────────────────────────
 
 /// ThreadPool 协程的共享状态。
-/// 原子双重校验模式：提交任务后先记录 suspend 状态，TP 完成时
-/// 若已 suspend 则回投恢复，若尚未 suspend 则标记完成，
-/// 由 await_suspend 检查后决定是否挂起。
+/// 挂起/完成由单个 gb::Handoff 原子状态机裁决（杜绝双重恢复与丢失唤醒）：
+///   - 任务完成时调用 Handoff::TryComplete()，返回 true 才负责回投一次 resume；
+///   - await_suspend 调用 Handoff::TrySuspend()，返回 false 表示已完成、不挂起。
 template <typename T>
 class ThreadPoolAwaitState
 {
@@ -943,33 +1018,26 @@ public:
     }
 
     /// 在 ThreadPool 上执行，执行完后回投到发起 Worker。
+    /// 任务异常（含 void 任务）捕获后保存，由 TakeResult 在 await_resume 处重抛。
     void ExecuteOnPool()
     {
-        if constexpr (std::is_void_v<T>)
+        try
         {
-            task_();
-        }
-        else
-        {
-            try
-            {
+            if constexpr (std::is_void_v<T>)
+                task_();
+            else
                 result_.emplace(task_());
-            }
-            catch (...)
-            {
-                exception_ = std::current_exception();
-            }
+        }
+        catch (...)
+        {
+            exception_ = std::current_exception();
         }
         NotifyCompleted();
     }
 
     /// 在 await_suspend 中调用。返回 true 表示协程需要挂起，
     /// false 表示任务已经完成不需要挂起。
-    bool FinishSuspend()
-    {
-        suspend_finished_.store(true, std::memory_order_release);
-        return !completed_.load(std::memory_order_acquire);
-    }
+    bool TrySuspend() noexcept { return handoff_.TrySuspend(); }
 
     T TakeResult()
     {
@@ -984,16 +1052,16 @@ public:
 private:
     void NotifyCompleted()
     {
-        if (completed_.exchange(true, std::memory_order_acq_rel))
-            return; // 已处理过
+        if (!handoff_.TryComplete())
+            return; // 尚未挂起（await_suspend 会看到已完成），或已完成过
 
-        if (suspend_finished_.load(std::memory_order_acquire))
-        {
-            auto h = handle_;
-            auto w = std::move(worker_);
-            w->Post([h]() { h.resume(); });
-        }
-        // 否则: FinishSuspend() 中的 completed_ 检查会发现并返回 false
+        auto h = handle_;
+        auto w = std::move(worker_);
+        if (w && w->Post([h]() { h.resume(); }))
+            return;
+        gb::log::Error(std::source_location::current(),
+            "ThreadPoolAwaiter: 回投发起 Worker 失败（Worker 已关停或队列过载），改为任务线程内联恢复协程");
+        h.resume();
     }
 
 private:
@@ -1002,8 +1070,7 @@ private:
     std::exception_ptr           exception_{};
     std::coroutine_handle<>      handle_{};
     WorkerPtr                    worker_;
-    std::atomic<bool>            suspend_finished_{false};
-    std::atomic<bool>            completed_{false};
+    gb::Handoff                  handoff_;
 };
 
 /// ThreadPool 协程可等待对象。
@@ -1031,10 +1098,16 @@ struct ThreadPoolAwaiter
             return false;
         }
         state_->Bind(handle, worker);
-        ThreadPoolScheduler::Instance()->Execute([state = state_]() {
-            state->ExecuteOnPool();
-        });
-        return state_->FinishSuspend();
+        if (!ThreadPoolScheduler::Instance()->Execute([state = state_]() {
+                state->ExecuteOnPool();
+            }))
+        {
+            // 线程池未启用（thread_pool.<服务名> 为 0）或已 Stop：
+            // 快速失败，避免协程永久挂起（异常在 co_await 处传播）。
+            throw std::runtime_error(
+                "ThreadPoolAwaiter: 线程池未启用或已停止，Schedule<T> 无法挂起（检查 config.yml thread_pool.<服务名>）");
+        }
+        return state_->TrySuspend();
     }
 
     T await_resume() { return state_->TakeResult(); }

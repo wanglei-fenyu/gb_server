@@ -486,8 +486,8 @@ private:
 
     // ── 内部（所有方法在 IO 线程上串行执行） ──────────────────────────────
 
-    /// 获取连接的原子操作（在 IO 线程上执行）。
-    void DoAcquire(async_simple::Promise<DbConnectionPtr> promise);
+    /// 获取连接的原子操作（在 IO 线程上执行）；完成经 done 回调（由协程桥接回投 Worker）。
+    void DoAcquire(std::function<void(DbConnectionPtr)> done);
 
     /// 归还连接的原子操作（在 IO 线程上执行）。
     void DoRelease(DbConnectionPtr conn);
@@ -514,7 +514,7 @@ private:
 
     // ── 等待者队列 ──
     struct Waiter {
-        async_simple::Promise<DbConnectionPtr> promise;
+        std::function<void(DbConnectionPtr)> done;
     };
     moodycamel::ConcurrentQueue<Waiter> waiters_;
 

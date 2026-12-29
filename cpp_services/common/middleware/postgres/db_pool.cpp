@@ -24,6 +24,7 @@ module;
 #include <queue>
 module gb.middleware.postgres;
 import gb.base.define;
+import gb.base.handoff;
 import gb.base.log;
 import gb.net.base;
 namespace gb
@@ -72,70 +73,67 @@ std::shared_ptr<DbConnectionPool> DbConnectionPool::Create(
 
 async_simple::coro::Lazy<bool> DbConnectionPool::Start()
 {
-    async_simple::Promise<bool> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
-    Asio::post(io_ctx_, [this, self, promise = std::move(promise)]() mutable {
-        running_.store(true);
+    co_return co_await gb::CallbackAwaiter<bool>(
+        [this, self](std::function<void(bool)> done) mutable {
+            Asio::post(io_ctx_, [this, self, done = std::move(done)]() mutable {
+                running_.store(true);
 
-        // 创建初始连接
-        size_t to_create = std::min(config_.min_pool_size, config_.max_pool_size);
-        size_t created = 0;
-        for (size_t i = 0; i < to_create; ++i) {
-            auto conn = CreateConnectionSync();
-            if (conn) {
-                idle_.enqueue(std::move(conn));
-                idle_count_.fetch_add(1);
-                total_connections_.fetch_add(1);
-                ++created;
-            }
-        }
+                // 创建初始连接
+                size_t to_create = std::min(config_.min_pool_size, config_.max_pool_size);
+                size_t created = 0;
+                for (size_t i = 0; i < to_create; ++i) {
+                    auto conn = CreateConnectionSync();
+                    if (conn) {
+                        idle_.enqueue(std::move(conn));
+                        idle_count_.fetch_add(1);
+                        total_connections_.fetch_add(1);
+                        ++created;
+                    }
+                }
 
-        gb::log::Info(std::source_location::current(), "[DbPool] started: {}/{} connections (min={} max={})",
-                 created, to_create, config_.min_pool_size, config_.max_pool_size);
+                gb::log::Info(std::source_location::current(), "[DbPool] started: {}/{} connections (min={} max={})",
+                         created, to_create, config_.min_pool_size, config_.max_pool_size);
 
-        // 启动心跳
-        StartHeartbeat();
+                // 启动心跳
+                StartHeartbeat();
 
-        promise.setValue(created > 0 || to_create == 0);
-    });
-
-    co_return co_await std::move(future);
+                done(created > 0 || to_create == 0);
+            });
+        });
 }
 
 async_simple::coro::Lazy<void> DbConnectionPool::Stop()
 {
-    async_simple::Promise<void> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
-    Asio::post(io_ctx_, [this, self, promise = std::move(promise)]() mutable {
-        running_.store(false);
+    co_await gb::CallbackAwaiter<void>(
+        [this, self](std::function<void()> done) mutable {
+            Asio::post(io_ctx_, [this, self, done = std::move(done)]() mutable {
+                running_.store(false);
 
-        // 取消心跳
-        heartbeat_timer_.cancel();
+                // 取消心跳
+                heartbeat_timer_.cancel();
 
-        // 关闭所有空闲连接
-        DbConnectionPtr conn;
-        while (idle_.try_dequeue(conn)) {
-            idle_count_.fetch_sub(1);
-            total_connections_.fetch_sub(1);
-            // 池中所有连接实际都是 PgConnection（DbConnectionPool 是 friend）
-            static_cast<gb::PgConnection*>(conn.get())->CloseSync();
-        }
+                // 关闭所有空闲连接
+                DbConnectionPtr conn;
+                while (idle_.try_dequeue(conn)) {
+                    idle_count_.fetch_sub(1);
+                    total_connections_.fetch_sub(1);
+                    // 池中所有连接实际都是 PgConnection（DbConnectionPool 是 friend）
+                    static_cast<gb::PgConnection*>(conn.get())->CloseSync();
+                }
 
-        // 将等待者唤醒并传入 nullptr（表示池已关闭）
-        Waiter w;
-        while (waiters_.try_dequeue(w)) {
-            w.promise.setValue(DbConnectionPtr{});
-        }
+                // 将等待者唤醒并传入 nullptr（表示池已关闭）
+                Waiter w;
+                while (waiters_.try_dequeue(w)) {
+                    if (w.done)
+                        w.done(DbConnectionPtr{});
+                }
 
-        gb::log::Info(std::source_location::current(), "[DbPool] stopped");
-        promise.setValue();
-    });
-
-    co_await std::move(future);
+                gb::log::Info(std::source_location::current(), "[DbPool] stopped");
+                done();
+            });
+        });
 }
 
 // =========================================================================
@@ -144,15 +142,13 @@ async_simple::coro::Lazy<void> DbConnectionPool::Stop()
 
 async_simple::coro::Lazy<DbConnectionPtr> DbConnectionPool::Acquire()
 {
-    async_simple::Promise<DbConnectionPtr> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
-    Asio::post(io_ctx_, [this, self, promise = std::move(promise)]() mutable {
-        DoAcquire(std::move(promise));
-    });
-
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<DbConnectionPtr>(
+        [this, self](std::function<void(DbConnectionPtr)> done) mutable {
+            Asio::post(io_ctx_, [this, self, done = std::move(done)]() mutable {
+                DoAcquire(std::move(done));
+            });
+        });
 }
 
 void DbConnectionPool::Release(DbConnectionPtr conn)
@@ -168,7 +164,7 @@ void DbConnectionPool::Release(DbConnectionPtr conn)
 // 内部实现（在 IO 线程上执行）
 // =========================================================================
 
-void DbConnectionPool::DoAcquire(async_simple::Promise<DbConnectionPtr> promise)
+void DbConnectionPool::DoAcquire(std::function<void(DbConnectionPtr)> done)
 {
     // 1. 尝试从空闲队列取
     {
@@ -177,7 +173,7 @@ void DbConnectionPool::DoAcquire(async_simple::Promise<DbConnectionPtr> promise)
             idle_count_.fetch_sub(1);
             if (conn && conn->IsConnected()) {
                 active_count_.fetch_add(1);
-                promise.setValue(std::move(conn));
+                done(std::move(conn));
                 return;
             }
             // 连接已断开，丢弃并减少计数
@@ -191,13 +187,13 @@ void DbConnectionPool::DoAcquire(async_simple::Promise<DbConnectionPtr> promise)
         if (new_conn) {
             total_connections_.fetch_add(1);
             active_count_.fetch_add(1);
-            promise.setValue(std::move(new_conn));
+            done(std::move(new_conn));
             return;
         }
     }
 
     // 3. 池满或创建失败，加入等待队列
-    waiters_.enqueue(Waiter{std::move(promise)});
+    waiters_.enqueue(Waiter{std::move(done)});
 }
 
 void DbConnectionPool::DoRelease(DbConnectionPtr conn)
@@ -218,7 +214,8 @@ void DbConnectionPool::DoRelease(DbConnectionPtr conn)
         // 将连接直接交给等待者
         active_count_.fetch_sub(1);  // 当前 active--
         // 等待者的 active++ 在其返回后由 Acquire 处理
-        w.promise.setValue(std::move(conn));
+        if (w.done)
+            w.done(std::move(conn));
         return;
     }
 

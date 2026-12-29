@@ -67,6 +67,7 @@ int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCall
         poster = [](std::function<void()> fn) {
             if (fn)
                 fn();
+            return true;
         };
     auto ctx = std::make_shared<WatchCtx>();
     ctx->id  = watch_id;

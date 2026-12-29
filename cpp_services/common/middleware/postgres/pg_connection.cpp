@@ -25,6 +25,7 @@ module;
 #include <queue>
 module gb.middleware.postgres;
 import gb.base.define;
+import gb.base.handoff;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.trace;
@@ -192,33 +193,29 @@ void PgConnection::MarkBrokenOnIo()
 
 async_simple::coro::Lazy<bool> PgConnection::Connect(const DbConfig& cfg)
 {
-    async_simple::Promise<bool> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
-    Asio::post(io_ctx_, [this, self, cfg,
-                                promise = std::move(promise)]() mutable {
-        bool ok = ConnectSync(cfg);
-        if (!ok)
-            ScheduleReconnectOnIo();
-        promise.setValue(ok);
-    });
-
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<bool>(
+        [this, self, cfg](std::function<void(bool)> done) mutable {
+            Asio::post(io_ctx_, [this, self, cfg,
+                                 done = std::move(done)]() mutable {
+                bool ok = ConnectSync(cfg);
+                if (!ok)
+                    ScheduleReconnectOnIo();
+                done(ok);
+            });
+        });
 }
 
 async_simple::coro::Lazy<void> PgConnection::Close()
 {
-    async_simple::Promise<void> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
-    Asio::post(io_ctx_, [this, self, promise = std::move(promise)]() mutable {
-        CloseSync();
-        promise.setValue();
-    });
-
-    co_await std::move(future);
+    co_await gb::CallbackAwaiter<void>(
+        [this, self](std::function<void()> done) mutable {
+            Asio::post(io_ctx_, [this, self, done = std::move(done)]() mutable {
+                CloseSync();
+                done();
+            });
+        });
 }
 
 bool PgConnection::IsConnected() const
@@ -230,21 +227,19 @@ bool PgConnection::IsConnected() const
 
 async_simple::coro::Lazy<bool> PgConnection::Reset()
 {
-    async_simple::Promise<bool> promise;
-    auto future = promise.getFuture();
-
     auto self = shared_from_this();
     auto cfg = config_;
-    Asio::post(io_ctx_, [this, self, cfg,
-                                promise = std::move(promise)]() mutable {
-        CloseSync();
-        bool ok = ConnectSync(cfg);
-        if (!ok)
-            ScheduleReconnectOnIo();
-        promise.setValue(ok);
-    });
-
-    co_return co_await std::move(future);
+    co_return co_await gb::CallbackAwaiter<bool>(
+        [this, self, cfg](std::function<void(bool)> done) mutable {
+            Asio::post(io_ctx_, [this, self, cfg,
+                                 done = std::move(done)]() mutable {
+                CloseSync();
+                bool ok = ConnectSync(cfg);
+                if (!ok)
+                    ScheduleReconnectOnIo();
+                done(ok);
+            });
+        });
 }
 
 // =========================================================================

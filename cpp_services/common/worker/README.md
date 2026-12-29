@@ -47,13 +47,15 @@ IO 线程收到消息
   ```
   未列出的服务、或写 `0` = **该进程不启动**，一条线程池线程都不创建；`1..64` = 该类服务进程预创建 N 条线程。
   `ServerApp::OnInit()` 在进程启动时按自身服务名读一次，改了要重启对应服务；服务名写错会直接启动失败。
-- 生产现状：目前没有业务代码投递任务，中间件（etcd 等）也明确不使用它（各有自己的线程池 / reactor），所以入库配置为空、所有服务都不启动，省掉空转线程；真有重度计算时只给需要的服务加一行再接 `ThreadPoolScheduler::Dispatch` / `Schedule<T>`。
-- 未启用或已 `Stop()` 时 `Execute` 会丢弃任务并计入 `gb_thread_pool_tasks_discarded_total`，不会静默丢失。
+- 生产现状：`config.yml` 目前只给 `scene` 配了 2 条线程，db/game/gateway 未配置（=0，不启动）；中间件（etcd 等）各有自己的线程池 / reactor，明确不使用它。
+- `Execute` 返回 `bool`：未启用或已 `Stop()` 时返回 `false`、丢弃任务并计入 `gb_thread_pool_tasks_discarded_total`；`Stop()` 与并发 `Execute` 由生命周期互斥串行裁决，不会出现「Stop 排空后任务才入队、pending 永久+1」的丢失。
+- `ThreadPoolScheduler::Dispatch` / `Post` 在线程池未启用时打印 WARN 并**内联执行**（回调语义不丢）；`Schedule<T>`（协程风格）未启用时**抛 `std::runtime_error`** 快速失败，不会让协程永久挂起。
+- 所有协程 awaiter（`ThreadPool` / `etcd` / `RPC` / `HTTP` 及中间件 `Co*`）统一用 `gb.base.handoff` 的单原子状态机裁决挂起/恢复；回投发起 Worker 失败（Worker 关停/过载）时打 Error 日志并在当前线程内联恢复。
 - 指标（admin `/metrics`，进程级）：`gb_thread_pool_enabled`、`gb_thread_pool_threads`、`gb_thread_pool_pending_tasks`、
   `gb_thread_pool_tasks_submitted_total` / `_executed_total` / `_discarded_total`、
   `gb_thread_pool_task_duration_seconds`。未启用也会登记 `enabled=0` / `threads=0`，便于确认"确实没启动"；
   Prometheus 侧用 `gb_build_info{app="..."}` / 抓取标签区分是哪个服务。
-- 关闭：本进程启用时 Phase 3 先 Drain 线程池（排干重度任务回投到 Worker 队列），再进入 Worker 任务清空；未启用时跳过 Drain。
+- 关闭：本进程启用时 Phase 2 在 `EnterShutdownMode` / `StopAndJoinWorkers` **之前**先 Drain 线程池（排干重度任务，其回投进入仍在运行的 Worker 队列）；未启用时跳过。Phase 3 的 `tp->Stop()` 仅作幂等兜底。
 
 ## Lua 状态与热重载
 
