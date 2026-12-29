@@ -5,6 +5,7 @@
 幂等：已有 resource/config/.env 时保留已填值，只补缺失项并清理模板遗留项：
   1. 补 GB_ADVERTISE_IP（优先 --host-ip > 已有有效值 > 自动探测本机出口 IP），
      以及 GB_BIND_IP / 中间件 host、port、URL / GB_INSTANCE_ID 等缺失默认值；
+     共享开发中间件（PostgreSQL / Redis / MongoDB）默认指向 192.168.31.186；
   2. 移除 SVC_NAME / SVC_NATS_QUEUE（Go 服务按服务类型自动推导服务名与队列组，
      在共用 .env 里写死会让 login/mail/chat 串用同一个名字）；
   3. GB_ADMIN_TOKEN 缺失、短于 16 字符或仍是 gb-admin-smoke-token* 占位时
@@ -152,13 +153,15 @@ def main() -> int:
     defaults = {
         "GB_CLUSTER": default_cluster,
         "GB_BIND_IP": "0.0.0.0",
-        "GB_PG_HOST": host_ip,
+        "GB_PG_HOST": "192.168.31.186",
         "GB_PG_PORT": "5432",
         "GB_PG_USER": "fys",
+        "GB_PG_PASSWORD": "fengyu",
         "GB_PG_DATABASE": "postgres",
         "GB_PG_POOL_SIZE": "1",
-        "GB_REDIS_HOST": host_ip,
+        "GB_REDIS_HOST": "192.168.31.186",
         "GB_REDIS_PORT": "6379",
+        "GB_REDIS_PASSWORD": "fengyu",
         "GB_MONGO_HOST": "192.168.31.186",
         "GB_MONGO_PORT": "27017",
         "GB_MONGO_USER": "fys",
