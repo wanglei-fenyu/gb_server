@@ -38,6 +38,8 @@ public:
         /// 本实例号与 KCP 直连地址：随 player_scene 写进 Redis，供 scene.get 查询
         int                                        instance{0};
         std::string                                kcp_addr;
+        /// 场景直连心跳超时策略（config.yml heartbeat.client，与 gateway 共用一套参数）
+        gb::scene::SceneHeartbeatPolicy            heartbeat;
         /// App 持有的「分片下标 → SceneHandlers」表（OnSessionClosed 跨线程投递用），
         /// OnStartup 建好 handlers_ 后登记，线程未启动前由主线程预分配。
         std::vector<std::shared_ptr<gb::scene::SceneHandlers>>* handlers_by_shard{nullptr};
@@ -55,6 +57,8 @@ private:
     std::shared_ptr<gb::scene::SceneShard>      shard_;
     std::shared_ptr<gb::scene::SceneHandlers>   handlers_;
     std::string                                 worker_label_;
+    /// 心跳/空闲超时维护节流（OnTick 每帧调用，维护每 1s 跑一次）
+    float                                       since_maintain_{0.0f};
     gb::metrics::SceneMetrics                   metrics_;
 };
 

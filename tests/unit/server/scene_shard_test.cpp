@@ -249,3 +249,68 @@ TEST_CASE("scene_shard: 离开/移出返回直连会话，并支持按会话反�
     CHECK(shard0.FindPlayerBySession(session_b.get()) == 0);
     CHECK(shard0.SceneCount() == 0);
 }
+
+TEST_CASE("scene_shard: 场景心跳活跃刷新、漏报与 idle 超时移出", "[unit][scene]")
+{
+    SceneShard shard0(0, 2);
+    gb::scene::SceneHeartbeatPolicy policy;
+    policy.interval_sec     = 10;
+    policy.miss             = 3;
+    policy.idle_timeout_sec = 45;
+
+    auto session_a = MakeSceneSession();
+    auto session_b = MakeSceneSession();
+    auto stranger  = MakeSceneSession();
+    shard0.Enter(4001, 300, session_a, 1000);
+    shard0.Enter(4002, 300, session_b, 1000);
+
+    // 收到消息/心跳刷新活跃；陌生会话不能给当前玩家续命
+    CHECK(shard0.TouchPlayer(4001, session_a, 6000));
+    CHECK_FALSE(shard0.TouchPlayer(4001, stranger, 6000));
+    CHECK_FALSE(shard0.TouchPlayer(9999, session_a, 6000));
+
+    // 4002 距上次活跃超过 interval 记漏报，4001 已刷新不记
+    CHECK(shard0.TakeHeartbeatMissed(11500, policy).empty());
+    CHECK(shard0.HasPlayer(4002));
+    CHECK(shard0.TakeHeartbeatMissed(12500, policy).empty());
+
+    // 累计 3 次漏报达到阈值：移出场景并返回玩家/片/会话，其他玩家不受影响
+    auto missed = shard0.TakeHeartbeatMissed(13500, policy);
+    REQUIRE(missed.size() == 1);
+    CHECK(missed[0].player_id == 4002);
+    CHECK(missed[0].scene_id == 300);
+    CHECK(missed[0].session == session_b);
+    CHECK_FALSE(shard0.HasPlayer(4002));
+    CHECK(shard0.HasPlayer(4001));
+
+    // 跨实例切图进入时会话为空，首次心跳补上连接
+    auto late_session = MakeSceneSession();
+    shard0.Enter(4003, 301, nullptr, 1000);
+    CHECK(shard0.TouchPlayer(4003, late_session, 2000));
+    CHECK(shard0.FindPlayerBySession(late_session.get()) == 4003);
+
+    // 4001 最近活跃 6000，超过 idle_timeout(45s) 后移出；空场景全部回收
+    auto expired = shard0.TakeIdleExpired(51001, policy);
+    REQUIRE(expired.size() == 2);
+    bool saw_4001 = false;
+    bool saw_4003 = false;
+    for (const auto& entry : expired)
+    {
+        if (entry.player_id == 4001)
+        {
+            saw_4001 = true;
+            CHECK(entry.scene_id == 300);
+            CHECK(entry.session == session_a);
+        }
+        if (entry.player_id == 4003)
+        {
+            saw_4003 = true;
+            CHECK(entry.scene_id == 301);
+            CHECK(entry.session == late_session);
+        }
+    }
+    CHECK(saw_4001);
+    CHECK(saw_4003);
+    CHECK(shard0.SceneCount() == 0);
+    CHECK(shard0.PlayerCount() == 0);
+}

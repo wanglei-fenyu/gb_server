@@ -232,6 +232,11 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
   - 玩家未绑定实体时 Router 在入口就丢消息（`MT_Scene_PlayerOffline`=30 不在
     `AllowUnboundTypes` 里），不会再进 handler；语义与原来的「忽略」等价，但
     `gb_scene_offline_ignored_total` 与 id/group 校验不再执行。
+  - **场景直连自身心跳**：scene 的 KCP 连接上客户端发 `MT_Heartbeat_Ping`(10)、scene 回
+    `MT_Heartbeat_Pong`(11) 并刷新场景内玩家活跃；`SceneHandlers::Maintain` 每秒按
+    `heartbeat.client` 判定心跳漏报/idle 超时，超时玩家退片 + `SubmitUnbind` + 发场景位置删除
+    + 关闭 KCP 会话（`gb_scene_ping_total`、`gb_scene_heartbeat_timeout_total{reason}`）。
+    这样 gateway 仍在线但 scene UDP 通道静默中断时，scene 也能在超时后回收连接。
   - scene 现在可以放心从 NATS 收玩家消息：选线程统一走 Router 的实体表，
     不再受「按 key 取模」限制，也不需要另加转发回调。
 

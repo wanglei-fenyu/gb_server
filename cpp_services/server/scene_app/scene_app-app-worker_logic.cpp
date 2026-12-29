@@ -1,5 +1,6 @@
 module;
 #include <source_location>
+#include <chrono>
 #include <utility>
 
 #include <string>
@@ -15,6 +16,15 @@ import gb.net.io;
 import gb.runtime.app;
 import gb.runtime.worker;
 import gb.server.scene.core;
+namespace
+{
+int64_t NowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+} // namespace
 int SceneWorkerLogic::OnStartup()
 {
     if (deps_.shards)
@@ -48,12 +58,21 @@ int SceneWorkerLogic::OnUpdate(float /*elapsed*/)
     return 0;
 }
 
-int SceneWorkerLogic::OnTick(float /*elapsed*/)
+int SceneWorkerLogic::OnTick(float elapsed)
 {
     if (!shard_)
         return 0;
     metrics_.SetInstances(worker_label_, shard_->SceneCount());
     metrics_.SetPlayers(worker_label_, shard_->PlayerCount());
+
+    // 场景直连心跳/idle 超时检测：OnTick 每帧调用，维护每秒跑一次。
+    since_maintain_ += elapsed;
+    if (since_maintain_ >= 1.0f)
+    {
+        since_maintain_ = 0.0f;
+        if (handlers_)
+            handlers_->Maintain(NowMs(), deps_.heartbeat);
+    }
     return 0;
 }
 

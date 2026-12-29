@@ -7,6 +7,7 @@ module;
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <unordered_map>
+#include <vector>
 #include <mutex>
 module gb.server.scene.core;
 import gb.net.io;
@@ -68,9 +69,11 @@ uint64_t SceneShard::Enter(uint64_t player_id, uint64_t scene_id,
     scene.last_active_ms = now_ms;
 
     ScenePlayer player;
-    player.player_id  = player_id;
-    player.session    = session;
-    player.entered_ms = now_ms;
+    player.player_id      = player_id;
+    player.session        = session;
+    player.entered_ms     = now_ms;
+    player.last_active_ms = now_ms;
+    player.miss_count     = 0;
     scene.players[player_id] = std::move(player);
     player_scene_[player_id] = scene_id;
     return previous;
@@ -140,6 +143,72 @@ bool SceneShard::SetSession(uint64_t player_id, const gb::SessionPtr& session)
         return false;
     pit->second.session = session;
     return true;
+}
+
+bool SceneShard::TouchPlayer(uint64_t player_id, const gb::SessionPtr& session, int64_t now_ms)
+{
+    const uint64_t scene_id = SceneOf(player_id);
+    if (scene_id == 0)
+        return false;
+    auto sit = scenes_.find(scene_id);
+    if (sit == scenes_.end())
+        return false;
+    auto pit = sit->second.players.find(player_id);
+    if (pit == sit->second.players.end())
+        return false;
+    if (session && pit->second.session && pit->second.session != session)
+        return false; // 已被新连接替换的旧会话不能给当前玩家续命
+    if (session && !pit->second.session)
+        pit->second.session = session;
+    pit->second.last_active_ms = now_ms;
+    pit->second.miss_count     = 0;
+    return true;
+}
+
+std::vector<SceneTimeoutPlayer> SceneShard::TakeHeartbeatMissed(
+    int64_t now_ms, const SceneHeartbeatPolicy& policy)
+{
+    std::vector<SceneTimeoutPlayer> timed_out;
+    if (policy.IntervalMs() <= 0 || policy.miss <= 0)
+        return timed_out;
+    // 先收集再移除：遍历过程中不能改 unordered_map
+    for (auto& [scene_id, scene] : scenes_)
+    {
+        for (auto& [player_id, player] : scene.players)
+        {
+            if (now_ms - player.last_active_ms <= policy.IntervalMs())
+                continue;
+            ++player.miss_count;
+            if (player.miss_count >= policy.miss)
+                timed_out.push_back(SceneTimeoutPlayer{player_id, scene_id, player.session});
+        }
+    }
+    for (const auto& entry : timed_out)
+        RemovePlayerFromCurrentScene(entry.player_id, nullptr, nullptr);
+    for (const auto& entry : timed_out)
+        DestroySceneIfEmpty(entry.scene_id);
+    return timed_out;
+}
+
+std::vector<SceneTimeoutPlayer> SceneShard::TakeIdleExpired(
+    int64_t now_ms, const SceneHeartbeatPolicy& policy)
+{
+    std::vector<SceneTimeoutPlayer> expired;
+    if (policy.IdleTimeoutMs() <= 0)
+        return expired;
+    for (const auto& [scene_id, scene] : scenes_)
+    {
+        for (const auto& [player_id, player] : scene.players)
+        {
+            if (now_ms - player.last_active_ms > policy.IdleTimeoutMs())
+                expired.push_back(SceneTimeoutPlayer{player_id, scene_id, player.session});
+        }
+    }
+    for (const auto& entry : expired)
+        RemovePlayerFromCurrentScene(entry.player_id, nullptr, nullptr);
+    for (const auto& entry : expired)
+        DestroySceneIfEmpty(entry.scene_id);
+    return expired;
 }
 
 SceneInstance* SceneShard::FindScene(uint64_t scene_id)

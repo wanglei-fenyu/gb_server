@@ -37,11 +37,13 @@ int SceneApp::OnInit()
     // 首次进入与跨实例切图请求都还没绑定实体路由：登记为允许未绑定入口，
     // 由 Router 按 uid hash 兜底落片，处理器再查 SliceWorkerTable 转到片 Owner Worker。
     router.AllowUnboundTypes({static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
-                              static_cast<uint32_t>(gb::MT_Scene_Switch)});
+                              static_cast<uint32_t>(gb::MT_Scene_Switch),
+                              static_cast<uint32_t>(gb::MT_Heartbeat_Ping)});
     gb::log::Info(std::source_location::current(), "SceneApp: router policy=Stateful (player_id -> slice owner worker via entity route), "
-             "unbound fallback types={},{}",
+             "unbound fallback types={},{},{}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg),
-             static_cast<uint32_t>(gb::MT_Scene_Switch));
+             static_cast<uint32_t>(gb::MT_Scene_Switch),
+             static_cast<uint32_t>(gb::MT_Heartbeat_Ping));
     return ServerApp::OnInit();
 }
 
@@ -56,6 +58,9 @@ std::shared_ptr<gb::IWorkerLogic> SceneApp::CreateWorkerLogic(size_t shard_index
     // 离线通知退化为通配订阅（见 nats_subject.h）。
     deps.group       = -1;
     deps.instance    = gb::config::ConfigLoader::Instance()->InstanceId();
+    deps.heartbeat.interval_sec     = Runtime().heartbeat.client_interval_sec;
+    deps.heartbeat.miss             = Runtime().heartbeat.miss;
+    deps.heartbeat.idle_timeout_sec = Runtime().heartbeat.idle_timeout_sec;
     if (handlers_by_shard_.size() < shard_count)
         handlers_by_shard_.resize(shard_count);
     deps.handlers_by_shard = &handlers_by_shard_;
@@ -81,8 +86,10 @@ int SceneApp::OnServerInit()
     });
     // 片 → Worker 的进程内全局映射表：首次进入按 slice_id 确定性登记，之后一律查表。
     gb::SliceWorkerTable::Instance().Init(shard_count);
-    gb::log::Info(std::source_location::current(), "SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices)",
-             shard_count);
+    const auto hb = Runtime().heartbeat;
+    gb::log::Info(std::source_location::current(), "SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices) "
+             "heartbeat={}s/{}miss/{}s",
+             shard_count, hb.client_interval_sec, hb.miss, hb.idle_timeout_sec);
     return 0;
 }
 

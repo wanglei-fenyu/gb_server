@@ -203,6 +203,44 @@ func (s *Session) sceneRoundTrip(ctx context.Context, op uint32, payload string)
 	return &reply, nil
 }
 
+// ScenePingPong 在已建立的 scene KCP 直连上发协议层心跳并校验 pong 时间戳。
+// UDP/KCP 无连接关闭语义，scene 侧按 heartbeat.client 判定半开连接；
+// 客户端须在场景连接上定期发 ping 才能保持场景内玩家不被超时移出。
+func (s *Session) ScenePingPong(ctx context.Context) error {
+	if err := s.sceneDeadline(ctx); err != nil {
+		return NewStepError(ErrKindAssert, err)
+	}
+	ping := &msgpb.Ping{TimestampMs: uint64(time.Now().UnixMilli())}
+	body, err := proto.Marshal(ping)
+	if err != nil {
+		return NewStepError(ErrKindInternal, err)
+	}
+	if err := tcpframe.WriteFrame(s.SceneConn,
+		clientMeta(msgids.TypeHeartbeatPing, s.PlayerID, 0), body); err != nil {
+		return NewStepError(frameErrKind(err), fmt.Errorf("发送场景 ping 失败: %w", err))
+	}
+	meta, resp, err := tcpframe.ReadFrame(s.SceneConn)
+	if err != nil {
+		return NewStepError(frameErrKind(err), fmt.Errorf("读取场景 pong 失败: %w", err))
+	}
+	if meta.Type != msgids.TypeHeartbeatPong {
+		return NewStepError(ErrKindAssert,
+			fmt.Errorf("期望场景 pong type=%d，实际 %d", msgids.TypeHeartbeatPong, meta.Type))
+	}
+	if err := EnsureProtocolMeta(meta, s.PlayerID); err != nil {
+		return err
+	}
+	var pong msgpb.Pong
+	if err := proto.Unmarshal(resp, &pong); err != nil {
+		return NewStepError(ErrKindAssert, fmt.Errorf("解析场景 pong 失败: %w", err))
+	}
+	if pong.GetTimestampMs() != ping.GetTimestampMs() {
+		return NewStepError(ErrKindAssert,
+			fmt.Errorf("场景 pong 时间戳不匹配: got %d want %d", pong.GetTimestampMs(), ping.GetTimestampMs()))
+	}
+	return nil
+}
+
 // SceneEnter 直连后的首包：携带片 ID 进入场景片，scene 完成搬家 + 实体路由绑定后回 ack。
 func (s *Session) SceneEnter(ctx context.Context) error {
 	reply, err := s.sceneRoundTrip(ctx, SceneOpEnter, "")

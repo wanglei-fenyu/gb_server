@@ -167,6 +167,8 @@ TEST_CASE("metric_groups: 业务指标按实例独立构造并写共享注册表
     scene.OnDropped("wrong_owner");
     scene.OnOfflineIgnored();
     scene.OnOfflineRemoved();
+    scene.OnPing();
+    scene.OnHeartbeatTimeout("heartbeat_miss");
 
     REQUIRE(reg.CounterValue("gb_game_client_msg_total") == Catch::Approx(1.0));
     REQUIRE(reg.CounterValue("gb_game_client_msg_dropped_total", {{"reason", "blacklisted"}}) ==
@@ -179,6 +181,9 @@ TEST_CASE("metric_groups: 业务指标按实例独立构造并写共享注册表
                              {{"target", "game"}, {"result", "sent"}}) == Catch::Approx(1.0));
     REQUIRE(reg.GaugeValue("gb_scene_players", {{"worker", "1"}}) == Catch::Approx(42.0));
     REQUIRE(reg.CounterValue("gb_scene_msg_dropped_total", {{"reason", "wrong_owner"}}) ==
+            Catch::Approx(1.0));
+    REQUIRE(reg.CounterValue("gb_scene_ping_total") == Catch::Approx(1.0));
+    REQUIRE(reg.CounterValue("gb_scene_heartbeat_timeout_total", {{"reason", "heartbeat_miss"}}) ==
             Catch::Approx(1.0));
 
     const std::string out = reg.Render();

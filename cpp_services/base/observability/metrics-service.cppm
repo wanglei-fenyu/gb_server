@@ -305,6 +305,8 @@ public:
         Help("gb_scene_msg_dropped_total", "Total scene messages dropped.");
         Help("gb_scene_offline_ignored_total", "Total offline notifications ignored by scene_server.");
         Help("gb_scene_offline_removed_total", "Total players removed from scenes on offline.");
+        Help("gb_scene_ping_total", "Total scene heartbeat ping requests handled.");
+        Help("gb_scene_heartbeat_timeout_total", "Total players removed from scenes on heartbeat or idle timeout.");
     }
 
     void SetInstances(std::string_view worker, size_t count) const
@@ -325,6 +327,11 @@ public:
     }
     void OnOfflineIgnored() const { reg_.Inc("gb_scene_offline_ignored_total"); }
     void OnOfflineRemoved() const { reg_.Inc("gb_scene_offline_removed_total"); }
+    void OnPing() const { reg_.Inc("gb_scene_ping_total"); }
+    void OnHeartbeatTimeout(std::string_view reason) const
+    {
+        reg_.Inc("gb_scene_heartbeat_timeout_total", {{"reason", reason}});
+    }
 };
 
 } // namespace gb::metrics

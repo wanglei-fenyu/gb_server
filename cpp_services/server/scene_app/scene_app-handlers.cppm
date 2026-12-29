@@ -47,6 +47,10 @@ export {
 //   - 玩家场景位置：进入/切图成功后经 db（db.req scene.presence.bind）覆盖写
 //     <cluster>:player_scene:<player_id>；离开/离线发 scene.presence.unbind（按 scene_instance +
 //     slice_id 条件删，旧场景延迟到达的清理不会误删新位置）。
+//   - 场景直连心跳：客户端在 KCP 连接上发 MT_Heartbeat_Ping，scene 回 MT_Heartbeat_Pong
+//     并刷新该玩家活跃；SceneHandlers::Maintain（Worker 每秒）按 heartbeat.client 参数判定
+//     心跳漏报 / idle 超时，超时玩家按离线路径退片、解绑实体路由、删除场景位置并关闭会话，
+//     保证 UDP 半开连接（gateway 仍在线但 scene 通道已断）也能回收连接数。
 // ============================================================================
 
 
@@ -72,7 +76,14 @@ public:
     /// 若该会话仍托管着场景内玩家，则移出场景片并解绑实体路由/场景位置。
     void OnSceneSessionClosed(const gb::SessionPtr& session);
 
+    /// 周期维护（在所属 Worker 的 OnTick 上调用）：心跳漏报 / idle 超时退片、
+    /// 解绑实体路由、发布场景位置删除并关闭直连会话。
+    void Maintain(int64_t now_ms, const SceneHeartbeatPolicy& policy);
+
 private:
+    /// 场景心跳 ping：回 pong 并刷新活跃（只对仍在场景内的玩家生效）。
+    void OnPing(const gb::Meta& meta, const gb::SessionPtr& session,
+                const gb::ReadBufferPtr& buffer);
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
                          const SceneClientMessage& msg);
     void OnEnter(const gb::Meta& meta, const gb::SessionPtr& session,

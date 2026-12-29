@@ -206,7 +206,7 @@ blacklist:
   segments: []
 
 # ---- 心跳（客户端公网 / 内网专线分开配）----
-# client：interval_sec ≥1、miss ≥1、idle_timeout_sec ≥ interval_sec，否则启动失败
+# client：gateway 客户端长连接与 scene KCP 直连共用；interval_sec ≥1、miss ≥1、idle_timeout_sec ≥ interval_sec，否则启动失败
 heartbeat:
   client:
     interval_sec: 10

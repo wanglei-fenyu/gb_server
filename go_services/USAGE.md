@@ -416,7 +416,7 @@ go_services/bin/robot.exe -keep-alive=false -cases @player_data_get -iterations 
 
 普通模式每轮结束都会 `Close()` 连接；要**长期保持在线**（观察在线人数、连接稳定性、长连接内存等），
 开启 `keep_alive` 模式：每个 VU 只上线一次（注册/登录/连 gate），之后连接不关闭，
-按 `ping_interval` 定时发 ping/pong，可选按 `echo_interval` 发业务消息；
+按 `ping_interval` 定时发 ping/pong（若用例链已进入场景片，同一节拍也会在 scene KCP 直连上发心跳，保持场景内活跃），可选按 `echo_interval` 发业务消息；
 断线时自动重新登录并重连，直到 `load.duration` 到期或 Ctrl+C 优雅退出并输出报告。
 
 ```bash

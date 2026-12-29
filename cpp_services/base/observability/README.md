@@ -186,7 +186,7 @@ metrics_.OnClientMessageDropped("blacklisted");
 | Lua | `gb_lua_reload_total{result}`（`ok` / `fail`）、`gb_lua_version_info{worker,version}` |
 | game 业务 | `gb_game_client_msg_total`、`gb_game_client_msg_dropped_total`、`gb_game_player_offline_total{result}`、`gb_game_enter_scene_total{result}`、`gb_game_player_data_get_total{result}`、`gb_game_player_data_set_total{result}` |
 | gateway 业务 | `gb_gateway_ping_total`、`gb_gateway_echo_total`、`gb_gateway_forward_total`、`gb_gateway_msg_dropped_total`、`gb_gateway_offline_notify_total{target,result}` |
-| scene 业务 | `gb_scene_instances`、`gb_scene_players`、`gb_scene_enter_total`、`gb_scene_leave_total`、`gb_scene_action_total`、`gb_scene_enter_forward_total`、`gb_scene_msg_dropped_total{reason}`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total` |
+| scene 业务 | `gb_scene_instances`、`gb_scene_players`、`gb_scene_enter_total`、`gb_scene_leave_total`、`gb_scene_action_total`、`gb_scene_enter_forward_total`、`gb_scene_msg_dropped_total{reason}`、`gb_scene_offline_removed_total`、`gb_scene_offline_ignored_total`、`gb_scene_ping_total`、`gb_scene_heartbeat_timeout_total{reason}` |
 
 指标按首次使用才出现：刚启动没流量时 `/metrics` 里只有内置指标，跑一次请求再看。
 直接核对：

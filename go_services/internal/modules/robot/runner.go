@@ -553,6 +553,17 @@ func runVUKeepAlive(
 			if !step(pingCase, cfg) {
 				return
 			}
+			// 已进入场景片的直连 KCP 连接同样要有心跳：scene 按 heartbeat.client
+			// 判定半开连接，长期不发 ping 会被移出场景片并关闭会话。
+			if s != nil && s.SceneConn != nil && s.SceneEntered {
+				if err := s.ScenePingPong(ctx); err != nil {
+					if isShutdownError(ctx, err) {
+						return
+					}
+					opts.Log.Warn("robot 场景保活心跳失败，关闭 scene 直连", "vu", vu+1, "err", err)
+					s.CloseScene()
+				}
+			}
 		case <-echoCh:
 			if !step(echoCase, echoCfg) {
 				return

@@ -312,3 +312,39 @@ func TestSceneRoundTripRequiresSliceAndConn(t *testing.T) {
 		t.Error("缺少片 ID 应被拒绝")
 	}
 }
+
+func TestScenePingPong(t *testing.T) {
+	if err := (&Session{PlayerID: 42, Timeout: time.Second}).ScenePingPong(context.Background()); err == nil {
+		t.Error("未直连 scene 时 ScenePingPong 应被拒绝")
+	}
+
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	s := testSession(client)
+	s.SceneConn = client
+	s.SceneEntered = true
+
+	go func() {
+		meta, body := readRequest(t, server, msgids.TypeHeartbeatPing, s.PlayerID)
+		var ping msgpb.Ping
+		if err := proto.Unmarshal(body, &ping); err != nil {
+			t.Errorf("unmarshal ping: %v", err)
+			return
+		}
+		if ping.GetTimestampMs() == 0 {
+			t.Error("场景 ping 时间戳不应为 0")
+		}
+		writeReply(t, server, msgids.TypeHeartbeatPong, s.PlayerID, meta.Sequence, &msgpb.Pong{
+			TimestampMs: ping.GetTimestampMs(),
+		})
+	}()
+
+	if err := s.ScenePingPong(context.Background()); err != nil {
+		t.Fatalf("ScenePingPong: %v", err)
+	}
+	// 连接保持可用（心跳不应关闭 scene 直连）
+	if s.SceneConn == nil || !s.SceneEntered {
+		t.Error("ScenePingPong 不应清理场景直连状态")
+	}
+}

@@ -243,6 +243,7 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
         return;
     }
     shard->SetSession(player_id, session);
+    shard->TouchPlayer(player_id, session, NowMs());
 
     size_t targets = 0;
     shard->ForEachPlayerInScene(
@@ -443,7 +444,18 @@ SceneHandlers::SceneHandlers(std::shared_ptr<SceneShard> shard,
 
 void SceneHandlers::Register()
 {
-    gb::NetworkManager::Instance()->Listen(
+    auto* net = gb::NetworkManager::Instance();
+    // 场景直连心跳：不同连接类型（KCP/TCP）共用协议层 ping/pong，
+    // 用 ListenOption 拿 Meta 里的 user_unique_id 才能刷新对应玩家的活跃。
+    net->ListenOption(
+        gb::MT_Heartbeat_Ping,
+        [this](const gb::SessionPtr& session, const gb::ReadBufferPtr& buffer,
+               gb::Meta& meta, int /*meta_size*/, int64_t /*data_size*/) {
+            OnPing(meta, session, buffer);
+        },
+        "Ping");
+
+    net->Listen(
         gb::MT_Scene_ClientMsg,
         [this](const gb::Meta& meta, gb::SessionPtr session, SceneClientMessage msg) {
             OnClientMessage(meta, session, msg);
@@ -489,6 +501,66 @@ void SceneHandlers::Register()
 
     gb::log::Info(std::source_location::current(), "SceneHandlers: listening scene_client_msg type={} shard={}/{}",
              static_cast<uint32_t>(gb::MT_Scene_ClientMsg), shard_index_, shard_count_);
+}
+
+void SceneHandlers::OnPing(const gb::Meta& meta, const gb::SessionPtr& session,
+                           const gb::ReadBufferPtr& buffer)
+{
+    if (!session)
+        return;
+    const uint64_t player_id = meta.user_unique_id;
+    if (player_id == 0)
+    {
+        IncDropped(metrics_, "ping_player_id_required");
+        return;
+    }
+    Ping ping;
+    if (!ping.ParsePartialFromZeroCopyStream(buffer.get()))
+    {
+        IncDropped(metrics_, "bad_ping");
+        return;
+    }
+    // 只有仍在场景内（且会话匹配当前玩家连接）的玩家才续命；未绑定/不在场景仍回 pong。
+    if (shard_)
+        shard_->TouchPlayer(player_id, session, NowMs());
+
+    Pong pong;
+    pong.set_timestamp_ms(ping.timestamp_ms());
+    gb::Meta reply;
+    reply.mode           = gb::MsgMode::Msg;
+    reply.user_unique_id = player_id;
+    reply.type           = static_cast<uint32_t>(gb::MT_Heartbeat_Pong);
+    gb::NetworkManager::Instance()->Send(session, reply, pong);
+    metrics_.OnPing();
+}
+
+void SceneHandlers::Maintain(int64_t now_ms, const SceneHeartbeatPolicy& policy)
+{
+    if (!shard_)
+        return;
+    auto handle_timeout = [this](std::vector<SceneTimeoutPlayer> timed_out, const char* reason) {
+        for (auto& entry : timed_out)
+        {
+            const uint64_t player_id = entry.player_id;
+            const uint64_t scene_id  = entry.scene_id;
+            gb::SessionPtr session   = entry.session;
+            gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
+                player_id,
+                [player_id, scene_id, session, scene_instance = scene_instance_,
+                 kcp_addr = kcp_addr_]() {
+                    PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
+                                         player_id, scene_id, scene_instance, kcp_addr);
+                    // 踢线后同步销毁直连会话，避免半开 KCP 连接一直占着连接数。
+                    CloseSessionAsync(session);
+                });
+            metrics_.OnHeartbeatTimeout(reason);
+            gb::log::Warn(std::source_location::current(),
+                          "SceneHandlers: player={} heartbeat timeout removed slice={} shard={} reason={}",
+                          player_id, scene_id, shard_index_, reason);
+        }
+    };
+    handle_timeout(shard_->TakeHeartbeatMissed(now_ms, policy), "heartbeat_miss");
+    handle_timeout(shard_->TakeIdleExpired(now_ms, policy), "idle_timeout");
 }
 
 void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint8_t>& data)
