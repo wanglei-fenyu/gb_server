@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.middleware.postgres;
 import gb.net.base;
 
 // ============================================================================
@@ -7,8 +8,6 @@ import gb.net.base;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/postgres/db_value.h"
-#include "middleware/postgres/pg_connection_group.h"
 
 #include <chrono>
 #include <cstdint>

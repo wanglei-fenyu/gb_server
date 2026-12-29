@@ -1,8 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
+import gb.middleware.nats;
 
 #include "script/register_script.h"
-#include "middleware/nats/nats_manager.h"
 #include "worker/worker_manager.h"
 
 #include <utility>

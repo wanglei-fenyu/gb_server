@@ -1,13 +1,14 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
 import gb.base.misc;
+import gb.middleware.etcd;
+import gb.middleware.nats;
 import gb.net.io;
 import gb.script.core;
 
 #include "lua/lua_runner.h"
 
-#include "middleware/etcd/etcd_manager.h"
-#include "middleware/nats/nats_manager.h"
+#include "app/server_assembly.h"
 #include "middleware/postgres/register_postgresql.h"
 #include "middleware/redis/register_redis.h"
 #include "network/http/register_http.h"
@@ -138,6 +139,10 @@ bool EnsureEnv()
         g_init_error = "unknown exception during InitMainWorker";
         gb::log::Warn(std::source_location::current(), "[lua-test] InitMainWorker partial failure: unknown");
     }
+
+    // 与 DefaultServerAssembly::OnPreInit 一致：把 Worker / 路由 / 定时器注入
+    // 中间件，保证 NATS / etcd 回调投递回 main worker（无 ServerApp 的测试入口）
+    gb::assembly::InstallMiddlewareRuntimeHooks();
 
     g_worker = gb::WorkerManager::Instance()->GetMainWorker();
     if (!g_worker)

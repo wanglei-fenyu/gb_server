@@ -1,8 +1,13 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.etcd;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 // 租约：授予、撤销与 KeepAlive 自动续约。
-#include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────
 // 租约
@@ -73,7 +78,9 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
 
     auto op = [ttl](etcd::SyncClient& c) -> etcd::Response { return c.leasegrant(ttl); };
 
-    auto worker = WorkerManager::Instance()->GetCurWorker();
+    // 当前线程在 Worker 上时回调投回该 Worker；否则保持同步直接回调（与旧语义一致）。
+    const auto& hooks  = GetEtcdRuntimeHooks();
+    EtcdPoster  poster = hooks.current_poster ? hooks.current_poster() : EtcdPoster{};
 
     auto make_keepalive = [this, client, ttl](const etcd::Response& grant_resp) -> LeaseGrantResult {
         LeaseGrantResult r;
@@ -102,15 +109,14 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
         return r;
     };
 
-    if (worker)
+    if (poster)
     {
-        auto ex = WorkerExecutor::Current(true);
         // 协程 lambda 必须空捕获 + 全部数据按值参数传递：
         // MSVC 对协程 lambda 的捕获不拷贝进 frame（悬垂引用调用者栈上 closure，
         // 调用者返回后捕获区被覆写 → UAF），而按值参数会正确拷入 frame
         // （RunOp 参数模式已验证）。跨线程恢复的协程禁止捕获。
         auto run = [](EtcdManager* self, SyncClientPtr client, RawOpFn op,
-                      decltype(make_keepalive) mk, WorkerExecutor ex, CbLeaseGrant cb,
+                      decltype(make_keepalive) mk, EtcdPoster poster, CbLeaseGrant cb,
                       std::shared_ptr<void>* keepalive_out) -> async_simple::coro::Lazy<LeaseGrantResult> {
             try
             {
@@ -127,12 +133,12 @@ void EtcdManager::AsyncLeaseKeepAlive(int ttl, CbLeaseGrant cb, std::shared_ptr<
                 co_return LeaseGrantResult{EtcdError::RequestFailed, 0, 0};
             }
         };
-        run(this, client, op, make_keepalive, ex, cb, keepalive_out).start([ex, cb](async_simple::Try<LeaseGrantResult> result) mutable {
+        run(this, client, op, make_keepalive, poster, cb, keepalive_out).start([poster, cb](async_simple::Try<LeaseGrantResult> result) mutable {
             if (!cb)
                 return;
             auto r = result.hasError() ? LeaseGrantResult{EtcdError::RequestFailed, 0, 0}
                                        : result.value();
-            ex.schedule([cb, r]() { cb(r); });
+            poster([cb, r]() { cb(r); });
         });
     }
     else

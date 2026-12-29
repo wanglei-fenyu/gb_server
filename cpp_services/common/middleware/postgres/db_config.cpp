@@ -1,12 +1,17 @@
+module;
+#include "gb_base_prelude.h"
+#include <sstream>
+
+module gb.middleware.postgres;
+import gb.base.define;
+import gb.net.base;
 // ============================================================================
 // common/middleware/postgres/db_config.cpp — DbConfig → libpq conninfo 的纯映射
 //
 // 从 PgConnection 里抽出的纯函数：连接串拼装不依赖连接状态 / IO 上下文，
 // 独立出来后可直接单测（守护 schema 环境隔离与默认端口等契约）。
 // ============================================================================
-#include "db_config.h"
 
-#include <sstream>
 
 namespace gb
 {

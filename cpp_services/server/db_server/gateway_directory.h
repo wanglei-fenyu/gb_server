@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/db_server/gateway_directory.h — db 侧在线 gateway 目录（etcd 快照视图）
@@ -15,7 +18,6 @@
 
 namespace gb
 {
-class ServiceDirectory;
 class PlayerPicker;
 } // namespace gb
 

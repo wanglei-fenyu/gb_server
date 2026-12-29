@@ -1,10 +1,38 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.middleware.nats;
 import gb.base.log;
-
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 // 生命周期与连接：构造/析构、Connect/Disconnect、连接状态回调、Inbox 辅助。
-#include "nats_manager_internal.h"
 
-namespace gb {// ── Inbox 辅助 ────────────────────────────────────────────────────
+namespace gb {
+
+namespace
+{
+std::atomic<const NatsRuntimeHooks*> g_nats_hooks{nullptr};
+const NatsRuntimeHooks               kEmptyNatsHooks{};
+} // namespace
+
+const NatsRuntimeHooks& GetNatsRuntimeHooks()
+{
+    const auto* p = g_nats_hooks.load(std::memory_order_acquire);
+    return p ? *p : kEmptyNatsHooks;
+}
+
+void SetNatsRuntimeHooks(NatsRuntimeHooks hooks)
+{
+    // 进程启动时注入一次；对象常驻到进程结束（避免并发读取期间释放竞争）。
+    auto* p = new NatsRuntimeHooks(std::move(hooks));
+    g_nats_hooks.store(p, std::memory_order_release);
+}
+
+// ── Inbox 辅助 ────────────────────────────────────────────────────
 
 bool NatsManager::IsNatsInbox(const std::string& subject)
 {
@@ -27,10 +55,7 @@ uint32_t NatsManager::ParseInboxWorkerIndex(const std::string& inbox)
 std::string NatsManager::GenInbox()
 {
     auto& tls = tlsNats();
-    uint32_t wi = 0;
-    auto cur = WorkerManager::Instance()->GetCurWorker();
-    if (cur)
-        wi = cur->GetIndex();
+    uint32_t wi = static_cast<uint32_t>(detail::CurrentWorkerIndex());
     uint64_t seq = tls.inbox_seq++;
     return "_INBOX.W" + std::to_string(wi) + ".N" + std::to_string(seq);
 }

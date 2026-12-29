@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.redis;
+
 #pragma once
 // ============================================================================
 // server/game_server/slice_resolver.h — 片归属解析接口
@@ -6,7 +9,6 @@
 // 让 db 读写 Redis gb:slices 的实现放在 game_nats_client（NatsSliceResolver）。
 // 不做本地快照、不订 pub/sub：每次进入场景现查一次权威归属。
 // ============================================================================
-#include "middleware/redis/slice_directory.h"
 
 #include <cstdint>
 #include <functional>

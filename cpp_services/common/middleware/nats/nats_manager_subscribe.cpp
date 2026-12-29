@@ -1,8 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.nats;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 // 持久订阅：普通订阅、队列组订阅与统一入口。
-#include "nats_manager_internal.h"
 
 namespace gb {// ── 订阅 ────────────────────────────────────────────────────────
 //
@@ -39,10 +46,7 @@ void NatsManager::SubscribeInternal(const std::string& subject, const std::strin
     }
 
     // 为每条订阅分配唯一 ID，并捕获当前 Worker 索引
-    uint32_t wi = 0;
-    auto cur = WorkerManager::Instance()->GetCurWorker();
-    if (cur)
-        wi = cur->GetIndex();
+    const uint32_t wi = static_cast<uint32_t>(detail::CurrentWorkerIndex());
 
     const uint64_t sub_id = next_sub_id_.fetch_add(1, std::memory_order_relaxed);
 

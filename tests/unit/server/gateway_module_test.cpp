@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.middleware.etcd;
 import gb.net.base;
 
 // ============================================================================
@@ -15,7 +16,6 @@ import gb.net.base;
 #include "gateway_route.h"
 #include "gateway_state.h"
 
-#include "middleware/etcd/service_registry.h"
 
 #include "contracts/message_catalog.h"
 #include "contracts/runtime_config.h"

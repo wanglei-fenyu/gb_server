@@ -1,8 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
+import gb.middleware.etcd;
 
 #include "script/register_script.h"
-#include "middleware/etcd/etcd_manager.h"
 
 #include <memory>
 #include <string>

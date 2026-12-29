@@ -1,14 +1,14 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-
-#include "middleware/etcd/service_registry.h"
-
-#include "middleware/etcd/etcd_manager.h"
-
 #include <glaze/glaze.hpp>
-
 #include <algorithm>
 
+module gb.middleware.etcd;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 namespace gb
 {
 

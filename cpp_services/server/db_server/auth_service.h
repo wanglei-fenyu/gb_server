@@ -1,6 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
 import gb.base.misc;
+import gb.middleware.postgres;
+import gb.middleware.redis;
 
 #pragma once
 // ============================================================================
@@ -11,8 +13,6 @@ import gb.base.misc;
 // ============================================================================
 #include "auth_logic.h"
 #include "gateway_directory.h"
-#include "middleware/postgres/pg_connection_group.h"
-#include "middleware/redis/redis_pool.h"
 
 #include <cstdint>
 #include <functional>

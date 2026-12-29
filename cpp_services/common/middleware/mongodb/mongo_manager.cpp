@@ -1,12 +1,5 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.base.metrics;
-import gb.net.base;
-
-#include "middleware/mongodb/mongo_manager.h"
-
-
 #include <asio/thread_pool.hpp>
 #include <asio/post.hpp>
 #include <bsoncxx/builder/basic/document.hpp>
@@ -41,12 +34,17 @@ import gb.net.base;
 #include <mongocxx/pool.hpp>
 #include <mongocxx/result/bulk_write.hpp>
 #include <mongocxx/uri.hpp>
-
 #include <atomic>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 
+module gb.middleware.mongodb;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 namespace gb
 {
 

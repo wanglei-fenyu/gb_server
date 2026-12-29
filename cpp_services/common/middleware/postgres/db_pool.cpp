@@ -1,12 +1,11 @@
+module;
 #include "gb_base_prelude.h"
+#include <async_simple/coro/FutureAwaiter.h>
+
+module gb.middleware.postgres;
 import gb.base.define;
 import gb.base.log;
 import gb.net.base;
-
-#include "db_pool.h"
-#include "pg_connection.h"
-#include <async_simple/coro/FutureAwaiter.h>
-
 namespace gb
 {
 

@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.middleware.mongodb;
 
 // MongoDB Lua API 注册：mongo 全局表的异步回调接口 + Lua 协程 Await。
 // 风格与 register_redis.cpp / register_postgresql.cpp 对齐：
@@ -17,8 +18,6 @@ import gb.base.log;
 #include "middleware/mongodb/register_mongodb.h"
 
 #include "middleware/mongodb/lua_bson.h"
-#include "middleware/mongodb/mongo_config.h"
-#include "middleware/mongodb/mongo_manager.h"
 #include "worker/worker_manager.h"
 
 #include <cmath>

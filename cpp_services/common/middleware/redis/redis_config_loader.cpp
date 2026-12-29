@@ -1,10 +1,12 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.middleware.redis;
 import gb.base.config;
+import gb.base.define;
+import gb.base.log;
 import gb.base.misc;
-
-#include "middleware/redis/redis_config_loader.h"
-
-
+import gb.net.base;
 namespace gb
 {
 

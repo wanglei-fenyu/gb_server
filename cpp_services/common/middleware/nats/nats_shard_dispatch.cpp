@@ -1,15 +1,19 @@
-﻿#include "gb_base_prelude.h"
+module;
+#include "gb_base_prelude.h"
+
+module gb.middleware.nats;
 import gb.base.log;
 import gb.base.metrics;
-
-#include "middleware/nats/nats_shard_dispatch.h"
-
-
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 namespace gb {void NatsShardHandlerTable::RegisterType(size_t   worker_index,
                                          uint32_t message_type,
                                          NatsHandler handler)
 {
-    if (worker_index >= kMaxWorkerSlots || !handler)
+    if (worker_index >= NatsMaxWorkerSlots || !handler)
         return;
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -29,7 +33,7 @@ namespace gb {void NatsShardHandlerTable::RegisterType(size_t   worker_index,
 
 void NatsShardHandlerTable::RegisterDefault(size_t worker_index, NatsHandler handler)
 {
-    if (worker_index >= kMaxWorkerSlots || !handler)
+    if (worker_index >= NatsMaxWorkerSlots || !handler)
         return;
 
     std::lock_guard<std::mutex> lock(mutex_);
@@ -48,7 +52,7 @@ void NatsShardHandlerTable::RegisterDefault(size_t worker_index, NatsHandler han
 
 NatsShardHandlerTable::HandlerPtr NatsShardHandlerTable::Entry(size_t worker_index) const
 {
-    if (worker_index >= kMaxWorkerSlots)
+    if (worker_index >= NatsMaxWorkerSlots)
         return {};
     std::lock_guard<std::mutex> lock(mutex_);
     return slots_[worker_index].entry;
@@ -65,7 +69,7 @@ size_t NatsShardHandlerTable::EntryCount() const
 
 size_t NatsShardHandlerTable::TypeCount(size_t worker_index) const
 {
-    if (worker_index >= kMaxWorkerSlots)
+    if (worker_index >= NatsMaxWorkerSlots)
         return 0;
     std::lock_guard<std::mutex> lock(mutex_);
     return slots_[worker_index].by_type.size();
@@ -92,7 +96,7 @@ bool NatsShardHandlerTable::Dispatch(size_t worker_index, const Meta& meta,
         gb::metrics::Metrics::Instance().Nats().OnShardDispatchSkipped("response");
         return false;
     }
-    if (worker_index >= kMaxWorkerSlots)
+    if (worker_index >= NatsMaxWorkerSlots)
         return false;
 
     HandlerPtr handler;
@@ -128,14 +132,15 @@ bool NatsShardHandlerTable::Dispatch(size_t worker_index, const Meta& meta,
     return true;
 }
 
-size_t ResolveShardWorkerIndex(const Router& router, uint32_t message_type,
+size_t ResolveShardWorkerIndex(const NatsWorkerIndexResolver& resolver,
+                               uint32_t message_type,
                                uint64_t user_unique_id, size_t normal_worker_count)
 {
     // 单测 / 单 Worker 进程没有分片概念：Router 里也不会注册 Normal Worker，
     // 直接固定主线程槽位（与 TCP 侧无 Worker 时的行为一致）。
-    if (normal_worker_count == 0)
+    if (normal_worker_count == 0 || !resolver)
         return 0;
-    return router.ResolveWorkerIndex(message_type, user_unique_id);
+    return resolver(message_type, user_unique_id);
 }
 
 uint64_t CompleteShardPlayerId(const Meta& meta, const std::vector<uint8_t>& body,

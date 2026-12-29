@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/game_server/game_nats_client.h — game 对外的 NATS 客户端适配层
@@ -7,8 +10,6 @@
 // ============================================================================
 #include "game_login_service.h"
 #include "slice_resolver.h"
-#include "middleware/etcd/service_directory.h"
-#include "middleware/etcd/service_registry.h"
 
 #include <functional>
 #include <memory>

@@ -1,9 +1,9 @@
 #include "gb_base_prelude.h"
 import gb.base.log;
+import gb.middleware.etcd;
 
 #include "game_discovery.h"
 
-#include "middleware/etcd/etcd_manager.h"
 
 namespace gb::gateway
 {

@@ -1,4 +1,6 @@
 #include "gb_base_prelude.h"
+import gb.middleware.etcd;
+import gb.middleware.nats;
 import gb.net.io;
 
 #pragma once
@@ -13,8 +15,6 @@ import gb.net.io;
 #include "route_store.h"
 #include "scene_store.h"
 
-#include "middleware/etcd/service_directory.h"
-#include "middleware/nats/nats_manager.h"
 #include "player_picker.h"
 #include "contracts/runtime_config.h"
 

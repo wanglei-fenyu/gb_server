@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.log;
+import gb.middleware.nats;
 
 #include "db_nats_handlers.h"
 
 #include "cpp_services/protobuf/msg.pb.h"
 
-#include "middleware/nats/nats_manager.h"
 #include "contracts/nats_subject.h"
 #include "contracts/message_type.h"
 #include "player_picker.h"

@@ -1,5 +1,5 @@
 # ============================================================================
-# cpp_services/common — 公共能力库（源码仍为 include 模式，模块化在 S4-S7）
+# cpp_services/common — 公共能力库（S4-S6：base/net/script/五个中间件已模块化，runtime/assembly 待 S7）
 #
 # 分层（依赖只能向下，具体以 target_link_libraries 声明为准）：
 #   gb_base       稳定基础能力（不依赖任何第一方 target）
@@ -17,8 +17,8 @@
 #   - server_app.cpp 归 gb_runtime；中间件生命周期经 app/server_assembly.h 注入，
 #     默认实现 server_assembly_default.cpp 在 gb_assembly。
 #   - observability/admin_{server,config} 归 gb_runtime（只依赖 base/net/runtime）。
-#   - 中间件中对 Worker/Executor 的依赖（nats 分片、etcd 回调投递）仍存在，
-#     S6 模块化中间件时改为注入异步执行器；当前 target 图无环。
+#   - S6 已把中间件中对 Worker/Executor 的依赖（nats 分片/定时器、etcd 回调投递）
+#     改为 gb_assembly 启动时注入的运行时钩子，gb_mw_nats/gb_mw_etcd 不再依赖 gb_runtime。
 # ============================================================================
 
 # ---------------------------------------------------------------- gb_base
@@ -112,6 +112,8 @@ gb_add_library(gb_mw_redis
     middleware/redis/redis_pool.cpp
     middleware/redis/redis_value.cpp
     middleware/redis/slice_directory.cpp
+    CXX_MODULES
+    middleware/redis/redis.cppm
 )
 
 gb_add_library(gb_mw_postgres
@@ -124,6 +126,8 @@ gb_add_library(gb_mw_postgres
     middleware/postgres/pg_connection_pipeline.cpp
     middleware/postgres/pg_connection_result.cpp
     middleware/postgres/pg_connection_sync.cpp
+    CXX_MODULES
+    middleware/postgres/postgres.cppm
 )
 
 gb_add_library(gb_mw_nats
@@ -134,6 +138,8 @@ gb_add_library(gb_mw_nats
     middleware/nats/nats_manager_shard.cpp
     middleware/nats/nats_manager_subscribe.cpp
     middleware/nats/nats_shard_dispatch.cpp
+    CXX_MODULES
+    middleware/nats/nats.cppm
 )
 
 gb_add_library(gb_mw_etcd
@@ -144,12 +150,16 @@ gb_add_library(gb_mw_etcd
     middleware/etcd/etcd_manager_watch.cpp
     middleware/etcd/service_directory.cpp
     middleware/etcd/service_registry.cpp
+    CXX_MODULES
+    middleware/etcd/etcd.cppm
 )
 
 gb_add_library(gb_mw_mongodb
     middleware/mongodb/mongo_config.cpp
     middleware/mongodb/mongo_config_loader.cpp
     middleware/mongodb/mongo_manager.cpp
+    CXX_MODULES
+    middleware/mongodb/mongodb.cppm
 )
 
 # ---------------------------------------------------------------- gb_runtime
@@ -198,9 +208,9 @@ target_link_libraries(gb_script PUBLIC gb_base)
 
 target_link_libraries(gb_mw_redis PUBLIC gb_base gb_net)
 target_link_libraries(gb_mw_postgres PUBLIC gb_base gb_net)
-# nats 分片调度 / etcd 回调投递当前仍使用 Worker/Executor，S6 解耦后移除 gb_runtime
-target_link_libraries(gb_mw_nats PUBLIC gb_base gb_net gb_runtime)
-target_link_libraries(gb_mw_etcd PUBLIC gb_base gb_runtime)
+# S6 起 nats 分片调度 / etcd 回调投递改用 assembly 注入的运行时钩子，中间件不再依赖 gb_runtime
+target_link_libraries(gb_mw_nats PUBLIC gb_base gb_net)
+target_link_libraries(gb_mw_etcd PUBLIC gb_base gb_net)
 target_link_libraries(gb_mw_mongodb PUBLIC gb_base gb_net)
 
 target_link_libraries(gb_runtime PUBLIC

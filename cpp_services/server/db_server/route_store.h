@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.redis;
+
 #pragma once
 // ============================================================================
 // server/db_server/route_store.h — 玩家路由花名册（Redis 权威 + 内存视图）
@@ -6,8 +9,6 @@
 //        gateway 发的 MT_Route_Del（带 epoch 条件删除），TTL 只作删除丢失时的兜底）
 // 纯逻辑：RouteTable 维护内存视图与 epoch 递增；可独立单测，不碰网络。
 // ============================================================================
-#include "middleware/redis/redis_connection.h"
-#include "middleware/redis/redis_pool.h"
 
 #include <cstdint>
 #include <functional>

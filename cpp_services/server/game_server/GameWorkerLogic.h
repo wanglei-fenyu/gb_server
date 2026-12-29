@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/game_server/GameWorkerLogic.h — game 的逻辑 Worker（只做生命周期编排）
@@ -8,7 +11,6 @@
 // ============================================================================
 #include "game_nats_client.h"
 #include "game_shard.h"
-#include "middleware/etcd/service_directory.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 

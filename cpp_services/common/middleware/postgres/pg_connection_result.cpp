@@ -1,16 +1,18 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.trace;
-
-// 结果解析：PGresult → DbResult / DbValue。
-#include "pg_connection.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <libpq-fe.h>
 #include <algorithm>
 #include <cstring>
 #include <sstream>
+
+module gb.middleware.postgres;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+import gb.net.base;
+// 结果解析：PGresult → DbResult / DbValue。
 
 namespace gb
 {

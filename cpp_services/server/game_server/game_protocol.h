@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/game_server/game_protocol.h — game 服务的「协议视图」转换层（纯逻辑）
@@ -13,7 +16,6 @@
 // ============================================================================
 #include "game_login_service.h"
 #include "game_state.h"
-#include "middleware/etcd/service_registry.h"
 
 #include <string>
 #include <vector>

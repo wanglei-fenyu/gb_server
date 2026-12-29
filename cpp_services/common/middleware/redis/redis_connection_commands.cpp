@@ -1,18 +1,19 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.trace;
-
-// 异步回调命令：RESP 值转换辅助 + KV/Hash/List/ZSet/Key/泛型命令。
-#include "redis_connection.h"
-#include "redis_value.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <future>
 #include <memory>
+
+module gb.middleware.redis;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+import gb.net.base;
+// 异步回调命令：RESP 值转换辅助 + KV/Hash/List/ZSet/Key/泛型命令。
 
 
 namespace

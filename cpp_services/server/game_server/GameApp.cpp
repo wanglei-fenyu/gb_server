@@ -1,6 +1,8 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.log;
+import gb.middleware.etcd;
+import gb.middleware.mongodb;
 import gb.net.io;
 
 #include "GameApp.h"
@@ -12,9 +14,6 @@ import gb.net.io;
 
 #include "contracts/app_types.h"
 #include "contracts/runtime_config.h"
-#include "middleware/etcd/service_directory.h"
-#include "middleware/etcd/service_registry.h"
-#include "middleware/mongodb/mongo_manager.h"
 
 #include <string>
 #include <utility>
@@ -116,7 +115,7 @@ int GameApp::OnServerInit()
     // ---- 周期负载上报（etcd，供 db 的 route.pick 挑最闲 game）----
     // 汇总全部分片玩家数：各分片 PlayerTable::Size() 为原子计数，可跨线程安全读取。
     load_reporter_ = std::make_shared<gb::game::EtcdLoadReporter>(
-        Registry(),
+        static_cast<gb::ServiceRegistry*>(Registry()),
         [this]() -> std::size_t {
             std::size_t total = 0;
             shards_.ForEach([&](const std::shared_ptr<gb::game::GameShard>& shard) {

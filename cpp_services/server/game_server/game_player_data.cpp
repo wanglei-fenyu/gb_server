@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.middleware.mongodb;
+
 #include "game_player_data.h"
 
-#include "middleware/mongodb/mongo_manager.h"
 
 #include <bsoncxx/builder/basic/document.hpp>
 #include <bsoncxx/builder/basic/kvp.hpp>

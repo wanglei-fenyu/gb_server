@@ -1,8 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.nats;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 // 请求-响应：AsyncRequest 回调版与 RequestRaw 协程版。
-#include "nats_manager_internal.h"
 
 namespace gb {void NatsManager::AsyncRequest(const std::string&          subject,
                                const Meta&                 meta,
@@ -66,32 +73,29 @@ namespace gb {void NatsManager::AsyncRequest(const std::string&          subject
     }
 
     // ── 5. 在发起请求的 Worker 的 TimerManager 上注册超时定时器 ──
-    auto cur = WorkerManager::Instance()->GetCurWorker();
-    if (cur)
+    const int64_t timer_id = detail::RegisterTimer(
+        timeout,
+        [inbox]() {
+            auto& tls = tlsNats();
+            auto it = tls.pending.find(inbox);
+            if (it == tls.pending.end())
+                return;
+
+            natsSubscription_Unsubscribe(it->second.nats_sub);
+            natsSubscription_Destroy(it->second.nats_sub);
+
+            auto promise = std::move(it->second.promise);
+            auto callback = std::move(it->second.callback);
+            tls.pending.erase(it);
+
+            if (promise)
+                promise->setValue(
+                    NatsResult<std::vector<uint8_t>>{NatsError::Timeout});
+            if (callback && *callback)
+                (*callback)(NatsError::Timeout, {});
+        });
+    if (timer_id >= 0)
     {
-        int64_t timer_id = cur->GetTimerManager()->RegisterTimer(
-            timeout,
-            [inbox]() {
-                auto& tls = tlsNats();
-                auto it = tls.pending.find(inbox);
-                if (it == tls.pending.end())
-                    return;
-
-                natsSubscription_Unsubscribe(it->second.nats_sub);
-                natsSubscription_Destroy(it->second.nats_sub);
-
-                auto promise = std::move(it->second.promise);
-                auto callback = std::move(it->second.callback);
-                tls.pending.erase(it);
-
-                if (promise)
-                    promise->setValue(
-                        NatsResult<std::vector<uint8_t>>{NatsError::Timeout});
-                if (callback && *callback)
-                    (*callback)(NatsError::Timeout, {});
-            },
-            false);
-
         auto& tls = tlsNats();
         auto it = tls.pending.find(inbox);
         if (it != tls.pending.end())
@@ -175,29 +179,26 @@ NatsManager::RequestRaw(const std::string&          subject,
     }
 
     // ── 5. 在发起请求的 Worker 的 TimerManager 上注册超时定时器 ──
-    auto cur = WorkerManager::Instance()->GetCurWorker();
-    if (cur)
+    const int64_t timer_id = detail::RegisterTimer(
+        timeout,
+        [inbox]() {
+            auto& tls = tlsNats();
+            auto it = tls.pending.find(inbox);
+            if (it == tls.pending.end())
+                return;  // 响应已处理
+
+            // 取消订阅并销毁订阅对象
+            natsSubscription_Unsubscribe(it->second.nats_sub);
+            natsSubscription_Destroy(it->second.nats_sub);
+
+            // 以超时错误结束
+            auto promise = std::move(it->second.promise);
+            tls.pending.erase(it);
+            promise->setValue(
+                NatsResult<std::vector<uint8_t>>{NatsError::Timeout});
+        });
+    if (timer_id >= 0)
     {
-        int64_t timer_id = cur->GetTimerManager()->RegisterTimer(
-            timeout,
-            [inbox]() {
-                auto& tls = tlsNats();
-                auto it = tls.pending.find(inbox);
-                if (it == tls.pending.end())
-                    return;  // 响应已处理
-
-                // 取消订阅并销毁订阅对象
-                natsSubscription_Unsubscribe(it->second.nats_sub);
-                natsSubscription_Destroy(it->second.nats_sub);
-
-                // 以超时错误结束
-                auto promise = std::move(it->second.promise);
-                tls.pending.erase(it);
-                promise->setValue(
-                    NatsResult<std::vector<uint8_t>>{NatsError::Timeout});
-            },
-            false /* 一次性 */);
-
         // 把 timer_id 存入待处理条目
         auto& tls = tlsNats();
         auto it = tls.pending.find(inbox);

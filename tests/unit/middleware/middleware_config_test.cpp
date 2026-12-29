@@ -1,10 +1,12 @@
+#include "gb_base_prelude.h"
+import gb.middleware.postgres;
+import gb.middleware.redis;
+
 // ============================================================================
 // tests/unit/middleware/middleware_config_test.cpp — DB/Redis 配置默认值契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/postgres/db_config.h"
-#include "middleware/redis/redis_config.h"
 
 TEST_CASE("middleware config: DbConfig 缺省值与默认端口", "[unit][mwconfig]")
 {

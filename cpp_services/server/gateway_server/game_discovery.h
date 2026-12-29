@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/gateway_server/game_discovery.h — etcd 发现同组 game 并同步链路表
@@ -10,8 +13,6 @@
 // cache_ 无锁；链路表本身另加锁，供其他分片的 Send / Has 并发读。
 // ============================================================================
 #include "game_link_manager.h"
-#include "middleware/etcd/etcd_manager.h"
-#include "middleware/etcd/service_registry.h"
 
 #include <cstdint>
 #include <memory>

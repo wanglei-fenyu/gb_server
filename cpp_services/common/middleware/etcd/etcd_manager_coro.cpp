@@ -1,5 +1,13 @@
+module;
+#include "gb_base_prelude.h"
+
+module gb.middleware.etcd;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 // 协程风格接口（Coro* 桥接 Async* 回调）与 KeepAlive 句柄查询。
-#include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────
 // 协程风格（Coro* 桥接 Async* 回调）

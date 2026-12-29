@@ -1,24 +1,186 @@
-#include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.net.base;
-
-#pragma once
-#include "redis_config.h"
-#include "redis_value.h"
+// ============================================================================
+// gb.middleware.redis — 中间件头文件合并模块（S6）
+// 源：middleware/redis/redis_config.h, middleware/redis/redis_config_loader.h, middleware/redis/redis_value.h, middleware/redis/redis_connection.h, middleware/redis/redis_pool.h, middleware/redis/slice_directory.h
+// ============================================================================
+module;
+#include <asio.hpp>
+#include <asio/steady_timer.hpp>
 #include <hiredis/hiredis.h>
 #include <hiredis/async.h>
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 #include <memory>
 #include <atomic>
 #include <cmath>
-#include <string>
-#include <vector>
 #include <functional>
 #include <unordered_map>
-
 #include <async_simple/Future.h>
 #include <async_simple/Promise.h>
 #include <async_simple/coro/Lazy.h>
+#include <mutex>
+
+export module gb.middleware.redis;
+export import gb.base.define;
+export import gb.base.log;
+export import gb.net.base;
+export {
+/// Redis 连接配置。
+struct RedisConfig {
+    std::string host         = "127.0.0.1";
+    uint16_t    port         = 6379;
+    std::string password;
+    int         db_index     = 0;      ///< 选库编号，-1 表示不执行 SELECT
+    int         pool_size    = 4;      ///< 连接池大小
+    int         timeout_ms   = 5000;   ///< 读写超时（毫秒）
+};
+
+// ============================================================================
+// common/middleware/redis/redis_config_loader.h — config.yml redis: 段加载
+//
+// 谁需要连 Redis 谁调用（db 的会话/花名册池、game 的片归属目录池），
+// 避免每个服务各写一份解析规则。只读 ConfigLoader，不触碰网络。
+// ============================================================================
+
+
+namespace gb
+{
+
+/// 从 config.yml 的 redis: 段加载并校验配置；失败返回 false 并填 err。
+bool LoadRedisConfig(RedisConfig& cfg, std::string& err);
+
+} // namespace gb
+
+/// Redis 错误（替代 boost::system::error_code）。
+/// code == 0 表示成功；非 0 表示失败。
+struct RedisError
+{
+    int         code{0};
+    std::string message;
+
+    bool ok() const { return code == 0; }
+
+    /// 对齐 boost::system::error_code 语义：true 表示出错。
+    explicit operator bool() const { return code != 0; }
+};
+
+/// Redis 返回值（值树）。
+///
+/// 由 hiredis redisReply 同步拷贝而来，回调返回后即可安全持有。
+/// 约定：
+///   - is_nil()   表示 RESP NIL（key 不存在、LPop 空列表等）
+///   - is_error() 表示 RESP ERROR 回复（命令本身报错）
+///   - 传输层/连接错误通过回调的 RedisError 参数传递，不在此树内
+class RedisValue
+{
+public:
+    enum class Type : uint8_t
+    {
+        Nil = 0,
+        Bool,
+        Int,
+        Double,
+        Str,
+        Array,
+        Map,
+        Error,
+    };
+
+    Type type{Type::Nil};
+
+    bool                                            bool_val{false};
+    int64_t                                         int_val{0};
+    double                                          dbl_val{0.0};
+    std::string                                     str_val;
+    std::shared_ptr<std::vector<RedisValue>>              array_val;
+    std::shared_ptr<std::vector<std::pair<std::string, RedisValue>>> map_val;
+    std::string                                     error_msg;   ///< type == Error 时的错误信息
+
+    // ── 工厂 ──
+    static RedisValue MakeNil() { return {}; }
+    static RedisValue MakeBool(bool v)
+    {
+        RedisValue r;
+        r.type     = Type::Bool;
+        r.bool_val = v;
+        return r;
+    }
+    static RedisValue MakeInt(int64_t v)
+    {
+        RedisValue r;
+        r.type    = Type::Int;
+        r.int_val = v;
+        return r;
+    }
+    static RedisValue MakeDouble(double v)
+    {
+        RedisValue r;
+        r.type    = Type::Double;
+        r.dbl_val = v;
+        return r;
+    }
+    static RedisValue MakeStr(std::string v)
+    {
+        RedisValue r;
+        r.type    = Type::Str;
+        r.str_val = std::move(v);
+        return r;
+    }
+    static RedisValue MakeArray(std::shared_ptr<std::vector<RedisValue>> v)
+    {
+        RedisValue r;
+        r.type      = Type::Array;
+        r.array_val = v;
+        return r;
+    }
+    static RedisValue MakeMap(std::shared_ptr<std::vector<std::pair<std::string, RedisValue>>> v)
+    {
+        RedisValue r;
+        r.type    = Type::Map;
+        r.map_val = v;
+        return r;
+    }
+    static RedisValue MakeError(std::string msg)
+    {
+        RedisValue r;
+        r.type      = Type::Error;
+        r.error_msg = std::move(msg);
+        return r;
+    }
+
+    // ── 查询 ──
+    bool is_nil() const { return type == Type::Nil; }
+    bool is_error() const { return type == Type::Error; }
+    bool is_bool() const { return type == Type::Bool; }
+    bool is_int() const { return type == Type::Int; }
+    bool is_double() const { return type == Type::Double; }
+    bool is_str() const { return type == Type::Str; }
+    bool is_array() const { return type == Type::Array; }
+    bool is_map() const { return type == Type::Map; }
+
+    /// 有值（非 nil 且非 error）。
+    bool has_value() const { return type != Type::Nil && type != Type::Error; }
+
+    /// 若本值为 RESP ERROR，返回对应 RedisError（否则返回成功 RedisError）。
+    RedisError err() const
+    {
+        if (is_error())
+            return RedisError{-1, error_msg};
+        return RedisError{};
+    }
+
+    // ── 取值（类型不匹配时 LOG_ERROR 并返回默认值）──
+    std::string as_str() const;
+    int64_t     as_int() const;
+    double      as_double() const;
+    bool        as_bool() const;
+    std::vector<std::string>                    as_str_array() const;
+    std::vector<std::pair<std::string, double>> as_pairs() const;
+
+    /// 从 hiredis 回复同步拷贝（reply 必须非空）。
+    static RedisValue FromReply(const redisReply* reply);
+};
 
 // ── 跨平台 IO 句柄 ──
 // hiredis 事件循环桥接到 boost::asio reactor：
@@ -383,3 +545,153 @@ private:
     /// 生命周期令牌：异步投递的 lambda 捕获它，对象析构后不再解引用 this
     std::shared_ptr<LifeToken>                                        life_;
 };
+
+/// Redis 连接池（线程安全，round-robin）。
+///
+/// 使用方式：
+/// @code
+///   RedisConnectionPool pool(io_ctx);
+///   pool.Init(config);
+///   auto* conn = pool.GetConnection();
+///   conn->AsyncSet("key", "value", cb);
+/// @endcode
+///
+/// io_context 应由 IoServicePool 中的 IoWorker 运行。
+/// 连接池不创建或管理 io_context 线程。
+///
+class RedisConnectionPool
+{
+public:
+    explicit RedisConnectionPool(Asio::io_context& io_ctx);
+    ~RedisConnectionPool();
+
+    // 禁用拷贝
+    RedisConnectionPool(const RedisConnectionPool&) = delete;
+    RedisConnectionPool& operator=(const RedisConnectionPool&) = delete;
+
+    /// 初始化连接池（同步建立全部连接）。创建 pool_size 条连接并全部尝试连接。
+    /// 每条连接启用自动重连：失败/断线后在后台指数退避重试直到连上。
+    /// @return true 表示至少有一条连接立即连接成功（失败时池仍会在后台自愈）。
+    bool Init(const RedisConfig& cfg);
+
+    /// 异步初始化连接池：立即返回，每条连接后台建连，失败自动重试（GetConnection 仅在已连接时返回）。
+    void InitAsync(const RedisConfig& cfg);
+
+    /// 关闭所有连接并清空池。
+    void CloseAll();
+
+    /// 获取一条连接（round-robin）。
+    /// @return 有效连接指针，或 nullptr（池为空 / 所有连接断开）。
+    RedisConnection* GetConnection();
+
+    /// 检查连接池状态。
+    bool IsHealthy() const;
+
+    /// 返回连接总数。
+    int Size() const { return static_cast<int>(connections_.size()); }
+
+    /// 返回健康（已连接）的连接数。
+    int CountHealthy() const;
+
+private:
+    Asio::io_context&                           io_ctx_;
+    std::vector<std::unique_ptr<RedisConnection>> connections_;
+    mutable std::recursive_mutex                  connections_mutex_;
+    std::atomic<size_t>                           next_index_{0};
+    RedisConfig                                   config_;
+};
+
+// ============================================================================
+// common/middleware/redis/slice_directory.h — 片归属契约（纯逻辑，无缓存）
+//
+// 归属表存在 Redis 单个 hash `gb:slices`：field 是十进制 slice_id，value 是
+// SliceRoute JSON。读写都只经 db 代理完成（game 发 gb.db.req / slice.resolve，
+// db 在一条 Lua 里 HSETNX 首次登记并直接返回权威归属），不再发 pub/sub 通知，
+// 也不在 game 侧维护本地快照——每次进场景/切图现查一次，见 server/db_server/scene_store.*。
+//
+// 本文件只放跨服务共用的纯逻辑（片 ID 位域、field 编解码、归属记录 JSON、
+// 首次分配候选取模），不碰 Redis/网络，便于单测。
+//
+// 片（Slice）是场景的聚合根：大世界区域、副本、房间、一场对局都各是一片，
+// 客户端带上自己的片 ID（房间 ID / 区域 ID / 副本 ID）请求进入，
+// 服务器按片归属表查出托管该片的 scene 实例与 KCP 地址。
+//
+// 与 Worker 分片（common/worker/sharding.h 的 shard）严格区分：
+//   - Slice：业务片，全局唯一 slice_id，一个 scene 进程可托管任意多个片；
+//   - shard：进程内逻辑 Worker 槽位，同片玩家同线程；
+//   - 「片 ID → Worker」的实例内映射是 scene 进程专属状态，见
+//     server/scene_server/slice_worker_table.h，不放在公共层。
+// ============================================================================
+
+/// 片归属记录（Redis hash gb:slices 某个 field 的值）。
+/// glaze 反射要求全局命名空间 + 外部链接，与 GbServiceInstance 一致。
+struct SliceRoute
+{
+    uint64_t    slice_id{0};
+    int         scene_instance{0};
+    std::string kcp_addr;
+    uint64_t    epoch{0};
+};
+
+namespace gb
+{
+
+/// 片类型（与 resource/proto/msg.proto 的 EnterSceneReq.slice_type 一致）。
+enum class SliceType : uint32_t
+{
+    Unknown     = 0,
+    WorldRegion = 1, ///< 大世界的一个区域
+    Dungeon     = 2, ///< 副本
+    Room        = 3, ///< 房间
+    Match       = 4, ///< 一场对局
+};
+
+/// 片 ID 位域：高 8b 类型 | 中 20b 玩法/世界 | 低 36b 区域坐标或实例号。
+/// 只是编码建议，服务器不强制客户端按此生成；寻址一律按完整 slice_id 查归属表。
+struct SliceId
+{
+    static constexpr int      kTypeBits  = 8;
+    static constexpr int      kScopeBits = 20;
+    static constexpr int      kLocalBits = 36;
+    static constexpr uint64_t kScopeMask = (uint64_t{1} << kScopeBits) - 1;
+    static constexpr uint64_t kLocalMask = (uint64_t{1} << kLocalBits) - 1;
+
+    static uint64_t  Compose(SliceType type, uint64_t scope, uint64_t local);
+    static SliceType TypeOf(uint64_t id);
+    static uint64_t  ScopeOf(uint64_t id);
+    static uint64_t  LocalOf(uint64_t id);
+    /// 0 保留给「尚未进入任何片」；类型未知但 ID 非零也允许（外部 ID 体系直接透传）。
+    static bool      IsValid(uint64_t id) { return id != 0; }
+    static bool      IsKnownType(uint32_t type);
+};
+
+/// 一台可托管片的在线 scene 实例（由服务目录筛出带 KCP 地址的 scene）。
+struct SceneCandidate
+{
+    int         instance{0};
+    std::string kcp_addr;
+};
+
+class SliceDirectory
+{
+public:
+    /// 全部片归属共用的 Redis hash（db 侧经 SceneStore 读写）。
+    static constexpr const char* kHashKey = "gb:slices";
+
+    /// 十进制片 ID 作 hash field，日志与 redis-cli 里都直观可读。
+    static std::string Field(uint64_t slice_id);
+    /// 从 field 反解片 ID；非法或 0 返回 0。
+    static uint64_t    SliceIdFromField(const std::string& field);
+
+    static bool Encode(const SliceRoute& in, std::string& out);
+    static bool Decode(const std::string& json, SliceRoute& out);
+
+    /// 首次分配：按 slice_id 固定取模选一台在线 scene，实例增减不改动已登记归属。
+    /// 返回候选下标，候选为空返回 -1。
+    static int  PickIndex(uint64_t slice_id, const std::vector<SceneCandidate>& candidates);
+    /// 从候选里取指定下标的实例；越界返回空指针。
+    static const SceneCandidate* At(const std::vector<SceneCandidate>& candidates, int index);
+};
+
+} // namespace gb
+} // export

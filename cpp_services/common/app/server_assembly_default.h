@@ -1,6 +1,8 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 #include "app/server_assembly.h"
-#include "middleware/etcd/service_registry.h"
 
 namespace gb::assembly
 {
@@ -16,7 +18,7 @@ public:
     void OnStopEndpoints(ServerApp& app) override;
     void OnRelease(ServerApp& app) override;
 
-    ServiceRegistry* Registry() override { return &registry_; }
+    void* Registry() override { return &registry_; }
 
 private:
     ServiceRegistry registry_;

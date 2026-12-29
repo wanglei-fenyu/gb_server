@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.postgres;
+
 // ============================================================================
 // tests/unit/middleware/db_result_test.cpp — DbResult/DbRow/DbField 结果集契约
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/postgres/db_result.h"
 
 #include <string>
 #include <vector>

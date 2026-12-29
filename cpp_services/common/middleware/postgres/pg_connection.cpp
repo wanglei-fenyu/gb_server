@@ -1,16 +1,17 @@
+module;
 #include "gb_base_prelude.h"
+#include <async_simple/coro/FutureAwaiter.h>
+#include <libpq-fe.h>
+#include <algorithm>
+#include <cstring>
+
+module gb.middleware.postgres;
 import gb.base.define;
 import gb.base.log;
 import gb.base.metrics;
 import gb.base.trace;
 import gb.net.base;
-
 // 生命周期与连接管理：构造/析构、DbConnection 接口、自动重连、内部工具。
-#include "pg_connection.h"
-#include <async_simple/coro/FutureAwaiter.h>
-#include <libpq-fe.h>
-#include <algorithm>
-#include <cstring>
 
 namespace gb
 {

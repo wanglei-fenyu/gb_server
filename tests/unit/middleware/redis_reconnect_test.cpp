@@ -1,6 +1,7 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.metrics;
+import gb.middleware.redis;
 import gb.net.base;
 
 // ============================================================================
@@ -14,7 +15,6 @@ import gb.net.base;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/redis/redis_connection.h"
 
 #include <atomic>
 #include <condition_variable>

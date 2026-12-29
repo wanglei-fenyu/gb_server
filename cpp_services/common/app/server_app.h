@@ -88,8 +88,8 @@ public:
     /// 新增配置段、编号清单、etcd 注册器（供子类 WorkerLogic 读取/注入）。
     const gb::config::RuntimeConfig&         Runtime() const { return runtime_; }
     std::shared_ptr<gb::net::MessageCatalog> Catalog() const { return catalog_; }
-    /// etcd 服务注册器（由装配层提供；未装配时为空）。
-    gb::ServiceRegistry*                     Registry() { return assembly_ ? assembly_->Registry() : nullptr; }
+    /// etcd 服务注册器（实际类型 gb::ServiceRegistry；由装配层提供，未装配时为空）。
+    void*                                    Registry() { return assembly_ ? assembly_->Registry() : nullptr; }
 
 protected:
     /// ── 停止序列（均可重复调用，内部用阶段标志保证只执行一次）──

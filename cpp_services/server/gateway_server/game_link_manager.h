@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.middleware.etcd;
 import gb.net.io;
 
 #pragma once
@@ -12,7 +13,6 @@ import gb.net.io;
 // 同一套 Listen/Dispatch，避免另起一套协议栈。
 // ============================================================================
 #include "game_link_table.h"
-#include "middleware/etcd/service_registry.h"
 
 #include <google/protobuf/message.h>
 #include <cstdint>

@@ -4,6 +4,8 @@ import gb.base.config;
 import gb.base.log;
 import gb.base.misc;
 import gb.base.security;
+import gb.middleware.postgres;
+import gb.middleware.redis;
 import gb.net.base;
 import gb.net.http;
 
@@ -11,9 +13,6 @@ import gb.net.http;
 #include <memory>
 #include "DbServer.h"
 #include "contracts/app_types.h"
-#include "middleware/postgres/db_result.h"
-#include "middleware/postgres/db_value.h"
-#include "middleware/redis/redis_config_loader.h"
 #include "pg_catalog.h"
 #include "pg_cluster.h"
 #include <chrono>

@@ -1,28 +1,37 @@
-#include "gb_base_prelude.h"
-import gb.base.misc;
-import gb.base.msgpack;
-import gb.net.io;
-
-#pragma once
-#include "worker/sharding.h"
+// ============================================================================
+// gb.middleware.nats — 中间件头文件合并模块（S6）
+// 源：middleware/nats/nats_manager.h, middleware/nats/nats_shard_dispatch.h, middleware/nats/nats_manager_internal.h
+// ============================================================================
+module;
+#include <asio.hpp>
+#include <nats/nats.h>
 #include <array>
 #include <unordered_map>
 #include <memory>
 #include <mutex>
 #include <async_simple/Promise.h>
 #include <async_simple/coro/Lazy.h>
-#include <google/protobuf/message.h>
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <tuple>
 #include <type_traits>
-#include <memory>
-#include <mutex>
 #include <string>
-#include <unordered_map>
 #include <vector>
+#include <cstdint>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <cstring>
 
+export module gb.middleware.nats;
+export namespace google::protobuf { class Message; }
+export import gb.base.log;
+export import gb.base.metrics;
+export import gb.base.misc;
+export import gb.base.msgpack;
+export import gb.base.timer;
+export import gb.base.trace;
+export import gb.net.io;
+export {
 struct __natsConnection;
 struct __natsOptions;
 struct __natsSubscription;
@@ -32,7 +41,52 @@ typedef struct __natsOptions natsOptions;
 typedef struct __natsSubscription natsSubscription;
 typedef struct __natsMsg natsMsg;
 
-namespace gb {// ── 错误码 ───────────────────────────────────────────────────────
+namespace gb {
+namespace detail
+{
+/// 把 protobuf Message 的成员调用包进依赖参数的模板，避免接口单元在
+/// google::protobuf::Message 仅有前置声明时对它做非依赖成员查找
+/// （MSVC 对 message.h 放接口 GMF 会 C1001；消费方 TU 经 prelude 有完整定义）。
+template<typename Msg>
+inline bool ProtoSerializeToString(const Msg& msg, std::string& out)
+{
+    return msg.SerializeToString(&out);
+}
+} // namespace detail
+
+// ── 分片槽位约定 ─────────────────────────────────────────────────────
+// 原 worker/sharding.h 的 kMaxWorkerSlots（0 = 主线程槽位，1..64 = Normal Worker
+// 槽位）。中间件不依赖 runtime 头，这里独立导出同一数值，保持与 Worker 分片一致。
+inline constexpr size_t NatsMaxWorkerSlots = 65;
+
+// ── 运行时注入点（Worker / 定时器由 gb_assembly 启动时注入）─────────────
+// 中间件只做协议与调度策略，不直接依赖 Worker/NetworkManager/TimerManager。
+// 未注入时按「无 Worker 单测环境」语义工作：当前下标 0、内联投递、不注册超时。
+struct NatsRuntimeHooks
+{
+    /// 当前线程所属 Worker 下标（0 = 主线程 / 未归属）。
+    std::function<size_t()> current_worker_index;
+    /// Normal Worker 数量（0 表示单 Worker / 单测环境）。
+    std::function<size_t()> normal_worker_count;
+    /// 把任务投递到指定 Worker 下标线程（0 = 主线程）。
+    std::function<bool(size_t, std::function<void()>)> post_to_worker;
+    /// 解析分片消息目标 Worker 下标；返回 kNatsInvalidWorkerIndex 表示丢弃。
+    std::function<size_t(uint32_t, uint64_t)> resolve_worker_index;
+    /// 在当前 Worker 的定时器上注册一次性超时任务；返回 timer id（<0 表示不支持）。
+    std::function<int64_t(std::chrono::milliseconds, std::function<void()>)> register_timer;
+    /// 取消当前 Worker 上的定时器（id < 0 忽略）。
+    std::function<void(int64_t)> unregister_timer;
+};
+
+/// 注入运行时钩子（进程启动时调用一次；对象由模块持有，无需调用方保活）。
+void SetNatsRuntimeHooks(NatsRuntimeHooks hooks);
+/// 取当前生效的钩子（未注入时返回默认空实现）。
+const NatsRuntimeHooks& GetNatsRuntimeHooks();
+
+/// 分片路由失败的哨兵值（与 Router::kInvalidWorkerIndex 数值一致）。
+inline constexpr size_t kNatsInvalidWorkerIndex = static_cast<size_t>(-1);
+
+// ── 错误码 ───────────────────────────────────────────────────────
 
 namespace NatsError {
     constexpr int OK              = 0;
@@ -278,7 +332,7 @@ public:
         std::chrono::milliseconds   timeout = std::chrono::seconds(5))
     {
         std::string proto_data;
-        if (!request.SerializeToString(&proto_data))
+        if (!detail::ProtoSerializeToString(request, proto_data))
         {
             co_return NatsResult<ProtoMsg>{NatsError::RequestFailed};
         }
@@ -446,3 +500,263 @@ private:
 };
 
 }
+
+// ============================================================================
+// common/middleware/nats/nats_shard_dispatch.h — NATS 分片订阅的分发骨架
+//
+// 三层职责严格分开，TCP 与 NATS 共用后两层：
+//   1. 主题（NATS）：负责「从哪来、走队列组还是广播、发给哪个实例」；
+//   2. 选线程：唯一决策者是 Router::ResolveWorkerIndex(type, uid)，
+//      天然支持 Stateless 取模 / Stateful 实体表 / 系统消息主线程 / 未绑定丢弃；
+//   3. 查回调：进入目标 Worker 线程后，按 meta.type 在该线程槽位的
+//      「编号 → 回调」表里二次分发，与 NetworkManager::FindListenFunction 同构。
+//
+// 因此「一个主题承载多种消息」不需要新增主题或订阅：
+//   主题只挂一个框架统一生成的分发入口（每 Worker 槽位一个），
+//   入口内部读显式的 type 表；加一种消息只是往表里登记一行。
+//
+// 请求/回复边界：入站 Msg / Request 走上面三层；Response 属于请求-回复链路，
+// 由一次性 inbox（OnNatsInboxMsg）直接唤醒发起方，不进 type 表。
+// ============================================================================
+
+
+namespace gb {/// 单个分片订阅（主题）的处理器表：Worker 槽位 × 消息编号 → 回调。
+/// 槽位 0 是主线程槽位，同时也是所有 Worker 的全局兜底表。
+/// 对外只暴露「每槽位一个入口函数」，符合 NatsShardSub::slots[wi] 的形状。
+class NatsShardHandlerTable
+{
+public:
+    using HandlerPtr = std::shared_ptr<NatsHandler>;
+
+    /// 登记某槽位的某编号处理器（一个主题多个消息编号用这个）。
+    /// 同槽位同编号重复登记时后者覆盖前者。
+    void RegisterType(size_t worker_index, uint32_t message_type, NatsHandler handler);
+
+    /// 登记某槽位的默认处理器（兼容老接口 RegisterShardSlot：一个主题一个回调）。
+    void RegisterDefault(size_t worker_index, NatsHandler handler);
+
+    /// 取该槽位的分发入口；该槽位无任何登记时返回空。
+    HandlerPtr Entry(size_t worker_index) const;
+
+    /// 已登记入口的槽位数（ActivateSharded 日志用）。
+    size_t EntryCount() const;
+
+    /// 某槽位登记的编号数（诊断 / 单测）。
+    size_t TypeCount(size_t worker_index) const;
+
+    void Clear();
+
+    /// 按 (槽位, meta.type) 二次分发。返回是否找到并调用了回调。
+    /// 仅供分发入口与单测调用；执行回调时不持表锁。
+    /// MsgMode::Response 一律不进表（回复走 inbox）。
+    bool Dispatch(size_t worker_index, const Meta& meta,
+                  const std::vector<uint8_t>& body, const std::string& reply_to) const;
+
+private:
+    struct Slot
+    {
+        std::unordered_map<uint32_t, HandlerPtr> by_type;
+        HandlerPtr default_handler;
+        HandlerPtr entry;
+    };
+
+    mutable std::mutex                      mutex_;
+    std::array<Slot, NatsMaxWorkerSlots>    slots_{};
+};
+
+/// 分片目标 Worker 解析器的注入签名（由 assembly 适配 Router::ResolveWorkerIndex）。
+using NatsWorkerIndexResolver = std::function<size_t(uint32_t, uint64_t)>;
+
+/// 分片订阅消息的目标 Worker 解析：
+///   normal_worker_count == 0（单测 / 无 Normal Worker 进程）→ 固定主线程槽位 0；
+///   其余情况调用注入的 resolver（Router::ResolveWorkerIndex），
+///   kNatsInvalidWorkerIndex 表示路由判定丢弃（如 Stateful 未绑定实体）。
+size_t ResolveShardWorkerIndex(const NatsWorkerIndexResolver& resolver,
+                               uint32_t message_type,
+                               uint64_t user_unique_id, size_t normal_worker_count);
+
+/// 老消息身份补全：Meta 里已带 player_id 时原样返回；为 0 且登记了 key_of 时
+/// 从 body 提取。key_of 抛异常 / 返回 0 时返回 0（由 Router 按系统消息落主线程）。
+/// 只补身份，不参与选线程决策。
+uint64_t CompleteShardPlayerId(const Meta& meta, const std::vector<uint8_t>& body,
+                               const NatsShardKeyFn& key_of);
+
+}
+
+// NatsManager 内部实现共享定义（仅 nats_manager*.cpp 使用，不对外暴露）。
+
+namespace gb {// ── 载荷辅助 ──────────────────────────────────────────────────
+
+namespace detail
+{
+
+inline std::vector<uint8_t> BuildPayload(const Meta& meta,
+                                          const std::vector<uint8_t>& body)
+{
+    // NATS 载荷固定只拼旧版 30 字节 Meta：trace 走消息头 X-Trace-Id，
+    // 这样 Go 侧 protocol.Wrap/Unwrap 无需改动，线协议保持兼容。
+    std::vector<uint8_t> payload(kMetaWireSize);
+    std::memcpy(payload.data(), &meta, kMetaWireSize);
+    if (!body.empty())
+        payload.insert(payload.end(), body.begin(), body.end());
+    return payload;
+}
+
+/// 统一发布入口：当前线程存在 trace 上下文时，把 X-Trace-Id 写入 NATS 消息头
+/// （不改动 30 字节 Meta 线协议，Go 服务/C++ 订阅端均可透明兼容）。
+inline natsStatus PublishMessage(natsConnection*            conn,
+                                 const std::string&         subject,
+                                 const std::string&         reply_to,
+                                 const std::vector<uint8_t>& payload)
+{
+    natsStatus s = NATS_OK;
+    const std::string& tid = gb::trace::Current();
+    if (tid.empty())
+    {
+        if (reply_to.empty())
+            s = natsConnection_Publish(conn, subject.c_str(),
+                payload.data(), static_cast<int>(payload.size()));
+        else
+            s = natsConnection_PublishRequest(conn, subject.c_str(), reply_to.c_str(),
+                payload.data(), static_cast<int>(payload.size()));
+    }
+    else
+    {
+        natsMsg* msg = nullptr;
+        s = natsMsg_Create(&msg, subject.c_str(),
+            reply_to.empty() ? nullptr : reply_to.c_str(),
+            payload.empty() ? nullptr : reinterpret_cast<const char*>(payload.data()),
+            static_cast<int>(payload.size()));
+        if (s == NATS_OK)
+        {
+            s = natsMsgHeader_Set(msg, gb::trace::kHeaderName, tid.c_str());
+            if (s == NATS_OK)
+                s = natsConnection_PublishMsg(conn, msg);
+            natsMsg_Destroy(msg);
+        }
+    }
+
+    auto& nats_metrics = gb::metrics::Metrics::Instance().Nats();
+    if (s == NATS_OK)
+        nats_metrics.OnPublished();
+    else
+        nats_metrics.OnDropped();
+    return s;
+}
+
+/// 在销毁 natsMsg 之前取出 X-Trace-Id 头；非法/缺失返回空串。
+inline std::string ExtractTraceId(natsMsg* msg)
+{
+    const char* value = nullptr;
+    if (natsMsgHeader_Get(msg, gb::trace::kHeaderName, &value) != NATS_OK || value == nullptr)
+        return {};
+    if (!gb::trace::IsValid(value))
+        return {};
+    return gb::trace::NormalizeOrGenerate(value);
+}
+
+} // namespace detail
+
+// ── thread_local 每 Worker 上下文 ──────────────────────────────────
+
+struct TLS_Nats
+{
+    // 持久订阅：订阅 ID → handler（每条 NATS 订阅独立，支持同 subject 多订阅）
+    std::unordered_map<uint64_t, NatsHandler> subs;
+
+    // 挂起的请求-响应：inbox → promise + 定时器上下文
+    struct PendingRequest
+    {
+        std::shared_ptr<async_simple::Promise<
+            NatsResult<std::vector<uint8_t>>>> promise;
+        std::shared_ptr<NatsManager::RequestCallback> callback;
+        natsSubscription* nats_sub{nullptr};
+        int64_t           timer_id{-1};
+    };
+    std::unordered_map<std::string, PendingRequest> pending;
+
+    // Inbox 计数器（每 Worker，无需原子操作 —— 单线程访问）
+    uint64_t inbox_seq{0};
+};
+
+inline TLS_Nats& tlsNats()
+{
+    static thread_local TLS_Nats tls;
+    return tls;
+}
+
+struct NatsShardSub
+{
+    std::string    subject;
+    std::string    queue;
+    /// 老消息没在 Meta 里填 player_id 时的身份补全器（不参与选线程）。
+    NatsShardKeyFn key_of;
+    std::mutex     mutex;
+    /// 槽位下标 = Worker 下标：0 = 主线程，1..N = Normal Worker。
+    /// 每个槽位存一个框架统一生成的「分发入口」，入口内部按 meta.type
+    /// 读显式的编号表二次分发（见 nats_shard_dispatch.h）。
+    NatsShardHandlerTable handlers;
+    std::atomic<bool>     active{false};
+};
+
+inline std::string ShardSubMapKey(const std::string& queue,
+                                   const std::string& subject)
+{
+    return queue + '\x1f' + subject;
+}
+
+namespace detail
+{
+/// ── 运行时钩子调用辅助（未注入时按无 Worker 单测语义）────────────────
+
+inline size_t CurrentWorkerIndex()
+{
+    const auto& h = GetNatsRuntimeHooks();
+    return h.current_worker_index ? h.current_worker_index() : 0;
+}
+
+inline size_t NormalWorkerCount()
+{
+    const auto& h = GetNatsRuntimeHooks();
+    return h.normal_worker_count ? h.normal_worker_count() : 0;
+}
+
+inline bool PostToWorker(size_t worker_index, std::function<void()> fn)
+{
+    const auto& h = GetNatsRuntimeHooks();
+    if (h.post_to_worker)
+        return h.post_to_worker(worker_index, std::move(fn));
+    if (!fn)
+        return false;
+    fn();
+    return true;
+}
+
+inline size_t ResolveShardWorker(uint32_t message_type, uint64_t user_unique_id)
+{
+    const auto& h = GetNatsRuntimeHooks();
+    return ResolveShardWorkerIndex(h.resolve_worker_index, message_type,
+                                   user_unique_id, NormalWorkerCount());
+}
+
+inline int64_t RegisterTimer(std::chrono::milliseconds timeout, std::function<void()> fn)
+{
+    const auto& h = GetNatsRuntimeHooks();
+    if (!h.register_timer)
+        return -1;
+    return h.register_timer(timeout, std::move(fn));
+}
+
+inline void UnregisterTimer(int64_t timer_id)
+{
+    if (timer_id < 0)
+        return;
+    const auto& h = GetNatsRuntimeHooks();
+    if (h.unregister_timer)
+        h.unregister_timer(timer_id);
+}
+
+} // namespace detail
+
+}
+} // export

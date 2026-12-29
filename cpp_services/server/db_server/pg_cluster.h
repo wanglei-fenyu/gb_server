@@ -1,4 +1,5 @@
 #include "gb_base_prelude.h"
+import gb.middleware.postgres;
 import gb.net.base;
 
 #pragma once
@@ -17,9 +18,6 @@ import gb.net.base;
 // 启动期 DDL / migration 只在连接组的 Primary() 上串行执行，其余连接
 // 在该库就绪后并行补齐，因此不会重复跑版本脚本。
 // ============================================================================
-#include "middleware/postgres/db_config.h"
-#include "middleware/postgres/db_result.h"
-#include "middleware/postgres/pg_connection_group.h"
 #include "pg_catalog.h"
 
 #include <cstdint>

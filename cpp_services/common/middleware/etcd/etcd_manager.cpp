@@ -1,10 +1,51 @@
+module;
 #include "gb_base_prelude.h"
+
+module gb.middleware.etcd;
+import gb.base.define;
 import gb.base.log;
-
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 // 私有工具与连接管理：客户端访问、阻塞调用封装、错误映射、Connect/Disconnect。
-#include "etcd_manager_internal.h"
 
-namespace gb {// ────────────────────────────────────────────────────────────────────────
+namespace gb {
+
+namespace
+{
+std::atomic<const EtcdRuntimeHooks*> g_etcd_hooks{nullptr};
+
+const EtcdRuntimeHooks& DefaultEtcdHooks()
+{
+    static const EtcdRuntimeHooks kDefault = []() {
+        EtcdRuntimeHooks h;
+        // 默认无 Worker：主投递器内联执行（测试/离线工具语义）。
+        h.main_poster = []() -> EtcdPoster {
+            return [](std::function<void()> fn) {
+                if (fn)
+                    fn();
+            };
+        };
+        return h;
+    }();
+    return kDefault;
+}
+} // namespace
+
+const EtcdRuntimeHooks& GetEtcdRuntimeHooks()
+{
+    const auto* p = g_etcd_hooks.load(std::memory_order_acquire);
+    return p ? *p : DefaultEtcdHooks();
+}
+
+void SetEtcdRuntimeHooks(EtcdRuntimeHooks hooks)
+{
+    // 进程启动时注入一次；对象常驻到进程结束（避免并发读取期间释放竞争）。
+    auto* p = new EtcdRuntimeHooks(std::move(hooks));
+    g_etcd_hooks.store(p, std::memory_order_release);
+}
+
+// ────────────────────────────────────────────────────────────────────────
 // 私有工具
 // ────────────────────────────────────────────────────────────────────────
 EtcdManager::SyncClientPtr EtcdManager::GetClient()

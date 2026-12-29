@@ -1,15 +1,14 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
-import gb.net.base;
-
-#include "pg_connection_group.h"
-
-
 #include <algorithm>
 #include <future>
 #include <memory>
 #include <utility>
 
+module gb.middleware.postgres;
+import gb.base.define;
+import gb.base.log;
+import gb.net.base;
 namespace gb
 {
 

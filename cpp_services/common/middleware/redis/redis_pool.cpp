@@ -1,11 +1,12 @@
+module;
 #include "gb_base_prelude.h"
+#include <mutex>
+
+module gb.middleware.redis;
+import gb.base.define;
 import gb.base.log;
 import gb.net.base;
 import gb.net.io;
-
-#include "redis_pool.h"
-#include <mutex>
-
 RedisConnectionPool::RedisConnectionPool(Asio::io_context& io_ctx)
     : io_ctx_(io_ctx)
 {

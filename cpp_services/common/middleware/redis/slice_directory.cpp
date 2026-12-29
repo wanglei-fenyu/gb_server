@@ -1,9 +1,12 @@
-#include "middleware/redis/slice_directory.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <glaze/glaze.hpp>
-
 #include <charconv>
 
+module gb.middleware.redis;
+import gb.base.define;
+import gb.base.log;
+import gb.net.base;
 namespace gb
 {
 

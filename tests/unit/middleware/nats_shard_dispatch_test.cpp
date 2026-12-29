@@ -1,5 +1,6 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
+import gb.middleware.nats;
 
 // ============================================================================
 // tests/unit/middleware/nats_shard_dispatch_test.cpp — NATS 分片订阅分发骨架单测
@@ -16,7 +17,6 @@ import gb.base.metrics;
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/nats/nats_shard_dispatch.h"
 #include "contracts/message_type.h"
 #include "network/router/router.h"
 #include "worker/sharding.h"
@@ -56,13 +56,21 @@ std::vector<uint8_t> Body(std::initializer_list<uint8_t> bytes)
     return std::vector<uint8_t>(bytes);
 }
 
+/// 模拟注入的运行时解析器：直接委托给真实 Router（S6 起由 assembly 注入）。
+size_t ResolveShard(const gb::Router& router, uint32_t type, uint64_t uid, size_t count)
+{
+    return gb::ResolveShardWorkerIndex(
+        [&router](uint32_t t, uint64_t u) { return router.ResolveWorkerIndex(t, u); },
+        type, uid, count);
+}
+
 /// 模拟 OnNatsSubMsg 的分片分支决策（真实实现里投递由 PostToWorker 完成）。
 bool DispatchInbound(const gb::Router& router, gb::NatsShardHandlerTable& table,
                      size_t normal_worker_count, const gb::Meta& meta,
                      const std::vector<uint8_t>& body, const std::string& reply_to,
                      size_t& out_target)
 {
-    out_target = gb::ResolveShardWorkerIndex(
+    out_target = ResolveShard(
         router, meta.type, meta.user_unique_id, normal_worker_count);
     if (out_target == gb::Router::kInvalidWorkerIndex)
         return false;
@@ -239,18 +247,18 @@ TEST_CASE("nats shard: 未知编号 / 越界槽位 / 空回调 / 重复登记 / 
 
     const double dropped_before = DroppedNoHandler();
     REQUIRE_FALSE(table.Dispatch(1, MakeMeta(kTypeOther, 7), {}, ""));
-    REQUIRE_FALSE(table.Dispatch(gb::kMaxWorkerSlots, MakeMeta(kTypeChat, 7), {}, ""));
-    REQUIRE_FALSE(table.Entry(gb::kMaxWorkerSlots));
+    REQUIRE_FALSE(table.Dispatch(gb::NatsMaxWorkerSlots, MakeMeta(kTypeChat, 7), {}, ""));
+    REQUIRE_FALSE(table.Entry(gb::NatsMaxWorkerSlots));
     REQUIRE(DroppedNoHandler() == dropped_before + 1);
 
     // 越界槽位 / 空回调登记无效
-    table.RegisterType(gb::kMaxWorkerSlots, kTypeOther,
+    table.RegisterType(gb::NatsMaxWorkerSlots, kTypeOther,
         [](const gb::Meta&, const std::vector<uint8_t>&, const std::string&) {});
-    table.RegisterDefault(gb::kMaxWorkerSlots,
+    table.RegisterDefault(gb::NatsMaxWorkerSlots,
         [](const gb::Meta&, const std::vector<uint8_t>&, const std::string&) {});
     table.RegisterType(3, kTypeOther, {});
     table.RegisterDefault(3, {});
-    REQUIRE(table.TypeCount(gb::kMaxWorkerSlots) == 0);
+    REQUIRE(table.TypeCount(gb::NatsMaxWorkerSlots) == 0);
     REQUIRE(table.TypeCount(3) == 0);
     REQUIRE_FALSE(table.Entry(3));
     REQUIRE(table.EntryCount() == 1);
@@ -267,16 +275,16 @@ TEST_CASE("nats shard: 无 Normal Worker 时固定主线程槽位 0",
 {
     gb::Router stateless;
     stateless.SetPolicy(gb::Router::Policy::Stateless);
-    REQUIRE(gb::ResolveShardWorkerIndex(stateless, kTypeChat, 7, 0) == 0);
-    REQUIRE(gb::ResolveShardWorkerIndex(stateless, kTypeChat, 0, 0) == 0);
+    REQUIRE(ResolveShard(stateless, kTypeChat, 7, 0) == 0);
+    REQUIRE(ResolveShard(stateless, kTypeChat, 0, 0) == 0);
 
     gb::Router stateful;
     stateful.SetPolicy(gb::Router::Policy::Stateful);
     stateful.BindEntity(100, 200, 3);
     stateful.FreezeEntityRoutes();
     // 即便实体已绑定到 3 号 Worker，没有分片概念时仍固定主线程
-    REQUIRE(gb::ResolveShardWorkerIndex(stateful, kTypeChat, 100, 0) == 0);
-    REQUIRE(gb::ResolveShardWorkerIndex(stateful, kTypeChat, 999, 0) == 0);
+    REQUIRE(ResolveShard(stateful, kTypeChat, 100, 0) == 0);
+    REQUIRE(ResolveShard(stateful, kTypeChat, 999, 0) == 0);
 }
 
 TEST_CASE("nats shard: Stateless 选线程与取模一致，uid==0 落主线程，未 Freeze 丢弃",
@@ -292,20 +300,20 @@ TEST_CASE("nats shard: Stateless 选线程与取模一致，uid==0 落主线程�
     router.RegisterWorker(gb::SWT_Normal, w3);
 
     // 冻结前 GetWorkerRef 为空：Router 判定无法路由（启动窗口特性，与 TCP 一致）
-    REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeChat, 7, 3) ==
+    REQUIRE(ResolveShard(router, kTypeChat, 7, 3) ==
           gb::Router::kInvalidWorkerIndex);
 
     router.Freeze();
     for (uint64_t uid = 1; uid < 64; ++uid)
     {
-        REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeChat, uid, 3) ==
+        REQUIRE(ResolveShard(router, kTypeChat, uid, 3) ==
               gb::ShardWorkerIndex(uid, 3));
-        REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeMail, uid, 3) ==
-              gb::ResolveShardWorkerIndex(router, kTypeChat, uid, 3));
+        REQUIRE(ResolveShard(router, kTypeMail, uid, 3) ==
+              ResolveShard(router, kTypeChat, uid, 3));
     }
     // 系统消息（无身份）固定主线程
-    REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeChat, 0, 3) == 0);
-    REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeMail, 0, 3) == 0);
+    REQUIRE(ResolveShard(router, kTypeChat, 0, 3) == 0);
+    REQUIRE(ResolveShard(router, kTypeMail, 0, 3) == 0);
 }
 
 TEST_CASE("nats shard: Stateful 按实体表一次投准，未绑定直接丢弃",
@@ -323,22 +331,22 @@ TEST_CASE("nats shard: Stateful 按实体表一次投准，未绑定直接丢弃
     router.Freeze();
 
     // 未绑定：普通消息直接丢弃；仅登记的入口消息按 hash 兜底
-    REQUIRE(gb::ResolveShardWorkerIndex(router, gb::MT_Scene_PlayerOffline, 7, 3) ==
+    REQUIRE(ResolveShard(router, gb::MT_Scene_PlayerOffline, 7, 3) ==
           gb::Router::kInvalidWorkerIndex);
-    REQUIRE(gb::ResolveShardWorkerIndex(router, gb::MT_Scene_ClientMsg, 7, 3) ==
+    REQUIRE(ResolveShard(router, gb::MT_Scene_ClientMsg, 7, 3) ==
           gb::ShardWorkerIndex(7, 3));
 
     // 绑定到 3 号 Worker（与 7 % 3 的 hash 结果 2 不同）：Router 必须一次投准
     router.BindSingleEntity(7, 3);
     router.FreezeEntityRoutes();
-    REQUIRE(gb::ResolveShardWorkerIndex(router, gb::MT_Scene_PlayerOffline, 7, 3) == 3);
-    REQUIRE(gb::ResolveShardWorkerIndex(router, kTypeChat, 7, 3) == 3);
+    REQUIRE(ResolveShard(router, gb::MT_Scene_PlayerOffline, 7, 3) == 3);
+    REQUIRE(ResolveShard(router, kTypeChat, 7, 3) == 3);
 
     router.UnbindEntity(7);
     router.FreezeEntityRoutes();
-    REQUIRE(gb::ResolveShardWorkerIndex(router, gb::MT_Scene_PlayerOffline, 7, 3) ==
+    REQUIRE(ResolveShard(router, gb::MT_Scene_PlayerOffline, 7, 3) ==
           gb::Router::kInvalidWorkerIndex);
-    REQUIRE(gb::ResolveShardWorkerIndex(router, 0, 0, 3) == 0); // uid==0 主线程
+    REQUIRE(ResolveShard(router, 0, 0, 3) == 0); // uid==0 主线程
 }
 
 TEST_CASE("nats shard: 身份补全只在 uid 缺失时生效，异常安全",

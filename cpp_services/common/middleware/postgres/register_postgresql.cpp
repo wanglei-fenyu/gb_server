@@ -1,13 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.base.define;
 import gb.base.log;
+import gb.middleware.postgres;
 import gb.net.base;
 import gb.net.io;
 import gb.script.core;
 
 #include "register_postgresql.h"
-#include "pg_connection.h"          // PgConnection（异步回调 API）
-#include "db_config.h"              // DbConfig
 #include "worker/worker_manager.h"
 #include <map>
 #include <mutex>

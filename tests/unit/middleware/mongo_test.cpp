@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.mongodb;
+
 // ============================================================================
 // tests/unit/middleware/mongo_test.cpp — MongoDB 中间件纯逻辑单测
 //
@@ -14,9 +17,6 @@
 
 #include "common/config_fixture.h"
 #include "middleware/mongodb/lua_bson.h"
-#include "middleware/mongodb/mongo_config.h"
-#include "middleware/mongodb/mongo_config_loader.h"
-#include "middleware/mongodb/mongo_manager.h"
 
 #include <bsoncxx/builder/basic/array.hpp>
 #include <bsoncxx/builder/basic/document.hpp>

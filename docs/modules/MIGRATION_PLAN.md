@@ -102,8 +102,8 @@ common 侧 10 个库 + 1 个 proto 生成库：
 | | `gb.script.reload` | `script/lua_reload.*` |
 | 中间件 | `gb.middleware.redis` | `middleware/redis/{redis_config,redis_config_loader,redis_connection*,redis_pool,redis_value,slice_directory}*` |
 | | `gb.middleware.postgres` | `middleware/postgres/{db_config,db_connection,db_pool,db_result,db_value,pg_connection*,pg_connection_group}*` |
-| | `gb.middleware.nats` | `middleware/nats/{nats_manager*,...}`，去掉 Worker 分片/调度接口（上移 assembly） |
-| | `gb.middleware.etcd` | `middleware/etcd/{etcd_manager*,service_registry,service_directory}*`，去掉 `network/rpc/executor.h` 依赖（改回调/执行器注入） |
+| | `gb.middleware.nats` | `middleware/nats/{nats_manager*,nats_shard_dispatch}*`，Worker/路由/定时器改为 `NatsRuntimeHooks` 注入（分片槽位策略留在本模块） |
+| | `gb.middleware.etcd` | `middleware/etcd/{etcd_manager*,service_registry,service_directory}*`，Worker 投递改为 `EtcdRuntimeHooks` 注入 |
 | | `gb.middleware.mongodb` | `middleware/mongodb/{mongo_config*,mongo_manager}*` |
 | `gb_runtime` | `gb.runtime.worker` | `worker/{worker,worker_logic_interface,worker_manager,sharding,thread_pool,thread_pool_scheduler}` |
 | | `gb.runtime.network` | `network/manager/network_manager.*` |
@@ -181,6 +181,22 @@ common 侧 10 个库 + 1 个 proto 生成库：
   - `<glaze/glaze.hpp>` 未放入 prelude（体积考虑）；`json_response_test.cpp` 直接使用 `glz::read_json`，把 glaze 包含放在 `import gb.net.http` 之前。
 - 其他必要调整：`message_header.h` 的 `#define MESSAGE_HEAD_MAGIC` 改为导出常量 `gb::MESSAGE_HEAD_MAGIC`（仓库内无外部使用）；`gb_mw_mongodb` 链接补充 `gb_net`（`mongo_manager.cpp` 通过 `import gb.net.base` 使用 asio）。
 - 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure（进程退出码受 S1 记录的 Windows 既有不稳定问题影响：runner 偶发 0xC0000374，直跑 3 次中 2 次 rc=0，用例全过）；4 个 server `--help`/`-h` 退出码均为 1；被删除旧头无残留 include；Clang/Linux 端待验证。
+**S6 实际落点**（5 个中间件各 1 模块 + 1 接口单元，共 35 个实现单元）：
+
+- 模块与接口单元：`gb.middleware.redis` ← `middleware/redis/redis.cppm`（9 个实现单元：`redis_config_loader`、`redis_connection*` 4 个、`redis_pool`、`redis_value`、`slice_directory`）；`gb.middleware.postgres` ← `middleware/postgres/postgres.cppm`（9 个：`db_config`、`db_pool`、`pg_connection*` 6 个、`pg_connection_group`）；`gb.middleware.nats` ← `middleware/nats/nats.cppm`（7 个：`nats_manager*` 6 个、`nats_shard_dispatch`）；`gb.middleware.etcd` ← `middleware/etcd/etcd.cppm`（7 个：`etcd_manager*` 5 个、`service_directory`、`service_registry`）；`gb.middleware.mongodb` ← `middleware/mongodb/mongodb.cppm`（3 个：`mongo_config`、`mongo_config_loader`、`mongo_manager`）。
+- 删除 23 个中间件旧头（redis 6、postgres 7、mongodb 3、nats 3、etcd 4：`etcd_manager.h`/`etcd_manager_internal.h`/`service_registry.h`/`service_directory.h`；`nats_manager.h`/`nats_manager_internal.h`/`nats_shard_dispatch.h`）、35 个源文件改模块实现单元；消费方（common、4 个服务、`tests/`）共 64 个文件、改为 `import gb.middleware.*`；5 个 `gb_mw_*` target 保留（`CXX_MODULES` 携带各自 `.cppm`）。
+- **解除中间件对 `gb_runtime` 的依赖（S3 遗留）**：
+  - `NatsRuntimeHooks`（`current_worker_index`/`normal_worker_count`/`post_to_worker`/`resolve_worker_index`/`register_timer`/`unregister_timer`）与 `EtcdRuntimeHooks`（`current_poster`/`main_poster`）由模块导出，`Set/Get*RuntimeHooks` 用 `new` 常驻 + `std::atomic` 存储；未注入时按「无 Worker 单测环境」退化为当前下标 0、正常 Worker 数 0、内联投递、不注册超时。
+  - `gb_assembly` 新增 `gb::assembly::InstallMiddlewareRuntimeHooks()`（幂等，`DefaultServerAssembly::OnPreInit` 调用），把 `WorkerManager`/`WorkerExecutor`/`NetworkManager::Router`/`TimerManager` 适配为钩子；Lua 测试 runner 无 `ServerApp`，在 `InitMainWorker` 后显式调用同一函数（否则 NATS/etcd 回调会在 IO 线程内联执行，导致 `[lua-integration]` 的 7 个 NATS/etcd 用例超时）。
+  - `nats_shard_dispatch` 的 `slots_` 改用模块内常量 `NatsMaxWorkerSlots(65)`，`ResolveShardWorkerIndex` 改接收 `NatsWorkerIndexResolver` 回调；`nats_manager_shard.cpp` 改由 `detail::NormalWorkerCount()` 判断单/多 Worker。`gb_mw_nats`/`gb_mw_etcd` 链接改为 `gb_base gb_net`（移除 `gb_runtime`），target 依赖图无环。
+- **MSVC 19.52 模块约束（本轮新增）**：
+  - **C7756**：模块导出的类型不能与全局模块（头单元/prelude 文本包含）中的同名前置声明共存。`ServiceRegistry`/`ServiceDirectory` 因此从 `app/server_assembly.h`、`gateway_directory.h` 去掉前置声明；`ServerAssembly::Registry()` / `ServerApp::Registry()` 返回 `void*`，`DefaultServerAssembly::Registry()` 返回 `&registry_`，`GameApp.cpp` 显式 `static_cast<gb::ServiceRegistry*>(Registry())`；`gateway_directory.h` 顶部 `import gb.middleware.etcd;`。
+  - **C1117**：接口单元内对 GMF 已完整定义的第三方类型再做前置声明会报「已定义符号」；`etcd.cppm` 删除 `namespace etcd { class ...; }` 前向声明段。
+  - **C2027**：接口单元对仅有前置声明的 `google::protobuf::Message` 做非依赖成员调用（`Request<ProtoMsg>` 内 `request.SerializeToString`）会失败；`nats.cppm` 增加 `detail::ProtoSerializeToString<Msg>` 模板包装使成员查找依赖模板参数，`google/protobuf/message.h` 仍不进任何接口单元 GMF（nats 接口单元只导出 `export namespace google::protobuf { class Message; }`）。
+  - 装配胶水仍保持 include 模式（`register_*.{h,cpp}`、`register_redis_internal.h`、`lua_bson.{h,cpp}`），S7 归 `gb_assembly.middleware`；其 `worker/worker_manager.h`、`script/register_script.h` 等第一方 include 也留待 S7。
+  - `gb_base_prelude.h` 增补中间件 GMF 的第三方头并集（async_simple 4 头、hiredis 2 头、`libpq-fe.h`、`nats/nats.h`、bsoncxx 2 头、etcd 6 头）。
+- 测试适配：`nats_shard_dispatch_test.cpp` 的 `gb::kMaxWorkerSlots` → `gb::NatsMaxWorkerSlots`，`ResolveShardWorkerIndex` 调用改为通过 `ResolveShard(router, ...)` 辅助注入真实 `Router::ResolveWorkerIndex`。
+- 验证（Windows MSVC 19.5 + Ninja，`--preset conan-debug --fresh`）：5 个可执行文件构建通过；`[unit]` 450/450（65115 assertions）；`[lua-unit]` 7 脚本 48 case 0 failure；`[lua-integration]` 5 脚本 43 case 0 failure（Redis/PG/NATS/etcd/Mongo 全部实连通过）；4 个 server `--help` 退出码均为 1；`gb_mw_nats`/`gb_mw_etcd` 依赖仅 `gb_base`/`gb_net`，无环；被删旧头无残留 include（仅保留 S7 待迁移的 `lua_bson.h`）；Clang/Linux 端待验证。
 
 ## 4. 服务的模块化方案
 

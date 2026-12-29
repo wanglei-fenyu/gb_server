@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.redis;
+
 // ============================================================================
 // tests/unit/middleware/slice_directory_test.cpp — 片 ID 与归属记录纯逻辑
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/redis/slice_directory.h"
 
 #include <cstdint>
 #include <string>

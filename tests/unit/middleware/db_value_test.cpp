@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.postgres;
+
 // ============================================================================
 // tests/unit/middleware/db_value_test.cpp — DbValue 构造 / 访问 / 类型名测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/postgres/db_value.h"
 
 #include <string>
 #include <type_traits>

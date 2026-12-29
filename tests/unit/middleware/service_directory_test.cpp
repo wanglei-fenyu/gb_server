@@ -1,10 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 // ============================================================================
 // tests/unit/middleware/service_directory_test.cpp — 线程安全服务目录快照单测
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/etcd/etcd_manager.h"
-#include "middleware/etcd/service_directory.h"
 
 #include <string>
 #include <vector>

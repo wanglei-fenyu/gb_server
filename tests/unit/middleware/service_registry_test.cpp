@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 // ============================================================================
 // tests/unit/middleware/service_registry_test.cpp — etcd 键、结构化注册值与发现缓存单测
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/etcd/service_registry.h"
 
 #include <string>
 

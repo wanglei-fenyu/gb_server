@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/db_server/group_ring.h — 从 etcd 在线 game 动态维护选组权重环
@@ -11,7 +14,6 @@
 // 调用方（route.pick Worker、HTTP 登录线程）每次选址前调用 Sync() 即可；
 // 内部加锁并在权重表未变时直接返回，不会每次请求都重建环。
 // ============================================================================
-#include "middleware/etcd/service_directory.h"
 #include "player_picker.h"
 
 #include <map>

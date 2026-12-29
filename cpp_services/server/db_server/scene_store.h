@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.redis;
+
 #pragma once
 // ============================================================================
 // server/db_server/scene_store.h — 片归属表 + 玩家场景位置（Redis，db 代理）
@@ -10,9 +13,6 @@
 //           删除按 scene_instance + slice_id 条件删（旧场景延迟 leave 不会误删新位置）；
 //           长 TTL 仅作删除丢失时的兜底。
 // ============================================================================
-#include "middleware/redis/redis_connection.h"
-#include "middleware/redis/redis_pool.h"
-#include "middleware/redis/slice_directory.h"
 
 #include <cstdint>
 #include <functional>

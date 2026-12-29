@@ -11,9 +11,9 @@
 // 放在 GMF 里）包含本头。这样 import 之前的文本包含已覆盖 gb_base 各模块 GMF
 // 的全部头，import 之后再出现 #include <vector> 之类的语句也是安全的空操作。
 //
-// 维护规则：任一模块（gb.base.* / gb.net.* / gb.script.*）的 GMF 若新增了标准库/
-// 第三方头，需要同步加到这里。例外：<glaze/glaze.hpp> 体积大不放进 prelude，
-// 需要同时 import gb.net.http 又直接包含 glaze 的文件，把 glaze 放在 import 之前。
+// 维护规则：任一模块（gb.base.* / gb.net.* / gb.script.* / gb.middleware.*）的 GMF
+// 若新增了标准库/第三方头，需要同步加到这里。例外：<glaze/glaze.hpp> 体积大不放进
+// prelude，需要同时 import gb.net.http 又直接包含 glaze 的文件，把 glaze 放在 import 之前。
 // ============================================================================
 
 #ifdef _WIN32
@@ -116,3 +116,20 @@
 #include <lua.hpp>
 #include <ikcp.h>
 #include <concurrentqueue.h>
+// 中间件模块（gb.middleware.*）GMF 的第三方头并集
+#include <async_simple/Future.h>
+#include <async_simple/Promise.h>
+#include <async_simple/coro/FutureAwaiter.h>
+#include <async_simple/coro/Lazy.h>
+#include <hiredis/hiredis.h>
+#include <hiredis/async.h>
+#include <libpq-fe.h>
+#include <nats/nats.h>
+#include <bsoncxx/array/value.hpp>
+#include <bsoncxx/document/value.hpp>
+#include <etcd/KeepAlive.hpp>
+#include <etcd/Response.hpp>
+#include <etcd/SyncClient.hpp>
+#include <etcd/Value.hpp>
+#include <etcd/Watcher.hpp>
+#include <etcd/v3/Transaction.hpp>

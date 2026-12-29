@@ -1,8 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.nats;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 // 进程级分片订阅：槽位登记、编号登记与统一激活。
-#include "nats_manager_internal.h"
 
 namespace gb {// ── 进程级分片订阅 ───────────────────────────────────────────────
 
@@ -12,10 +19,10 @@ void NatsManager::RegisterShardSlot(const std::string& subject,
                                     NatsShardKeyFn     key_of,
                                     NatsHandler        handler)
 {
-    if (worker_index >= kMaxWorkerSlots)
+    if (worker_index >= NatsMaxWorkerSlots)
     {
         gb::log::Error(std::source_location::current(), "[NatsManager] RegisterShardSlot '{}' worker_index {} out of range (max {})",
-                  subject, worker_index, kMaxWorkerSlots - 1);
+                  subject, worker_index, NatsMaxWorkerSlots - 1);
         return;
     }
     if (!handler)
@@ -37,7 +44,7 @@ void NatsManager::RegisterShardSlot(const std::string& subject,
     }
 
     // 单测/无 Normal Worker 环境：无需等待 App::OnStartup 批量激活，登记即建立订阅。
-    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+    if (detail::NormalWorkerCount() == 0)
         ActivateSharded();
 }
 
@@ -48,10 +55,10 @@ void NatsManager::RegisterShardTypeHandler(const std::string& subject,
                                            NatsHandler        handler,
                                            NatsShardKeyFn     key_of)
 {
-    if (worker_index >= kMaxWorkerSlots)
+    if (worker_index >= NatsMaxWorkerSlots)
     {
         gb::log::Error(std::source_location::current(), "[NatsManager] RegisterShardTypeHandler '{}' worker_index {} out of range (max {})",
-                  subject, worker_index, kMaxWorkerSlots - 1);
+                  subject, worker_index, NatsMaxWorkerSlots - 1);
         return;
     }
     if (!handler)
@@ -71,7 +78,7 @@ void NatsManager::RegisterShardTypeHandler(const std::string& subject,
         entry->handlers.RegisterType(worker_index, message_type, std::move(handler));
     }
 
-    if (WorkerManager::Instance()->NormalWorkerCount() == 0)
+    if (detail::NormalWorkerCount() == 0)
         ActivateSharded();
 }
 

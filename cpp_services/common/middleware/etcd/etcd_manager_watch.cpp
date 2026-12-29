@@ -1,8 +1,13 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.etcd;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.net.base;
 // Watch 监听：注册、前缀监听、取消与事件填充。
-#include "etcd_manager_internal.h"
 
 namespace gb {// ────────────────────────────────────────────────────────────────────────
 // Watch（监听）
@@ -28,16 +33,22 @@ int64_t EtcdManager::Watch(const std::string& key, bool recursive, EtcdWatchCall
 
     // 回调投递到发起 Watch 的 Worker（Lua 回调函数归属其 Lua 状态）；
     // 非 Worker 线程（如主线程直接调用）回退到 Main Worker。
-    auto cur_worker = WorkerManager::Instance()->GetCurWorker();
-    auto ex         = cur_worker ? WorkerExecutor(cur_worker)
-                                 : WorkerExecutor::Main(true);
+    const auto& hooks  = GetEtcdRuntimeHooks();
+    EtcdPoster  poster = hooks.current_poster ? hooks.current_poster() : EtcdPoster{};
+    if (!poster && hooks.main_poster)
+        poster = hooks.main_poster();
+    if (!poster)
+        poster = [](std::function<void()> fn) {
+            if (fn)
+                fn();
+        };
     auto ctx = std::make_shared<WatchCtx>();
     ctx->id  = watch_id;
     ctx->cb  = std::move(cb);
 
-    auto watcher_cb = [this, watch_id, ctx, ex](etcd::Response resp) mutable {
+    auto watcher_cb = [this, watch_id, ctx, poster](etcd::Response resp) mutable {
         // 在 watcher 线程执行 —— 只负责回投，不触碰注册表
-        ex.schedule([this, watch_id, ctx, resp = std::move(resp)]() mutable {
+        poster([this, watch_id, ctx, resp = std::move(resp)]() mutable {
             // 主线程 Worker 帧循环内执行
             std::shared_ptr<WatchCtx> current;
             {

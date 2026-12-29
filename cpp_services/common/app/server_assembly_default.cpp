@@ -1,23 +1,89 @@
 #include "gb_base_prelude.h"
 import gb.base.config;
 import gb.base.log;
+import gb.middleware.mongodb;
+import gb.middleware.nats;
 
 #include "app/server_assembly_default.h"
 #include "app/server_app.h"
 #include "contracts/app_types.h"
-#include "middleware/mongodb/mongo_config_loader.h"
-#include "middleware/mongodb/mongo_manager.h"
-#include "middleware/nats/nats_manager.h"
 #include "middleware/postgres/register_postgresql.h"
 #include "middleware/redis/register_redis.h"
+#include "network/manager/network_manager.h"
+#include "network/router/router.h"
+#include "timer/timer_manager.h"
+#include "worker/worker.h"
+#include "worker/worker_executor.h"
+#include "worker/worker_manager.h"
 
+#include <atomic>
 #include <utility>
 
 namespace gb::assembly
 {
 
+/// 把 gb_runtime 的 Worker / 路由 / 定时器适配为中间件注入点。
+/// 中间件只依赖钩子接口，不再链接 gb_runtime；由装配层在启动时注入一次。
+void InstallMiddlewareRuntimeHooks()
+{
+    static std::atomic<bool> installed{false};
+    bool                     expected = false;
+    if (!installed.compare_exchange_strong(expected, true))
+        return;
+
+    gb::NatsRuntimeHooks nh;
+    nh.current_worker_index = []() -> size_t {
+        return gb::WorkerManager::Instance()->CurrentWorkerIndex();
+    };
+    nh.normal_worker_count = []() -> size_t {
+        return gb::WorkerManager::Instance()->NormalWorkerCount();
+    };
+    nh.post_to_worker = [](size_t index, std::function<void()> fn) -> bool {
+        return gb::WorkerManager::Instance()->PostToWorker(index, std::move(fn));
+    };
+    nh.resolve_worker_index = [](uint32_t message_type, uint64_t user_unique_id) -> size_t {
+        return gb::NetworkManager::Instance()->GetRouter().ResolveWorkerIndex(
+            message_type, user_unique_id);
+    };
+    nh.register_timer = [](std::chrono::milliseconds timeout,
+                           std::function<void()>                fn) -> int64_t {
+        auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!worker)
+            return -1;
+        return worker->GetTimerManager()->RegisterTimer(timeout, std::move(fn), false);
+    };
+    nh.unregister_timer = [](int64_t timer_id) {
+        if (timer_id < 0)
+            return;
+        auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+        if (worker)
+            worker->GetTimerManager()->UnRegisterTimer(timer_id);
+    };
+    gb::SetNatsRuntimeHooks(std::move(nh));
+
+    gb::EtcdRuntimeHooks eh;
+    eh.current_poster = []() -> gb::EtcdPoster {
+        auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!worker)
+            return {};
+        gb::WorkerExecutor executor(worker);
+        return [executor](std::function<void()> fn) mutable {
+            executor.Dispatch(std::move(fn));
+        };
+    };
+    eh.main_poster = []() -> gb::EtcdPoster {
+        gb::WorkerExecutor executor = gb::WorkerExecutor::Main(true);
+        return [executor](std::function<void()> fn) mutable {
+            executor.Dispatch(std::move(fn));
+        };
+    };
+    gb::SetEtcdRuntimeHooks(std::move(eh));
+}
+
 bool DefaultServerAssembly::OnPreInit(ServerApp& /*app*/, std::string& err)
 {
+    InstallMiddlewareRuntimeHooks();
+
     // MongoDB（可选）：配置了 mongodb.host 才建连；未配置（host 为空）时不建连，
     // Lua 侧仍可自行 mongo.Connect；连接失败则启动失败。
     std::string mongo_host;

@@ -1,12 +1,12 @@
 #include "gb_base_prelude.h"
 import gb.base.metrics;
 import gb.base.security;
+import gb.middleware.etcd;
+import gb.middleware.redis;
 import gb.net.http;
 
 #pragma once
 #include "app/server_app.h"
-#include "middleware/etcd/service_directory.h"
-#include "middleware/redis/redis_pool.h"
 #include "pg_cluster.h"
 #include "auth_service.h"
 #include "gateway_directory.h"

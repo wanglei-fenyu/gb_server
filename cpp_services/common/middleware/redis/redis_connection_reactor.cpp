@@ -1,19 +1,19 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.base.metrics;
-import gb.base.trace;
-import gb.net.base;
-
-// 底层基础设施：hiredis 异步 API + Boost.Asio reactor 适配。
-#include "redis_connection.h"
-#include "redis_value.h"
 #include <async_simple/coro/FutureAwaiter.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <future>
 #include <memory>
+
+module gb.middleware.redis;
+import gb.base.define;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.trace;
+import gb.net.base;
+// 底层基础设施：hiredis 异步 API + Boost.Asio reactor 适配。
 
 // ════════════════════════════════════════════════════════════════════════
 // 底层基础设施 — hiredis 异步 API + Boost.Asio reactor 适配

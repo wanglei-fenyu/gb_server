@@ -1,8 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.log;
 
+module gb.middleware.nats;
+import gb.base.log;
+import gb.base.metrics;
+import gb.base.misc;
+import gb.base.msgpack;
+import gb.base.timer;
+import gb.base.trace;
+import gb.net.io;
 // nats.c 回调：订阅消息与 inbox 响应（在 nats.c IO 线程触发）。
-#include "nats_manager_internal.h"
 
 namespace gb {// ══════════════════════════════════════════════════════════════════════
 // nats.c 回调（在 nats.c 内部 IO 线程上触发）
@@ -73,10 +80,8 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
         // 补齐后仍由 Router 统一决策，NatsManager 不再自己算分片。
         const uint64_t player_id = CompleteShardPlayerId(meta, body, sub->key_of);
 
-        const size_t target = ResolveShardWorkerIndex(
-            NetworkManager::Instance()->GetRouter(), meta.type, player_id,
-            WorkerManager::Instance()->NormalWorkerCount());
-        if (target == Router::kInvalidWorkerIndex)
+        const size_t target = detail::ResolveShardWorker(meta.type, player_id);
+        if (target == kNatsInvalidWorkerIndex)
         {
             // Stateful 未绑定实体等：Router 判定丢弃，绝不回退主线程，
             // 否则又会出现「先投错线程、再查实体表转发」的补丁逻辑。
@@ -96,7 +101,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
             gb::log::Debug(std::source_location::current(), "[NatsManager] no sharded handler for '{}' target worker {}", subject, target);
             return;
         }
-        WorkerManager::Instance()->PostToWorker(
+        detail::PostToWorker(
             target, [handler, meta, body = std::move(body), reply_to, trace_id]() {
                 gb::trace::ScopedTrace trace_scope(trace_id);
                 (*handler)(meta, body, reply_to);
@@ -105,7 +110,7 @@ void NatsManager::OnNatsSubMsg(natsConnection*  /*nc*/,
     }
 
     // 路由到订阅所在的 Worker 线程
-    WorkerManager::Instance()->PostToWorker(
+    detail::PostToWorker(
         static_cast<size_t>(worker_index),
         [sub_id, subject, reply_to, payload, trace_id]() {
             // 还原发布方 trace 上下文，处理器及其嵌套发布/日志自动继承
@@ -171,7 +176,7 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
     natsMsg_Destroy(msg);
 
     // 路由回发起请求的 Worker 线程
-    WorkerManager::Instance()->PostToWorker(
+    detail::PostToWorker(
         static_cast<size_t>(worker_index),
         [inbox, payload, no_responders, trace_id]() {
             gb::trace::ScopedTrace trace_scope(trace_id);
@@ -182,12 +187,7 @@ void NatsManager::OnNatsInboxMsg(natsConnection*  /*nc*/,
 
             // 取消超时定时器
             if (it->second.timer_id >= 0)
-            {
-                auto cur = WorkerManager::Instance()->GetCurWorker();
-                if (cur)
-                    cur->GetTimerManager()->UnRegisterTimer(
-                        it->second.timer_id);
-            }
+                detail::UnregisterTimer(it->second.timer_id);
 
             // 销毁订阅（nats.c 已自动取消订阅，
             // 这里仅释放 natsSubscription 资源）

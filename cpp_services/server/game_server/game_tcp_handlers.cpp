@@ -1,5 +1,6 @@
 ﻿#include "gb_base_prelude.h"
 import gb.base.log;
+import gb.middleware.redis;
 
 #include "game_tcp_handlers.h"
 
@@ -8,7 +9,6 @@ import gb.base.log;
 
 #include "network/manager/network_manager.h"
 #include "contracts/message_type.h"
-#include "middleware/redis/slice_directory.h"
 #include "worker/worker_manager.h"
 
 #include <algorithm>

@@ -1,14 +1,15 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.base.log;
-import gb.net.base;
-
-// 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
-#include "pg_connection.h"
-
 #include <future>
 #include <memory>
 #include <utility>
+
+module gb.middleware.postgres;
+import gb.base.define;
+import gb.base.log;
+import gb.net.base;
+// 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
+
 
 namespace gb
 {

@@ -1,3 +1,6 @@
+#include "gb_base_prelude.h"
+import gb.middleware.etcd;
+
 #pragma once
 // ============================================================================
 // server/db_server/DbWorkerLogic.h — db 服务的逻辑 Worker（只做生命周期编排）
@@ -6,7 +9,6 @@
 // 与 DbNatsHandlers；共享的 AuthService/RouteStore/PlayerPicker 由 App 注入。
 // ============================================================================
 #include "db_shard.h"
-#include "middleware/etcd/service_directory.h"
 #include "worker/sharding.h"
 #include "worker/worker_logic_interface.h"
 

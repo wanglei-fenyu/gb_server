@@ -1,8 +1,10 @@
-#include "middleware/mongodb/mongo_config.h"
-
+module;
+#include "gb_base_prelude.h"
 #include <cstdio>
 #include <cstring>
 
+module gb.middleware.mongodb;
+import gb.base.misc;
 namespace gb
 {
 

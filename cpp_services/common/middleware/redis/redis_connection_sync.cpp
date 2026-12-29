@@ -1,16 +1,18 @@
+module;
 #include "gb_base_prelude.h"
-import gb.base.define;
-import gb.net.base;
-
-// 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
-#include "redis_connection.h"
-
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <utility>
+
+module gb.middleware.redis;
+import gb.base.define;
+import gb.base.log;
+import gb.net.base;
+// 同步阻塞接口：在非 Worker 线程上等待异步结果（仅供离线工具 / 启动脚本 / 单测）。
+
 
 namespace
 {

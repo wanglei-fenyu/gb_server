@@ -6,8 +6,6 @@ class ServerApp;
 namespace gb
 {
 
-class ServiceRegistry;
-
 /// ServerApp 与上层装配之间的接口。
 ///
 /// gb_runtime 只调用这里的方法，不直接 include 任何 middleware：
@@ -34,8 +32,23 @@ public:
     virtual void OnStopEndpoints(ServerApp& app) { (void)app; }
     virtual void OnRelease(ServerApp& app) { (void)app; }
 
-    /// etcd 服务注册器；未装配时返回 nullptr。
-    virtual ServiceRegistry* Registry() { return nullptr; }
+    /// etcd 服务注册器（实际类型 gb::ServiceRegistry，由 gb.middleware.etcd 模块定义）；
+    /// 未装配时返回 nullptr。用 void* 避免 runtime 接口依赖中间件模块类型
+    /// （模块导出类型不能与全局模块前置声明共存）。
+    virtual void* Registry() { return nullptr; }
 };
+
+namespace assembly
+{
+
+/// 把 gb_runtime 的 Worker / 路由 / 定时器适配为中间件注入点
+/// （NatsRuntimeHooks / EtcdRuntimeHooks）。幂等，进程内只生效一次。
+///
+/// 由 DefaultServerAssembly::OnPreInit 自动调用；不带 ServerAssembly 的入口
+/// （如 Lua 测试 runner 直接初始化 main worker）需在 worker 就绪后显式调用，
+/// 否则中间件回调会退化为在当前线程内联执行。
+void InstallMiddlewareRuntimeHooks();
+
+} // namespace assembly
 
 } // namespace gb

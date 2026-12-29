@@ -1,9 +1,11 @@
+#include "gb_base_prelude.h"
+import gb.middleware.redis;
+
 // ============================================================================
 // tests/unit/middleware/redis_value_test.cpp — RedisValue 工厂 / 转换 / RESP 回复适配测试
 // ============================================================================
 #include "common/test_common.h"
 
-#include "middleware/redis/redis_value.h"
 
 #include <cmath>
 #include <memory>
