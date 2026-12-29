@@ -5,10 +5,16 @@
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `shutdown.h` / `shutdown.cpp` | `ShutdownManager`：四阶段状态机、回调注册、`NextPhase` / `ForceShutdown`、带超时等待 |
-| `signal_handler.h` / `signal_handler.cpp` | `SignalHandler`：捕获系统信号，只置停止标志 |
+模块 `gb.base.ctrl` 独占本目录，文件扁平放置：主接口 `ctrl.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
+
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `ctrl.cppm`（主接口） | — | 关闭阶段编排（ShutdownManager）与信号处理（SignalHandler） |
+| `ctrl-shutdown.cppm` | `:shutdown` | ShutdownManager 四阶段关闭编排 |
+| `ctrl-signal.cppm` | `:signal` | SignalHandler 进程信号捕获 |
+| `ctrl-shutdown.cpp` | — | 实现单元（`module gb.base.ctrl;`） |
+| `ctrl-signal.cpp` | — | 实现单元（`module gb.base.ctrl;`） |
 
 ## 四个阶段
 
@@ -25,7 +31,7 @@
 
 - **`App::Init()` 失败必须先清理**：失败时按逆序 `Cleanup` 后再返回 -1，`main` 检查 `app.Init() != 0`
   后打印错误并以退出码 1 结束，否则 Worker/线程池线程可能访问已析构的静态对象导致退出段错误。
-- **`Server::Stop()` 不提前释放 IO 池**：`cpp_services/net/io/server.cpp` 把 `io_service_pool` 与维护线程保留到析构，
+- **`Server::Stop()` 不提前释放 IO 池**：`cpp_services/net/io/io-server.cpp` 把 `io_service_pool` 与维护线程保留到析构，
   避免 HTTP / Redis / PG 子类在回调里遇到悬垂引用。
 
 ## 怎么用
@@ -37,4 +43,4 @@
 ## 相关测试
 
 `tests/unit/ctrl/shutdown_test.cpp`：初始状态、四阶段顺序与重入推进、手动 `NextPhase`、
-`ForceShutdown`、幂等与带超时等待。见 [应用生命周期](../app/README.md) 与 [网络模块](../network/README.md)。
+`ForceShutdown`、幂等与带超时等待。见 [应用生命周期](../../runtime/app/README.md) 与 [网络模块](../../net/README.md)。

@@ -5,24 +5,26 @@ JSON 应答统一用 glaze 生成，不再手工拼字符串。
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `server_http.hpp` / `server_https.hpp` | HTTP / HTTPS 服务端（基于 Asio 的 Simple-Web-Server 风格实现） |
-| `client_http.hpp` / `client_https.hpp` | HTTP / HTTPS 客户端 |
-| `crypto.hpp` / `utility.hpp` / `status_code.hpp` | TLS、URL/头工具、状态码 |
-| `json_response.h` | **统一 JSON 应答**：`ApiResponse` / `DataResponse<T>` / `EmptyData` / `ToJson` / `SendJson` |
-| `register_http.h` / `register_http.cpp` | Lua 绑定：`http.Get/Post` 等路由注册，把请求派发到 Worker 线程执行 Lua handler |
-| `http_coro.h` | 协程风格 HTTP 客户端辅助 |
+模块 `gb.net.http` 独占本目录，文件扁平放置：主接口 `http.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
 
-上层使用方：`cpp_services/server/db_server/`（认证接口）、`cpp_services/runtime/admin/admin_server.cpp`（管理面）。
-整体网络分层见 [上层网络模块说明](../README.md)。
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `http.cppm`（主接口） | — | 轻量 HTTP 服务端库（状态码/HTTP 工具/锁/加解密/JSON 应答/Server） |
+| `http-api.cppm` | `:api` | 统一 JSON 应答体与 SendJson |
+| `http-crypto.cppm` | `:crypto` | Base64 与摘要工具 |
+| `http-https.cppm` | `:https` | Server<HTTPS> 特化 |
+| `http-lock.cppm` | `:lock` | spin_loop_pause 与 ScopeRunner/SharedLock |
+| `http-server.cppm` | `:server` | ServerBase/Session/Request/Response/Connection 与 Server<HTTP> |
+| `http-status.cppm` | `:status` | HTTP 状态码枚举与字符串映射 |
+| `http-utility.cppm` | `:utility` | 大小写无关字符串/表头、QueryString、RequestMessage/ResponseMessage |
 
 ## 1. JSON 应答：不要手拼字符串
 
-不要手拼 JSON 字符串（引号、反斜杠、中文、换行很容易拼出非法 JSON），统一用 `cpp_services/net/http/json_response.h`：
+不要手拼 JSON 字符串（引号、反斜杠、中文、换行很容易拼出非法 JSON），统一用 `gb.net.http`（`parts/api.cppm` 的 `:api` 分片）：
 
 ```cpp
-#include "network/http/json_response.h"
+import gb.net.http;
 
 // 简单应答 {"code":0,"msg":"ok"}
 gb::http::SendJson(res, StatusCode::success_ok, gb::http::ApiResponse{0, "ok"});
@@ -47,30 +49,30 @@ gb::http::SendJson(res, StatusCode::success_ok,
 
 ## 2. trace_id 头：请求链路自动串联
 
-HTTP 是 trace_id 的主要入口和出口，逻辑在 `server_http.hpp` / `client_http.hpp`：
+HTTP 是 trace_id 的主要入口和出口，逻辑在 `parts/server.cppm`（服务端）/ `cpp_services/runtime/http/parts/client.cppm`（客户端）：
 
 | 时机 | 行为 |
 |---|---|
 | 请求进来 | 读 `X-Trace-Id`（头名大小写不敏感）；合法就归一化成小写沿用，非法或缺失就重新生成 32 位 hex |
 | handler 执行期间 | 建立 `ScopedTrace`，整个处理过程的所有 `LOG_*` 都自动带 `tid=<id>` 前缀 |
 | 响应写回 | `Response::write_header` 自动回写 `X-Trace-Id`；handler 自己已写过就不重复 |
-| 对外发起调用 | `client_http.hpp` 的 `build_request` 在当前线程有上下文且未显式指定时自动附带该头 |
-| 交给 Lua 处理 | `register_http.h` 把 `req->trace_id()` 随 lambda 传入 Worker，并在 Worker 内还原上下文 |
+| 对外发起调用 | 客户端构造请求（`runtime/http/parts/client.cppm`）在当前线程有上下文且未显式指定时自动附带该头 |
+| 交给 Lua 处理 | `runtime/http` 的 `register_http` 把 `req->trace_id()` 随 lambda 传入 Worker，并在 Worker 内还原上下文 |
 
 所以跨服务调用时不用手动传 ID，客户端会自动带上；日志里搜 `tid=` 就能把一次请求的所有日志串起来。
-实现细节见 [可观测模块 trace_id 章节](../../observability/README.md)。
+实现细节见 [可观测模块 trace_id 章节](../../base/observability/README.md)。
 
 ## 3. Lua HTTP 桥
 
-`register_http.h/.cpp` 让 Lua 脚本能注册 HTTP 路由。请求到达后**投递到 Worker 线程**执行 Lua handler
+`cpp_services/runtime/http/runtime_http-lua_bridge.cpp`（绑定 `gb.runtime.http` 的 `:lua_bridge` 分片）让 Lua 脚本能注册 HTTP 路由。请求到达后**投递到 Worker 线程**执行 Lua handler
 （不占 IO 线程），并在 Worker 内还原 trace 上下文。注册项在 Lua 热重载时会随新入口脚本（默认 `server/<service>/main.lua`）重新注册，
 见 [Lua 与热重载](../../script/README.md)。
 
 ## 4. admin 管理面也用这套
 
-`cpp_services/runtime/admin/admin_server.cpp` 基于 `server_http.hpp` 提供 `/healthz`、`/metrics`、
+`cpp_services/runtime/admin/admin-server.cpp` 基于 `gb.net.http`（`parts/server.cppm`）提供 `/healthz`、`/metrics`、
 `/admin/lua/reload` 等端点。除了三个探针外都要 `Authorization: Bearer <GB_ADMIN_TOKEN>`。
-端点清单见 [可观测模块](../../observability/README.md)，运维用法见 [运维手册](../../../../docs/operations/README.md)。
+端点清单见 [可观测模块](../../base/observability/README.md)，运维用法见 [运维手册](../../../docs/operations/README.md)。
 
 ## 5. 相关测试
 

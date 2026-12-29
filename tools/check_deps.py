@@ -10,7 +10,7 @@
      middleware/  中层     gb.middleware.*
   L3 runtime/     中上层   gb.runtime.*     （worker/router/rpc/network/http/admin/app）
   L4 assembly/    高层     gb.assembly.*    （注册胶水 / Lua 绑定 / 中间件装配）
-  L5 server/      业务层   gb.server.<svc>
+  L5 server/      业务层   gb.server.<svc>.{core,app}（目录 <svc>_core / <svc>_app）
   （protobuf/ 为生成代码，不参与检查）
 
 本脚本检查两件事：
@@ -96,8 +96,13 @@ def scan() -> tuple[int, list[str], list[str]]:
             continue  # 无模块声明（服务 main.cpp 等）不归属模块层
         mod = m.group(1)
         if top == "server":
-            svc = rel.split("/")[1].removesuffix("_server")
-            expected = f"gb.server.{svc}"
+            parts = rel.split("/")
+            dirname = parts[1] if len(parts) > 1 else ""
+            if dirname.endswith(("_core", "_app")):
+                svc, kind = dirname.rsplit("_", 1)
+                expected = f"gb.server.{svc}.{kind}"
+            else:
+                expected = f"gb.server.{dirname.removesuffix('_server')}"
         else:
             expected = DIR_LAYERS[top][1]
         if not (mod == expected or mod.startswith(expected + ".")):

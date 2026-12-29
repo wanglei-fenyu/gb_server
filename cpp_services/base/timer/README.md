@@ -5,11 +5,14 @@
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `timer.h` / `timer.cpp` | `Timer` 基类，以及 `SteadyTimer`（steady_clock）、`SystemTimer`（system_clock）；含 `owner_` 归属标签 |
-| `timer_manager.h` / `timer_manager.cpp` | 注册、取消、`Update()` 帧驱动、按归属批量取消 |
-| `register_timer.cpp` | Lua 绑定：`timer.Register(ms, callback, loop)` / `timer.RegisterSystem` / `timer.UnRegister` |
+模块 `gb.base.timer` 独占本目录，文件扁平放置：主接口 `timer.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
+
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `timer.cppm`（主接口） | — | 由 gb_base 原头文件合并而来（S4 模块化） |
+| `timer-manager.cpp` | — | 实现单元（`module gb.base.timer;`） |
+| `timer.cpp` | — | 实现单元（`module gb.base.timer;`） |
 
 ## 怎么用（C++ 侧）
 
@@ -45,7 +48,7 @@ timer.UnRegister(id)
 Lua 热重载切换时，新入口脚本会重新注册自己的定时器，框架随后调用
 `UnRegisterTimersByOwner(旧脚本代)` 清理旧回调——否则旧回调会指向已销毁的 `lua_State` 直接崩溃。
 实测沙箱模式下旧脚本代 60 秒定时器在重载时被 `cancelled_old_timers=1` 取消且未触发。
-详见 [Lua 与热重载](../script/README.md)。
+详见 [Lua 与热重载](../../script/README.md)。
 
 ## 相关测试
 

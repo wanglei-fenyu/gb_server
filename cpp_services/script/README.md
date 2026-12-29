@@ -3,7 +3,7 @@
 一句话：**业务脚本放 `script/`，改完原文件即可热更**——开发机保存约 1 秒自动生效，线上用一条 GM 命令触发，
 失败不切换、成功可回滚，生产模式下脚本碰不到操作系统。
 
-相关代码：`cpp_services/script/lua_sandbox.*`、`lua_reload.*`、`script.*`、`cpp_services/runtime/worker/worker.*`、`cpp_services/runtime/admin/admin_server.cpp`。
+相关代码：`cpp_services/script/lua_sandbox.*`、`lua_reload.*`、`script.*`、`cpp_services/runtime/worker/worker.*`、`cpp_services/runtime/admin/admin-server.cpp`。
 
 ## 1. 入口脚本怎么选
 
@@ -162,4 +162,4 @@ curl -H "Authorization: Bearer $GB_ADMIN_TOKEN" http://127.0.0.1:30400/admin/lua
 | `tests/unit/timer/timer_test.cpp` | 定时器按 owner 批量取消 |
 | `tests/lua/unit/`、`tests/lua/integration/` | Lua 侧接口（msgpack、net、proto、timer、log、注册、Redis/PG/NATS/etcd） |
 
-完整跑法与基线见 [测试手册](../../../tests/README.md)。
+完整跑法与基线见 [测试手册](../../tests/README.md)。

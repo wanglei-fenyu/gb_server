@@ -2,8 +2,27 @@
 
 一句话：**每个进程都有一个小型管理面 HTTP（探针 / 指标 / 改日志级别 / Lua 热重载），加上统一的日志轮转和 trace_id 串联**。
 
-相关代码：`cpp_services/base/observability/`（`admin_server`、`admin_config`、`metrics` 底层注册表、`metrics_facade` 门面、`metric_*.h` 指标分组类、`trace`）、`cpp_services/base/log/`（`log`、`log_config`）。
+相关代码：`cpp_services/base/observability/`（`gb.base.metrics`：`metrics-core/group/service/middleware/runtime/facade.cppm`）、`cpp_services/base/trace/`（`gb.base.trace`）、`cpp_services/runtime/admin/`（`admin.cppm` + `admin-config.cpp` / `admin-server.cpp`）、`cpp_services/base/log/`（`log.cppm` + `log-*.cppm`）。
 抓取与看板配置在 `deploy/prometheus/`、`deploy/grafana/`。
+
+## 目录里有什么
+
+模块 `gb.base.metrics` 独占本目录，文件扁平放置：主接口 `metrics.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
+
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `metrics.cppm`（主接口） | — | 进程内指标注册表、领域指标分组与运维门面 |
+| `metrics-core.cppm` | `:core` | Label、Registry 与无锁快路径实现 |
+| `metrics-facade.cppm` | `:facade` | Metrics 运维门面与内置指标 HELP 登记 |
+| `metrics-group.cppm` | `:group` | MetricGroup 指标分组基类 |
+| `metrics-middleware.cppm` | `:middleware` | Redis / PostgreSQL / MongoDB / NATS / etcd 指标 |
+| `metrics-runtime.cppm` | `:runtime` | ThreadPool 与 Worker 运行指标 |
+| `metrics-service.cppm` | `:service` | 连接/消息/RPC/背压/认证/游戏/网关/场景/Lua 热重载指标 |
+| `metrics-core.cpp` | — | 实现单元（`module gb.base.metrics;`） |
+| `metrics-facade-help.cpp` | — | 实现单元（`module gb.base.metrics;`） |
+| `metrics-facade.cpp` | — | 实现单元（`module gb.base.metrics;`） |
+| `metrics-runtime-worker.cpp` | — | 实现单元（`module gb.base.metrics;`） |
 
 ## 1. 管理面（admin HTTP）
 
@@ -65,7 +84,7 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 
 ## 3. trace_id 全链路
 
-源码 `cpp_services/base/observability/trace.*`，目标只有一个：**一次请求从入站到回调、到日志，都能用 `tid=<id>` 串起来**。
+源码 `cpp_services/base/trace/trace.*`，目标只有一个：**一次请求从入站到回调、到日志，都能用 `tid=<id>` 串起来**。
 
 | API | 说明 |
 |---|---|
@@ -132,7 +151,7 @@ Go 服务的日志规则与本模块一致（zap + lumberjack 同名路径规则
 | `WorkerMetrics` | 每个 `Worker` 一个实例（`metric_worker.cpp`） | `gb_worker_*`（含 1s 窗口与平台 CPU 时间） |
 | `ThreadPoolMetrics` | `ThreadPool` 实例成员（默认全局 `Registry`，单测可注入） | `gb_thread_pool_*`（启用态/线程数/积压/任务计数/耗时） |
 
-- `metrics_facade.h/.cpp`：`Metrics` 门面单例，聚合基础设施分组，负责 `gb_uptime_seconds` / `gb_build_info` 与统一 `Render()`；
+- `metrics-facade.cppm` / `metrics-facade.cpp` / `metrics-facade-help.cpp`：`Metrics` 门面单例，聚合基础设施分组，负责 `gb_uptime_seconds` / `gb_build_info` 与统一 `Render()`；
   `AdminServer::Start` 调 `SetBuildInfo()`，`HandleMetrics` 只调 `Render()`。
 - `metric_help.cpp`：`RegisterBuiltinHelp()` 保留为兼容入口，委托给门面。
 

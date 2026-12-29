@@ -5,16 +5,22 @@
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `log.h` / `log.cpp` | `gb::log::Trace/Debug/Info/Warn/Error/Criti`（函数模板 + `std::source_location`）、`gb::log::LogIf`/`Check`、`GbLog::Init` |
-| `log_config.h` / `log_config.cpp` | 解析 `config.yml` 的 `log:` 段、生成日志路径、级别名转换与运行时 `SetRuntimeLevel` |
-| `net_log_help.h` | 网络层日志辅助：`netlog::trace/debug/info/warn/error/fatal` 函数模板与 `netlog::check` |
+模块 `gb.base.log` 独占本目录，文件扁平放置：主接口 `log.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
+
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `log.cppm`（主接口） | — | 日志核心接口（gb::log）、GbLog 初始化与日志配置解析（gb::logcfg） |
+| `log-config.cppm` | `:config` | gb::logcfg 日志配置解析、路径规则与运行时级别 |
+| `log-core.cppm` | `:core` | gb::log 日志函数模板与 Check |
+| `log-gb_log.cppm` | `:gb_log` | GbLog 与 GbLogOptions（初始化/兼容旧接口） |
+| `log-config.cpp` | — | 实现单元（`module gb.base.log;`） |
+| `log-gb_log.cpp` | — | 实现单元（`module gb.base.log;`） |
 
 ## 业务代码怎么写
 
 ```cpp
-#include "log/log.h"
+import gb.base.log;
 
 gb::log::Info(std::source_location::current(), "player {} login, ip={}", user_id, ip);
 gb::log::Error(std::source_location::current(), "[Lua] timer callback error: {}", err.what());
@@ -45,7 +51,7 @@ log:
 比如 `logs/gateway/gateway1_20261226_173000.log`。`dir` 写相对路径时按项目根解析（C++ 由 `-r` 资源根推上一级），
 `GB_LOG_ROOT` 可以覆盖根目录，`GB_LOG_STAMP` 可以指定文件名里的时间戳。
 文件 pattern 是 `[%l]|时间|t:线程|%s:%#|%v`，`%s:%#` 就是源码或 Lua 脚本的文件名和行号
-（Lua 侧见 `cpp_services/script/lua_log_source.cpp`，用 Lua C API 取，关掉 `debug` 库也能拿到）。
+（Lua 侧见 `cpp_services/script/script-log_source.cpp`，用 Lua C API 取，关掉 `debug` 库也能拿到）。
 
 | 属性 | 默认 | 说明 |
 |---|---|---|

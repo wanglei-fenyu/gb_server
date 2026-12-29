@@ -160,7 +160,7 @@ def port_of(app_type: int, kind: str, instance_id: int, cfg: dict) -> int:
 
 
 def parse_env_text(text: str) -> dict[str, str]:
-    """与 cpp_services/base/misc/env_file.cpp、dotenv.go 相同的解析规则（简化版：只取键值）。"""
+    """与 cpp_services/base/misc/misc-env_file.cpp、dotenv.go 相同的解析规则（简化版：只取键值）。"""
     out: dict[str, str] = {}
     for raw in text.replace("\r\n", "\n").split("\n"):
         line = raw.strip()

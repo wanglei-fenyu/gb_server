@@ -1,21 +1,19 @@
 # 全局定义（define）
 
 一句话：**平台/编译期常量的集中地**，以及网络通用枚举与资源计数器模板。
-这里只有两个头文件，几乎不含业务逻辑。
+本目录只有 `gb.base.define` 一个模块（协程挂起握手已独立为 `base/handoff/`，protobuf 前向声明已独立为 `base/proto_fwd/`）。
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `def.h` | 平台判断与编译期常量：`ENGINE_PLATFORM`、`PLATFORM_WIN32`、`gb::kMyDebugMode`（原 `MY_DEBUG_MODE`） |
-| `define.h` | 网络通用枚举/连接标识（`NET_TYPE`、`CONNECT_TYPE`、`ConnectId`、`NET_ErrorCode` 等）与 `gb::ResourceCounter<tag>()` 资源计数器模板 |
+模块 `gb.base.define` 独占本目录，文件扁平放置：主接口 `define.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
 
-S2 起两个头文件都不再定义函数式宏、也不再引入 asio 头：
-
-- asio 类型别名（`Asio`/`IoService`/`Socket`/`Endpoint` 等）迁至 `network/asio_def.h`；
-- 日志改为 `log/log.h` 的函数模板（`gb::log::Info(std::source_location::current(), ...)`），网络轻量日志为 `netlog::info(...)`；
-- `NAMESPACE_BEGIN/END` 直接写 `namespace`；`NON_COPYABLE(T)` 在类内显式 `= delete`；
-- `RESOURCE_COUNTER_INC(X)` 改为 `gb::ResourceCounterInc<gb::resource_tag::X>()`（`DEC`/`Get` 同理）。
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `define.cppm`（主接口） | — | 网络通用枚举/连接标识、资源计数器与基础常量 |
+| `define-constants.cppm` | `:constants` | 时间类型别名与调试开关/固定宽度整数别名 |
+| `define-net.cppm` | `:net` | 网络通用枚举、连接标识与错误码 |
+| `define-resource_counter.cppm` | `:resource_counter` | 资源计数器标签与类型化原子计数模板 |
 
 ## 两个需要知道的点
 
@@ -25,10 +23,10 @@ S2 起两个头文件都不再定义函数式宏、也不再引入 asio 头：
 
 | 位置 | 用途 |
 |---|---|
-| `cpp_services/runtime/worker/lua_reload.cpp` | Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false` |
-| `cpp_services/runtime/worker/worker.cpp` | 决定 `socket.core` 从哪个构建目录加载，以及是否加载 LuaPanda 调试器 |
+| `cpp_services/runtime/worker/worker-lua_reload.cpp` | Debug 默认 `watch=true, debug=true`；Release 默认 `watch=false, debug=false` |
+| `cpp_services/runtime/worker/worker-core.cpp` | 决定 `socket.core` 从哪个构建目录加载，以及是否加载 LuaPanda 调试器 |
 
-Lua 沙箱与热重载的配置细节见 [Lua 与热重载](../script/README.md)；
+Lua 沙箱与热重载的配置细节见 [Lua 与热重载](../../script/README.md)；
 构建模式与 profile 见 [构建配置](../../../profiles/README.md)。
 
 ## 代码约定（全项目通用）

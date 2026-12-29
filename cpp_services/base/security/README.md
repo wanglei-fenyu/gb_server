@@ -3,7 +3,26 @@
 一句话：**口令不落仓库、密码用 Argon2id、会话 token 只存哈希、登录注册有限流、admin 管理面带 Bearer 鉴权**。
 
 相关代码：`cpp_services/base/security/`（`password_hasher`、`token`、`rate_limiter`、`crypto_util`、`credentials`）、
-`cpp_services/base/misc/config_value.*`、`cpp_services/server/db_server/`（`auth_service`、`db_nats_handlers`、`DbServer` HTTP）、`cpp_services/runtime/admin/admin_*`。
+`cpp_services/base/config/config-config_value.cppm`、`cpp_services/server/db_core/`（`db_core-auth_service.cppm`）、`cpp_services/server/db_app/`（`db_app-nats_handlers.cppm`、`db_app-app-server.cpp` HTTP）、`cpp_services/runtime/admin/`（`admin-server.cpp`）。
+
+## 目录里有什么
+
+模块 `gb.base.security` 独占本目录，文件扁平放置：主接口 `security.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
+
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `security.cppm`（主接口） | — | 账号校验、OpenSSL 基础工具、密码哈希、限流与会话 token |
+| `security-credentials.cppm` | `:credentials` | 账号与密码格式校验 |
+| `security-crypto_util.cppm` | `:crypto_util` | 随机字节/SHA-256/十六进制/常量时间比较 |
+| `security-password_hasher.cppm` | `:password_hasher` | Argon2id 密码哈希与历史 MD5 兼容校验 |
+| `security-rate_limiter.cppm` | `:rate_limiter` | 进程内固定窗口限流器 |
+| `security-token.cppm` | `:token` | 会话 token 生成与存储哈希 |
+| `security-credentials.cpp` | — | 实现单元（`module gb.base.security;`） |
+| `security-crypto_util.cpp` | — | 实现单元（`module gb.base.security;`） |
+| `security-password_hasher.cpp` | — | 实现单元（`module gb.base.security;`） |
+| `security-rate_limiter.cpp` | — | 实现单元（`module gb.base.security;`） |
+| `security-token.cpp` | — | 实现单元（`module gb.base.security;`） |
 
 ## 1. 密钥放哪里
 
@@ -12,7 +31,7 @@
 - 证书私钥 `resource/ssl/` 被 `.gitignore` 忽略；开发/测试证书用 `tools/gen_dev_certs.sh`（Windows `gen_dev_certs.bat`）重新生成，说明见 [resource/ssl/README.md](../../../resource/ssl/README.md)。
 - 历史上进入过 Git 的旧口令/旧证书需要人工轮换（`tests/lua/legacy/` 的历史脚本已改为读 `GB_*` 环境变量）。
 
-### 注入语法（`cpp_services/base/misc/config_value.h`）
+### 注入语法（`cpp_services/base/config/config-config_value.cppm`）
 
 ```cpp
 gb::config::ResolveValue(raw);   // env:VAR / file:PATH / 字面量

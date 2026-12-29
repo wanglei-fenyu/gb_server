@@ -1,17 +1,31 @@
 # 服务器进程（server）
 
-一句话：**4 个 C++ 可执行程序，每个目录一个 `main.cpp` + 一个 `App` 子类 + `CMakeLists.txt`**。
-它们都继承 `cpp_services/runtime/app/server_app.h` 的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
+一句话：**4 个 C++ 可执行程序，每个服务一个 `*_app/` 目录（含 `main.cpp` + `CMakeLists.txt` + App 模块）**。
+它们都继承 `gb.runtime.app` 模块（`runtime/app/runtime_app-server_app.cppm`）里的 `ServerApp`，共用同一套启动、帧循环、网络与运维管理面。
 （登录/邮件/聊天已经是 Go 服务，在 `go_services/`，不在这里。）
+
+## 模块与分片
+
+每个服务由两个模块组成，各占一个扁平目录：`server/<svc>_core/`（`gb.server.<svc>.core`，纯逻辑，可单测）与 `server/<svc>_app/`（`gb.server.<svc>.app`，运行时装配 + `main.cpp` + `CMakeLists.txt`）。
+文件名编码身份：`<svc>_core.cppm` / `<svc>_core-<分片>.cppm` / `<svc>_core-<分片>[-<描述>].cpp`（app 同理）：
+
+| 服务 | `core` 目录与分片 | `app` 目录与分片 |
+|---|---|---|
+| `db` | `server/db_core/`：`auth_types` / `gateway_directory` / `auth_service` / `player_picker` / `group_ring` / `pg_catalog` / `pg_cluster` / `route_store` / `scene_store` | `server/db_app/`：`nats_handlers` / `shard` / `app` |
+| `game` | `server/game_core/`：`state` / `login` / `protocol` / `data` | `server/game_app/`：`types` / `nats_handlers` / `adapters` / `tcp_handlers` / `shard` / `worker_logic` / `app` |
+| `scene` | `server/scene_core/`：`scene` / `slice_worker` | `server/scene_app/`：`handlers` / `app` |
+| `gateway` | `server/gateway_core/`：`game_link` / `forward` / `session` | `server/gateway_app/`：`link` / `handlers` / `shard` / `discovery` / `worker_logic` / `app` |
+
+外部统一 `import gb.server.<svc>.core;` / `import gb.server.<svc>.app;`；分片之间用 `import :<分片>;`。
 
 ## 四个进程
 
 | 目录 | App 类 | APP_TYPE | 做什么 | 业务 TCP / HTTP（实例 1） | admin（实例 1） |
 |---|---|---|---|---|---|
-| `db_server/` | `DbServer` | 1 (`APP_DB`) | 数据库服：认证接口 + 共享花名册（NATS） | 11100 / 20100 | 30100 |
-| `game_server/` | `GameApp` | 2 (`APP_GAME`) | 游戏服：玩家表、处理 gateway 转来的客户端消息、掉线移出 | 11200 / — | 30200 |
-| `scene_server/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服：场景/实体分片、经 NATS 收场景事件、掉线移出玩家 | 11300 / — | 30300 |
-| `gateway_server/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关：客户端长连接、心跳、会话表、按路由转发给 game/scene | 11400 / — | 30400 |
+| `db_app/` | `DbServer` | 1 (`APP_DB`) | 数据库服：认证接口 + 共享花名册（NATS） | 11100 / 20100 | 30100 |
+| `game_app/` | `GameApp` | 2 (`APP_GAME`) | 游戏服：玩家表、处理 gateway 转来的客户端消息、掉线移出 | 11200 / — | 30200 |
+| `scene_app/` | `SceneApp` | 3 (`APP_SCENE`) | 场景服：场景/实体分片、经 NATS 收场景事件、掉线移出玩家 | 11300 / — | 30300 |
+| `gateway_app/` | `GatewayApp` | 4 (`APP_GATEWAY`) | 网关：客户端长连接、心跳、会话表、按路由转发给 game/scene | 11400 / — | 30400 |
 
 端口公式 `port_bases[kind] + app_type * port_stride + (instance_id - 1)`；2 号实例就是上表每个端口 +1。
 
@@ -41,8 +55,8 @@ int main(int argc, char* argv[]) {
 
 ## 四个服务各自做什么
 
-- **db_server**：账号注册/登录/会话校验（[安全模块](../common/security/README.md)），并对外提供共享花名册——
-  注册时用 common 的雪花生成器（`misc/snowflake.h`，`APP_DB` + 实例号）分配 `player_id`，登录按 username 查 `players` 取回；
+- **db_server**：账号注册/登录/会话校验（[安全模块](../base/security/README.md)），并对外提供共享花名册——
+  注册时用 `gb.base.misc` 的雪花生成器（`base/misc/misc-snowflake.cppm`，`APP_DB` + 实例号）分配 `player_id`，登录按 username 查 `players` 取回；
   `player.route.get` 查玩家落在哪个组/哪个 game、`auth.login` 校验密码、`player.route.pick` 选组与最闲 game。
   同时代理场景侧两类 Redis 状态：`<cluster>:slices` 片归属表（`slice.resolve`，一次 Lua 返回权威归属，无 pub/sub）
   与 `<cluster>:player_scene:<player_id>` 玩家当前场景位置（`scene.presence.get/bind/unbind`，覆盖写 + 条件删 + 长 TTL 兜底）。
@@ -87,7 +101,7 @@ int main(int argc, char* argv[]) {
 | `POST /api/session/verify` | 校验会话 token |
 | `POST /api/logout` | 注销（幂等） |
 
-密码 Argon2id 存储、会话 token 只存 SHA-256 到 Redis、登录注册有限流，详见 [安全模块](../common/security/README.md)。
+密码 Argon2id 存储、会话 token 只存 SHA-256 到 Redis、登录注册有限流，详见 [安全模块](../base/security/README.md)。
 
 ## 每个进程都有管理面
 
@@ -101,7 +115,7 @@ curl -X POST -H "Authorization: Bearer $GB_ADMIN_TOKEN" \
   http://127.0.0.1:30400/admin/lua/reload -d '{}'
 ```
 
-监听地址是 `GB_BIND_IP`（常见 `0.0.0.0`，内网访问，不要暴露公网）。端点全集见 [可观测模块](../common/observability/README.md)。
+监听地址是 `GB_BIND_IP`（常见 `0.0.0.0`，内网访问，不要暴露公网）。端点全集见 [可观测模块](../base/observability/README.md)。
 
 ## 构建约定
 

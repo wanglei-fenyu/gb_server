@@ -3,12 +3,10 @@
 // 源：network/asio_def.h, misc/endpoint_help.h
 // ============================================================================
 module;
-#include <functional>
 #include <asio.hpp>
 #include <asio/ssl.hpp>
 #include <cstdint>
 #include <string>
-#include <string.h>
 
 export module gb.net.base;
 export import gb.base.define;

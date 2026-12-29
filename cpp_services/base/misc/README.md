@@ -1,26 +1,28 @@
 # 通用工具（misc）
 
 一句话：**各模块都会用到的零碎工具集合**：单例、路径、配置密钥解析、MD5、字符串/端点工具、原子量与时间辅助。
-业务专属策略不放这里：首次登录选址 `player_picker.*` 已归位到 `cpp_services/server/db_server/`。
+业务专属策略不放这里：首次登录选址 `player_picker` 已归位到 `cpp_services/server/db_core/db_core-player_picker.cppm`；
+配置解析（`gb.base.config`）也独立成模块，见 `cpp_services/base/config/`。
 
 ## 目录里有什么
 
-模块 `gb.base.misc` 按主题拆为同目录**模块分片**（`export module gb.base.misc : <name>;`），
-主接口 `misc.cppm` 只做聚合 re-export；外部统一 `import gb.base.misc;`，不直接 `import :分片`。
+模块 `gb.base.misc` 独占本目录，文件扁平放置：主接口 `misc.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
 
-| 文件（分片） | 作用 |
-|---|---|
-| `misc.cppm`（主接口） | 聚合导出全部分片 + `gb.base.define` |
-| `atomic.cppm`（`:atomic`） | `atomic_inc/dec/add/cmpxchg/...` 原子操作模板封装 |
-| `singleton.cppm`（`:singleton`） | `Singleton<T>` Meyer's 单例基类（`T::Instance()`） |
-| `time_util.cppm`（`:time_util`） | `gb::time_detail::ToSeconds` / `ToMicroseconds` 时长换算 |
-| `strutil.cppm`（`:strutil`） | `strutil::trim/parse_port/parse_int/format/replace/split` 等字符串与数值工具 |
-| `md5.cppm`（`:md5`） | `gb::md5::MD5Hash32/64`（RPC method → uint64 映射、旧密码哈希兼容） |
-| `env_file.cppm` + `env_file.cpp`（`:env_file`） | `.env` 文件解析（`ReadEnvFile` / `ParseEnvText`） |
-| `res_path.cppm` + `res_path.cpp`（`:res_path`） | `ResPath`：资源根目录、可执行目录、`FindResPath` 路径规范化 |
-| `snowflake.cppm` + `snowflake.cpp`（`:snowflake`） | 雪花 ID 生成器：时间(41)\|类型(5)\|实例(7)\|序列(10)，进程内线程安全 |
-| `config.cppm` + `config_loader.cpp` + `config_value.cpp` | 独立模块 `gb.base.config`：配置加载与**密钥注入**（`ResolveValue` / `ResolveSecret`） |
-| `README.md` | 本文件 |
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `misc.cppm`（主接口） | — | 基础工具聚合模块 |
+| `misc-atomic.cppm` | `:atomic` | 原子操作函数模板封装 |
+| `misc-env_file.cppm` | `:env_file` | dotenv 文件解析声明 |
+| `misc-md5.cppm` | `:md5` | MD5 哈希（原名 misc/md5.hpp） |
+| `misc-res_path.cppm` | `:res_path` | 资源根目录解析（ResPath 单例） |
+| `misc-singleton.cppm` | `:singleton` | 线程安全 Meyer's Singleton |
+| `misc-snowflake.cppm` | `:snowflake` | 雪花 ID 生成器（C++ / Go 共用的位域契约） |
+| `misc-strutil.cppm` | `:strutil` | 字符串/数值解析与格式化工具 |
+| `misc-time_util.cppm` | `:time_util` | steady_clock 时长换算 |
+| `misc-env_file.cpp` | — | 实现单元（`module gb.base.misc;`） |
+| `misc-res_path.cpp` | — | 实现单元（`module gb.base.misc;`） |
+| `misc-snowflake.cpp` | — | 实现单元（`module gb.base.misc;`） |
 
 ## 最常用的：密钥注入
 

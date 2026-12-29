@@ -5,17 +5,21 @@
 
 ## 目录速览
 
-| 子目录 | 做什么 | 主要文件 |
-|---|---|---|
-| `redis/` | Redis 连接池/重连、片归属契约（纯逻辑） | `redis_connection*`、`redis_pool.*`、`redis_value.*`、`redis_config_loader.*`、`slice_directory.*`、`register_redis*` |
-| `postgres/` | PostgreSQL 连接池与重连 | `pg_connection.*`、`db_pool.*`、`db_result.h`、`db_value.h`、`register_postgresql.*` |
-| `mongodb/` | MongoDB 连接池、专用 op 线程池、BSON↔Lua、Lua 绑定 | `mongo_config*`、`mongo_manager.*`、`lua_bson.*`、`register_mongodb.*` |
-| `nats/` | NATS 发布/订阅/请求应答 | `nats_manager*`、`register_nats.cpp` |
-| `etcd/` | 服务注册与发现（带 lease 的在线实例、组/权重/负载） | `etcd_manager*`、`service_registry.*`、`service_directory.*`、`register_etcd.cpp` |
+每个中间件是一个独立模块（`gb.middleware.<name>`）并独占一个目录：主接口 `<name>.cppm`、
+分片 `<name>-<分片>.cppm`、实现单元 `<name>-<分片>[-<描述>].cpp` 全部扁平放在该目录下；
+主接口只做聚合，外部统一 `import gb.middleware.<name>;`。
+Lua 绑定（`register_*` 与回调桥）在 `cpp_services/assembly/middleware/`（模块 `gb.assembly.middleware`，分片 `redis` / `postgres` / `mongodb` / `nats_etcd`）。
 
-大文件按职责拆成多个 `.cpp`（同一类/同一注册入口的实现分文件），跨编译单元共享的
-内部定义放在 `*_internal.h`，接口头文件与调用方不变；CMake 用 `GLOB_RECURSE CONFIGURE_DEPENDS`
-自动收集新增实现文件。
+| 目录 | 模块 | 分片（`<name>-<分片>.cppm`） | 做什么 |
+|---|---|---|---|
+| `redis/` | `gb.middleware.redis` | `config` / `value` / `connection` / `pool` / `slice` | Redis 连接池/重连、值树与片归属契约（纯逻辑） |
+| `postgres/` | `gb.middleware.postgres` | `config` / `value` / `result` / `connection` / `pool` / `pg_connection` / `pg_group` | PostgreSQL 值模型/结果集、连接与连接组、自动重连 |
+| `mongodb/` | `gb.middleware.mongodb` | `config` / `types` / `manager` | MongoDB 配置、错误/选项类型、专用 op 线程池与 `MongoManager` |
+| `nats/` | `gb.middleware.nats` | `types` / `manager` / `dispatch` / `internal` | NATS 发布/订阅/请求应答、分片订阅分发与内部载荷辅助 |
+| `etcd/` | `gb.middleware.etcd` | `manager` / `detail` / `registry` / `directory` | 服务注册与发现（lease、组/权重/负载）、服务目录快照 |
+
+大文件按职责拆成多个 `.cpp`（同一类/同一注册入口的实现分文件）；CMake 用
+`GLOB_RECURSE CONFIGURE_DEPENDS` 自动收集新增实现与分片文件，无需改 CMakeLists。
 
 Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/AsyncQuery`、
 `mongo.Connect/AsyncFindOne/AsyncUpdateOne`、`nats.Connect/Publish/Subscribe`、`etcd.Connect/Put`，
@@ -126,7 +130,7 @@ Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/Async
 - 断线期间发出的 NATS 消息计入 `gb_nats_messages_dropped_total`，不会假装成功。
 - 连接状态与重连次数都有指标：`gb_redis_connected`、`gb_redis_reconnect_attempts_total`、`gb_redis_reconnect_success_total`；
   PG 前缀 `gb_pg_`；NATS 为 `gb_nats_connected` / `gb_nats_disconnects_total` / `gb_nats_reconnects_total`。
-  完整清单见 [可观测模块](../observability/README.md)。
+  完整清单见 [可观测模块](../base/observability/README.md)。
 
 ## 2. 配置校验：写错就报清楚原因
 
@@ -137,7 +141,7 @@ C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）、`LoadMongoC
 `redis.Await` / `pg.Await` / `mongo.Await` 内部统一用 `table.pack` + 显式边界 `unpack`，中间参数为 `nil` 也不会错位；
 三者都为每个 `Async<Name>` 自动生成对应的 `Sync<Name>` 语法糖（如 `redis.SyncGet(k)`、`pg.SyncQuery(sql)`、
 `mongo.SyncFindOne(coll, filter)`，等价于 `Await("<Name>", ...)`，必须在协程内调用）。
-口令规则见 [安全模块](../security/README.md)：PG 必须有口令，Redis / MongoDB 非回环必须有口令。
+口令规则见 [安全模块](../base/security/README.md)：PG 必须有口令，Redis / MongoDB 非回环必须有口令。
 
 ## 3. trace_id 在异步回调里不丢
 
@@ -148,7 +152,7 @@ C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）、`LoadMongoC
 - PG：query / exec / 参数化 / 连接 / 事务等回调统一包住。
 - NATS：通过消息头 `X-Trace-Id` 传递（**不改 30 字节 `Meta` 线协议**），订阅回调与请求应答在投递 Worker 时还原。
 
-细节见 [可观测模块 trace_id 章节](../observability/README.md)。
+细节见 [可观测模块 trace_id 章节](../base/observability/README.md)。
 
 ## 4. etcd 服务注册契约（C++ 与 Go 共用）
 
@@ -162,7 +166,7 @@ C++ 侧 `LoadDbConfig` / `LoadRedisConfig`（db 服务启动时）、`LoadMongoC
 - 如果 etcd 里还看到旧的 `http://...` 字符串值，说明跑的是旧 Go 编译产物，重新 `go build` 即可。
 
 片归属表**不在 etcd**，放 Redis hash `<cluster>:slices`（field=十进制 slice_id，value=`SliceRoute` JSON），
-读写统一由 db 的 `server/db_server/scene_store.*` 代理：game 进场景时发 `db.req`（`slice.resolve`），
+读写统一由 db 的 `server/db_core/db_core-scene_store.cppm` 代理：game 进场景时发 `db.req`（`slice.resolve`），
 db 在一条 Lua 里 `HGET` 命中即返回、未命中则 `HSETNX` 首次登记并直接返回权威归属；
 **不走 pub/sub 通知、game 侧不缓存本地快照**，每次需要时现查一次（玩家当前位置同理由 db 代理：
 `<cluster>:player_scene:<player_id>` → `PlayerScene` JSON，进入/切图成功后覆盖写，离开/离线按 `scene_instance + slice_id`
@@ -170,14 +174,14 @@ db 在一条 Lua 里 `HGET` 命中即返回、未命中则 `HSETNX` 首次登记
 `slice_directory.*` 仅保留跨服务共用的纯逻辑（片 ID 位域、field 编解码、JSON、候选取模，不碰网络、可单测）。
 归属是不容丢的业务状态，**Redis 需开启 AOF（`appendonly yes`）**；客户端拿 game 下发的 `kcp_addr` 直连
 scene 后，**scene 进程内**「片 ID → Worker」的映射是业务专属状态，放
-`cpp_services/server/scene_server/slice_worker_table.*`，不属于公共层。
+`cpp_services/server/scene_core/scene_core-slice_worker.cppm`，不属于公共层。
 
 ## 5. 和 Go 服务怎么互通
 
 NATS 与 HTTP 是跨语言通道；NATS 消息体前统一带 30 字节 `Meta`（Go 侧 `internal/common/protocol` 对齐）。
 Go 公共层的对应实现：`internal/common/logging`（zap+lumberjack）、`internal/common/metrics`（`gb_go_*`）、
 `internal/common/etcdclient`（clientv3 + lease 注册，对应这里的 `EtcdManager`）。
-详见 [Go 服务架构](../../../go_services/README.md)。
+详见 [Go 服务架构](../../go_services/README.md)。
 
 ## 6. 怎么验证
 
@@ -192,7 +196,7 @@ build/Debug/Debug/bin/gb_tests "[lua-integration]"
 ```
 
 MongoDB 集成测试：`tests/lua/integration/mongo_test.lua`（未配置 `GB_MONGO_*` 时可用 `GB_TEST_MONGO_*` 覆盖，
-认证库用 `GB_TEST_MONGO_AUTH_SOURCE`）。完整说明见 [测试手册](../../../tests/README.md)。
+认证库用 `GB_TEST_MONGO_AUTH_SOURCE`）。完整说明见 [测试手册](../../tests/README.md)。
 
 ## 7. 同步阻塞接口（C++，仅非 Worker 线程）
 

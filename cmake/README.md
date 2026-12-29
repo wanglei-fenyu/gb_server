@@ -75,9 +75,12 @@ gb_add_server(db)
 - 新增文件/模块**不需要改 CMakeLists**：`GLOB_RECURSE CONFIGURE_DEPENDS` 会在下次构建时
   自动重跑 configure 并把新文件纳入对应 target。
 - **模块分片（partition）**：同一模块的多个 `.cppm` 可以拆成 `export module <主模块> : <分片>;`
-  （例如 `gb.base.misc : atomic`、`gb.runtime.worker : thread_pool`）。分片文件与主接口单元
-  `export module <主模块>;` 一起进入同一个 target 的 `CXX_MODULES` 文件集；`gb_module_of_file`
-  会截掉 `: <分片>` 后按主模块名归属，因此分片文件名不需要带前缀，也不需要改 CMakeLists。
+  （例如 `gb.base.misc : atomic`、`gb.runtime.worker : thread_pool`）。约定一个模块独占一个目录、
+  文件扁平放置：主接口 `<模块名>.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>.cpp` /
+  `<模块名>-<分片>[-<描述>].cpp`；分片与主接口单元一起进入同一个 target 的 `CXX_MODULES` 文件集；
+  `gb_module_of_file` 会截掉 `: <分片>` 后按主模块名归属，因此不需要改 CMakeLists
+  （`GLOB_RECURSE` 会收拢子目录中的文件）。
+  注意每个 `.cppm` 的全局模块片段只写自己用到的头文件；MSVC 会为每个分片单独生成一份含全部 GMF 头文件的 BMI，重复照抄会让编译时间成倍放大。
 - configure 收尾会校验：接口单元必须声明模块；每个模块文件必须恰好命中 1 个 target 前缀；
   `cpp_services` 下未声明模块的 `.cpp` 必须显式列入 target。不满足时 `FATAL_ERROR`
   并列出文件路径，不会静默漏编。

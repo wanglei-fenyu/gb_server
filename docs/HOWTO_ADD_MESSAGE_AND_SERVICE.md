@@ -111,7 +111,7 @@ bash resource/proto/proto.sh
 
 **第 5 步：接收方注册处理函数**
 
-- **C++（db）**：打开 `cpp_services/server/db_server/db_nats_handlers.cpp`，在 `Register()` 里多调一次 `RegisterShardTypeHandler(...)`，把 `MT_Player_Bag_Get` 和你的处理函数挂上；如果这条消息需要按玩家 ID 分片，顺手在 `DbRequestKey` 里补上提取 key 的逻辑。
+- **C++（db）**：打开 `cpp_services/server/db_app/db_app-nats_handlers.cpp`，在 `Register()` 里多调一次 `RegisterShardTypeHandler(...)`，把 `MT_Player_Bag_Get` 和你的处理函数挂上；如果这条消息需要按玩家 ID 分片，顺手在 `DbRequestKey` 里补上提取 key 的逻辑。
 - **Go**：在模块的 `Init()` 里，用 `d := deps.Nats.NewDispatcher()` 建分发器，`d.Register(msgids.TypePlayerBagGet, m.handleXxx)`，再 `deps.Nats.HandleDispatcher(msgids.SubjectDbReq, deps.Config.NatsQueueGroup, d)` 挂到同一个主题上。
 
 **第 6 步：发送方调用**
@@ -121,7 +121,7 @@ bash resource/proto/proto.sh
 
 **第 7 步：如果是客户端直接发的消息**
 
-还要去 `cpp_services/server/gateway_server/gateway_handlers.cpp` 加一句 `net->Listen(MT_..., ...)` 让网关认这个编号。转发目标不用手写，网关按 `message_ids.yml` 自己查。
+还要去 `cpp_services/server/gateway_app/gateway_app-handlers.cpp` 加一句 `net->Listen(MT_..., ...)` 让网关认这个编号。转发目标不用手写，网关按 `message_ids.yml` 自己查。
 
 ---
 
@@ -147,7 +147,7 @@ bash resource/proto/proto.sh
 | `resource/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
 | 接收方业务代码 | 注册编号 → 处理函数 | **每次都要** |
 | 发送方业务代码 | 调用时带上编号 | **每次都要** |
-| `cpp_services/server/gateway_server/gateway_handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |
+| `cpp_services/server/gateway_app/gateway_app-handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |
 | `tests/fixtures/nats_subjects.yml` | 新增 subject 命名形态时补契约 | 只有新建主题形态时 |
 
 > 关于 NATS 主题怎么起名、多 Worker 怎么分片、广播有哪些坑，另看 `docs/NATS_ROUTING.md`。
@@ -316,11 +316,11 @@ C++ 服务要多写一点，但 `scene_server` 就是现成模板，照着复制
 
 | 文件 | 照抄谁 | 改什么 |
 |---|---|---|
-| `main.cpp` | `cpp_services/server/scene_server/main.cpp` | `SceneApp` 改成 `RaidApp`，错误日志前缀改 `raid_server` |
+| `main.cpp` | `cpp_services/server/scene_app/main.cpp` | `SceneApp` 改成 `RaidApp`，错误日志前缀改 `raid_server` |
 | `RaidApp.h` | `cpp_services/server/scene_server/SceneApp.h` | 继承 `ServerApp`，按需重写 `OnInit()` / `OnServerInit()` / `CreateWorkerLogic()` |
-| `RaidApp.cpp` | `cpp_services/server/scene_server/SceneApp.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
+| `RaidApp.cpp` | `cpp_services/server/scene_app/scene_app-app.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
 | `RaidWorkerLogic.h/.cpp` | `cpp_services/server/scene_server/SceneWorkerLogic.h/.cpp` | 在 `OnStartup()` 里注册 TCP/NATS 消息处理函数 |
-| `CMakeLists.txt` | `cpp_services/server/scene_server/CMakeLists.txt` | 只改第一行 `set(TARGET_NAME raid_server)`，其余照抄 |
+| `CMakeLists.txt` | `cpp_services/server/scene_app/CMakeLists.txt` | 只改第一行 `set(TARGET_NAME raid_server)`，其余照抄 |
 
 `ServerApp` 已经帮你做好：命令行 `-t/-i/-r/-e/-g/-w`、按配置创建多个 Worker、注册 Router、启动 TCP 监听、加载 Lua、优雅退出。
 
@@ -340,7 +340,7 @@ add_subdirectory(cpp_services/server/raid_server)
 
 - TCP 消息：在 Worker 的 `OnStartup()` 里 `NetworkManager::Instance()->Listen(MT_xxx, ...)`；
 - NATS 消息：`NatsManager::Instance()->RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler, key_of)`，多 Worker 时按槽位分别注册；
-- 例子可以直接看 `cpp_services/server/scene_server/SceneWorkerLogic.cpp` 和 `cpp_services/server/db_server/db_nats_handlers.cpp`。
+- 例子可以直接看 `cpp_services/server/scene_app/scene_app-app-worker_logic.cpp` 和 `cpp_services/server/db_app/db_app-nats_handlers.cpp`。
 
 **5. 编译和启动**
 

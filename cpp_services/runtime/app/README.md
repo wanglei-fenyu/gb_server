@@ -5,22 +5,17 @@
 
 ## 目录里有什么
 
-| 文件 | 作用 |
-|---|---|
-| `app.h` / `app.cpp` | 基础 `App`：帧循环、生命周期钩子、优雅关闭、日志初始化 |
-| `server_app.h` / `server_app.cpp` | `ServerApp`：`App` 的子类，所有游戏服务器进程的共同基类（CLI 解析、Worker 创建、TCP 监听、admin 启停） |
-| `types.h` / `types.cpp` | `APP_TYPE` 枚举与 `AppTypeMgr`：按进程类型查配置里的 IP/端口 |
+模块 `gb.runtime.app` 独占本目录，文件扁平放置：主接口 `runtime_app.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
 
-类继承关系：
-
-```
-App (cpp_services/runtime/app/app.h)
- └─ ServerApp (server_app.h)  ← 所有服务器进程
-      ├─ DbServer    (cpp_services/server/db_server/) — 认证 HTTP 接口
-      ├─ GameApp     (cpp_services/server/game_server/)
-      ├─ SceneApp    (cpp_services/server/scene_server/)
-      └─ GatewayApp  (cpp_services/server/gateway_server/)
-```
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `runtime_app.cppm`（主接口） | — | App 主循环基类、ServerAssembly 装配接口与 ServerApp 服务基类 |
+| `runtime_app-app.cppm` | `:app` | App 主循环与优雅关闭阶段 |
+| `runtime_app-assembly.cppm` | `:assembly` | ServerAssembly 装配钩子接口 |
+| `runtime_app-server_app.cppm` | `:server_app` | DefaultWorkerLogic 与 ServerApp 服务基类 |
+| `runtime_app-app.cpp` | — | 实现单元（`module gb.runtime.app;`） |
+| `runtime_app-server_app.cpp` | — | 实现单元（`module gb.runtime.app;`） |
 
 ## 每个 main.cpp 长什么样
 
@@ -72,12 +67,12 @@ int main(int argc, char* argv[]) {
 3. 排空 Worker 任务，清理在**所属线程**幂等执行；
 4. 逆序 Cleanup：admin → server → worker → 线程池 → 信号处理器。
 
-`ShutdownManager` 的实现见 [关闭与信号模块](../ctrl/README.md)。
+`ShutdownManager` 的实现见 [关闭与信号模块](../../base/ctrl/README.md)。
 
 ## 需要注意
 
 - **`Init()` 失败也要清理**：失败时先逆序 Cleanup 再返回 -1，`main` 检查返回值并以退出码 1 结束；
   新增可执行文件请照抄上面的 `main` 写法，不要自己直接 `return -1`。
-- 日志配置在 `OnInit` 里通过 `BuildLogOptions()` 读取 `config.yml` 的 `log:` 段，非法配置 fail-fast，见 [日志模块](../log/README.md)。
-- 就绪探针 `/readyz` 的 `server` 项由 `ServerApp` 注册，见 [可观测模块](../observability/README.md)。
+- 日志配置在 `OnInit` 里通过 `BuildLogOptions()` 读取 `config.yml` 的 `log:` 段，非法配置 fail-fast，见 [日志模块](../../base/log/README.md)。
+- 就绪探针 `/readyz` 的 `server` 项由 `ServerApp` 注册，见 [可观测模块](../../base/observability/README.md)。
 - 进程清单与启动方式见 [服务器进程说明](../../server/README.md)、[运维手册](../../../docs/operations/README.md)。

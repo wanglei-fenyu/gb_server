@@ -92,7 +92,7 @@ cpp_services/
 ## 看代码前先知道
 
 - **配置**：`.env` 放敏感信息（不入库），`config.yml` 放结构并写 `${KEY}`；进程环境变量优先于 `.env`。C++ 和 Go 共用。
-- **C++ 模块分片**：一个模块源码较多时在同目录拆成多个分片 `.cppm`（`export module <主模块> : <分片>;`，如 `gb.base.misc : atomic`、`gb.runtime.worker : thread_pool`），主接口只导出 `export import :<分片>;` 聚合；外部仍只 `import <主模块>;`，无需知道分片；分片之间用 `import :<分片>;`。
+- **C++ 模块目录与分片**：一个模块独占一个目录，文件扁平放置并用文件名编码身份——主接口 `<模块名>.cppm`、实现单元 `<模块名>.cpp`、分片 `<模块名>-<分片>.cppm` / `<模块名>-<分片>[-<描述>].cpp`（分片内部 `export module <主模块> : <分片>;`，模块内 `import :<分片>;`）。只在本模块内用的主题做分片；要跨模块复用的拆成独立模块目录（如 `base/config`、`base/handoff`、`base/trace`、`server/db_core`）。外部统一 `import <主模块>;`，不直接引用分片；纯实现单元 `.cpp` 只写 `module <主模块>;`。目录子层级仅在分片多到扁平摆不下时作为文件归类手段，不改变模块声明和构建边界。每个分片的全局模块片段（`module;` 与 `export module` 之间）只包含该分片自己用到的头文件：MSVC 会把全局模块片段随 BMI 存进每个分片，全量照抄主接口的头文件列表会让每个分片都膨胀到几十 MB、编译时间飙升；聚合用的主接口只 `export import :<分片>;`，最多补 `<chrono>` / `<system_error>` / `<asio/error.hpp>` 供 `std::error_code` 的 ADL 查找。
 - **端口**：`port_bases[kind] + app_type * port_stride + (instance_id - 1)`，实例 1 时 db=11100/30100、game=11200/30200、scene=11300/30300、gateway=11400/30400，实例 2 各 +1。
 - **日志**：统一在 `logs/<服务名>/<服务名><实例号>_<时间戳>.log`，Lua 和 Go 也一样。
 - **测试**：`gb_tests` 不带筛选时按套件分进程跑，基线结果和用法看 [测试手册](../tests/README.md)。

@@ -5,18 +5,22 @@
 
 ## 目录速览
 
-| 子目录 | 做什么 |
-|---|---|
-| `io/` | 连接与收发：`server` / `listener` / `kcp_listener` / `session` / `io_service_pool` / `message_meta.h` |
-| `message_stream/` | 帧格式与流控：`message_header.h`（帧头与校验）、`message_stream`（分片重组/粘包）、`flow_controller`（读写配额）、`transport/` |
-| `manager/` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
-| `router/` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话；另放跨进程消息号契约（`message_type.h`、`message_catalog.*`） |
-| `rpc/` | RPC 调用、pending 管理、超时与回包 |
-| `http/` | 同目录另一份手册：[http/README.md](http/README.md) |
+| 目录 | 模块 | 分片（`<模块名>-<分片>.cppm`） | 做什么 |
+|---|---|---|---|
+| `base/` | `gb.net.base` | —（单文件模块） | asio 类型别名与端点辅助 |
+| `io/` | `gb.net.io` | `protocol` / `pack` / `io_pool` / `timer_worker` / `session` / `listener` / `server` / `client` | 连接与收发：IO 线程池、定时器、`Session`、Listener/KcpListener、`Server`/`Client` |
+| `message_stream/` | `gb.net.stream` | `protocol` / `flow_control` / `transport` / `message_stream` | 帧格式与校验（`protocol`）、流控（`flow_control`）、TCP/SSL/KCP 传输（`transport`）、分片重组与粘包（`message_stream`） |
+| `http/` | `gb.net.http` | `status` / `utility` / `lock` / `crypto` / `api` / `server` / `https` | HTTP/HTTPS 服务端、统一 JSON 应答；手册见 [http/README.md](http/README.md) |
+| 上层 `runtime/network/` | `gb.runtime.network` | `util` / `rpc` / `network_manager` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
+| 上层 `runtime/router/` | `gb.runtime.router` | `lock_free_table` / `route_table` / `router` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话 |
+| 上层 `runtime/http/` | `gb.runtime.http` | `await` / `client` / `lua_bridge` | `Client<HTTP>`/`Client<HTTPS>` 客户端、HTTP 协程等待器（`await`）与 Lua 路由桥 |
+
+每个模块独占一个目录：主接口 `<模块名>.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `.cpp` 扁平放置；
+外部统一 `import <主模块>;`，分片之间用 `import :<分片>;`（仅模块内部可见）。
 
 **边界**：本层只放通用的收发与路由机制。业务领域的数据契约按载体归位，
 例如 Redis 上的 `<cluster>:slices` 片归属契约与快照在 [middleware/etcd](../middleware/README.md)，
-scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `cpp_services/server/scene_server/slice_worker_table.*`，
+scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `cpp_services/server/scene_core/scene_core-slice_worker.cpp`，
 都不放进 `network/router/`。
 
 ## 一条消息怎么走
@@ -48,7 +52,7 @@ inline constexpr int64_t MESSAGE_MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // meta + 
 `ReadMeta(input, meta, meta_size)` 只接受固定长度（`#pragma pack(1)`）：
 `kMetaWireSize = sizeof(Meta) = 30`（`MsgMode(1) + user_unique_id(8) + type(4) + compress_type(1) + method(8) + sequence(8)`）。
 TCP/KCP 帧与 NATS 载荷前缀都是这 30 字节，长度单一；trace 不走 Meta，NATS 侧走消息头
-`X-Trace-Id`，TCP/KCP 帧不传播帧内 trace（见 [可观测模块](../observability/README.md)）。
+`X-Trace-Id`，TCP/KCP 帧不传播帧内 trace（见 [可观测模块](../base/observability/README.md)）。
 
 **约定**：传输层允许 `meta_size = 0` 的纯数据帧，但这类帧进不了业务分发（`ReadMeta` 失败 → 断链）；
 任何校验失败都必须断开连接，不能继续解析后面的字节，避免畸形包拖死进程。
@@ -77,9 +81,9 @@ TCP/KCP 帧与 NATS 载荷前缀都是这 30 字节，长度单一；trace 不�
 ## 连接与优雅关闭
 
 - 连接指标：`gb_connections_total/current`、`gb_messages_received_total`、`gb_messages_bytes_received_total`、
-  `gb_messages_sent_total`、`gb_messages_bytes_sent_total`、`gb_messages_send_failed_total`，清单见 [可观测模块](../observability/README.md)。
+  `gb_messages_sent_total`、`gb_messages_bytes_sent_total`、`gb_messages_send_failed_total`，清单见 [可观测模块](../base/observability/README.md)。
 - 关闭分 4 阶段（`cpp_services/base/ctrl/shutdown.*` + `App::Stop`）：置停止标志 → 停网络（watcher/就绪/admin/业务 Server/中间件）→ 排空 Worker 任务 → 逆序清理。
-  细节见 [ctrl 手册](../ctrl/README.md)。
+  细节见 [ctrl 手册](../base/ctrl/README.md)。
 - `App::Init()` 失败时也会先逆序清理再返回，`main` 打印错误并以退出码 1 结束，不再出现退出阶段段错误。
 
 ## 想改这里时看哪些测试
@@ -92,4 +96,4 @@ TCP/KCP 帧与 NATS 载荷前缀都是这 30 字节，长度单一；trace 不�
 | 连接与收发指标 | `metrics_test.cpp`、`metrics_instrumentation_test.cpp` |
 | 吞吐性能 | `tests/microbench/`、`tests/macrobench/echo_bench.cpp` |
 
-跑法和基线见 [测试手册](../../../tests/README.md)；指标定义见 [observability](../observability/README.md)。
+跑法和基线见 [测试手册](../../tests/README.md)；指标定义见 [observability](../base/observability/README.md)。

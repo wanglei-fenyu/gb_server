@@ -70,10 +70,10 @@ Binaries produced: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gate
 
 ```
 tests/common/test_main.cpp    ← unified test entrypoint (Catch2 v3)
-cpp_services/server/db_server/main.cpp     ← db server (DbServer extends ServerApp, HTTP auth API)
-cpp_services/server/game_server/main.cpp   ← game server (GameApp extends ServerApp)
-cpp_services/server/gateway_server/main.cpp← gateway server (GatewayApp extends ServerApp)
-cpp_services/server/scene_server/main.cpp  ← scene server (SceneApp extends ServerApp)
+cpp_services/server/db_app/main.cpp     ← db server (DbServer extends ServerApp, HTTP auth API)
+cpp_services/server/game_app/main.cpp   ← game server (GameApp extends ServerApp)
+cpp_services/server/gateway_app/main.cpp← gateway server (GatewayApp extends ServerApp)
+cpp_services/server/scene_app/main.cpp  ← scene server (SceneApp extends ServerApp)
   └─ App (cpp_services/runtime/app/)            ← frame loop, lifecycle hooks, graceful shutdown
        ├─ ServerApp (cpp_services/runtime/app/server_app.h)  ← base for game server processes
        │    ├─ CLI parsing (-t <type> -r <resource> via cxxopts)
@@ -119,12 +119,12 @@ int main(int argc, char* argv[]) {
 ### App type hierarchy
 
 ```
-App (cpp_services/runtime/app/app.h)
- └─ ServerApp (cpp_services/runtime/app/server_app.h) — base for game servers
-      ├─ GameApp    (cpp_services/server/game_server/) — game server
-      ├─ SceneApp   (cpp_services/server/scene_server/) — scene server
-      ├─ GatewayApp (cpp_services/server/gateway_server/) — gateway server
-      └─ DbServer   (cpp_services/server/db_server/) — db server, includes HttpServer
+App (cpp_services/runtime/app/runtime_app-app.cppm)
+ └─ ServerApp (cpp_services/runtime/app/runtime_app-server_app.cppm) — base for game servers
+      ├─ GameApp    (cpp_services/server/game_app/) — game server
+      ├─ SceneApp   (cpp_services/server/scene_app/) — scene server
+      ├─ GatewayApp (cpp_services/server/gateway_app/) — gateway server
+      └─ DbServer   (cpp_services/server/db_app/) — db server, includes HttpServer
 ```
 
 **ServerApp** handles CLI parsing (`-t <type_value> -r <res_path>` plus optional `-i <instance>` / `-e <env>` / `-g <group>` / `-w <weight>`), reads `worker.<service>` from `resource/config/config.yml` (1..64, default 1), creates that many Normal Workers via `CreateWorkerLogic(shard_index, shard_count)` (default `DefaultWorkerLogic`), registers each with the Router, then in `OnStartup()` runs each worker's `OnStartup()` on its own thread via `Worker::InvokeSync` (this is where per-worker TCP/NATS handlers register into their slot). It starts a TCP `gb::Server` on the IP/port from `config.yml` (service_types + instances, looked up by `APP_TYPE` and instance id), and offers `OnServerInit()` for the subclass hook. It also registers the service name via `gb::lua_reload::SetServiceName()`, so the Normal Worker Lua entry defaults to `server/<service>/main.lua`. The Main Worker (worker=0) loads `lua.main_entry` (default `common/main_worker.lua`, shared by all C++ services, externally overridable in `config.yml`); `Worker::ResolveEntry()` picks `main_entry` for MAIN workers and `entry` for NORMAL workers in both init and hot reload.
@@ -155,7 +155,7 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 - Graceful shutdown is 4 phases: stop IO → drain pending tasks → complete timer frame → cleanup.
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `resource/config/.env` holds secrets (IP, passwords, token, URLs), `resource/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <resource>` CLI; no OS-specific IP or win/linux tags.
-- Grouping / weights (no `groups:` section in config.yml): game / gateway take `-g <1..100>` (default 1) and write etcd group keys `/<cluster>/groups/<group>/<name>/<instance>`; only game takes `-w <1..100>` (default 1), stored as `weight` (10th field) in `ServiceInstance` JSON; scene and Go services always register group=-1 and no group key. db's `DynamicGroupRing` (`cpp_services/server/db_server/group_ring.*`) aggregates online game `weight` per group from etcd in real time and rebuilds `PlayerPicker` (group ring nodes = `group_weight * virtual_nodes`, compressed above `kMaxRingNodes=65536`); `route.pick` and `EtcdGatewayDirectory` both pick the group via this ring (`Sync` before pick). `tools/quick_start.py` / `gen_deploy.py` turn LAYOUT groups / `--group` / `--weight` / plans into per-instance `-g` / `-w`; grouping changes only restart the affected instance itself (etcd discovery is live).
+- Grouping / weights (no `groups:` section in config.yml): game / gateway take `-g <1..100>` (default 1) and write etcd group keys `/<cluster>/groups/<group>/<name>/<instance>`; only game takes `-w <1..100>` (default 1), stored as `weight` (10th field) in `ServiceInstance` JSON; scene and Go services always register group=-1 and no group key. db's `DynamicGroupRing` (`cpp_services/server/db_core/db_core-group_ring.cppm`) aggregates online game `weight` per group from etcd in real time and rebuilds `PlayerPicker` (group ring nodes = `group_weight * virtual_nodes`, compressed above `kMaxRingNodes=65536`); `route.pick` and `EtcdGatewayDirectory` both pick the group via this ring (`Sync` before pick). `tools/quick_start.py` / `gen_deploy.py` turn LAYOUT groups / `--group` / `--weight` / plans into per-instance `-g` / `-w`; grouping changes only restart the affected instance itself (etcd discovery is live).
 - Go services: single `go_services/go.mod` — `internal/common` (appconst/config/protocol/natsclient/httpapi/logging/metrics/etcdclient/module/lifecycle) + `internal/modules/<name>` + `cmd/<name>/main.go` thin entry; generated protobuf code lives in `go_services/protobuf/` (from `resource/proto/*.proto` via `resource/proto/proto_go.sh|.bat`). Common layer provides zap+lumberjack logging, `gb_go_*` Prometheus metrics with `/metrics` and `/admin/log/level` (Bearer `admin.token`), and optional etcd clientv3 service registration injected via `module.Deps`. Add a service by registering its APP_TYPE and adding one module + thin entry; common code needs no changes.
 - Login (`APP_LOGIN=5`) is a Go HTTP service (`/api/register`, `/api/login` on `go_http` 18500). It validates the JSON body, then talks to `db_server` and `game_server` over NATS: register → db `db.req` (`MT_Auth_Register`); login → db `db.req` (`MT_Auth_Login`) → `route.pick` (consistent-hash group pick) → `game.<group>.<instance>.player.login` on the chosen game, which records the player, picks a gateway in the same group, writes the Redis roster, and returns the gateway TCP address plus session token to the client. The legacy `GB_LOGIN_DB_HTTP_ADDR` config key is kept for compatibility only; login no longer calls db over HTTP.
 
@@ -291,11 +291,11 @@ common/
 tests/                — unified test suite (single gb_tests binary, Catch2 v3)
   common/, unit/, microbench/, macrobench/, lua/
 
-server/               — dedicated C++ game server processes
-  db_server/          — DbServer extends ServerApp, includes HttpServer (auth API)
-  game_server/        — GameApp extends ServerApp
-  gateway_server/     — GatewayApp extends ServerApp
-  scene_server/       — SceneApp extends ServerApp
+server/               — dedicated C++ game server processes（每服务 core/app 两个模块各占一目录）
+  db_core/  db_app/    — DbServer extends ServerApp, includes HttpServer (auth API)
+  game_core/  game_app/  — GameApp extends ServerApp
+  gateway_core/  gateway_app/ — GatewayApp extends ServerApp
+  scene_core/  scene_app/ — SceneApp extends ServerApp
 
 tools/
   luasocket/          — vendored LuaSocket (separate CMake project)

@@ -5,17 +5,19 @@
 
 ## 目录里有什么
 
-模块 `gb.runtime.worker` 按主题拆为同目录**模块分片**（`export module gb.runtime.worker : <name>;`），
-主接口 `worker.cppm` 只做聚合 re-export；外部统一 `import gb.runtime.worker;`，不直接 `import :分片`。
+模块 `gb.runtime.worker` 独占本目录，文件扁平放置：主接口 `worker.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `<模块名>[-<分片>].cpp`。
+分片只在本模块内使用（`export module <主模块> : <分片>;`，模块内 `import :<分片>;`），外部统一 `import <主模块>;`，不直接引用分片。
 
-| 文件（分片） | 作用 |
-|---|---|
-| `worker.cppm`（主接口） | 聚合导出全部分片与外部依赖模块 |
-| `worker_core.cppm`（`:core`） | `IWorkerLogic`、`ServiceWorkerType`、`Worker`、`WorkerManager`、`WorkerExecutor`、`GbAsyncExecutor`、Lua 绑定与恢复钩子 |
-| `worker_sharding.cppm`（`:sharding`） | 多逻辑 Worker 分片约定：`ShardIndexOf` / `ShardWorkerIndex` / `ShardSet<T>` 与槽位上限 `kMaxShardWorkers=64` |
-| `worker_thread_pool.cppm`（`:thread_pool`） | 按服务（`thread_pool.<服务名>`）配置启停的抢占式线程池 `ThreadPool`、调度器 `ThreadPoolScheduler` 与协程 Awaiter；指标埋点在 `base/observability/metric_thread_pool` |
-| `worker_lua_reload.cppm`（`:lua_reload`） | `gb::lua_reload`：脚本扫描、预检、逐 Worker 切换与回滚 |
-| `worker.cpp` / `worker_manager.cpp` / `lua_reload.cpp` | 实现单元（`module gb.runtime.worker;`，隐式可见主接口导出的全部分片） |
+| 文件 | 分片 | 作用 |
+|---|---|---|
+| `worker.cppm`（主接口） | — | Worker / 线程池 / Lua 热重载 聚合模块 |
+| `worker-core.cppm` | `:core` | Worker / WorkerManager / WorkerExecutor |
+| `worker-lua_reload.cppm` | `:lua_reload` | Lua 热重载（gb::lua_reload） |
+| `worker-sharding.cppm` | `:sharding` | 多逻辑 Worker 分片约定 |
+| `worker-thread_pool.cppm` | `:thread_pool` | 抢占式线程池与调度器 |
+| `worker-core-manager.cpp` | — | 实现单元（`module gb.runtime.worker;`） |
+| `worker-core.cpp` | — | 实现单元（`module gb.runtime.worker;`） |
+| `worker-lua_reload.cpp` | — | 实现单元（`module gb.runtime.worker;`） |
 
 ## 数据怎么流动
 
@@ -37,7 +39,7 @@ IO 线程收到消息
 
 - 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
-- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/middleware/nats/nats_shard_dispatch.h`。
+- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/middleware/nats/nats-dispatch.cppm`。
 - 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
 
 ## 抢占式线程池（可选）
@@ -73,7 +75,7 @@ IO 线程收到消息
 | `retired_scripts_` | 退役旧状态保留最近 8 个，避免在途异步回调访问已销毁的 `lua_State` |
 | `SetupScript()` | 统一初始化路径：沙箱/完整库两套 + C++ 绑定 + 执行入口脚本内容；调试器按 `debug/start_debug.lua` 加载 |
 
-完整热重载机制见 [Lua 与热重载](../script/README.md)。
+完整热重载机制见 [Lua 与热重载](../../script/README.md)。
 
 ## 背压（队列满了怎么办）
 
@@ -83,7 +85,7 @@ IO 线程收到消息
 - 指标：`gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`、`gb_worker_pending_rpcs{worker}`、
   `gb_backpressure_paused_sessions`；另有每 1s 窗口汇总的线程运行指标 `gb_worker_cpu_percent{worker}`（0~100）、
   `gb_worker_tasks_per_second{worker}`、`gb_worker_frame_avg_ms{worker}`、`gb_worker_frame_max_ms{worker}`。
-  详见 [网络模块](../network/README.md) 与 [可观测模块](../observability/README.md)。
+  详见 [网络模块](../../net/README.md) 与 [可观测模块](../../base/observability/README.md)。
 
 ## 关闭时的规矩
 

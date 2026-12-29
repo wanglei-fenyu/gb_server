@@ -1,0 +1,91 @@
+// ============================================================================
+// gb.server.scene.app : handlers — SceneHandlers 场景消息处理器
+// ============================================================================
+module;
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+class SceneClientMessage;
+
+export module gb.server.scene.app : handlers;
+import gb.base.metrics;
+import gb.net.io;
+import gb.runtime.app;
+import gb.runtime.worker;
+import gb.server.scene.core;
+export {
+// ============================================================================
+// server/scene_server/scene_handlers.h — scene 消息适配层
+//
+// 路由规则（客户端 KCP 直连 scene，gate 与 scene 之间只有 NATS 离线广播）：
+//   - 客户端直连后第一次进入场景片会携带 slice_id；此时玩家尚未绑定，
+//     Router(Stateful) 通过 AllowUnboundTypes 让 scene_client_msg 按 uid hash
+//     兜底落到任意 Worker；处理器用 SliceWorkerTable 查「片 ID → Worker」全局映射表
+//     （首次由 SliceWorkerTable::Pick 确定性登记，之后一律查表），不是自己的就转到
+//     Owner Worker 执行。
+//   - Owner Worker 把玩家加入本地片（搬家）后，向主线程提交
+//       SubmitBindSingle(player_id, owner_worker, on_applied)
+//     注册到实体路由表；绑定生效（快照发布）后再回 enter ack，避免 ack 先于绑定
+//     导致后续消息被丢。
+//   - 之后该玩家的所有消息都由 Router 的实体路由表直接打到片的 Owner Worker；
+//     片内动作只在本 Worker 内广播给同片玩家，无锁、无跨进程。
+//   - 离开场景 / 玩家离线时提交 SubmitUnbind，删除实体路由表项后回 ack / 结束。
+//   - gate 检测到玩家断线后通过 NATS 组广播（scene.<group>.broadcast.player.offline；
+//     scene 未分组时订阅通配 scene.*.broadcast.player.offline）发来 PlayerOfflineNotify：
+//     分片订阅按 player_id 投到某个 Worker，再按实体路由表转发到玩家绑定的场景 Owner
+//     Worker；只有实际托管该玩家的分片会移出玩家并解绑，不在任何场景的分片直接忽略。
+//   - 跨实例切图走 NATS 定向通道 scene.switch.<实例号>（不带队列组）：
+//     发布方点名哪台 scene 实例就只有哪台收到，帧格式复用 SceneClientMessage，
+//     op=enter 迁入指定片 / op=leave 移出当前片并解绑，回包统一 SceneReply。
+//     一次跨实例切图 = 给旧实例发 leave + 给新实例发 enter 两条定向消息。
+//   - 玩家场景位置：进入/切图成功后经 db（db.req scene.presence.bind）覆盖写
+//     <cluster>:player_scene:<player_id>；离开/离线发 scene.presence.unbind（按 scene_instance +
+//     slice_id 条件删，旧场景延迟到达的清理不会误删新位置）。
+// ============================================================================
+
+
+
+namespace gb::scene
+{
+
+class SceneHandlers
+{
+public:
+    SceneHandlers(std::shared_ptr<SceneShard> shard,
+                  const gb::ShardSet<SceneShard>* shards,
+                  size_t shard_index,
+                  size_t shard_count,
+                  int group = 0,
+                  int scene_instance = 0,
+                  std::string kcp_addr = {});
+
+    /// 在所属逻辑 Worker 的 OnStartup 中调用（早于 NetworkManager::Freeze）。
+    void Register();
+
+private:
+    void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
+                         const SceneClientMessage& msg);
+    void OnEnter(const gb::Meta& meta, const gb::SessionPtr& session,
+                 const SceneClientMessage& msg);
+    void OnLeave(const gb::Meta& meta, const gb::SessionPtr& session,
+                 const SceneClientMessage& msg);
+    void OnAction(const gb::Meta& meta, const gb::SessionPtr& session,
+                  const SceneClientMessage& msg);
+    void OnPlayerOffline(const gb::Meta& meta, const std::vector<uint8_t>& data);
+    void OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                       const std::string& reply_to);
+
+    std::shared_ptr<SceneShard>    shard_;
+    const gb::ShardSet<SceneShard>* shards_{nullptr};
+    size_t                         shard_index_{0};
+    size_t                         shard_count_{1};
+    int                            group_{0};
+    /// 本实例号与 KCP 直连地址：进/切场景成功后随 player_scene 写入 db（scene.get 查得到）
+    int                            scene_instance_{0};
+    std::string                    kcp_addr_;
+    gb::metrics::SceneMetrics      metrics_;
+};
+
+} // namespace gb::scene
+} // export
