@@ -69,11 +69,19 @@ public:
                    const gb::SessionPtr& session, int64_t now_ms);
 
     /// 离开当前场景；返回是否确实在场景中。
-    bool Leave(uint64_t player_id, uint64_t* left_scene_id = nullptr);
+    /// removed_session 输出离开前持有的直连会话（可为空；由调用方异步关闭）。
+    bool Leave(uint64_t player_id, uint64_t* left_scene_id = nullptr,
+               gb::SessionPtr* removed_session = nullptr);
 
     /// 强制移出玩家（gate 检测到断线时用）：移出当前场景并回收空场景；
-    /// 返回玩家之前是否在场景中。
-    bool EvictPlayer(uint64_t player_id, uint64_t* removed_scene_id = nullptr);
+    /// 返回玩家之前是否在场景中。removed_session 输出被移出玩家的直连会话
+    /// （可为空；由调用方异步关闭，断线后不再保留 KCP 会话）。
+    bool EvictPlayer(uint64_t player_id, uint64_t* removed_scene_id = nullptr,
+                     gb::SessionPtr* removed_session = nullptr);
+
+    /// 按直连会话反查当前托管该会话的玩家（会话断开/关闭时清理用）。
+    /// 找不到返回 0。
+    uint64_t FindPlayerBySession(const gb::Session* session) const;
 
     uint64_t SceneOf(uint64_t player_id) const;
     bool     InScene(uint64_t player_id, uint64_t scene_id) const;
@@ -99,7 +107,8 @@ public:
     void Clear();
 
 private:
-    bool RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_scene_id);
+    bool RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_scene_id,
+                                      gb::SessionPtr* old_session = nullptr);
 
     size_t shard_index_{0};
     size_t shard_count_{1};

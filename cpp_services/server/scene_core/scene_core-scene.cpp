@@ -24,7 +24,8 @@ bool SceneShard::OwnsWorker(uint32_t worker_index) const
     return worker_index != 0 && worker_index == shard_index_ + 1;
 }
 
-bool SceneShard::RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_scene_id)
+bool SceneShard::RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_scene_id,
+                                               gb::SessionPtr* old_session)
 {
     auto pit = player_scene_.find(player_id);
     if (pit == player_scene_.end())
@@ -35,7 +36,15 @@ bool SceneShard::RemovePlayerFromCurrentScene(uint64_t player_id, uint64_t* old_
         *old_scene_id = scene_id;
     auto sit = scenes_.find(scene_id);
     if (sit != scenes_.end())
+    {
+        if (old_session)
+        {
+            auto player_it = sit->second.players.find(player_id);
+            if (player_it != sit->second.players.end())
+                *old_session = player_it->second.session;
+        }
         sit->second.players.erase(player_id);
+    }
     return true;
 }
 
@@ -67,21 +76,39 @@ uint64_t SceneShard::Enter(uint64_t player_id, uint64_t scene_id,
     return previous;
 }
 
-bool SceneShard::Leave(uint64_t player_id, uint64_t* left_scene_id)
+bool SceneShard::Leave(uint64_t player_id, uint64_t* left_scene_id,
+                       gb::SessionPtr* removed_session)
 {
-    return RemovePlayerFromCurrentScene(player_id, left_scene_id);
+    return RemovePlayerFromCurrentScene(player_id, left_scene_id, removed_session);
 }
 
-bool SceneShard::EvictPlayer(uint64_t player_id, uint64_t* removed_scene_id)
+bool SceneShard::EvictPlayer(uint64_t player_id, uint64_t* removed_scene_id,
+                             gb::SessionPtr* removed_session)
 {
     uint64_t scene_id = 0;
-    if (!RemovePlayerFromCurrentScene(player_id, &scene_id))
+    if (!RemovePlayerFromCurrentScene(player_id, &scene_id, removed_session))
         return false;
     if (removed_scene_id)
         *removed_scene_id = scene_id;
     if (scene_id != 0)
         DestroySceneIfEmpty(scene_id);
     return true;
+}
+
+uint64_t SceneShard::FindPlayerBySession(const gb::Session* session) const
+{
+    if (!session)
+        return 0;
+    for (const auto& [scene_id, scene] : scenes_)
+    {
+        (void)scene_id;
+        for (const auto& [player_id, player] : scene.players)
+        {
+            if (player.session.get() == session)
+                return player_id;
+        }
+    }
+    return 0;
 }
 
 uint64_t SceneShard::SceneOf(uint64_t player_id) const

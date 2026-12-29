@@ -163,10 +163,10 @@ void KcpListener::OnReceive(const Error_code& ec,
             auto it = _kcp_map.find(conv);
             if (it != _kcp_map.end())
             {
-                session = it->second;
+                session = it->second.lock();
                 if (!session || session->is_closed())
                 {
-                    // 连接已关闭:清除表项并按新连接处理
+                    // 会话已释放/已关闭:清除表项并按新连接处理
                     _kcp_map.erase(it);
                     session.reset();
                 }

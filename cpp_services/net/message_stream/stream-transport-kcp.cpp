@@ -113,15 +113,18 @@ void KcpTransport::close()
 {
     if (_closed)
         return;
-    _closed = true;
 
     _update_timer.cancel();
 
     if (_kcp)
     {
+        // 关闭前把已在 KCP 发送队列里的数据（如 leave ack）同步 flush 出去：
+        // 正常发送要等 10ms update timer，若先释放 kcp 会把最后一包直接丢掉。
+        ikcp_flush(_kcp);
         ikcp_release(_kcp);
         _kcp = nullptr;
     }
+    _closed = true;
     // 共享 udp socket 不关闭(其他 KCP 连接可能复用),由引用计数释放
 }
 

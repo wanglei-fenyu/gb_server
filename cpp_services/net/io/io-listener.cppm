@@ -104,7 +104,8 @@ namespace gb
  *   - 客户端 KcpTransport 用随机 conv 发首个 KCP 包(SYN 段含 conv)
  *   - 本监听器收到未知 conv → 创建新 Session(KcpTransport 复用共享 socket)
  *     → post 到该 Session 的 io_context 完成 Setup + 回调,再投递首包
- *   - conv 即会话 key;连接关闭后残留表项由下次同 conv 收包时懒清理
+ *   - conv 即会话 key;会话关闭后表项持弱引用,对象释放后下次收包或
+ *     lock 失败时懒清理(不阻止已关闭会话回收,也不占连接对象生命周期)
  *
  * 线程模型:_kcp_map 只在监听器 io_context 线程读写(无锁);
  * Setup/HandleInput 一律 post 到各 Session 自己的 io_context,避免与 update timer 竞争
@@ -140,7 +141,7 @@ private:
     Endpoint _endpoint;
     std::shared_ptr<Asio::ip::udp::socket> _socket;
     Asio::ip::udp::endpoint _sender_endpoint;
-    std::unordered_map<uint32_t, SessionPtr> _kcp_map;
+    std::unordered_map<uint32_t, std::weak_ptr<Session>> _kcp_map;
     std::mutex _kcp_map_mutex;
 
     callback_t _create_callback;

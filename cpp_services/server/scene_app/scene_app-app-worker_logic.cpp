@@ -29,6 +29,9 @@ int SceneWorkerLogic::OnStartup()
     handlers_ = std::make_shared<gb::scene::SceneHandlers>(
         shard_, deps_.shards, deps_.shard_index, deps_.shard_count, deps_.group,
         deps_.instance, deps_.kcp_addr);
+    // 登记到 App 的「分片下标 → handlers」表：会话关闭回调（IO 线程）按它投递清理。
+    if (deps_.handlers_by_shard && deps_.shard_index < deps_.handlers_by_shard->size())
+        (*deps_.handlers_by_shard)[deps_.shard_index] = handlers_;
     // 注册处理器必须在 NetworkManager::Freeze() 之前（App::Run 保证该顺序）。
     handlers_->Register();
 

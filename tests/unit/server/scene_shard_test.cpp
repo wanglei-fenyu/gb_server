@@ -60,6 +60,7 @@
 #include <vector>
 #include <cstdint>
 
+import gb.net.base;
 import gb.server.scene.core;
 import gb.test.common;
 
@@ -76,6 +77,17 @@ import gb.test.common;
 
 
 using gb::scene::SceneShard;
+
+namespace
+{
+/// 单测用轻量会话句柄：只构造 asio 对象，不启动 IO、不连接。
+gb::SessionPtr MakeSceneSession()
+{
+    static gb::IoService ios;
+    static gb::Endpoint  ep;
+    return std::make_shared<gb::Session>(gb::NET_TYPE::NT_SERVER, ios, ep);
+}
+} // namespace
 
 TEST_CASE("scene_shard: 运行期按查表得到的 Worker 下标判断线程归属", "[unit][scene][sharding]")
 {
@@ -199,4 +211,41 @@ TEST_CASE("scene_shard: EvictPlayer 断线强制移出并回收空场景", "[uni
 
     // 重复移出幂等失败
     CHECK_FALSE(shard0.EvictPlayer(2002));
+}
+
+TEST_CASE("scene_shard: 离开/移出返回直连会话，并支持按会话反查玩家", "[unit][scene]")
+{
+    SceneShard shard0(0, 2);
+    auto session_a = MakeSceneSession();
+    auto session_b = MakeSceneSession();
+
+    shard0.Enter(3001, 200, session_a, 1000);
+    shard0.Enter(3002, 200, session_b, 1000);
+    CHECK(shard0.FindPlayerBySession(session_a.get()) == 3001);
+    CHECK(shard0.FindPlayerBySession(session_b.get()) == 3002);
+    CHECK(shard0.FindPlayerBySession(nullptr) == 0);
+
+    // 刷新会话后反查跟随最新会话
+    auto session_a2 = MakeSceneSession();
+    CHECK(shard0.SetSession(3001, session_a2));
+    CHECK(shard0.FindPlayerBySession(session_a.get()) == 0);
+    CHECK(shard0.FindPlayerBySession(session_a2.get()) == 3001);
+
+    // 离开返回旧场景 + 被移除会话，之后反查不到
+    uint64_t left_scene = 0;
+    gb::SessionPtr removed;
+    CHECK(shard0.Leave(3001, &left_scene, &removed));
+    CHECK(left_scene == 200);
+    CHECK(removed == session_a2);
+    CHECK(shard0.FindPlayerBySession(session_a2.get()) == 0);
+    CHECK(shard0.SceneCount() == 1); // 3002 仍在
+
+    // 强制移出同样返回会话，并在最后一人离开时回收空场景
+    gb::SessionPtr evicted;
+    uint64_t removed_scene = 0;
+    CHECK(shard0.EvictPlayer(3002, &removed_scene, &evicted));
+    CHECK(removed_scene == 200);
+    CHECK(evicted == session_b);
+    CHECK(shard0.FindPlayerBySession(session_b.get()) == 0);
+    CHECK(shard0.SceneCount() == 0);
 }

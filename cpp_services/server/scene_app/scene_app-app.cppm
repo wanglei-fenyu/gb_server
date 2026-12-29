@@ -5,6 +5,7 @@ module;
 #include <utility>
 #include <memory>
 #include <string>
+#include <vector>
 class SceneClientMessage;
 
 export module gb.server.scene.app : app;
@@ -37,6 +38,9 @@ public:
         /// 本实例号与 KCP 直连地址：随 player_scene 写进 Redis，供 scene.get 查询
         int                                        instance{0};
         std::string                                kcp_addr;
+        /// App 持有的「分片下标 → SceneHandlers」表（OnSessionClosed 跨线程投递用），
+        /// OnStartup 建好 handlers_ 后登记，线程未启动前由主线程预分配。
+        std::vector<std::shared_ptr<gb::scene::SceneHandlers>>* handlers_by_shard{nullptr};
     };
 
     explicit SceneWorkerLogic(Deps deps) : deps_(std::move(deps)) {}
@@ -68,8 +72,13 @@ protected:
     int OnServerInit() override;
     std::shared_ptr<gb::IWorkerLogic> CreateWorkerLogic(size_t shard_index,
                                                        size_t shard_count) override;
+    /// 直连会话关闭（IO 线程）：按 shards 逐个 Post 到对应 Worker，由负责该会话的
+    /// 分片检查是否仍托管该玩家并退出场景片（kcpserver/tcp 都会走这里）。
+    void OnSessionClosed(const gb::SessionPtr& session) override;
 
 private:
     gb::ShardSet<gb::scene::SceneShard> shards_;
+    /// 分片下标 → 该分片的 SceneHandlers；仅在 Worker 启动阶段写入，运行期只读。
+    std::vector<std::shared_ptr<gb::scene::SceneHandlers>> handlers_by_shard_;
 };
 } // export

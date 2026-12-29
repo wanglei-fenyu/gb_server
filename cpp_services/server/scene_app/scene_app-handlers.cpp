@@ -69,7 +69,18 @@ void SendSceneReply(const gb::SessionPtr& session,
     gb::NetworkManager::Instance()->Send(session, meta, reply);
 }
 
+/// 关闭直连会话统一投递回它自己的 io_context：会话/传输层不是线程安全的，
+/// 从 Worker 线程直接 close 会与 update timer / 收发链竞争。
+void CloseSessionAsync(const gb::SessionPtr& session)
+{
+    if (!session || session->is_closed())
+        return;
+    Asio::post(session->ioservice(), [session]() { session->ShutDown(); });
+}
+
 /// 把回包投回指定 Worker 线程执行（业务回包保持在线程归属内）。
+/// close_after_send 非空时，在该线程发完回包后再异步关闭该会话（离开场景片时用）：
+/// Send 先把数据排进 KCP 队列，随后投递的 ShutDown 会 flush 已排队段再释放会话。
 void PostReplyToWorker(size_t worker_index,
                        const gb::SessionPtr& session,
                        int32_t code,
@@ -78,15 +89,18 @@ void PostReplyToWorker(size_t worker_index,
                        uint64_t scene_id,
                        uint32_t op,
                        std::string payload,
-                       uint64_t sequence)
+                       uint64_t sequence,
+                       const gb::SessionPtr& close_after_send = nullptr)
 {
     auto worker = gb::WorkerManager::Instance()->GetWorker(worker_index);
     if (!worker)
         return;
     const bool posted = worker->Post(
         [session, code, message = std::move(message), player_id, scene_id, op,
-         payload = std::move(payload), sequence]() {
+         payload = std::move(payload), sequence, close_after_send]() {
             SendSceneReply(session, code, message, player_id, scene_id, op, payload, sequence);
+            if (close_after_send)
+                CloseSessionAsync(close_after_send);
         });
     if (!posted)
         gb::log::Warn(std::source_location::current(), "SceneHandlers: reply post failed worker={}", worker_index);
@@ -187,20 +201,22 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
     }
 
     uint64_t left_scene = 0;
-    shard->Leave(player_id, &left_scene);
+    gb::SessionPtr leaving_session;
+    shard->Leave(player_id, &left_scene, &leaving_session);
     if (left_scene != 0)
         shard->DestroySceneIfEmpty(left_scene);
 
     const uint32_t owner_worker = static_cast<uint32_t>(shard->ShardIndex() + 1);
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
         player_id,
-        [owner_worker, player_id, left_scene, session, sequence, scene_instance,
+        [owner_worker, player_id, left_scene, session, leaving_session, sequence, scene_instance,
          kcp_addr = kcp_addr]() {
             // 条件删除玩家场景位置：仅当记录的 scene_instance + slice_id 与本次一致才删
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
                                  player_id, left_scene, scene_instance, kcp_addr);
+            // 退出场景片同时销毁该玩家的直连会话（回包发出后再关，见 PostReplyToWorker）。
             PostReplyToWorker(owner_worker, session, 0, "left", player_id, left_scene,
-                              kSceneOpLeave, "", sequence);
+                              kSceneOpLeave, "", sequence, leaving_session);
         });
     metrics.OnLeave();
     gb::log::Info(std::source_location::current(), "SceneHandlers: player={} leave scene={} shard={}", player_id, left_scene,
@@ -252,7 +268,8 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
     if (!shard)
         return;
     uint64_t left_scene = 0;
-    if (!shard->EvictPlayer(player_id, &left_scene))
+    gb::SessionPtr offline_session;
+    if (!shard->EvictPlayer(player_id, &left_scene, &offline_session))
     {
         metrics.OnOfflineIgnored();
         gb::log::Debug(std::source_location::current(), "SceneHandlers: offline ignored player={} (not in scene) shard={}",
@@ -263,9 +280,11 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
     // 保留在 SliceWorkerTable 里，避免后续玩家进同一片时片在 Worker 间漂移。
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
         player_id,
-        [player_id, left_scene, scene_instance, kcp_addr]() {
+        [player_id, left_scene, scene_instance, kcp_addr, offline_session]() {
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
                                  player_id, left_scene, scene_instance, kcp_addr);
+            // 离线/断线同步销毁该玩家的场景直连会话，否则 KCP 无连接关闭语义会永久占着连接数。
+            CloseSessionAsync(offline_session);
         });
     metrics.OnOfflineRemoved();
     gb::log::Info(std::source_location::current(), "SceneHandlers: player={} offline removed slice={} shard={} reason={} "
@@ -381,18 +400,21 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
     }
 
     uint64_t left_scene = 0;
-    shard->Leave(player_id, &left_scene);
+    gb::SessionPtr leaving_session;
+    shard->Leave(player_id, &left_scene, &leaving_session);
     if (left_scene != 0)
         shard->DestroySceneIfEmpty(left_scene);
 
     gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
         player_id,
-        [req, reply_to, player_id, left_scene, sequence, scene_instance,
+        [req, reply_to, player_id, left_scene, leaving_session, sequence, scene_instance,
          kcp_addr = kcp_addr]() {
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
                                  player_id, left_scene, scene_instance, kcp_addr);
             ReplyScene(reply_to, req, 0, "left", player_id, left_scene,
                        kSceneOpLeave, sequence);
+            // 跨实例切图离开旧实例：旧实例的直连会话随迁出一起销毁。
+            CloseSessionAsync(leaving_session);
         });
     metrics.OnLeave();
     gb::log::Info(std::source_location::current(), "SceneHandlers: switch-leave player={} left_slice={} shard={} "
@@ -586,6 +608,18 @@ void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_
     if (!posted)
         IncDropped(metrics_, "switch_post_failed");
     metrics_.OnEnterForward();
+}
+
+void SceneHandlers::OnSceneSessionClosed(const gb::SessionPtr& session)
+{
+    if (!shard_ || !session)
+        return;
+    const uint64_t player_id = shard_->FindPlayerBySession(session.get());
+    if (player_id == 0)
+        return;
+    // 会话对象可能是被外部启动关闭（离线通知、离开场景）或异常断开：
+    // 只要玩家还挂在该会话上，就按离线路径退出场景片并解绑实体路由，避免残留。
+    EvictOfflineLocal(metrics_, shard_, player_id, "scene_session_closed", scene_instance_, kcp_addr_);
 }
 
 void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,

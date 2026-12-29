@@ -31,6 +31,11 @@ export {
 //   - 之后该玩家的所有消息都由 Router 的实体路由表直接打到片的 Owner Worker；
 //     片内动作只在本 Worker 内广播给同片玩家，无锁、无跨进程。
 //   - 离开场景 / 玩家离线时提交 SubmitUnbind，删除实体路由表项后回 ack / 结束。
+//     同时销毁该玩家的 KCP 直连会话：离开（含跨实例切图离开旧实例）在回包发出后
+//     异步关闭；玩家离线（gate 的离线通知）在退片时关闭。KCP 是 UDP，没有握手/关闭
+//     包语义，不主动关会话会一直占着连接数（gb_connections_current）和会话对象。
+//   - 反向清理：直连会话关闭（网络异常 / 服务端主动关 / 客户端断开）时，
+//     SceneApp::OnSessionClosed 投递到各分片 Worker，按会话反查玩家并走离线路径退片解绑。
 //   - gate 检测到玩家断线后通过 NATS 组广播（scene.<group>.broadcast.player.offline；
 //     scene 未分组时订阅通配 scene.*.broadcast.player.offline）发来 PlayerOfflineNotify：
 //     分片订阅按 player_id 投到某个 Worker，再按实体路由表转发到玩家绑定的场景 Owner
@@ -62,6 +67,10 @@ public:
 
     /// 在所属逻辑 Worker 的 OnStartup 中调用（早于 NetworkManager::Freeze）。
     void Register();
+
+    /// 直连会话关闭回调（由 SceneApp::OnSessionClosed 投递到本 Worker 线程）：
+    /// 若该会话仍托管着场景内玩家，则移出场景片并解绑实体路由/场景位置。
+    void OnSceneSessionClosed(const gb::SessionPtr& session);
 
 private:
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,

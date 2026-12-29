@@ -56,6 +56,9 @@ std::shared_ptr<gb::IWorkerLogic> SceneApp::CreateWorkerLogic(size_t shard_index
     // 离线通知退化为通配订阅（见 nats_subject.h）。
     deps.group       = -1;
     deps.instance    = gb::config::ConfigLoader::Instance()->InstanceId();
+    if (handlers_by_shard_.size() < shard_count)
+        handlers_by_shard_.resize(shard_count);
+    deps.handlers_by_shard = &handlers_by_shard_;
     std::pair<std::string, std::string> kcp_ep;
     std::string                         kcp_err;
     if (AppTypeMgr::Instance()->TryGetServerIpPort(
@@ -81,4 +84,26 @@ int SceneApp::OnServerInit()
     gb::log::Info(std::source_location::current(), "SceneApp: shards={} slice_worker_table=global (one worker may host multiple slices)",
              shard_count);
     return 0;
+}
+
+void SceneApp::OnSessionClosed(const gb::SessionPtr& session)
+{
+    if (!session || handlers_by_shard_.empty())
+        return;
+    // IO 线程回调：会话不持有玩家索引，逐片投递到对应 Worker 线程，
+    // 由各片按 session 反查自己是否托管该玩家（命中才退片，未命中直接返回）。
+    for (size_t shard = 0; shard < handlers_by_shard_.size(); ++shard)
+    {
+        auto handlers = handlers_by_shard_[shard];
+        if (!handlers)
+            continue;
+        auto worker = gb::WorkerManager::Instance()->GetWorker(shard + 1);
+        if (!worker)
+            continue;
+        const bool posted = worker->Post([handlers, session]() {
+            handlers->OnSceneSessionClosed(session);
+        });
+        if (!posted)
+            gb::log::Warn(std::source_location::current(), "SceneApp: post session-closed failed shard={}", shard);
+    }
 }
