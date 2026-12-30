@@ -76,6 +76,19 @@ const ClientSession* SessionTable::Find(uint64_t player_id) const
     return it == sessions_.end() ? nullptr : &it->second;
 }
 
+const ClientSession* SessionTable::FindBySession(const gb::SessionPtr& session) const
+{
+    if (!session)
+        return nullptr;
+    for (const auto& [id, s] : sessions_)
+    {
+        (void)id;
+        if (s.session == session)
+            return &s;
+    }
+    return nullptr;
+}
+
 bool SessionTable::Touch(uint64_t player_id, int64_t now_ms)
 {
     auto it = sessions_.find(player_id);
@@ -90,13 +103,24 @@ std::vector<ClientSession> SessionTable::TakeMissed(int64_t now_ms,
                                                     const HeartbeatPolicy& policy)
 {
     std::vector<ClientSession> kicked;
+    const int64_t              interval_ms = policy.IntervalMs();
+    if (interval_ms <= 0 || policy.miss <= 0)
+        return kicked;
+    const int64_t timeout_ms = interval_ms * policy.miss;
     for (auto& [id, s] : sessions_)
     {
         (void)id;
-        // 超过一个心跳间隔还没动静，记一次漏报；达到阈值即判定掉线。
-        if (now_ms - s.last_active_ms > policy.IntervalMs())
-            ++s.miss_count;
-        if (s.miss_count >= policy.miss)
+        const int64_t elapsed = now_ms - s.last_active_ms;
+        if (elapsed <= 0)
+        {
+            s.miss_count = 0;
+            continue;
+        }
+        // 按经过的完整心跳间隔数计算漏报次数，与 tick 频率无关：
+        // interval=10s、miss=3 表示距上次活跃 >= 30s 才判掉线。
+        const int missed = static_cast<int>(elapsed / interval_ms);
+        s.miss_count     = missed > policy.miss ? policy.miss : missed;
+        if (elapsed >= timeout_ms)
             kicked.push_back(s);
     }
     for (const auto& s : kicked)

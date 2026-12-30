@@ -300,6 +300,104 @@ void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb
         });
 }
 
+void AuthService::VerifySession(const std::string& token, uint64_t expected_player_id,
+                                VerifyCb cb)
+{
+    auto fail = [cb](AuthCode code) {
+        if (cb)
+            cb(VerifyResult{code, CodeName(code), 0, {}});
+    };
+    if (!gb::security::IsWellFormedSessionToken(token))
+    {
+        fail(AuthCode::InvalidSession);
+        return;
+    }
+    auto* conn = redis_ ? redis_->GetConnection() : nullptr;
+    if (!conn)
+    {
+        fail(AuthCode::InternalError);
+        return;
+    }
+    const std::string token_hash = gb::security::HashSessionToken(token);
+    if (token_hash.empty())
+    {
+        fail(AuthCode::InternalError);
+        return;
+    }
+    conn->AsyncGet(gb::config::ClusterScoped("session:" + token_hash),
+        [this, token_hash, expected_player_id, cb, fail](RedisError err, std::string username) {
+            if (err)
+            {
+                gb::log::Warn(std::source_location::current(), "AuthService: verify session lookup failed: {}", err.message);
+                fail(AuthCode::InternalError);
+                return;
+            }
+            if (username.empty())
+            {
+                fail(AuthCode::InvalidSession);
+                return;
+            }
+            auto* c2 = redis_ ? redis_->GetConnection() : nullptr;
+            if (!c2)
+            {
+                fail(AuthCode::InternalError);
+                return;
+            }
+            c2->AsyncGet(gb::config::ClusterScoped("session_user:" + username),
+                [this, username, token_hash, expected_player_id, cb, fail](RedisError err, std::string active_hash) {
+                    if (err)
+                    {
+                        gb::log::Warn(std::source_location::current(), "AuthService: verify active session lookup failed: {}", err.message);
+                        fail(AuthCode::InternalError);
+                        return;
+                    }
+                    // 顶号 / 登出 / 过期：只有当前有效会话哈希匹配才通过
+                    if (active_hash.empty() ||
+                        !gb::security::ConstantTimeEquals(active_hash, token_hash))
+                    {
+                        fail(AuthCode::InvalidSession);
+                        return;
+                    }
+                    if (!db_)
+                    {
+                        fail(AuthCode::InternalError);
+                        return;
+                    }
+                    std::vector<gb::DbValue> params{gb::DbValue(username)};
+                    db_->AsyncQuery("SELECT player_id FROM players WHERE username=$1",
+                        params,
+                        [cb, fail, username, expected_player_id](gb::DbResult result) {
+                            if (!result.is_ok())
+                            {
+                                gb::log::Warn(std::source_location::current(), "AuthService: verify player lookup failed: {}", result.error().message);
+                                fail(AuthCode::InternalError);
+                                return;
+                            }
+                            if (result.rows_count() == 0)
+                            {
+                                fail(AuthCode::InvalidSession);
+                                return;
+                            }
+                            gb::DbRow row = result.next();
+                            const uint64_t player_id =
+                                static_cast<uint64_t>(row["player_id"].as_int64());
+                            if (player_id == 0 ||
+                                (expected_player_id != 0 && player_id != expected_player_id))
+                            {
+                                fail(AuthCode::InvalidSession);
+                                return;
+                            }
+                            VerifyResult ok;
+                            ok.code      = AuthCode::Ok;
+                            ok.message   = CodeName(AuthCode::Ok);
+                            ok.player_id = player_id;
+                            ok.username  = username;
+                            if (cb) cb(ok);
+                        });
+                });
+        });
+}
+
 void AuthService::LoadPlayer(uint64_t player_id, const std::string& username, LoadCb cb)
 {
     std::vector<gb::DbValue> params{gb::DbValue(static_cast<int64_t>(player_id))};

@@ -21,10 +21,11 @@ import gb.base.log.net;
 namespace gb
 {
 
- BlockCompressionInputStream::BlockCompressionInputStream(ZeroCopyInputStream* sub_stream) 
+ BlockCompressionInputStream::BlockCompressionInputStream(ZeroCopyInputStream* sub_stream, size_t max_output_bytes) 
 	 : _output_buffer(NULL)
 	 , _output_buffer_size(0)
 	 , _output_buffer_capacity(0)
+	 , _max_output_bytes(max_output_bytes)
 	 , _sub_stream(NULL)
 	 , _backed_up_bytes(0)
 	 , _byte_count(0)
@@ -62,6 +63,11 @@ bool BlockCompressionInputStream::Next(const void** data, int* size)
         return false;
     }
 
+    // 解压炸弹防护：累计输出超限后停止产出
+    if (_max_output_bytes > 0 && _byte_count + _output_buffer_size > _max_output_bytes) {
+        delete[] tempbuffer;
+        return false;
+    }
     RawUncompress(tempbuffer, compressed_size);
     delete[] tempbuffer;
 

@@ -43,6 +43,8 @@ struct ClientSession
     gb::SessionPtr session;
     /// 最近一次收到客户端消息（含 ping）的时间戳，毫秒。
     int64_t       last_active_ms{0};
+    /// 该连接通过 db 校验的会话 token（首包校验通过后写入，后续消息须保持一致）。
+    std::string   token;
     /// 连续未收到 ping 的次数（客户端心跳漏报计数）。
     int           miss_count{0};
 };
@@ -60,7 +62,8 @@ struct HeartbeatPolicy
 class SessionTable
 {
 public:
-    /// 绑定会话；player_id 为 0 或 session 为空时拒绝。已有绑定会被覆盖（顶号）。
+    /// 绑定会话；player_id 为 0 或 session 为空时拒绝。已有绑定会被覆盖（顶号），
+    /// 调用方应在绑定后关闭旧会话（旧连接不再持有该玩家的绑定）。
     bool Bind(const ClientSession& s, std::string& err);
     bool Unbind(uint64_t player_id);
     bool UnbindBySession(const gb::SessionPtr& session);
@@ -71,6 +74,8 @@ public:
     bool TakeBySession(const gb::SessionPtr& session, ClientSession& out);
 
     const ClientSession* Find(uint64_t player_id) const;
+    /// 按连接反查绑定会话（mail/chat 等无 player_id 消息鉴权用；未绑定返回 nullptr）。
+    const ClientSession* FindBySession(const gb::SessionPtr& session) const;
     bool                 IsBound(uint64_t player_id) const { return Find(player_id) != nullptr; }
     std::size_t          Size() const { return sessions_.size(); }
     void                 Clear() { sessions_.clear(); }

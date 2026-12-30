@@ -38,6 +38,9 @@ struct GamePlayer
     int         group{0};
     int         game_instance{0};
     std::string gate_addr;
+    /// 登录签发并随 PlayerLoginReq 带来的会话 token：客户端经 gate 转发的每条消息都会
+    /// 携带 token，game 侧二次校验（与 gateway 独立），进入场景回包也下发同一 token。
+    std::string token;
 };
 
 class PlayerTable

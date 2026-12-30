@@ -282,6 +282,7 @@ func TestTypeConstantsMatchCatalog(t *testing.T) {
 		{"game_player_offline", TypeGamePlayerOffline},
 		{"scene_player_offline", TypeScenePlayerOffline},
 		{"scene_switch", TypeSceneSwitch},
+		{"session_verify", TypeSessionVerify},
 		{"game_client_msg", TypeGameClientMsg},
 		{"game_client_echo", TypeGameClientEcho},
 		{"game_enter_scene", TypeGameEnterScene},

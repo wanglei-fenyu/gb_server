@@ -30,6 +30,7 @@ enum class AuthCode
     InvalidCredentials= 3,
     InternalError     = 4,
     GatewayNotFound   = 5,
+    InvalidSession    = 6, ///< 会话 token 无效/过期/已被顶号
 };
 
 struct RegisterResult
@@ -47,6 +48,14 @@ struct LoginResult
     std::string token;
     std::string gateway;
     int64_t     expires_in{0};
+};
+
+struct VerifyResult
+{
+    AuthCode    code{AuthCode::InternalError};
+    std::string message;
+    uint64_t    player_id{0};
+    std::string username;
 };
 
 const char* CodeName(AuthCode code);

@@ -553,6 +553,8 @@ bool AdminServer::Start(const ops::AdminEndpointConfig& cfg,
     impl_->http.config.port             = cfg.port;
     impl_->http.config.thread_pool_size = 1;
     impl_->http.config.reuse_address    = true;
+    // admin 接口只有轻量 JSON（body 很小）：硬限制读缓冲，防超大请求打满内存
+    impl_->http.config.max_request_streambuf_size = 64 * 1024;
 
     try
     {

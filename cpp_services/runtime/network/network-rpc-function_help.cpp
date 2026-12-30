@@ -50,11 +50,15 @@ namespace gb
 		else
 		{
 			google::protobuf::io::ArrayInputStream         i(s.data() + meta_size, data_size);
-			std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(&i, (CompressType)(CompressType)meta.compress_type));
+			std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(&i, (CompressType)meta.compress_type));
+			if (!is)
+				return;
 			google::protobuf::io::CodedInputStream         c(is.get());
-			uint32_t                                       size;
-			c.ReadVarint32(&size);
-			c.ReadString(&out_s, size);
+			uint32_t                                       size = 0;
+			if (!c.ReadVarint32(&size) || size > gb::kMaxDecompressedBytes)
+				return;
+			if (!c.ReadString(&out_s, size))
+				out_s.clear();
 		}
 	}
 

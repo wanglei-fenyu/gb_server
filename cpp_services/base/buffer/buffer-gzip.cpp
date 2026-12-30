@@ -68,8 +68,8 @@ namespace gb {
 static const int kDefaultBufferSize = 65536;
 
 GzipInputStream::GzipInputStream(
-    ZeroCopyInputStream* sub_stream, Format format, int buffer_size)
-    : format_(format), sub_stream_(sub_stream), zerror_(Z_OK) {
+    ZeroCopyInputStream* sub_stream, Format format, int buffer_size, size_t max_output_bytes)
+    : format_(format), sub_stream_(sub_stream), zerror_(Z_OK), max_output_bytes_(max_output_bytes) {
   zcontext_.next_in = NULL;
   zcontext_.avail_in = 0;
   zcontext_.total_in = 0;
@@ -187,6 +187,12 @@ bool GzipInputStream::Next(const void** data, int* size) {
     }
   }
   zerror_ = Inflate(Z_NO_FLUSH);
+  if (max_output_bytes_ > 0 && static_cast<size_t>(ByteCount()) > max_output_bytes_) {
+    // 解压炸弹防护：输出超过上限直接按错误结束，上层解析失败丢弃消息
+    limit_exceeded_ = true;
+    zerror_ = Z_MEM_ERROR;
+    return false;
+  }
   if ((zerror_ == Z_STREAM_END) && (zcontext_.next_out == NULL)) {
     // 底层流的 Next 在 Inflate 内部返回了 false。
     return false;

@@ -58,6 +58,7 @@ const (
 	TypeScenePresenceGet   = 33
 	TypeScenePresenceBind  = 34
 	TypeScenePresenceUnbind = 35
+	TypeSessionVerify      = 36
 	TypeGameClientMsg      = 40001
 	TypeGameClientEcho     = 40002
 	TypeGameEnterScene     = 40003

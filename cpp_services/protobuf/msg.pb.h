@@ -168,6 +168,14 @@ class SceneReply;
 struct SceneReplyDefaultTypeInternal;
 extern SceneReplyDefaultTypeInternal _SceneReply_default_instance_;
 extern const ::google::protobuf::internal::ClassDataFull SceneReply_class_data_;
+class SessionVerifyReq;
+struct SessionVerifyReqDefaultTypeInternal;
+extern SessionVerifyReqDefaultTypeInternal _SessionVerifyReq_default_instance_;
+extern const ::google::protobuf::internal::ClassDataFull SessionVerifyReq_class_data_;
+class SessionVerifyResp;
+struct SessionVerifyRespDefaultTypeInternal;
+extern SessionVerifyRespDefaultTypeInternal _SessionVerifyResp_default_instance_;
+extern const ::google::protobuf::internal::ClassDataFull SessionVerifyResp_class_data_;
 class SliceResolveReq;
 struct SliceResolveReqDefaultTypeInternal;
 extern SliceResolveReqDefaultTypeInternal _SliceResolveReq_default_instance_;
@@ -477,7 +485,7 @@ class SliceResolveResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const SliceResolveResp*>(
         &_SliceResolveResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 12;
+  static constexpr int kIndexInFileMessages = 14;
   friend void swap(SliceResolveResp& a, SliceResolveResp& b) { a.Swap(&b); }
   inline void Swap(SliceResolveResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -737,7 +745,7 @@ class SliceResolveReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const SliceResolveReq*>(
         &_SliceResolveReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 11;
+  static constexpr int kIndexInFileMessages = 13;
   friend void swap(SliceResolveReq& a, SliceResolveReq& b) { a.Swap(&b); }
   inline void Swap(SliceResolveReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -913,6 +921,449 @@ class SliceResolveReq final : public ::google::protobuf::Message
 extern const ::google::protobuf::internal::ClassDataFull SliceResolveReq_class_data_;
 // -------------------------------------------------------------------
 
+class SessionVerifyResp final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:SessionVerifyResp) */ {
+ public:
+  inline SessionVerifyResp() : SessionVerifyResp(nullptr) {}
+  ~SessionVerifyResp() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(SessionVerifyResp* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(SessionVerifyResp));
+  }
+#endif
+
+  template <typename = void>
+  explicit PROTOBUF_CONSTEXPR SessionVerifyResp(::google::protobuf::internal::ConstantInitialized);
+
+  inline SessionVerifyResp(const SessionVerifyResp& from) : SessionVerifyResp(nullptr, from) {}
+  inline SessionVerifyResp(SessionVerifyResp&& from) noexcept
+      : SessionVerifyResp(nullptr, ::std::move(from)) {}
+  inline SessionVerifyResp& operator=(const SessionVerifyResp& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline SessionVerifyResp& operator=(SessionVerifyResp&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL mutable_unknown_fields()
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  static const SessionVerifyResp& default_instance() {
+    return *reinterpret_cast<const SessionVerifyResp*>(
+        &_SessionVerifyResp_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages = 8;
+  friend void swap(SessionVerifyResp& a, SessionVerifyResp& b) { a.Swap(&b); }
+  inline void Swap(SessionVerifyResp* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(SessionVerifyResp* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  SessionVerifyResp* PROTOBUF_NONNULL New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<SessionVerifyResp>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const SessionVerifyResp& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const SessionVerifyResp& from) { SessionVerifyResp::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ::size_t ByteSizeLong() const final;
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  int GetCachedSize() const { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(SessionVerifyResp* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "SessionVerifyResp"; }
+
+  explicit SessionVerifyResp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  SessionVerifyResp(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const SessionVerifyResp& from);
+  SessionVerifyResp(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, SessionVerifyResp&& from) noexcept
+      : SessionVerifyResp(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_();
+
+  ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kMessageFieldNumber = 2,
+    kUsernameFieldNumber = 4,
+    kPlayerIdFieldNumber = 3,
+    kCodeFieldNumber = 1,
+  };
+  // string message = 2;
+  void clear_message() ;
+  const ::std::string& message() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_message(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_message();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_message();
+  void set_allocated_message(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_message() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_message(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_message();
+
+  public:
+  // string username = 4;
+  void clear_username() ;
+  const ::std::string& username() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_username(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_username();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_username();
+  void set_allocated_username(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_username() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_username(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_username();
+
+  public:
+  // uint64 player_id = 3;
+  void clear_player_id() ;
+  ::uint64_t player_id() const;
+  void set_player_id(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_player_id() const;
+  void _internal_set_player_id(::uint64_t value);
+
+  public:
+  // int32 code = 1;
+  void clear_code() ;
+  ::int32_t code() const;
+  void set_code(::int32_t value);
+
+  private:
+  ::int32_t _internal_code() const;
+  void _internal_set_code(::int32_t value);
+
+  public:
+  // @@protoc_insertion_point(class_scope:SessionVerifyResp)
+ private:
+  class _Internal;
+  friend class ::google::protobuf::internal::TcParser;
+  static const ::google::protobuf::internal::TcParseTable<2, 4,
+                                   0, 41,
+                                   2>
+      _table_;
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const SessionVerifyResp& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr message_;
+    ::google::protobuf::internal::ArenaStringPtr username_;
+    ::uint64_t player_id_;
+    ::int32_t code_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_msg_2eproto;
+};
+
+extern const ::google::protobuf::internal::ClassDataFull SessionVerifyResp_class_data_;
+// -------------------------------------------------------------------
+
+class SessionVerifyReq final : public ::google::protobuf::Message
+/* @@protoc_insertion_point(class_definition:SessionVerifyReq) */ {
+ public:
+  inline SessionVerifyReq() : SessionVerifyReq(nullptr) {}
+  ~SessionVerifyReq() PROTOBUF_FINAL;
+
+#if defined(PROTOBUF_CUSTOM_VTABLE)
+  void operator delete(SessionVerifyReq* PROTOBUF_NONNULL msg, ::std::destroying_delete_t) {
+    SharedDtor(*msg);
+    ::google::protobuf::internal::SizedDelete(msg, sizeof(SessionVerifyReq));
+  }
+#endif
+
+  template <typename = void>
+  explicit PROTOBUF_CONSTEXPR SessionVerifyReq(::google::protobuf::internal::ConstantInitialized);
+
+  inline SessionVerifyReq(const SessionVerifyReq& from) : SessionVerifyReq(nullptr, from) {}
+  inline SessionVerifyReq(SessionVerifyReq&& from) noexcept
+      : SessionVerifyReq(nullptr, ::std::move(from)) {}
+  inline SessionVerifyReq& operator=(const SessionVerifyReq& from) {
+    CopyFrom(from);
+    return *this;
+  }
+  inline SessionVerifyReq& operator=(SessionVerifyReq&& from) noexcept {
+    if (this == &from) return *this;
+    if (::google::protobuf::internal::CanMoveWithInternalSwap(GetArena(), from.GetArena())) {
+      InternalSwap(&from);
+    } else {
+      CopyFrom(from);
+    }
+    return *this;
+  }
+
+  inline const ::google::protobuf::UnknownFieldSet& unknown_fields() const
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.unknown_fields<::google::protobuf::UnknownFieldSet>(::google::protobuf::UnknownFieldSet::default_instance);
+  }
+  inline ::google::protobuf::UnknownFieldSet* PROTOBUF_NONNULL mutable_unknown_fields()
+      ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return _internal_metadata_.mutable_unknown_fields<::google::protobuf::UnknownFieldSet>();
+  }
+
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL descriptor() {
+    return GetDescriptor();
+  }
+  static const ::google::protobuf::Descriptor* PROTOBUF_NONNULL GetDescriptor() {
+    return default_instance().GetMetadata().descriptor;
+  }
+  static const ::google::protobuf::Reflection* PROTOBUF_NONNULL GetReflection() {
+    return default_instance().GetMetadata().reflection;
+  }
+  static const SessionVerifyReq& default_instance() {
+    return *reinterpret_cast<const SessionVerifyReq*>(
+        &_SessionVerifyReq_default_instance_);
+  }
+  static constexpr int kIndexInFileMessages = 7;
+  friend void swap(SessionVerifyReq& a, SessionVerifyReq& b) { a.Swap(&b); }
+  inline void Swap(SessionVerifyReq* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    if (::google::protobuf::internal::CanUseInternalSwap(GetArena(), other->GetArena())) {
+      InternalSwap(other);
+    } else {
+      ::google::protobuf::internal::GenericSwap(this, other);
+    }
+  }
+  void UnsafeArenaSwap(SessionVerifyReq* PROTOBUF_NONNULL other) {
+    if (other == this) return;
+    ABSL_DCHECK(GetArena() == other->GetArena());
+    InternalSwap(other);
+  }
+
+  // implements Message ----------------------------------------------
+
+  SessionVerifyReq* PROTOBUF_NONNULL New(::google::protobuf::Arena* PROTOBUF_NULLABLE arena = nullptr) const {
+    return ::google::protobuf::Message::DefaultConstruct<SessionVerifyReq>(arena);
+  }
+  using ::google::protobuf::Message::CopyFrom;
+  void CopyFrom(const SessionVerifyReq& from);
+  using ::google::protobuf::Message::MergeFrom;
+  void MergeFrom(const SessionVerifyReq& from) { SessionVerifyReq::MergeImpl(*this, from); }
+
+  private:
+  static void MergeImpl(::google::protobuf::MessageLite& to_msg,
+                        const ::google::protobuf::MessageLite& from_msg);
+
+  public:
+  bool IsInitialized() const {
+    return true;
+  }
+  ABSL_ATTRIBUTE_REINITIALIZES void Clear() PROTOBUF_FINAL;
+  #if defined(PROTOBUF_CUSTOM_VTABLE)
+  private:
+  static ::size_t ByteSizeLong(const ::google::protobuf::MessageLite& msg);
+  static ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      const ::google::protobuf::MessageLite& msg, ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream);
+
+  public:
+  ::size_t ByteSizeLong() const { return ByteSizeLong(*this); }
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const {
+    return _InternalSerialize(*this, target, stream);
+  }
+  #else   // PROTOBUF_CUSTOM_VTABLE
+  ::size_t ByteSizeLong() const final;
+  ::uint8_t* PROTOBUF_NONNULL _InternalSerialize(
+      ::uint8_t* PROTOBUF_NONNULL target,
+      ::google::protobuf::io::EpsCopyOutputStream* PROTOBUF_NONNULL stream) const final;
+  #endif  // PROTOBUF_CUSTOM_VTABLE
+  int GetCachedSize() const { return _impl_._cached_size_.Get(); }
+
+  private:
+  void SharedCtor(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static void SharedDtor(MessageLite& self);
+  void InternalSwap(SessionVerifyReq* PROTOBUF_NONNULL other);
+ private:
+  template <typename T>
+  friend ::absl::string_view(::google::protobuf::internal::GetAnyMessageName)();
+  static ::absl::string_view FullMessageName() { return "SessionVerifyReq"; }
+
+  explicit SessionVerifyReq(::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  SessionVerifyReq(::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const SessionVerifyReq& from);
+  SessionVerifyReq(
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, SessionVerifyReq&& from) noexcept
+      : SessionVerifyReq(arena) {
+    *this = ::std::move(from);
+  }
+  const ::google::protobuf::internal::ClassData* PROTOBUF_NONNULL GetClassData() const PROTOBUF_FINAL;
+  static void* PROTOBUF_NONNULL PlacementNew_(
+      const void* PROTOBUF_NONNULL, void* PROTOBUF_NONNULL mem,
+      ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+  static constexpr auto InternalNewImpl_();
+
+ public:
+  static constexpr auto InternalGenerateClassData_();
+
+  ::google::protobuf::Metadata GetMetadata() const;
+  // nested types ----------------------------------------------------
+
+  // accessors -------------------------------------------------------
+  enum : int {
+    kTokenFieldNumber = 1,
+    kPlayerIdFieldNumber = 2,
+  };
+  // string token = 1;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
+
+  public:
+  // uint64 player_id = 2;
+  void clear_player_id() ;
+  ::uint64_t player_id() const;
+  void set_player_id(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_player_id() const;
+  void _internal_set_player_id(::uint64_t value);
+
+  public:
+  // @@protoc_insertion_point(class_scope:SessionVerifyReq)
+ private:
+  class _Internal;
+  friend class ::google::protobuf::internal::TcParser;
+  static const ::google::protobuf::internal::TcParseTable<1, 2,
+                                   0, 30,
+                                   2>
+      _table_;
+
+  friend class ::google::protobuf::MessageLite;
+  friend class ::google::protobuf::Arena;
+  template <typename T>
+  friend class ::google::protobuf::Arena::InternalHelper;
+  using InternalArenaConstructable_ = void;
+  using DestructorSkippable_ = void;
+  struct Impl_ {
+    inline explicit constexpr Impl_(::google::protobuf::internal::ConstantInitialized) noexcept;
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena);
+    inline explicit Impl_(
+        ::google::protobuf::internal::InternalVisibility visibility,
+        ::google::protobuf::Arena* PROTOBUF_NULLABLE arena, const Impl_& from,
+        const SessionVerifyReq& from_msg);
+    ::google::protobuf::internal::HasBits<1> _has_bits_;
+    ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
+    ::uint64_t player_id_;
+    PROTOBUF_TSAN_DECLARE_MEMBER
+  };
+  union { Impl_ _impl_; };
+  friend struct ::TableStruct_msg_2eproto;
+};
+
+extern const ::google::protobuf::internal::ClassDataFull SessionVerifyReq_class_data_;
+// -------------------------------------------------------------------
+
 class SceneReply final : public ::google::protobuf::Message
 /* @@protoc_insertion_point(class_definition:SceneReply) */ {
  public:
@@ -968,7 +1419,7 @@ class SceneReply final : public ::google::protobuf::Message
     return *reinterpret_cast<const SceneReply*>(
         &_SceneReply_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 27;
+  static constexpr int kIndexInFileMessages = 29;
   friend void swap(SceneReply& a, SceneReply& b) { a.Swap(&b); }
   inline void Swap(SceneReply* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -1240,7 +1691,7 @@ class ScenePresenceRequest final : public ::google::protobuf::Message
     return *reinterpret_cast<const ScenePresenceRequest*>(
         &_ScenePresenceRequest_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 13;
+  static constexpr int kIndexInFileMessages = 15;
   friend void swap(ScenePresenceRequest& a, ScenePresenceRequest& b) { a.Swap(&b); }
   inline void Swap(ScenePresenceRequest* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -1471,7 +1922,7 @@ class ScenePresenceReply final : public ::google::protobuf::Message
     return *reinterpret_cast<const ScenePresenceReply*>(
         &_ScenePresenceReply_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 14;
+  static constexpr int kIndexInFileMessages = 16;
   friend void swap(ScenePresenceReply& a, ScenePresenceReply& b) { a.Swap(&b); }
   inline void Swap(ScenePresenceReply* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -1731,7 +2182,7 @@ class SceneClientMessage final : public ::google::protobuf::Message
     return *reinterpret_cast<const SceneClientMessage*>(
         &_SceneClientMessage_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 26;
+  static constexpr int kIndexInFileMessages = 28;
   friend void swap(SceneClientMessage& a, SceneClientMessage& b) { a.Swap(&b); }
   inline void Swap(SceneClientMessage* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -1819,6 +2270,7 @@ class SceneClientMessage final : public ::google::protobuf::Message
   // accessors -------------------------------------------------------
   enum : int {
     kPayloadFieldNumber = 4,
+    kTokenFieldNumber = 6,
     kPlayerIdFieldNumber = 1,
     kSceneIdFieldNumber = 2,
     kSequenceFieldNumber = 5,
@@ -1837,6 +2289,21 @@ class SceneClientMessage final : public ::google::protobuf::Message
   const ::std::string& _internal_payload() const;
   PROTOBUF_ALWAYS_INLINE void _internal_set_payload(const ::std::string& value);
   ::std::string* PROTOBUF_NONNULL _internal_mutable_payload();
+
+  public:
+  // string token = 6;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
 
   public:
   // uint64 player_id = 1;
@@ -1883,8 +2350,8 @@ class SceneClientMessage final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<3, 5,
-                                   0, 34,
+  static const ::google::protobuf::internal::TcParseTable<3, 6,
+                                   0, 39,
                                    2>
       _table_;
 
@@ -1906,6 +2373,7 @@ class SceneClientMessage final : public ::google::protobuf::Message
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
     ::google::protobuf::internal::ArenaStringPtr payload_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
     ::uint64_t player_id_;
     ::uint64_t scene_id_;
     ::uint64_t sequence_;
@@ -1974,7 +2442,7 @@ class RouteRequest final : public ::google::protobuf::Message
     return *reinterpret_cast<const RouteRequest*>(
         &_RouteRequest_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 9;
+  static constexpr int kIndexInFileMessages = 11;
   friend void swap(RouteRequest& a, RouteRequest& b) { a.Swap(&b); }
   inline void Swap(RouteRequest* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -2263,7 +2731,7 @@ class RouteReply final : public ::google::protobuf::Message
     return *reinterpret_cast<const RouteReply*>(
         &_RouteReply_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 10;
+  static constexpr int kIndexInFileMessages = 12;
   friend void swap(RouteReply& a, RouteReply& b) { a.Swap(&b); }
   inline void Swap(RouteReply* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3173,7 +3641,7 @@ class PlayerOfflineNotify final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerOfflineNotify*>(
         &_PlayerOfflineNotify_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 17;
+  static constexpr int kIndexInFileMessages = 19;
   friend void swap(PlayerOfflineNotify& a, PlayerOfflineNotify& b) { a.Swap(&b); }
   inline void Swap(PlayerOfflineNotify* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3428,7 +3896,7 @@ class PlayerLoginResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerLoginResp*>(
         &_PlayerLoginResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 16;
+  static constexpr int kIndexInFileMessages = 18;
   friend void swap(PlayerLoginResp& a, PlayerLoginResp& b) { a.Swap(&b); }
   inline void Swap(PlayerLoginResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3700,7 +4168,7 @@ class PlayerLoginReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerLoginReq*>(
         &_PlayerLoginReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 15;
+  static constexpr int kIndexInFileMessages = 17;
   friend void swap(PlayerLoginReq& a, PlayerLoginReq& b) { a.Swap(&b); }
   inline void Swap(PlayerLoginReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -3936,7 +4404,7 @@ class PlayerLoadResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerLoadResp*>(
         &_PlayerLoadResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 8;
+  static constexpr int kIndexInFileMessages = 10;
   friend void swap(PlayerLoadResp& a, PlayerLoadResp& b) { a.Swap(&b); }
   inline void Swap(PlayerLoadResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -4179,7 +4647,7 @@ class PlayerLoadReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerLoadReq*>(
         &_PlayerLoadReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 7;
+  static constexpr int kIndexInFileMessages = 9;
   friend void swap(PlayerLoadReq& a, PlayerLoadReq& b) { a.Swap(&b); }
   inline void Swap(PlayerLoadReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -4386,7 +4854,7 @@ class PlayerDataSetResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerDataSetResp*>(
         &_PlayerDataSetResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 25;
+  static constexpr int kIndexInFileMessages = 27;
   friend void swap(PlayerDataSetResp& a, PlayerDataSetResp& b) { a.Swap(&b); }
   inline void Swap(PlayerDataSetResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -4653,7 +5121,7 @@ class PlayerDataSetReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerDataSetReq*>(
         &_PlayerDataSetReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 24;
+  static constexpr int kIndexInFileMessages = 26;
   friend void swap(PlayerDataSetReq& a, PlayerDataSetReq& b) { a.Swap(&b); }
   inline void Swap(PlayerDataSetReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -4740,11 +5208,27 @@ class PlayerDataSetReq final : public ::google::protobuf::Message
 
   // accessors -------------------------------------------------------
   enum : int {
+    kTokenFieldNumber = 5,
     kPlayerIdFieldNumber = 1,
     kSequenceFieldNumber = 2,
     kExpFieldNumber = 4,
     kLevelFieldNumber = 3,
   };
+  // string token = 5;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
+
+  public:
   // uint64 player_id = 1;
   void clear_player_id() ;
   ::uint64_t player_id() const;
@@ -4789,8 +5273,8 @@ class PlayerDataSetReq final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<2, 4,
-                                   0, 0,
+  static const ::google::protobuf::internal::TcParseTable<3, 5,
+                                   0, 30,
                                    2>
       _table_;
 
@@ -4811,6 +5295,7 @@ class PlayerDataSetReq final : public ::google::protobuf::Message
         const PlayerDataSetReq& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
     ::uint64_t player_id_;
     ::uint64_t sequence_;
     ::int64_t exp_;
@@ -4879,7 +5364,7 @@ class PlayerDataGetResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerDataGetResp*>(
         &_PlayerDataGetResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 23;
+  static constexpr int kIndexInFileMessages = 25;
   friend void swap(PlayerDataGetResp& a, PlayerDataGetResp& b) { a.Swap(&b); }
   inline void Swap(PlayerDataGetResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -5146,7 +5631,7 @@ class PlayerDataGetReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const PlayerDataGetReq*>(
         &_PlayerDataGetReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 22;
+  static constexpr int kIndexInFileMessages = 24;
   friend void swap(PlayerDataGetReq& a, PlayerDataGetReq& b) { a.Swap(&b); }
   inline void Swap(PlayerDataGetReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -5233,9 +5718,25 @@ class PlayerDataGetReq final : public ::google::protobuf::Message
 
   // accessors -------------------------------------------------------
   enum : int {
+    kTokenFieldNumber = 3,
     kPlayerIdFieldNumber = 1,
     kSequenceFieldNumber = 2,
   };
+  // string token = 3;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
+
+  public:
   // uint64 player_id = 1;
   void clear_player_id() ;
   ::uint64_t player_id() const;
@@ -5260,8 +5761,8 @@ class PlayerDataGetReq final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<1, 2,
-                                   0, 0,
+  static const ::google::protobuf::internal::TcParseTable<2, 3,
+                                   0, 30,
                                    2>
       _table_;
 
@@ -5282,6 +5783,7 @@ class PlayerDataGetReq final : public ::google::protobuf::Message
         const PlayerDataGetReq& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
     ::uint64_t player_id_;
     ::uint64_t sequence_;
     PROTOBUF_TSAN_DECLARE_MEMBER
@@ -5538,7 +6040,7 @@ class MailSendResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const MailSendResp*>(
         &_MailSendResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 29;
+  static constexpr int kIndexInFileMessages = 31;
   friend void swap(MailSendResp& a, MailSendResp& b) { a.Swap(&b); }
   inline void Swap(MailSendResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -5745,7 +6247,7 @@ class MailSend final : public ::google::protobuf::Message
     return *reinterpret_cast<const MailSend*>(
         &_MailSend_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 28;
+  static constexpr int kIndexInFileMessages = 30;
   friend void swap(MailSend& a, MailSend& b) { a.Swap(&b); }
   inline void Swap(MailSend* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -6439,7 +6941,7 @@ class EnterSceneResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const EnterSceneResp*>(
         &_EnterSceneResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 21;
+  static constexpr int kIndexInFileMessages = 23;
   friend void swap(EnterSceneResp& a, EnterSceneResp& b) { a.Swap(&b); }
   inline void Swap(EnterSceneResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -6752,7 +7254,7 @@ class EnterSceneReq final : public ::google::protobuf::Message
     return *reinterpret_cast<const EnterSceneReq*>(
         &_EnterSceneReq_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 20;
+  static constexpr int kIndexInFileMessages = 22;
   friend void swap(EnterSceneReq& a, EnterSceneReq& b) { a.Swap(&b); }
   inline void Swap(EnterSceneReq* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -6839,11 +7341,27 @@ class EnterSceneReq final : public ::google::protobuf::Message
 
   // accessors -------------------------------------------------------
   enum : int {
+    kTokenFieldNumber = 5,
     kPlayerIdFieldNumber = 1,
     kSliceIdFieldNumber = 2,
     kSequenceFieldNumber = 4,
     kSliceTypeFieldNumber = 3,
   };
+  // string token = 5;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
+
+  public:
   // uint64 player_id = 1;
   void clear_player_id() ;
   ::uint64_t player_id() const;
@@ -6888,8 +7406,8 @@ class EnterSceneReq final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<2, 4,
-                                   0, 0,
+  static const ::google::protobuf::internal::TcParseTable<3, 5,
+                                   0, 27,
                                    2>
       _table_;
 
@@ -6910,6 +7428,7 @@ class EnterSceneReq final : public ::google::protobuf::Message
         const EnterSceneReq& from_msg);
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
     ::uint64_t player_id_;
     ::uint64_t slice_id_;
     ::uint64_t sequence_;
@@ -6978,7 +7497,7 @@ class EchoMessage final : public ::google::protobuf::Message
     return *reinterpret_cast<const EchoMessage*>(
         &_EchoMessage_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 19;
+  static constexpr int kIndexInFileMessages = 21;
   friend void swap(EchoMessage& a, EchoMessage& b) { a.Swap(&b); }
   inline void Swap(EchoMessage* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -7197,7 +7716,7 @@ class ClientMessage final : public ::google::protobuf::Message
     return *reinterpret_cast<const ClientMessage*>(
         &_ClientMessage_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 18;
+  static constexpr int kIndexInFileMessages = 20;
   friend void swap(ClientMessage& a, ClientMessage& b) { a.Swap(&b); }
   inline void Swap(ClientMessage* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -7285,6 +7804,7 @@ class ClientMessage final : public ::google::protobuf::Message
   // accessors -------------------------------------------------------
   enum : int {
     kPayloadFieldNumber = 2,
+    kTokenFieldNumber = 4,
     kPlayerIdFieldNumber = 1,
     kSequenceFieldNumber = 3,
   };
@@ -7301,6 +7821,21 @@ class ClientMessage final : public ::google::protobuf::Message
   const ::std::string& _internal_payload() const;
   PROTOBUF_ALWAYS_INLINE void _internal_set_payload(const ::std::string& value);
   ::std::string* PROTOBUF_NONNULL _internal_mutable_payload();
+
+  public:
+  // string token = 4;
+  void clear_token() ;
+  const ::std::string& token() const;
+  template <typename Arg_ = const ::std::string&, typename... Args_>
+  void set_token(Arg_&& arg, Args_... args);
+  ::std::string* PROTOBUF_NONNULL mutable_token();
+  [[nodiscard]] ::std::string* PROTOBUF_NULLABLE release_token();
+  void set_allocated_token(::std::string* PROTOBUF_NULLABLE value);
+
+  private:
+  const ::std::string& _internal_token() const;
+  PROTOBUF_ALWAYS_INLINE void _internal_set_token(const ::std::string& value);
+  ::std::string* PROTOBUF_NONNULL _internal_mutable_token();
 
   public:
   // uint64 player_id = 1;
@@ -7327,8 +7862,8 @@ class ClientMessage final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<2, 3,
-                                   0, 29,
+  static const ::google::protobuf::internal::TcParseTable<2, 4,
+                                   0, 34,
                                    2>
       _table_;
 
@@ -7350,6 +7885,7 @@ class ClientMessage final : public ::google::protobuf::Message
     ::google::protobuf::internal::HasBits<1> _has_bits_;
     ::google::protobuf::internal::CachedSize _cached_size_;
     ::google::protobuf::internal::ArenaStringPtr payload_;
+    ::google::protobuf::internal::ArenaStringPtr token_;
     ::uint64_t player_id_;
     ::uint64_t sequence_;
     PROTOBUF_TSAN_DECLARE_MEMBER
@@ -7416,7 +7952,7 @@ class ChatMessageResp final : public ::google::protobuf::Message
     return *reinterpret_cast<const ChatMessageResp*>(
         &_ChatMessageResp_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 31;
+  static constexpr int kIndexInFileMessages = 33;
   friend void swap(ChatMessageResp& a, ChatMessageResp& b) { a.Swap(&b); }
   inline void Swap(ChatMessageResp* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -7623,7 +8159,7 @@ class ChatMessage final : public ::google::protobuf::Message
     return *reinterpret_cast<const ChatMessage*>(
         &_ChatMessage_default_instance_);
   }
-  static constexpr int kIndexInFileMessages = 30;
+  static constexpr int kIndexInFileMessages = 32;
   friend void swap(ChatMessage& a, ChatMessage& b) { a.Swap(&b); }
   inline void Swap(ChatMessage* PROTOBUF_NONNULL other) {
     if (other == this) return;
@@ -8601,6 +9137,284 @@ inline void LoginResp::set_allocated_token(::std::string* PROTOBUF_NULLABLE valu
     _impl_.token_.Set("", GetArena());
   }
   // @@protoc_insertion_point(field_set_allocated:LoginResp.token)
+}
+
+// -------------------------------------------------------------------
+
+// SessionVerifyReq
+
+// string token = 1;
+inline void SessionVerifyReq::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& SessionVerifyReq::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:SessionVerifyReq.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void SessionVerifyReq::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:SessionVerifyReq.token)
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyReq::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:SessionVerifyReq.token)
+  return _s;
+}
+inline const ::std::string& SessionVerifyReq::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void SessionVerifyReq::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyReq::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE SessionVerifyReq::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:SessionVerifyReq.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void SessionVerifyReq::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:SessionVerifyReq.token)
+}
+
+// uint64 player_id = 2;
+inline void SessionVerifyReq::clear_player_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.player_id_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline ::uint64_t SessionVerifyReq::player_id() const {
+  // @@protoc_insertion_point(field_get:SessionVerifyReq.player_id)
+  return _internal_player_id();
+}
+inline void SessionVerifyReq::set_player_id(::uint64_t value) {
+  _internal_set_player_id(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  // @@protoc_insertion_point(field_set:SessionVerifyReq.player_id)
+}
+inline ::uint64_t SessionVerifyReq::_internal_player_id() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.player_id_;
+}
+inline void SessionVerifyReq::_internal_set_player_id(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.player_id_ = value;
+}
+
+// -------------------------------------------------------------------
+
+// SessionVerifyResp
+
+// int32 code = 1;
+inline void SessionVerifyResp::clear_code() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.code_ = 0;
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000008U);
+}
+inline ::int32_t SessionVerifyResp::code() const {
+  // @@protoc_insertion_point(field_get:SessionVerifyResp.code)
+  return _internal_code();
+}
+inline void SessionVerifyResp::set_code(::int32_t value) {
+  _internal_set_code(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  // @@protoc_insertion_point(field_set:SessionVerifyResp.code)
+}
+inline ::int32_t SessionVerifyResp::_internal_code() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.code_;
+}
+inline void SessionVerifyResp::_internal_set_code(::int32_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.code_ = value;
+}
+
+// string message = 2;
+inline void SessionVerifyResp::clear_message() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.message_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& SessionVerifyResp::message() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:SessionVerifyResp.message)
+  return _internal_message();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void SessionVerifyResp::set_message(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.message_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:SessionVerifyResp.message)
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyResp::mutable_message()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_message();
+  // @@protoc_insertion_point(field_mutable:SessionVerifyResp.message)
+  return _s;
+}
+inline const ::std::string& SessionVerifyResp::_internal_message() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.message_.Get();
+}
+inline void SessionVerifyResp::_internal_set_message(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.message_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyResp::_internal_mutable_message() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.message_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE SessionVerifyResp::release_message() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:SessionVerifyResp.message)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.message_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.message_.Set("", GetArena());
+  }
+  return released;
+}
+inline void SessionVerifyResp::set_allocated_message(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.message_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.message_.IsDefault()) {
+    _impl_.message_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:SessionVerifyResp.message)
+}
+
+// uint64 player_id = 3;
+inline void SessionVerifyResp::clear_player_id() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.player_id_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000004U);
+}
+inline ::uint64_t SessionVerifyResp::player_id() const {
+  // @@protoc_insertion_point(field_get:SessionVerifyResp.player_id)
+  return _internal_player_id();
+}
+inline void SessionVerifyResp::set_player_id(::uint64_t value) {
+  _internal_set_player_id(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  // @@protoc_insertion_point(field_set:SessionVerifyResp.player_id)
+}
+inline ::uint64_t SessionVerifyResp::_internal_player_id() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.player_id_;
+}
+inline void SessionVerifyResp::_internal_set_player_id(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.player_id_ = value;
+}
+
+// string username = 4;
+inline void SessionVerifyResp::clear_username() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.username_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline const ::std::string& SessionVerifyResp::username() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:SessionVerifyResp.username)
+  return _internal_username();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void SessionVerifyResp::set_username(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  _impl_.username_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:SessionVerifyResp.username)
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyResp::mutable_username()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ::std::string* _s = _internal_mutable_username();
+  // @@protoc_insertion_point(field_mutable:SessionVerifyResp.username)
+  return _s;
+}
+inline const ::std::string& SessionVerifyResp::_internal_username() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.username_.Get();
+}
+inline void SessionVerifyResp::_internal_set_username(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.username_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL SessionVerifyResp::_internal_mutable_username() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.username_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE SessionVerifyResp::release_username() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:SessionVerifyResp.username)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  auto* released = _impl_.username_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.username_.Set("", GetArena());
+  }
+  return released;
+}
+inline void SessionVerifyResp::set_allocated_username(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  }
+  _impl_.username_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.username_.IsDefault()) {
+    _impl_.username_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:SessionVerifyResp.username)
 }
 
 // -------------------------------------------------------------------
@@ -10916,7 +11730,7 @@ inline void ClientMessage::clear_player_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.player_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline ::uint64_t ClientMessage::player_id() const {
   // @@protoc_insertion_point(field_get:ClientMessage.player_id)
@@ -10924,7 +11738,7 @@ inline ::uint64_t ClientMessage::player_id() const {
 }
 inline void ClientMessage::set_player_id(::uint64_t value) {
   _internal_set_player_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   // @@protoc_insertion_point(field_set:ClientMessage.player_id)
 }
 inline ::uint64_t ClientMessage::_internal_player_id() const {
@@ -11006,7 +11820,7 @@ inline void ClientMessage::clear_sequence() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000004U);
+                  0x00000008U);
 }
 inline ::uint64_t ClientMessage::sequence() const {
   // @@protoc_insertion_point(field_get:ClientMessage.sequence)
@@ -11014,7 +11828,7 @@ inline ::uint64_t ClientMessage::sequence() const {
 }
 inline void ClientMessage::set_sequence(::uint64_t value) {
   _internal_set_sequence(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   // @@protoc_insertion_point(field_set:ClientMessage.sequence)
 }
 inline ::uint64_t ClientMessage::_internal_sequence() const {
@@ -11024,6 +11838,71 @@ inline ::uint64_t ClientMessage::_internal_sequence() const {
 inline void ClientMessage::_internal_set_sequence(::uint64_t value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = value;
+}
+
+// string token = 4;
+inline void ClientMessage::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline const ::std::string& ClientMessage::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:ClientMessage.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void ClientMessage::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:ClientMessage.token)
+}
+inline ::std::string* PROTOBUF_NONNULL ClientMessage::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:ClientMessage.token)
+  return _s;
+}
+inline const ::std::string& ClientMessage::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void ClientMessage::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL ClientMessage::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE ClientMessage::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:ClientMessage.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void ClientMessage::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:ClientMessage.token)
 }
 
 // -------------------------------------------------------------------
@@ -11154,7 +12033,7 @@ inline void EnterSceneReq::clear_player_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.player_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000001U);
+                  0x00000002U);
 }
 inline ::uint64_t EnterSceneReq::player_id() const {
   // @@protoc_insertion_point(field_get:EnterSceneReq.player_id)
@@ -11162,7 +12041,7 @@ inline ::uint64_t EnterSceneReq::player_id() const {
 }
 inline void EnterSceneReq::set_player_id(::uint64_t value) {
   _internal_set_player_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   // @@protoc_insertion_point(field_set:EnterSceneReq.player_id)
 }
 inline ::uint64_t EnterSceneReq::_internal_player_id() const {
@@ -11179,7 +12058,7 @@ inline void EnterSceneReq::clear_slice_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.slice_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline ::uint64_t EnterSceneReq::slice_id() const {
   // @@protoc_insertion_point(field_get:EnterSceneReq.slice_id)
@@ -11187,7 +12066,7 @@ inline ::uint64_t EnterSceneReq::slice_id() const {
 }
 inline void EnterSceneReq::set_slice_id(::uint64_t value) {
   _internal_set_slice_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   // @@protoc_insertion_point(field_set:EnterSceneReq.slice_id)
 }
 inline ::uint64_t EnterSceneReq::_internal_slice_id() const {
@@ -11204,7 +12083,7 @@ inline void EnterSceneReq::clear_slice_type() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.slice_type_ = 0u;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000008U);
+                  0x00000010U);
 }
 inline ::uint32_t EnterSceneReq::slice_type() const {
   // @@protoc_insertion_point(field_get:EnterSceneReq.slice_type)
@@ -11212,7 +12091,7 @@ inline ::uint32_t EnterSceneReq::slice_type() const {
 }
 inline void EnterSceneReq::set_slice_type(::uint32_t value) {
   _internal_set_slice_type(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
   // @@protoc_insertion_point(field_set:EnterSceneReq.slice_type)
 }
 inline ::uint32_t EnterSceneReq::_internal_slice_type() const {
@@ -11229,7 +12108,7 @@ inline void EnterSceneReq::clear_sequence() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000004U);
+                  0x00000008U);
 }
 inline ::uint64_t EnterSceneReq::sequence() const {
   // @@protoc_insertion_point(field_get:EnterSceneReq.sequence)
@@ -11237,7 +12116,7 @@ inline ::uint64_t EnterSceneReq::sequence() const {
 }
 inline void EnterSceneReq::set_sequence(::uint64_t value) {
   _internal_set_sequence(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   // @@protoc_insertion_point(field_set:EnterSceneReq.sequence)
 }
 inline ::uint64_t EnterSceneReq::_internal_sequence() const {
@@ -11247,6 +12126,71 @@ inline ::uint64_t EnterSceneReq::_internal_sequence() const {
 inline void EnterSceneReq::_internal_set_sequence(::uint64_t value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = value;
+}
+
+// string token = 5;
+inline void EnterSceneReq::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& EnterSceneReq::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:EnterSceneReq.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void EnterSceneReq::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:EnterSceneReq.token)
+}
+inline ::std::string* PROTOBUF_NONNULL EnterSceneReq::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:EnterSceneReq.token)
+  return _s;
+}
+inline const ::std::string& EnterSceneReq::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void EnterSceneReq::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL EnterSceneReq::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE EnterSceneReq::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:EnterSceneReq.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void EnterSceneReq::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:EnterSceneReq.token)
 }
 
 // -------------------------------------------------------------------
@@ -11632,7 +12576,7 @@ inline void PlayerDataGetReq::clear_player_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.player_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000001U);
+                  0x00000002U);
 }
 inline ::uint64_t PlayerDataGetReq::player_id() const {
   // @@protoc_insertion_point(field_get:PlayerDataGetReq.player_id)
@@ -11640,7 +12584,7 @@ inline ::uint64_t PlayerDataGetReq::player_id() const {
 }
 inline void PlayerDataGetReq::set_player_id(::uint64_t value) {
   _internal_set_player_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   // @@protoc_insertion_point(field_set:PlayerDataGetReq.player_id)
 }
 inline ::uint64_t PlayerDataGetReq::_internal_player_id() const {
@@ -11657,7 +12601,7 @@ inline void PlayerDataGetReq::clear_sequence() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline ::uint64_t PlayerDataGetReq::sequence() const {
   // @@protoc_insertion_point(field_get:PlayerDataGetReq.sequence)
@@ -11665,7 +12609,7 @@ inline ::uint64_t PlayerDataGetReq::sequence() const {
 }
 inline void PlayerDataGetReq::set_sequence(::uint64_t value) {
   _internal_set_sequence(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   // @@protoc_insertion_point(field_set:PlayerDataGetReq.sequence)
 }
 inline ::uint64_t PlayerDataGetReq::_internal_sequence() const {
@@ -11675,6 +12619,71 @@ inline ::uint64_t PlayerDataGetReq::_internal_sequence() const {
 inline void PlayerDataGetReq::_internal_set_sequence(::uint64_t value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = value;
+}
+
+// string token = 3;
+inline void PlayerDataGetReq::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& PlayerDataGetReq::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:PlayerDataGetReq.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void PlayerDataGetReq::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:PlayerDataGetReq.token)
+}
+inline ::std::string* PROTOBUF_NONNULL PlayerDataGetReq::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:PlayerDataGetReq.token)
+  return _s;
+}
+inline const ::std::string& PlayerDataGetReq::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void PlayerDataGetReq::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL PlayerDataGetReq::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE PlayerDataGetReq::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:PlayerDataGetReq.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void PlayerDataGetReq::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:PlayerDataGetReq.token)
 }
 
 // -------------------------------------------------------------------
@@ -11905,7 +12914,7 @@ inline void PlayerDataSetReq::clear_player_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.player_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000001U);
+                  0x00000002U);
 }
 inline ::uint64_t PlayerDataSetReq::player_id() const {
   // @@protoc_insertion_point(field_get:PlayerDataSetReq.player_id)
@@ -11913,7 +12922,7 @@ inline ::uint64_t PlayerDataSetReq::player_id() const {
 }
 inline void PlayerDataSetReq::set_player_id(::uint64_t value) {
   _internal_set_player_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
   // @@protoc_insertion_point(field_set:PlayerDataSetReq.player_id)
 }
 inline ::uint64_t PlayerDataSetReq::_internal_player_id() const {
@@ -11930,7 +12939,7 @@ inline void PlayerDataSetReq::clear_sequence() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline ::uint64_t PlayerDataSetReq::sequence() const {
   // @@protoc_insertion_point(field_get:PlayerDataSetReq.sequence)
@@ -11938,7 +12947,7 @@ inline ::uint64_t PlayerDataSetReq::sequence() const {
 }
 inline void PlayerDataSetReq::set_sequence(::uint64_t value) {
   _internal_set_sequence(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   // @@protoc_insertion_point(field_set:PlayerDataSetReq.sequence)
 }
 inline ::uint64_t PlayerDataSetReq::_internal_sequence() const {
@@ -11955,7 +12964,7 @@ inline void PlayerDataSetReq::clear_level() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.level_ = 0;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000008U);
+                  0x00000010U);
 }
 inline ::int32_t PlayerDataSetReq::level() const {
   // @@protoc_insertion_point(field_get:PlayerDataSetReq.level)
@@ -11963,7 +12972,7 @@ inline ::int32_t PlayerDataSetReq::level() const {
 }
 inline void PlayerDataSetReq::set_level(::int32_t value) {
   _internal_set_level(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
   // @@protoc_insertion_point(field_set:PlayerDataSetReq.level)
 }
 inline ::int32_t PlayerDataSetReq::_internal_level() const {
@@ -11980,7 +12989,7 @@ inline void PlayerDataSetReq::clear_exp() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.exp_ = ::int64_t{0};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000004U);
+                  0x00000008U);
 }
 inline ::int64_t PlayerDataSetReq::exp() const {
   // @@protoc_insertion_point(field_get:PlayerDataSetReq.exp)
@@ -11988,7 +12997,7 @@ inline ::int64_t PlayerDataSetReq::exp() const {
 }
 inline void PlayerDataSetReq::set_exp(::int64_t value) {
   _internal_set_exp(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   // @@protoc_insertion_point(field_set:PlayerDataSetReq.exp)
 }
 inline ::int64_t PlayerDataSetReq::_internal_exp() const {
@@ -11998,6 +13007,71 @@ inline ::int64_t PlayerDataSetReq::_internal_exp() const {
 inline void PlayerDataSetReq::_internal_set_exp(::int64_t value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.exp_ = value;
+}
+
+// string token = 5;
+inline void PlayerDataSetReq::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000001U);
+}
+inline const ::std::string& PlayerDataSetReq::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:PlayerDataSetReq.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void PlayerDataSetReq::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:PlayerDataSetReq.token)
+}
+inline ::std::string* PROTOBUF_NONNULL PlayerDataSetReq::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:PlayerDataSetReq.token)
+  return _s;
+}
+inline const ::std::string& PlayerDataSetReq::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void PlayerDataSetReq::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL PlayerDataSetReq::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE PlayerDataSetReq::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:PlayerDataSetReq.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000001U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void PlayerDataSetReq::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000001U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000001U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:PlayerDataSetReq.token)
 }
 
 // -------------------------------------------------------------------
@@ -12228,7 +13302,7 @@ inline void SceneClientMessage::clear_player_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.player_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000002U);
+                  0x00000004U);
 }
 inline ::uint64_t SceneClientMessage::player_id() const {
   // @@protoc_insertion_point(field_get:SceneClientMessage.player_id)
@@ -12236,7 +13310,7 @@ inline ::uint64_t SceneClientMessage::player_id() const {
 }
 inline void SceneClientMessage::set_player_id(::uint64_t value) {
   _internal_set_player_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
   // @@protoc_insertion_point(field_set:SceneClientMessage.player_id)
 }
 inline ::uint64_t SceneClientMessage::_internal_player_id() const {
@@ -12253,7 +13327,7 @@ inline void SceneClientMessage::clear_scene_id() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.scene_id_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000004U);
+                  0x00000008U);
 }
 inline ::uint64_t SceneClientMessage::scene_id() const {
   // @@protoc_insertion_point(field_get:SceneClientMessage.scene_id)
@@ -12261,7 +13335,7 @@ inline ::uint64_t SceneClientMessage::scene_id() const {
 }
 inline void SceneClientMessage::set_scene_id(::uint64_t value) {
   _internal_set_scene_id(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000004U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
   // @@protoc_insertion_point(field_set:SceneClientMessage.scene_id)
 }
 inline ::uint64_t SceneClientMessage::_internal_scene_id() const {
@@ -12278,7 +13352,7 @@ inline void SceneClientMessage::clear_op() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.op_ = 0u;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000010U);
+                  0x00000020U);
 }
 inline ::uint32_t SceneClientMessage::op() const {
   // @@protoc_insertion_point(field_get:SceneClientMessage.op)
@@ -12286,7 +13360,7 @@ inline ::uint32_t SceneClientMessage::op() const {
 }
 inline void SceneClientMessage::set_op(::uint32_t value) {
   _internal_set_op(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000020U);
   // @@protoc_insertion_point(field_set:SceneClientMessage.op)
 }
 inline ::uint32_t SceneClientMessage::_internal_op() const {
@@ -12368,7 +13442,7 @@ inline void SceneClientMessage::clear_sequence() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = ::uint64_t{0u};
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000008U);
+                  0x00000010U);
 }
 inline ::uint64_t SceneClientMessage::sequence() const {
   // @@protoc_insertion_point(field_get:SceneClientMessage.sequence)
@@ -12376,7 +13450,7 @@ inline ::uint64_t SceneClientMessage::sequence() const {
 }
 inline void SceneClientMessage::set_sequence(::uint64_t value) {
   _internal_set_sequence(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
   // @@protoc_insertion_point(field_set:SceneClientMessage.sequence)
 }
 inline ::uint64_t SceneClientMessage::_internal_sequence() const {
@@ -12386,6 +13460,71 @@ inline ::uint64_t SceneClientMessage::_internal_sequence() const {
 inline void SceneClientMessage::_internal_set_sequence(::uint64_t value) {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.sequence_ = value;
+}
+
+// string token = 6;
+inline void SceneClientMessage::clear_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.ClearToEmpty();
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000002U);
+}
+inline const ::std::string& SceneClientMessage::token() const
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  // @@protoc_insertion_point(field_get:SceneClientMessage.token)
+  return _internal_token();
+}
+template <typename Arg_, typename... Args_>
+PROTOBUF_ALWAYS_INLINE void SceneClientMessage::set_token(Arg_&& arg, Args_... args) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  _impl_.token_.Set(static_cast<Arg_&&>(arg), args..., GetArena());
+  // @@protoc_insertion_point(field_set:SceneClientMessage.token)
+}
+inline ::std::string* PROTOBUF_NONNULL SceneClientMessage::mutable_token()
+    ABSL_ATTRIBUTE_LIFETIME_BOUND {
+  SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  ::std::string* _s = _internal_mutable_token();
+  // @@protoc_insertion_point(field_mutable:SceneClientMessage.token)
+  return _s;
+}
+inline const ::std::string& SceneClientMessage::_internal_token() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.token_.Get();
+}
+inline void SceneClientMessage::_internal_set_token(const ::std::string& value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.token_.Set(value, GetArena());
+}
+inline ::std::string* PROTOBUF_NONNULL SceneClientMessage::_internal_mutable_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  return _impl_.token_.Mutable( GetArena());
+}
+inline ::std::string* PROTOBUF_NULLABLE SceneClientMessage::release_token() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  // @@protoc_insertion_point(field_release:SceneClientMessage.token)
+  if (!CheckHasBit(_impl_._has_bits_[0], 0x00000002U)) {
+    return nullptr;
+  }
+  ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  auto* released = _impl_.token_.Release();
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  return released;
+}
+inline void SceneClientMessage::set_allocated_token(::std::string* PROTOBUF_NULLABLE value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  if (value != nullptr) {
+    SetHasBit(_impl_._has_bits_[0], 0x00000002U);
+  } else {
+    ClearHasBit(_impl_._has_bits_[0], 0x00000002U);
+  }
+  _impl_.token_.SetAllocated(value, GetArena());
+  if (::google::protobuf::internal::DebugHardenForceCopyDefaultString() && _impl_.token_.IsDefault()) {
+    _impl_.token_.Set("", GetArena());
+  }
+  // @@protoc_insertion_point(field_set_allocated:SceneClientMessage.token)
 }
 
 // -------------------------------------------------------------------

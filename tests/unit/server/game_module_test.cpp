@@ -305,6 +305,7 @@ TEST_CASE("game protocol player load / game player", "[unit][game]")
     LoginRequest req;
     req.player_id = 1001;
     req.username = "alice";
+    req.token = "tk";
     req.epoch = 9;
     const GamePlayer p = BuildGamePlayer(req, 3, 2, "g:1", d);
     CHECK(p.player_id == 1001);
@@ -315,6 +316,7 @@ TEST_CASE("game protocol player load / game player", "[unit][game]")
     CHECK(p.group == 3);
     CHECK(p.game_instance == 2);
     CHECK(p.gate_addr == "g:1");
+    CHECK(p.token == "tk");
 
     // db 没带 username 时回落登录请求；level 非法时回落 1
     PlayerLoadData empty;
@@ -427,7 +429,10 @@ TEST_CASE("game login service bad request", "[unit][game]")
     LoginRequest no_name = f.Req();
     no_name.username.clear();
     check(no_name);
-    CHECK(calls == 3);
+    LoginRequest no_token = f.Req();
+    no_token.token.clear(); // 登录必须带 db 签发的会话 token（后续消息鉴权凭据）
+    check(no_token);
+    CHECK(calls == 4);
     CHECK(f.loader->calls == 0);
     CHECK(f.reporter->calls == 0);
     CHECK(f.players->Size() == 0);

@@ -46,26 +46,26 @@ AbstractCompressedOutputStream* get_compressed_output_stream(google::protobuf::i
             return new LZ4OutputStream(ostream);
             break;
         default:
-            netlog::check((false), "false");
+            // 非法压缩类型返回空指针（不再 CHECK 崩溃）；入站 Meta 已在分发前校验
             return nullptr;
     }
 }
 
-AbstractCompressedInputStream* get_compressed_input_stream(google::protobuf::io::ZeroCopyInputStream* istream, CompressType type)
+AbstractCompressedInputStream* get_compressed_input_stream(google::protobuf::io::ZeroCopyInputStream* istream, CompressType type, size_t max_output_bytes)
 {
     switch (type)
     {
         case CompressTypeGzip:
-            return new GzipInputStream(istream, GzipInputStream::GZIP);
+            return new GzipInputStream(istream, GzipInputStream::GZIP, -1, max_output_bytes);
             break;
         case CompressTypeZlib:
-            return new GzipInputStream(istream, GzipInputStream::ZLIB);
+            return new GzipInputStream(istream, GzipInputStream::ZLIB, -1, max_output_bytes);
             break;
         case CompressTypeLZ4:
-            return new LZ4InputStream(istream);
+            return new LZ4InputStream(istream, max_output_bytes);
             break;
         default:
-            netlog::check((false), "false");
+            // 非法压缩类型返回空指针；调用方必须判空
             return nullptr;
     }
 }

@@ -64,6 +64,7 @@ GamePlayer BuildGamePlayer(const LoginRequest&   req,
     p.group         = group;
     p.game_instance = game_instance;
     p.gate_addr     = gate_addr;
+    p.token         = req.token;
     return p;
 }
 

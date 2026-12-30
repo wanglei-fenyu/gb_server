@@ -67,6 +67,15 @@ uint64_t LoginReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
     return meta.user_unique_id;
 }
 
+uint64_t SessionVerifyReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
+{
+    SessionVerifyReq req;
+    if (req.ParseFromArray(data.data(), static_cast<int>(data.size())) &&
+        req.player_id() != 0)
+        return req.player_id();
+    return meta.user_unique_id;
+}
+
 uint64_t PlayerLoadReqKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
 {
     PlayerLoadReq req;
@@ -121,6 +130,7 @@ uint64_t DbRequestKey(const gb::Meta& meta, const std::vector<uint8_t>& data)
     {
     case gb::MT_Auth_Register: return RegisterReqKey(meta, data);
     case gb::MT_Auth_Login:    return LoginReqKey(meta, data);
+    case gb::MT_Session_Verify: return SessionVerifyReqKey(meta, data);
     case gb::MT_Player_Load:   return PlayerLoadReqKey(meta, data);
     case gb::MT_Route_Pick:
     case gb::MT_Route_Get:
@@ -195,6 +205,7 @@ void DbNatsHandlers::Register()
     } handlers[] = {
         {gb::MT_Auth_Register, [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRegister(m, d, r); }},
         {gb::MT_Auth_Login,    [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnLogin(m, d, r); }},
+        {gb::MT_Session_Verify, [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnSessionVerify(m, d, r); }},
         {gb::MT_Player_Load,   [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnPlayerLoad(m, d, r); }},
         {gb::MT_Route_Get,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteGet(m, d, r); }},
         {gb::MT_Route_Set,     [this](const Meta& m, const std::vector<uint8_t>& d, const std::string& r) { OnRouteSet(m, d, r); }},
@@ -269,6 +280,28 @@ void DbNatsHandlers::OnLogin(const gb::Meta& meta, const std::vector<uint8_t>& d
             resp.set_message(r.message);
             resp.set_player_id(r.player_id);
             resp.set_token(r.token);
+            Reply(reply_to, req_meta, resp);
+        });
+}
+
+void DbNatsHandlers::OnSessionVerify(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                                     const std::string& reply_to)
+{
+    SessionVerifyReq req;
+    if (!Parse(data, req))
+        return;
+    deps_.auth->VerifySession(req.token(), req.player_id(),
+        [this, reply_to, req_meta = meta](const VerifyResult& r) {
+            SessionVerifyResp resp;
+            int32_t code = 0;
+            if (r.code == AuthCode::InvalidSession)
+                code = 1;
+            else if (r.code != AuthCode::Ok)
+                code = 2;
+            resp.set_code(code);
+            resp.set_message(r.message);
+            resp.set_player_id(r.player_id);
+            resp.set_username(r.username);
             Reply(reply_to, req_meta, resp);
         });
 }

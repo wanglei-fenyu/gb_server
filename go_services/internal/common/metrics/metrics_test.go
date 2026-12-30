@@ -20,8 +20,10 @@ func TestRegistryExportsExpectedMetrics(t *testing.T) {
 	r.IncEtcdConnectFailures()
 	r.ObserveEtcdOperation("get", "ok")
 
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
-	r.Handler("").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	r.Handler("test-token").ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/metrics status = %d", rec.Code)
 	}
@@ -51,6 +53,12 @@ func TestRegistryExportsExpectedMetrics(t *testing.T) {
 
 func TestHandlerBearerToken(t *testing.T) {
 	r := New("login", 5, 1, "dev")
+	// 空 token 必须 fail-closed：任何请求都 401（不能静默放开 /metrics）
+	recEmpty := httptest.NewRecorder()
+	r.Handler("").ServeHTTP(recEmpty, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if recEmpty.Code != http.StatusUnauthorized {
+		t.Fatalf("空 token /metrics status = %d, want 401", recEmpty.Code)
+	}
 	h := r.Handler("s3cret")
 	for _, tc := range []struct {
 		name, token string

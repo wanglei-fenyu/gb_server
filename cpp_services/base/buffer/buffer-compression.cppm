@@ -21,6 +21,16 @@ enum CompressType : int8_t
 
 namespace gb
 {
+/// 单个压缩包解压后的输出上限（与网络帧 16MiB 上限一致），防解压炸弹。
+inline constexpr size_t kMaxDecompressedBytes = 16 * 1024 * 1024;
+
+/// 线协议允许的压缩类型（0..3）；非法值在入站校验时直接丢弃。
+inline bool IsSupportedCompressType(int8_t type)
+{
+    return type == CompressTypeNone || type == CompressTypeGzip ||
+           type == CompressTypeZlib || type == CompressTypeLZ4;
+}
+
 class AbstractCompressedOutputStream : public google::protobuf::io::ZeroCopyOutputStream
 {
 public:
@@ -38,7 +48,7 @@ public:
 
 // level 对应 zlib 压缩等级
 AbstractCompressedOutputStream * get_compressed_output_stream(google::protobuf::io::ZeroCopyOutputStream * ostream, CompressType type, int level=1);
-AbstractCompressedInputStream * get_compressed_input_stream(google::protobuf::io::ZeroCopyInputStream * istream, CompressType type);
+AbstractCompressedInputStream * get_compressed_input_stream(google::protobuf::io::ZeroCopyInputStream * istream, CompressType type, size_t max_output_bytes = kMaxDecompressedBytes);
 }
 
 
@@ -55,7 +65,7 @@ inline constexpr size_t BLOCKSIZE = 64 * 1024;
 class BlockCompressionInputStream : public AbstractCompressedInputStream
 {
 public:
-    explicit BlockCompressionInputStream(ZeroCopyInputStream* sub_stream);
+    explicit BlockCompressionInputStream(ZeroCopyInputStream* sub_stream, size_t max_output_bytes = kMaxDecompressedBytes);
     virtual ~BlockCompressionInputStream();
 
 
@@ -70,6 +80,7 @@ public:
     char* _output_buffer;
     size_t _output_buffer_size;
     size_t _output_buffer_capacity;
+    size_t _max_output_bytes;
 
 private:
     void reset_input_stream();

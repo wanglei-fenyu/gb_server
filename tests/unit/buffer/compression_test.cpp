@@ -148,3 +148,48 @@ TEST_CASE("compression: 未知压缩类型返回空指针", "[unit][compress]")
     REQUIRE(gb::get_compressed_output_stream(&wb, static_cast<CompressType>(99), 1) == nullptr);
     REQUIRE(gb::get_compressed_input_stream(rb.get(), static_cast<CompressType>(99)) == nullptr);
 }
+
+TEST_CASE("compression: 解压输出超过上限时强制截断（解压炸弹防护）", "[unit][compress]")
+{
+    const std::string huge(4 * 1024 * 1024, 'A'); // 4MiB 高可压缩数据
+    gb::WriteBuffer compressed;
+    {
+        std::unique_ptr<gb::AbstractCompressedOutputStream> os(
+            gb::get_compressed_output_stream(&compressed, CompressTypeGzip, 1));
+        REQUIRE(os != nullptr);
+        size_t offset = 0;
+        while (offset < huge.size())
+        {
+            void* data = nullptr;
+            int   size = 0;
+            REQUIRE(os->Next(&data, &size));
+            const size_t take = std::min<size_t>(static_cast<size_t>(size), huge.size() - offset);
+            std::memcpy(data, huge.data() + offset, take);
+            if (take < static_cast<size_t>(size))
+                os->BackUp(size - static_cast<int>(take));
+            offset += take;
+        }
+        REQUIRE(os->Close());
+    }
+    auto rb = std::make_shared<gb::ReadBuffer>();
+    compressed.SwapOut(rb.get());
+
+    constexpr size_t kLimit = 64 * 1024;
+    std::unique_ptr<gb::AbstractCompressedInputStream> is(
+        gb::get_compressed_input_stream(rb.get(), CompressTypeGzip, kLimit));
+    REQUIRE(is != nullptr);
+    std::string output;
+    const void* data = nullptr;
+    int size = 0;
+    while (is->Next(&data, &size))
+    {
+        if (size > 0)
+        {
+            output.append(static_cast<const char*>(data), size);
+            if (output.size() > kLimit * 2)
+                break; // 超限后流应很快返回 false
+        }
+    }
+    CHECK(output.size() < huge.size());
+    CHECK(output.size() <= kLimit * 2);
+}

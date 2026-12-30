@@ -177,10 +177,15 @@ TEST_CASE("gateway SessionTable bind/find/unbind", "[unit][gateway]")
     // 顶号：同 player_id 覆盖
     auto newer = MakeSession(1001, 2, 3, 5000);
     newer.epoch = 9;
+    newer.token = "session-token";
     CHECK(t.Bind(newer, err));
     CHECK(t.Size() == 1);
     CHECK(t.Find(1001)->group == 2);
     CHECK(t.Find(1001)->epoch == 9);
+    CHECK(t.Find(1001)->token == "session-token");
+    // 按连接反查绑定（mail/chat 鉴权用）
+    CHECK(t.FindBySession(newer.session) == t.Find(1001));
+    CHECK(t.FindBySession(FakeSession()) == nullptr);
 
     CHECK(t.UnbindBySession(t.Find(1001)->session));
     CHECK_FALSE(t.IsBound(1001));
@@ -202,11 +207,14 @@ TEST_CASE("gateway SessionTable heartbeat touch / miss / idle", "[unit][gateway]
 
     CHECK(t.TickMiss(6000, p).empty());       // 1s 内
     CHECK(t.Find(1001)->miss_count == 0);
-    CHECK(t.TickMiss(16000, p).empty());     // 11s → 1 次漏报
+    CHECK(t.TickMiss(15000, p).empty());     // 10s → 1 次漏报
     CHECK(t.Find(1001)->miss_count == 1);
-    CHECK(t.TickMiss(16001, p).empty());     // 仍 >10s → 2 次
+    CHECK(t.TickMiss(25000, p).empty());     // 20s → 2 次漏报，同一 tick 重入不重复累加
     CHECK(t.Find(1001)->miss_count == 2);
-    const auto kicked = t.TickMiss(16002, p);
+    CHECK(t.TickMiss(25000, p).empty());
+    CHECK(t.Find(1001)->miss_count == 2);
+    CHECK(t.TickMiss(34999, p).empty());     // 距 last_active=5000 差 1ms 不足 30s，不踢
+    const auto kicked = t.TickMiss(35000, p); // 满 3 个间隔未活跃（30s）→ 掉线
     REQUIRE(kicked.size() == 1);
     CHECK(kicked[0] == 1001);
     CHECK(t.Size() == 0);
@@ -457,8 +465,8 @@ TEST_CASE("gateway SessionTable Take/TakeMissed/TakeExpired carry session info",
     ClientSession a = MakeSession(2001, 1, 3, 0);
     a.epoch = 11;
     REQUIRE(t.Bind(a, err));
-    CHECK(t.TakeMissed(10001, p).empty());
-    const auto missed = t.TakeMissed(10002, p);
+    CHECK(t.TakeMissed(19999, p).empty());
+    const auto missed = t.TakeMissed(20000, p);
     REQUIRE(missed.size() == 1);
     CHECK(missed[0].player_id == 2001);
     CHECK(missed[0].game_instance == 3);

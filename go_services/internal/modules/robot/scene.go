@@ -55,7 +55,7 @@ func (s *Session) EnterScene(ctx context.Context, sliceID uint64, sliceType uint
 	}
 	seq := s.NextSeq()
 	req := &msgpb.EnterSceneReq{
-		PlayerId: s.PlayerID, SliceId: sliceID, SliceType: sliceType, Sequence: seq,
+		PlayerId: s.PlayerID, SliceId: sliceID, SliceType: sliceType, Sequence: seq, Token: s.Token,
 	}
 	body, err := proto.Marshal(req)
 	if err != nil {
@@ -156,6 +156,7 @@ func (s *Session) sceneRoundTrip(ctx context.Context, op uint32, payload string)
 		Op:       op,
 		Payload:  payload,
 		Sequence: seq,
+		Token:    s.SceneToken,
 	}
 	body, err := proto.Marshal(req)
 	if err != nil {

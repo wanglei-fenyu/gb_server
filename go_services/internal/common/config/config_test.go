@@ -45,6 +45,7 @@ nats:
 const minimalEnv = `GB_CLUSTER=win_dev
 GB_BIND_IP=127.0.0.1
 GB_NATS_URL=nats://127.0.0.1:4222
+GB_ADMIN_TOKEN=0123456789abcdef
 `
 
 func writeFiles(t *testing.T, yml, env string) (string, string) {
@@ -68,7 +69,7 @@ func clearEnv(t *testing.T) {
 		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
 		"SVC_LOG_DIR", "GB_LOG_ROOT",
 		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_ADVERTISE_IP", "GB_LOGIN_DB_HTTP_ADDR",
-		"GB_CLUSTER",
+		"GB_CLUSTER", "GB_ADMIN_TOKEN",
 	} {
 		old, existed := os.LookupEnv(k)
 		if err := os.Unsetenv(k); err != nil {
@@ -248,7 +249,7 @@ func TestRecursiveExpansion(t *testing.T) {
 	clearEnv(t)
 	yml, env := writeFiles(t,
 		"cluster: \"win_dev\"\nbind_ip: \"${GB_BIND_IP}\"\nport_stride: 100\nport_bases:\n  go_http: 18000\nservice_types:\n  6: { name: mail, kinds: [go_http] }\ninstances:\n  mail: [1]\nnats:\n  url: \"${OUTER}\"\n",
-		"GB_BIND_IP=127.0.0.1\nGB_NATS_URL=nats://127.0.0.1:4222\nOUTER=\"${GB_NATS_URL}\"\n")
+		"GB_BIND_IP=127.0.0.1\nGB_NATS_URL=nats://127.0.0.1:4222\nGB_ADMIN_TOKEN=0123456789abcdef\nOUTER=\"${GB_NATS_URL}\"\n")
 	cfg, err := LoadFrom(yml, env, appMail, "mail")
 	if err != nil {
 		t.Fatalf("LoadFrom: %v", err)
@@ -324,6 +325,7 @@ func TestPortConflictAndUnknownService(t *testing.T) {
 
 func TestEnvOnlyFallback(t *testing.T) {
 	clearEnv(t)
+	t.Setenv("GB_ADMIN_TOKEN", "0123456789abcdef")
 	cfg, err := loadFromEnvOnly(appMail, "mail")
 	if err != nil {
 		t.Fatalf("loadFromEnvOnly: %v", err)
@@ -351,6 +353,7 @@ func TestEnvOnlyFallback(t *testing.T) {
 }
 
 func TestValidateRejectsBadConfig(t *testing.T) {
+	t.Setenv("GB_ADMIN_TOKEN", "0123456789abcdef")
 	cases := []struct {
 		name   string
 		mutate func(*Config)
@@ -372,6 +375,8 @@ func TestValidateRejectsBadConfig(t *testing.T) {
 		{"empty cluster", func(c *Config) { c.Cluster = "" }, "cluster"},
 		{"bad cluster uppercase", func(c *Config) { c.Cluster = "Win_dev" }, "cluster"},
 		{"bad cluster reserved", func(c *Config) { c.Cluster = "broadcast" }, "cluster"},
+		{"empty admin token", func(c *Config) { c.AdminToken = "" }, "admin.token"},
+		{"short admin token", func(c *Config) { c.AdminToken = "too-short" }, "admin.token"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -410,7 +415,7 @@ func TestAdvertiseIP(t *testing.T) {
 		{"显式宣告地址", yml, minimalEnv + "GB_ADVERTISE_IP=192.168.31.124\n", "192.168.31.124"},
 		{"通配宣告地址回退回环", yml, minimalEnv + "GB_ADVERTISE_IP=0.0.0.0\n", "127.0.0.1"},
 		{"未配置时回退 bind_ip", minimalYml, minimalEnv, "127.0.0.1"},
-		{"env-only 模式读 GB_ADVERTISE_IP", "", "GB_ADVERTISE_IP=10.0.0.7\n", "10.0.0.7"},
+		{"env-only 模式读 GB_ADVERTISE_IP", "", "GB_ADVERTISE_IP=10.0.0.7\nGB_ADMIN_TOKEN=0123456789abcdef\n", "10.0.0.7"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -418,6 +423,7 @@ func TestAdvertiseIP(t *testing.T) {
 			var err error
 			if tc.yml == "" {
 				t.Setenv("GB_ADVERTISE_IP", "10.0.0.7")
+				t.Setenv("GB_ADMIN_TOKEN", "0123456789abcdef")
 				cfg, err = loadFromEnvOnly(appLogin, "login")
 			} else {
 				ymlPath, envPath := writeFiles(t, tc.yml, tc.env)

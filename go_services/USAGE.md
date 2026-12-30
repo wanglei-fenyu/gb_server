@@ -149,7 +149,7 @@ python tools/gen_deploy.py --db 1 --game 1 --scene 1 --gateway 1 \
 | `SVC_LOG_DIR` / `SVC_LOG_CONSOLE` / `SVC_LOG_ASYNC` | `logs` / `true` / `true` | 日志根目录、控制台双写、异步刷盘 |
 | `GB_LOG_ROOT` / `GB_LOG_STAMP` | 未设置 | 覆盖日志根目录、指定日志文件名里的时间戳（`YYYYMMDD_HHMMSS`）；`GB_LOG_ROOT` 优先于 `SVC_LOG_DIR` |
 | `SVC_LOG_MAX_SIZE_MB` / `SVC_LOG_MAX_FILES` | `100` / `10` | lumberjack 按大小轮转 |
-| `GB_ADMIN_TOKEN` | `admin.token` | `/metrics`、`/admin/log/level` 的 Bearer 鉴权；为空不鉴权 |
+| `GB_ADMIN_TOKEN` | `admin.token` | `/metrics`、`/admin/log/level` 的 Bearer 鉴权；**必填**，非空且 ≥16 字符，否则启动失败（与 C++ 一致） |
 | `GB_ETCD_URL` | `etcd.url` | 逗号分隔多端点；为空不启用 etcd |
 | `GB_ADVERTISE_IP` | `config.yml` 的 `advertise_ip` | etcd 服务注册地址；通配地址回退 `127.0.0.1`（C++ 侧则直接 fail-fast） |
 | `SVC_NATS_URL` | `nats://127.0.0.1:4222` | 仅 `nats.url` 缺失时兜底 |

@@ -246,7 +246,7 @@ func (s *Session) SendEcho(ctx context.Context, sequence uint64, payload string)
 	if err := s.applyDeadline(ctx); err != nil {
 		return NewStepError(frameErrKind(err), err)
 	}
-	msg := &msgpb.ClientMessage{PlayerId: s.PlayerID, Payload: payload, Sequence: sequence}
+	msg := &msgpb.ClientMessage{PlayerId: s.PlayerID, Payload: payload, Sequence: sequence, Token: s.Token}
 	body, err := proto.Marshal(msg)
 	if err != nil {
 		return NewStepError(ErrKindInternal, err)

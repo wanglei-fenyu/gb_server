@@ -342,6 +342,8 @@ int DbServer::OnServerInit()
     // ---- HTTP 路由 ----
     http_server_.config.address = http_ip;
     http_server_.config.port = http_port;
+    // 认证接口请求体都很小：给 HTTP 读缓冲设硬上限，防超长请求打满内存
+    http_server_.config.max_request_streambuf_size = 64 * 1024;
 
     http_server_.resource["^/api/login$"]["POST"] = [this](
         std::shared_ptr<HttpServer::Response> res,

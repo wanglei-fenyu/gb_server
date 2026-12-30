@@ -2,7 +2,8 @@
 //
 // 命名约定：Go 侧指标统一 gb_go_* 前缀，与 C++ 侧 gb_*（gb_connections_total、
 // gb_auth_*、gb_nats_* 等）区分但风格一致，便于同一套 Prometheus/Grafana 同时抓两边。
-// 端点 /metrics 与 C++ admin 面一样支持可选 Bearer token（config.yml 的 admin.token）。
+// 端点 /metrics 与 C++ admin 面一样要求 Bearer token（config.yml 的 admin.token，非空且 ≥16 字符）；
+// token 为空时 Handler 一律返回 401（fail-closed）。
 //
 // 分层（对齐 C++ common/observability/ 的指标分组模式）：
 //
@@ -53,11 +54,15 @@ func (r *Registry) Nats() *NatsMetrics   { return r.nats }
 func (r *Registry) Etcd() *EtcdMetrics   { return r.etcd }
 func (r *Registry) Build() *BuildMetrics { return r.build }
 
-// Handler 返回 /metrics 的 http.Handler；token 非空时要求 Bearer 鉴权（对齐 C++ admin 面）。
+// Handler 返回 /metrics 的 http.Handler；token 必须非空，未配置时一律 401（fail-closed，
+// 由 config.Validate 在启动阶段先行拦截空 token）。
 func (r *Registry) Handler(token string) http.Handler {
 	h := promhttp.HandlerFor(r.reg, promhttp.HandlerOpts{})
 	if token == "" {
-		return h
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		})
 	}
 	want := "Bearer " + token
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

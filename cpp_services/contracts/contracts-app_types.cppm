@@ -47,6 +47,7 @@ enum MessageType : uint32_t
 	MT_Scene_Presence_Get	= 33, // 查玩家当前场景位置（<cluster>:player_scene:<player_id>）
 	MT_Scene_Presence_Bind	= 34, // scene -> db：进入/切图后覆盖写玩家场景位置
 	MT_Scene_Presence_Unbind = 35, // scene -> db：离开/离线按 scene_instance+slice_id 条件删
+	MT_Session_Verify		= 36, // gate/scene -> db：校验会话 token 归属与有效性
 
 	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
 	MT_Segment_Game_Begin	= 40000,

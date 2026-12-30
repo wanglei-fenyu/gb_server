@@ -528,6 +528,14 @@ void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPt
             session->ShutDown();
         return;
     }
+    if (!gb::IsSupportedCompressType(static_cast<int8_t>(meta.compress_type)))
+    {
+        // 非法压缩类型直接丢弃：后续解码工厂会返回空指针，绝不能继续解析
+        gb::metrics::Metrics::Instance().Messages().OnDropped("invalid_compress_type");
+        gb::log::Warn(std::source_location::current(), "drop message with invalid compress_type={} type={} uid={}",
+                      static_cast<int>(meta.compress_type), meta.type, meta.user_unique_id);
+        return;
+    }
 	Dispatch(session, buffer, meta, meta_size, data_size);
 }
 
@@ -570,7 +578,7 @@ net_listen_fun NetFunctionaTraits<sol::function, sol::function>::make(sol::funct
             else
             {
                 std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                if (msg->ParsePartialFromZeroCopyStream(is.get()))
+                if (is && msg->ParsePartialFromZeroCopyStream(is.get()))
                     func(session, lua_messgae);
             }
             lua_settop(lstate, top);

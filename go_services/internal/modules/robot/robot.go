@@ -170,7 +170,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	// ⑤ 逐条发客户端消息，校验 gate → game → gate 的 echo 回包
 	for i, payload := range opts.Messages {
 		seq := uint64(i + 1)
-		if err := opts.sendAndVerifyEcho(conn, data.PlayerID, seq, payload); err != nil {
+		if err := opts.sendAndVerifyEcho(conn, data.PlayerID, data.Token, seq, payload); err != nil {
 			return nil, err
 		}
 		res.Echoes = append(res.Echoes, payload)
@@ -254,8 +254,8 @@ func (o Options) pingPong(conn net.Conn, playerID uint64) error {
 	return nil
 }
 
-func (o Options) sendAndVerifyEcho(conn net.Conn, playerID, sequence uint64, payload string) error {
-	msg := &msgpb.ClientMessage{PlayerId: playerID, Payload: payload, Sequence: sequence}
+func (o Options) sendAndVerifyEcho(conn net.Conn, playerID uint64, token string, sequence uint64, payload string) error {
+	msg := &msgpb.ClientMessage{PlayerId: playerID, Payload: payload, Sequence: sequence, Token: token}
 	body, err := proto.Marshal(msg)
 	if err != nil {
 		return err

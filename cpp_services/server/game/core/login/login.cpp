@@ -70,7 +70,7 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
         return;
 
     // ① 请求校验：player_id / username / epoch 是选址方签发的凭据。
-    if (req.player_id == 0 || req.username.empty() || req.epoch == 0 ||
+    if (req.player_id == 0 || req.username.empty() || req.token.empty() || req.epoch == 0 ||
         !deps_.players || !deps_.selector || !deps_.loader || !deps_.reporter || !deps_.gates)
     {
         done(Fail(kLoginBadRequest));
@@ -105,6 +105,7 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
             p.group         = deps_.group;
             p.game_instance = deps_.game_instance;
             p.gate_addr     = gate_addr;
+            p.token         = req.token;
 
             // ④ 记录玩家（拒绝旧 epoch，避免顶号后旧消息复活玩家）。
             std::string err;

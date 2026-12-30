@@ -32,6 +32,7 @@ const char* CodeName(AuthCode code)
         case AuthCode::InvalidCredentials: return "invalid credentials";
         case AuthCode::InternalError:      return "internal error";
         case AuthCode::GatewayNotFound:    return "gateway not found";
+        case AuthCode::InvalidSession:     return "invalid session";
     }
     return "unknown";
 }

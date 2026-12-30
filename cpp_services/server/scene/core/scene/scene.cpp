@@ -171,15 +171,23 @@ std::vector<SceneTimeoutPlayer> SceneShard::TakeHeartbeatMissed(
     std::vector<SceneTimeoutPlayer> timed_out;
     if (policy.IntervalMs() <= 0 || policy.miss <= 0)
         return timed_out;
+    const int64_t interval_ms = policy.IntervalMs();
+    const int64_t timeout_ms  = interval_ms * policy.miss;
     // 先收集再移除：遍历过程中不能改 unordered_map
     for (auto& [scene_id, scene] : scenes_)
     {
         for (auto& [player_id, player] : scene.players)
         {
-            if (now_ms - player.last_active_ms <= policy.IntervalMs())
+            const int64_t elapsed = now_ms - player.last_active_ms;
+            if (elapsed <= 0)
+            {
+                player.miss_count = 0;
                 continue;
-            ++player.miss_count;
-            if (player.miss_count >= policy.miss)
+            }
+            // 漏报次数 = 经过的完整心跳间隔数，与 tick 频率无关。
+            const int missed = static_cast<int>(elapsed / interval_ms);
+            player.miss_count = missed > policy.miss ? policy.miss : missed;
+            if (elapsed >= timeout_ms)
                 timed_out.push_back(SceneTimeoutPlayer{player_id, scene_id, player.session});
         }
     }

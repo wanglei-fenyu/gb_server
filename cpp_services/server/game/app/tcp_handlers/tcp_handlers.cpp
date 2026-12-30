@@ -14,6 +14,7 @@ module;
 module gb.server.game.app;
 import gb.base.log;
 import gb.base.metrics;
+import gb.base.security;
 import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.redis;
@@ -85,12 +86,24 @@ void GameTcpHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
         metrics_.OnClientMessageDropped("player_id_mismatch");
         return;
     }
-    if (!deps_.players || !deps_.players->IsBound(msg.player_id()))
+    if (!deps_.players)
+        return;
+    const GamePlayer* player = deps_.players->Find(msg.player_id());
+    if (!player)
     {
         // 玩家没在本 game 加载过（或落点已迁移），拒绝转发，避免幽灵消息。
         gb::log::Warn(std::source_location::current(), "GameTcpHandlers: unbound player={} seq={}",
                  msg.player_id(), msg.sequence());
         metrics_.OnClientMessageDropped("unbound_player");
+        return;
+    }
+    // 身份校验：客户端消息必须携带登录签发的会话 token（gateway 已首包校验，
+    // game 侧独立二次校验，防止绕过 gateway 直连 game 或网关被伪造）。
+    if (!gb::security::ConstantTimeEquals(player->token, msg.token()))
+    {
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: token mismatch player={} seq={}",
+                 msg.player_id(), msg.sequence());
+        metrics_.OnClientMessageDropped("token_mismatch");
         return;
     }
 
@@ -159,7 +172,10 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
     const uint64_t slice_id = msg.slice_id();
     const uint64_t sequence = msg.sequence();
 
-    auto send = [this, session, pid, slice_id, sequence](
+    // 玩家与登录 token 在校验分支前查出来：回包下发的直连凭据就是该会话 token。
+    const GamePlayer* entry_player = deps_.players ? deps_.players->Find(pid) : nullptr;
+    std::string entry_token = entry_player ? entry_player->token : std::string();
+    auto send = [this, session, pid, slice_id, sequence, entry_token](
                     int code, std::string message, const std::string& kcp_addr,
                     int scene_instance, uint64_t epoch, const char* metric_result) {
         EnterSceneResp resp;
@@ -174,9 +190,8 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
             resp.set_kcp_addr(kcp_addr);
             resp.set_scene_instance(scene_instance);
             resp.set_epoch(epoch);
-            // 直连凭据：目前 scene 侧按 meta.user_unique_id 与消息体 player_id 一致性校验，
-            // token 预留给后续鉴权扩展，先带玩家与 epoch 的不可猜测组合。
-            resp.set_token(std::to_string(pid) + ":" + std::to_string(epoch));
+            // 直连凭据：登录签发的同一会话 token；scene 首包会拿它向 db 校验归属与有效性。
+            resp.set_token(entry_token);
         }
         gb::Meta out;
         out.mode           = gb::MsgMode::Msg;
@@ -199,11 +214,17 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
         send(2, "player_id_mismatch", {}, 0, 0, "player_id_mismatch");
         return;
     }
-    const GamePlayer* player = deps_.players ? deps_.players->Find(pid) : nullptr;
+    const GamePlayer* player = entry_player;
     if (!player)
     {
         gb::log::Warn(std::source_location::current(), "GameTcpHandlers: enter_scene unbound player={}", pid);
         send(3, "unbound_player", {}, 0, 0, "unbound_player");
+        return;
+    }
+    if (!gb::security::ConstantTimeEquals(player->token, msg.token()))
+    {
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: enter_scene token mismatch player={}", pid);
+        send(8, "token_mismatch", {}, 0, 0, "token_mismatch");
         return;
     }
     if (!gb::SliceId::IsValid(slice_id))
@@ -289,11 +310,21 @@ void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
         send(2, "player_id_mismatch", false, 0, 0);
         return;
     }
-    if (!deps_.players || !deps_.players->IsBound(pid))
+    if (!deps_.players)
+        return;
+    const GamePlayer* get_player = deps_.players->Find(pid);
+    if (!get_player)
     {
         gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_get unbound player={}", pid);
         metrics_.OnPlayerDataGet("unbound_player");
         send(3, "unbound_player", false, 0, 0);
+        return;
+    }
+    if (!gb::security::ConstantTimeEquals(get_player->token, msg.token()))
+    {
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_get token mismatch player={}", pid);
+        metrics_.OnPlayerDataGet("token_mismatch");
+        send(7, "token_mismatch", false, 0, 0);
         return;
     }
     if (!deps_.player_data)
@@ -353,11 +384,21 @@ void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
         send(2, "player_id_mismatch", 0, 0, false);
         return;
     }
-    if (!deps_.players || !deps_.players->IsBound(pid))
+    if (!deps_.players)
+        return;
+    const GamePlayer* set_player = deps_.players->Find(pid);
+    if (!set_player)
     {
         gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_set unbound player={}", pid);
         metrics_.OnPlayerDataSet("unbound_player");
         send(3, "unbound_player", 0, 0, false);
+        return;
+    }
+    if (!gb::security::ConstantTimeEquals(set_player->token, msg.token()))
+    {
+        gb::log::Warn(std::source_location::current(), "GameTcpHandlers: player_data_set token mismatch player={}", pid);
+        metrics_.OnPlayerDataSet("token_mismatch");
+        send(7, "token_mismatch", 0, 0, false);
         return;
     }
     std::string verr;

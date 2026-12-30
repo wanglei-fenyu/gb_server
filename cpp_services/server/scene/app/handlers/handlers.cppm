@@ -86,6 +86,9 @@ private:
                 const gb::ReadBufferPtr& buffer);
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
                          const SceneClientMessage& msg);
+    /// token 认证通过后按 op 分发（enter/leave/action）。
+    void DispatchClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
+                               const SceneClientMessage& msg);
     void OnEnter(const gb::Meta& meta, const gb::SessionPtr& session,
                  const SceneClientMessage& msg);
     void OnLeave(const gb::Meta& meta, const gb::SessionPtr& session,

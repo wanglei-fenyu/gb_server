@@ -145,7 +145,7 @@ net_listen_fun MakeNetHandler(F fn)
                 else
                 {
                     std::shared_ptr<AbstractCompressedInputStream> is(gb::get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (p0.ParsePartialFromZeroCopyStream(is.get()))
+                    if (is && p0.ParsePartialFromZeroCopyStream(is.get()))
                         fn(p0);
                 }
             }
@@ -165,7 +165,7 @@ net_listen_fun MakeNetHandler(F fn)
                 else
                 {
                     std::shared_ptr<AbstractCompressedInputStream> is(gb::get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (p1.ParsePartialFromZeroCopyStream(is.get()))
+                    if (is && p1.ParsePartialFromZeroCopyStream(is.get()))
                         fn(session, std::move(p1));
                 }
             }
@@ -180,7 +180,7 @@ net_listen_fun MakeNetHandler(F fn)
                 else
                 {
                     std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (p0.ParsePartialFromZeroCopyStream(is.get()))
+                    if (is && p0.ParsePartialFromZeroCopyStream(is.get()))
                         fn(meta, std::move(p0));
                 }
             }
@@ -204,7 +204,7 @@ net_listen_fun MakeNetHandler(F fn)
                 else
                 {
                     std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (p2.ParsePartialFromZeroCopyStream(is.get()))
+                    if (is && p2.ParsePartialFromZeroCopyStream(is.get()))
                         fn(meta, session, std::move(p2));
                 }
             }

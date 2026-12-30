@@ -14,6 +14,7 @@ module;
 module gb.server.gateway.app;
 import gb.base.log;
 import gb.base.metrics;
+import gb.base.security;
 import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.nats;
@@ -32,6 +33,14 @@ constexpr int64_t kPendingTtlMs = 30000;
 void IncDropped(gb::metrics::GatewayMetrics& metrics, const std::string& reason)
 {
     metrics.OnDropped(reason);
+}
+
+/// 会话是 IO 对象，踢线关闭统一投递到它自己的 io_context 执行，避免跨线程操作 socket。
+void CloseSessionAsync(const gb::SessionPtr& session)
+{
+    if (!session || session->is_closed())
+        return;
+    asio::post(session->ioservice(), [session]() { session->ShutDown(); });
 }
 } // namespace
 
@@ -137,8 +146,13 @@ void GatewayHandlers::OnPing(const gb::SessionPtr& session, const gb::Meta& meta
     reply.user_unique_id = meta.user_unique_id;
     reply.type           = gb::MT_Heartbeat_Pong;
     gb::NetworkManager::Instance()->Send(session, reply, pong);
+    // 只有该玩家当前绑定连接的 ping 才能续命：陌生连接不能替别人刷新活跃。
     if (deps_.sessions)
-        deps_.sessions->Touch(meta.user_unique_id, NowMs());
+    {
+        if (const ClientSession* bound = deps_.sessions->Find(meta.user_unique_id);
+            bound && bound->session == session)
+            deps_.sessions->Touch(meta.user_unique_id, NowMs());
+    }
     metrics_.OnPing();
 }
 
@@ -163,78 +177,154 @@ void GatewayHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
         return;
     }
 
-    if (const ClientSession* bound = deps_.sessions->Find(pid))
+    // 只有绑定连接本身才直接复用现有会话；其它连接（新登录顶号、伪造连接）
+    // 一律重走 token 校验与重新绑定，不能凭旧绑定转发。
+    if (const ClientSession* bound = deps_.sessions->Find(pid);
+        bound && bound->session == session)
     {
+        if (!IsSessionAuthorized(session, *bound, msg.token()))
+            return;
         Forward(session, std::move(msg), *bound);
         return;
     }
-    // 首包：查共享花名册，确认落点在本组后才绑定会话（gate 保留本地热玩家缓存）。
-    QueryRouteAndBind(pid, session, std::move(msg));
+    // 首包/重登：先向 db 校验 token，再查共享花名册，确认落点在本组后才绑定会话。
+    QueryRouteAndBind(pid, session, msg.token(), std::move(msg));
 }
 
 void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
                                        const gb::SessionPtr& session,
+                                       std::string token,
                                        ClientMessage msg)
 {
-    QueryRouteAndBindFor(player_id, session, msg.sequence(),
+    QueryRouteAndBindFor(player_id, session, std::move(token), msg.sequence(),
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             Forward(session, msg, cs);
         });
 }
 
+bool GatewayHandlers::IsSessionAuthorized(const gb::SessionPtr& session,
+                                          const ClientSession& bound,
+                                          const std::string& token)
+{
+    if (!session || bound.session != session)
+    {
+        Drop("session mismatch", bound.player_id);
+        return false;
+    }
+    if (!gb::security::ConstantTimeEquals(bound.token, token))
+    {
+        Drop("token mismatch", bound.player_id);
+        return false;
+    }
+    return true;
+}
+
 void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
                                           const gb::SessionPtr& session,
+                                          std::string token,
                                           uint64_t sequence,
                                           std::function<void(const ClientSession&)> on_bound)
 {
-    RouteRequest req;
-    req.set_player_id(player_id);
-    std::string body;
-    if (!req.SerializeToString(&body))
+    if (token.empty())
     {
-        Drop("route request serialize failed", player_id);
+        Drop("missing token", player_id);
         return;
     }
-    const std::vector<uint8_t> data(body.begin(), body.end());
-    gb::Meta meta = ForwardMeta(gb::MT_Route_Get, player_id, sequence);
+    // ① 先向 db 校验 token：格式、Redis 会话、顶号/登出/过期 + token 归属 player_id。
+    SessionVerifyReq vreq;
+    vreq.set_token(token);
+    vreq.set_player_id(player_id);
+    std::string vbody;
+    if (!vreq.SerializeToString(&vbody))
+    {
+        Drop("verify request serialize failed", player_id);
+        return;
+    }
+    const std::vector<uint8_t> vdata(vbody.begin(), vbody.end());
+    const gb::Meta vmeta = ForwardMeta(gb::MT_Session_Verify, player_id, sequence);
 
-    NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), meta, data,
-        [this, player_id, session, on_bound = std::move(on_bound)](int err, std::vector<uint8_t> reply) {
-            if (err != NatsError::OK)
+    NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), vmeta, vdata,
+        [this, player_id, session, token = std::move(token), sequence,
+         on_bound = std::move(on_bound)](int err, std::vector<uint8_t> vreply) mutable {
+            SessionVerifyResp vr;
+            if (err != NatsError::OK ||
+                !vr.ParseFromArray(vreply.data(), static_cast<int>(vreply.size())) ||
+                vr.code() != 0 || vr.player_id() != player_id)
             {
-                Drop("route lookup failed", player_id);
-                return;
-            }
-            RouteReply r;
-            if (!r.ParseFromArray(reply.data(), static_cast<int>(reply.size())) || r.code() != 0)
-            {
-                Drop("route not found", player_id);
-                return;
-            }
-            if (r.group() != deps_.group || !deps_.links->Has(r.game_instance()))
-            {
-                Drop("cross group route", player_id);
+                gb::log::Warn(std::source_location::current(),
+                              "GatewayHandlers: session verify failed player={} code={} err={}",
+                              player_id, vr.code(), err);
+                Drop("auth failed", player_id);
+                CloseSessionAsync(session);
                 return;
             }
 
-            ClientSession cs;
-            cs.player_id     = player_id;
-            cs.group         = r.group();
-            cs.game_instance = r.game_instance();
-            cs.epoch         = r.epoch();
-            cs.session       = session;
-            cs.last_active_ms = NowMs();
-            std::string bind_err;
-            if (!deps_.sessions->Bind(cs, bind_err))
+            // ② 校验通过：查共享花名册，确认落点在本组后才绑定会话。
+            RouteRequest req;
+            req.set_player_id(player_id);
+            std::string body;
+            if (!req.SerializeToString(&body))
             {
-                Drop(bind_err, player_id);
+                Drop("route request serialize failed", player_id);
                 return;
             }
-            if (deps_.directory)
-                deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
-            gb::log::Info(std::source_location::current(), "GatewayHandlers: bound player={} group={} game={} epoch={}",
-                     player_id, r.group(), r.game_instance(), r.epoch());
-            on_bound(cs);
+            const std::vector<uint8_t> data(body.begin(), body.end());
+            gb::Meta rmeta = ForwardMeta(gb::MT_Route_Get, player_id, sequence);
+            NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), rmeta, data,
+                [this, player_id, session, token = std::move(token),
+                 on_bound = std::move(on_bound)](int rerr, std::vector<uint8_t> reply) mutable {
+                    if (rerr != NatsError::OK)
+                    {
+                        Drop("route lookup failed", player_id);
+                        return;
+                    }
+                    RouteReply r;
+                    if (!r.ParseFromArray(reply.data(), static_cast<int>(reply.size())) || r.code() != 0)
+                    {
+                        Drop("route not found", player_id);
+                        return;
+                    }
+                    if (r.group() != deps_.group || !deps_.links->Has(r.game_instance()))
+                    {
+                        Drop("cross group route", player_id);
+                        return;
+                    }
+
+                    // 顶号：已有同分片旧连接绑定时，绑定新会话并踢掉旧连接。
+                    gb::SessionPtr old_session;
+                    if (const ClientSession* old = deps_.sessions->Find(player_id);
+                        old && old->session && old->session != session)
+                        old_session = old->session;
+
+                    ClientSession cs;
+                    cs.player_id      = player_id;
+                    cs.group          = r.group();
+                    cs.game_instance  = r.game_instance();
+                    cs.epoch          = r.epoch();
+                    cs.session        = session;
+                    cs.token          = std::move(token);
+                    cs.last_active_ms = NowMs();
+                    std::string bind_err;
+                    if (!deps_.sessions->Bind(cs, bind_err))
+                    {
+                        Drop(bind_err, player_id);
+                        return;
+                    }
+                    if (deps_.directory)
+                        deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
+                    if (old_session)
+                    {
+                        gb::log::Info(std::source_location::current(),
+                                      "GatewayHandlers: kick old session player={} reason=relogin",
+                                      player_id);
+                        CloseSessionAsync(old_session);
+                    }
+                    gb::log::Info(std::source_location::current(),
+                                  "GatewayHandlers: bound player={} group={} game={} epoch={}",
+                                  player_id, r.group(), r.game_instance(), r.epoch());
+                    const ClientSession& bound = *deps_.sessions->Find(player_id);
+                    on_bound(bound);
+                });
         });
 }
 
@@ -381,8 +471,14 @@ void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& fro
     metrics_.OnEcho();
 }
 
-void GatewayHandlers::OnMailSend(const gb::SessionPtr& /*session*/, MailSend msg)
+void GatewayHandlers::OnMailSend(const gb::SessionPtr& session, MailSend msg)
 {
+    // 旁路消息不携带 player_id：必须先通过业务消息完成 token 校验并绑定会话。
+    if (!deps_.sessions || !deps_.sessions->FindBySession(session))
+    {
+        Drop("unauthenticated session", 0);
+        return;
+    }
     const ForwardDecision d = deps_.router->Decide(gb::MT_Mail_Send, false);
     if (!d.Accepted() || d.kind != ForwardKind::Nats)
     {
@@ -393,8 +489,13 @@ void GatewayHandlers::OnMailSend(const gb::SessionPtr& /*session*/, MailSend msg
     metrics_.OnForward(ForwardKindName(d.kind));
 }
 
-void GatewayHandlers::OnChatMessage(const gb::SessionPtr& /*session*/, ChatMessage msg)
+void GatewayHandlers::OnChatMessage(const gb::SessionPtr& session, ChatMessage msg)
 {
+    if (!deps_.sessions || !deps_.sessions->FindBySession(session))
+    {
+        Drop("unauthenticated session", 0);
+        return;
+    }
     const ForwardDecision d = deps_.router->Decide(gb::MT_Chat_Message, false);
     if (!d.Accepted() || d.kind != ForwardKind::Nats)
     {
@@ -419,13 +520,16 @@ void GatewayHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
         Drop("player id mismatch", pid);
         return;
     }
-    if (const ClientSession* bound = deps_.sessions->Find(pid))
+    if (const ClientSession* bound = deps_.sessions->Find(pid);
+        bound && bound->session == session)
     {
+        if (!IsSessionAuthorized(session, *bound, msg.token()))
+            return;
         ForwardEnterScene(session, std::move(msg), *bound);
         return;
     }
-    // 与客户端消息共用首包绑定流程：确认落点在本组后才转发给同组 game。
-    QueryRouteAndBindFor(pid, session, msg.sequence(),
+    // 与客户端消息共用首包/重登绑定流程：token 校验 + 确认落点在本组后才转发给同组 game。
+    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardEnterScene(session, msg, cs);
         });
@@ -573,12 +677,15 @@ void GatewayHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
         Drop("player id mismatch", pid);
         return;
     }
-    if (const ClientSession* bound = deps_.sessions->Find(pid))
+    if (const ClientSession* bound = deps_.sessions->Find(pid);
+        bound && bound->session == session)
     {
+        if (!IsSessionAuthorized(session, *bound, msg.token()))
+            return;
         ForwardToGame(gb::MT_Game_PlayerDataGet, session, std::move(msg), *bound);
         return;
     }
-    QueryRouteAndBindFor(pid, session, msg.sequence(),
+    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardToGame(gb::MT_Game_PlayerDataGet, session, msg, cs);
         });
@@ -605,12 +712,15 @@ void GatewayHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
         Drop("player id mismatch", pid);
         return;
     }
-    if (const ClientSession* bound = deps_.sessions->Find(pid))
+    if (const ClientSession* bound = deps_.sessions->Find(pid);
+        bound && bound->session == session)
     {
+        if (!IsSessionAuthorized(session, *bound, msg.token()))
+            return;
         ForwardToGame(gb::MT_Game_PlayerDataSet, session, std::move(msg), *bound);
         return;
     }
-    QueryRouteAndBindFor(pid, session, msg.sequence(),
+    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardToGame(gb::MT_Game_PlayerDataSet, session, msg, cs);
         });

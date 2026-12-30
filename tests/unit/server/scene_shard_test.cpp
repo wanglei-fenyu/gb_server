@@ -269,13 +269,13 @@ TEST_CASE("scene_shard: 场景心跳活跃刷新、漏报与 idle 超时移出",
     CHECK_FALSE(shard0.TouchPlayer(4001, stranger, 6000));
     CHECK_FALSE(shard0.TouchPlayer(9999, session_a, 6000));
 
-    // 4002 距上次活跃超过 interval 记漏报，4001 已刷新不记
+    // 4002 距上次活跃超过 1 个 interval 记 1 次漏报，4001 已刷新不记
     CHECK(shard0.TakeHeartbeatMissed(11500, policy).empty());
     CHECK(shard0.HasPlayer(4002));
-    CHECK(shard0.TakeHeartbeatMissed(12500, policy).empty());
+    CHECK(shard0.TakeHeartbeatMissed(25000, policy).empty()); // 2 个间隔，仍未达阈值 3
 
-    // 累计 3 次漏报达到阈值：移出场景并返回玩家/片/会话，其他玩家不受影响
-    auto missed = shard0.TakeHeartbeatMissed(13500, policy);
+    // 满 3 个间隔（30s）无活跃：移出场景并返回玩家/片/会话，其他玩家不受影响
+    auto missed = shard0.TakeHeartbeatMissed(31000, policy);
     REQUIRE(missed.size() == 1);
     CHECK(missed[0].player_id == 4002);
     CHECK(missed[0].scene_id == 300);

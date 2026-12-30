@@ -91,6 +91,30 @@ func TestAdminLogLevel(t *testing.T) {
 	}
 }
 
+// 未配置 admin token 时 admin 面必须 fail-closed（不再静默免鉴权）。
+func TestAdminRejectsWhenTokenEmpty(t *testing.T) {
+	srv := newTestServer(&fakeCaller{})
+	ctl := &fakeLevel{level: "info"}
+	srv.Configure(nil, ctl, "")
+	h := srv.Handler()
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/log/level", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("空 adminToken GET = %d, want 401", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/admin/log/level?level=debug", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("空 adminToken POST = %d, want 401", rec.Code)
+	}
+	if ctl.Level() != "info" {
+		t.Errorf("未鉴权请求不应修改日志级别，当前 %q", ctl.Level())
+	}
+}
+
 func TestHTTPRecorderMiddleware(t *testing.T) {
 	srv := newTestServer(&fakeCaller{})
 	rec := &fakeRecorder{}

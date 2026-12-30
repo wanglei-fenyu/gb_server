@@ -42,6 +42,7 @@ public:
     using RegisterCb = std::function<void(const RegisterResult&)>;
     using LoginCb    = std::function<void(const LoginResult&)>;
     using LoadCb     = std::function<void(int code, const PlayerData&)>;
+    using VerifyCb   = std::function<void(const VerifyResult&)>;
 
     AuthService(std::shared_ptr<gb::PgConnectionGroup> db,
                 RedisConnectionPool* redis,
@@ -56,6 +57,11 @@ public:
     void Login(const std::string& username, const std::string& password, LoginCb cb);
     /// 加载玩家数据（players 表；无记录时返回初始数据，本次只跑通流程）。
     void LoadPlayer(uint64_t player_id, const std::string& username, LoadCb cb);
+
+    /// 校验会话 token：格式合法、session:<hash> 存在、且仍是 session_user:<username>
+    /// 指向的当前有效哈希（顶号/登出/过期即失效）；再按 username 查 players 拿权威
+    /// player_id。expected_player_id 非 0 时要求与 token 归属玩家一致。
+    void VerifySession(const std::string& token, uint64_t expected_player_id, VerifyCb cb);
 
     // 建表 DDL 已迁到 resource/sql/user/V001__init.sql，由 PgCluster 在启动时按版本执行。
     // 以后改表结构只改 SQL 文件，本类不再持有任何 DDL。

@@ -15,6 +15,7 @@ module gb.server.scene.app;
 import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
+import gb.base.security;
 import gb.contracts;
 import gb.middleware.nats;
 import gb.net.io;
@@ -40,6 +41,121 @@ void IncDropped(const gb::metrics::SceneMetrics& metrics, const char* reason)
 {
     metrics.OnDropped(reason);
 }
+
+/// 直连会话认证缓存（进程级、多 Worker 共享，按 KCP 会话对象索引）：
+///   - 首包携带登录 token 向 db 校验（格式 + Redis 会话 + 顶号/登出/过期 + 归属玩家）；
+///   - 校验通过后记录 session -> (player_id, token)，后续消息只比对缓存与 token，不再每包查库；
+///   - 会话关闭/校验失败即删除；条目记录 weak_ptr，防止会话对象地址复用后误认。
+class SceneAuthCache
+{
+public:
+    static SceneAuthCache& Instance()
+    {
+        static SceneAuthCache inst;
+        return inst;
+    }
+
+    /// 已认证且 token 一致（check_token=true）或仅校验会话归属（心跳等无 token 消息）。
+    bool IsAuthed(const gb::SessionPtr& session, uint64_t player_id,
+                  const std::string& token, bool check_token)
+    {
+        if (!session)
+            return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = entries_.find(session.get());
+        if (it == entries_.end())
+            return false;
+        auto locked = it->second.session.lock();
+        if (!locked || locked != session)
+        {
+            entries_.erase(it);
+            return false;
+        }
+        if (it->second.pending || it->second.player_id != player_id)
+            return false;
+        if (check_token && !gb::security::ConstantTimeEquals(it->second.token, token))
+            return false;
+        it->second.touched_ms = NowMs();
+        return true;
+    }
+
+    /// 标记该会话正在校验（防同一连接并发首包重复请求 db）；已有在途校验返回 false。
+    bool BeginVerify(const gb::SessionPtr& session, uint64_t player_id)
+    {
+        if (!session)
+            return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const int64_t now = NowMs();
+        auto& e = entries_[session.get()];
+        if (e.pending && now - e.pending_ms < kPendingTimeoutMs)
+            return false;
+        e.session    = session;
+        e.player_id  = player_id;
+        e.pending    = true;
+        e.pending_ms = now;
+        return true;
+    }
+
+    void Commit(const gb::SessionPtr& session, uint64_t player_id, const std::string& token)
+    {
+        if (!session)
+            return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto& e        = entries_[session.get()];
+        e.session      = session;
+        e.player_id    = player_id;
+        e.token        = token;
+        e.pending      = false;
+        e.pending_ms   = 0;
+        e.verified_ms  = NowMs();
+        e.touched_ms   = e.verified_ms;
+    }
+
+    void Fail(const gb::SessionPtr& session)
+    {
+        if (!session)
+            return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        entries_.erase(session.get());
+    }
+
+    void Erase(const gb::Session* session)
+    {
+        if (!session)
+            return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        entries_.erase(session);
+    }
+
+    void Prune(int64_t now_ms)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = entries_.begin(); it != entries_.end();)
+        {
+            const auto& e = it->second;
+            if (e.session.expired() || (e.verified_ms > 0 && now_ms - e.touched_ms > kEntryTtlMs))
+                it = entries_.erase(it);
+            else
+                ++it;
+        }
+    }
+
+private:
+    static constexpr int64_t kPendingTimeoutMs = 5000;
+    static constexpr int64_t kEntryTtlMs       = 3600 * 1000;
+    struct Entry
+    {
+        std::weak_ptr<gb::Session> session;
+        uint64_t                   player_id{0};
+        std::string                token;
+        bool                       pending{false};
+        int64_t                    pending_ms{0};
+        int64_t                    verified_ms{0};
+        int64_t                    touched_ms{0};
+    };
+    std::mutex mutex_;
+    std::unordered_map<const gb::Session*, Entry> entries_;
+};
 
 void SendSceneReply(const gb::SessionPtr& session,
                     int32_t code,
@@ -242,8 +358,14 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
                        "", sequence);
         return;
     }
-    shard->SetSession(player_id, session);
-    shard->TouchPlayer(player_id, session, NowMs());
+    // 会话绑定校验：已被其他连接占用时拒绝，陌生/旧连接不能给当前玩家续命或覆盖下行会话。
+    if (!shard->TouchPlayer(player_id, session, NowMs()))
+    {
+        IncDropped(metrics, "session_mismatch");
+        SendSceneReply(session, 2, "session_mismatch", player_id, scene_id, kSceneOpAction,
+                       "", sequence);
+        return;
+    }
 
     size_t targets = 0;
     shard->ForEachPlayerInScene(
@@ -520,8 +642,8 @@ void SceneHandlers::OnPing(const gb::Meta& meta, const gb::SessionPtr& session,
         IncDropped(metrics_, "bad_ping");
         return;
     }
-    // 只有仍在场景内（且会话匹配当前玩家连接）的玩家才续命；未绑定/不在场景仍回 pong。
-    if (shard_)
+    // 只有已通过 token 认证且会话匹配当前玩家连接时才续命；未认证/不在场景仍回 pong。
+    if (shard_ && SceneAuthCache::Instance().IsAuthed(session, player_id, {}, false))
         shard_->TouchPlayer(player_id, session, NowMs());
 
     Pong pong;
@@ -538,6 +660,7 @@ void SceneHandlers::Maintain(int64_t now_ms, const SceneHeartbeatPolicy& policy)
 {
     if (!shard_)
         return;
+    SceneAuthCache::Instance().Prune(now_ms);
     auto handle_timeout = [this](std::vector<SceneTimeoutPlayer> timed_out, const char* reason) {
         for (auto& entry : timed_out)
         {
@@ -686,6 +809,7 @@ void SceneHandlers::OnSceneSessionClosed(const gb::SessionPtr& session)
 {
     if (!shard_ || !session)
         return;
+    SceneAuthCache::Instance().Erase(session.get());
     const uint64_t player_id = shard_->FindPlayerBySession(session.get());
     if (player_id == 0)
         return;
@@ -697,7 +821,7 @@ void SceneHandlers::OnSceneSessionClosed(const gb::SessionPtr& session)
 void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
                                     const SceneClientMessage& msg)
 {
-    if (!shard_)
+    if (!shard_ || !session)
         return;
     const uint64_t player_id = msg.player_id();
     if (player_id == 0 || meta.user_unique_id != player_id)
@@ -713,6 +837,64 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
         return;
     }
 
+    auto& auth = SceneAuthCache::Instance();
+    // 已认证会话：token 必须与首包认证的一致，否则视为盗用/顶号后的旧凭据。
+    if (auth.IsAuthed(session, player_id, msg.token(), true))
+    {
+        DispatchClientMessage(meta, session, msg);
+        return;
+    }
+    if (msg.token().empty())
+    {
+        IncDropped(metrics_, "missing_token");
+        return;
+    }
+    // 未认证：向 db 校验 token 归属与有效性，通过后才允许进入/操作场景。
+    if (!auth.BeginVerify(session, player_id))
+    {
+        IncDropped(metrics_, "auth_pending");
+        return;
+    }
+    SessionVerifyReq vreq;
+    vreq.set_token(msg.token());
+    vreq.set_player_id(player_id);
+    std::string body;
+    if (!vreq.SerializeToString(&body))
+    {
+        auth.Fail(session);
+        IncDropped(metrics_, "verify_serialize_failed");
+        return;
+    }
+    std::vector<uint8_t> data(body.begin(), body.end());
+    gb::Meta vmeta;
+    vmeta.mode           = gb::MsgMode::Msg;
+    vmeta.user_unique_id = player_id;
+    vmeta.type           = static_cast<uint32_t>(gb::MT_Session_Verify);
+    vmeta.sequence       = msg.sequence();
+    NatsManager::Instance()->AsyncRequest(gb::nats::Any("db", "req"), vmeta, data,
+        [this, session, player_id, token = msg.token(), meta_copy = meta, msg_copy = msg](
+            int err, std::vector<uint8_t> reply) {
+            SessionVerifyResp vr;
+            if (err != NatsError::OK ||
+                !vr.ParseFromArray(reply.data(), static_cast<int>(reply.size())) ||
+                vr.code() != 0 || vr.player_id() != player_id)
+            {
+                gb::log::Warn(std::source_location::current(),
+                              "SceneHandlers: session verify failed player={} code={} err={}",
+                              player_id, vr.code(), err);
+                SceneAuthCache::Instance().Fail(session);
+                IncDropped(metrics_, "auth_failed");
+                CloseSessionAsync(session);
+                return;
+            }
+            SceneAuthCache::Instance().Commit(session, player_id, token);
+            DispatchClientMessage(meta_copy, session, msg_copy);
+        });
+}
+
+void SceneHandlers::DispatchClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
+                                          const SceneClientMessage& msg)
+{
     switch (msg.op())
     {
         case kSceneOpEnter:
@@ -726,7 +908,8 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
             break;
         default:
             IncDropped(metrics_, "unknown_op");
-            gb::log::Warn(std::source_location::current(), "SceneHandlers: unknown op={} player={}", msg.op(), player_id);
+            gb::log::Warn(std::source_location::current(), "SceneHandlers: unknown op={} player={}",
+                          msg.op(), msg.player_id());
             break;
     }
 }

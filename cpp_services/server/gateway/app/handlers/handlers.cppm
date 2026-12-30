@@ -105,13 +105,16 @@ private:
     void OnMailSend(const gb::SessionPtr& session, MailSend msg);
     void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
 
-    /// 首包未绑定：向 db 查花名册，确认玩家落在本组后才绑定并转发。
+    /// 首包未绑定：先向 db 校验 token 归属（session_verify），再查花名册确认本组后绑定并转发。
     void QueryRouteAndBind(uint64_t player_id, const gb::SessionPtr& session,
-                           ClientMessage msg);
-    /// 与 QueryRouteAndBind 同一套首包绑定流程，绑定成功后回调交给具体消息的转发逻辑。
+                           std::string token, ClientMessage msg);
+    /// 与 QueryRouteAndBind 同一套首包绑定流程（含 token 校验），绑定成功后回调交给具体消息的转发逻辑。
     void QueryRouteAndBindFor(uint64_t player_id, const gb::SessionPtr& session,
-                              uint64_t sequence,
+                              std::string token, uint64_t sequence,
                               std::function<void(const ClientSession&)> on_bound);
+    /// 已绑定会话的鉴权：连接必须是该玩家的当前绑定会话，且 token 与绑定一致。
+    bool IsSessionAuthorized(const gb::SessionPtr& session, const ClientSession& bound,
+                             const std::string& token);
     /// 已绑定：路由决策 → 同组校验 → 登记等待表 → 走 TCP 专线。
     void Forward(const gb::SessionPtr& session, ClientMessage msg,
                  const ClientSession& bound);

@@ -975,6 +975,20 @@ void HttpServer::Stop();
 `<cluster>:player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
 旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
+**连接鉴权（token 全链路）：** login 返回的会话 token 是客户端唯一的身份凭据，`player_id`
+不再由客户端自报生效。gateway 首次收到业务消息/进场景/玩家数据请求时（`ClientMessage`、
+`EnterSceneReq`、`PlayerDataGetReq`、`PlayerDataSetReq`，均带 `token` 字段），先经 NATS
+向 db 发 `MT_Session_Verify`（`db.req`，`SessionVerifyReq{token, player_id}`）：
+db 校验 token 格式、Redis `session:<sha256(token)>` 与 `session_user:<username>` 归属，
+再按玩家表核对 `player_id`，失败返回 `InvalidSession`；gateway 校验失败会关闭该连接。
+通过后 gateway 才查花名册并绑定 `ClientSession`（同时保存 token），后续每条消息用
+常量时间比较校验 session 与 token；同账号重新登录签发新 token 并在新连接绑定成功时
+踢掉旧连接（`reason=relogin`）。game 对每个 `ClientMessage` / 进场景 / 玩家数据请求
+校验 `GamePlayer.token`；scene 在 KCP 直连首包校验 token 并缓存到会话（后续每条消息
+比对同一 token），校验失败断开连接。旁路消息（`MailSend`/`ChatMessage`）要求连接已完成
+会话绑定。心跳 miss 计数按 `elapsed / interval` 计算，超时时间为 `interval * miss`
+（与 server tick 频率无关）。
+
 ## HttpClient（cpp_services/component/net/http/client_http.hpp）
 
 基于 standalone Asio 的 HTTP/HTTPS 客户端，支持回调、同步和协程三种 API。

@@ -49,8 +49,10 @@ func TestFacadeExposesGroups(t *testing.T) {
 	r.Etcd().ObserveEtcdOperation("get", "ok")
 	r.IncNatsPublished() // 兼容转发路径
 
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
 	rec := httptest.NewRecorder()
-	r.Handler("").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	r.Handler("test-token").ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/metrics status = %d", rec.Code)
 	}

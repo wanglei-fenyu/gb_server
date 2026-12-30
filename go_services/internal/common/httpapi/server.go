@@ -70,7 +70,7 @@ func New(log *slog.Logger, serviceName string, caller Caller) *Server {
 func (s *Server) Mux() *http.ServeMux { return s.mux }
 
 // Configure 注入可选的指标记录器与运行时日志级别控制器，
-// 并注册 /admin/log/level（对齐 C++ admin 面；adminToken 非空时要求 Bearer 鉴权）。
+// 并注册 /admin/log/level（对齐 C++ admin 面；adminToken 为空时一律拒绝，fail-closed）。
 // 必须在 Handler() 首次调用前执行。
 func (s *Server) Configure(rec HTTPRecorder, ctl LevelController, adminToken string) {
 	s.recorder = rec
@@ -180,10 +180,11 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// authorized 校验 admin 面 Bearer token；token 为空时保持免鉴权（与 C++ 一致）。
+// authorized 校验 admin 面 Bearer token；未配置 token 时一律拒绝（fail-closed），
+// 不再静默免鉴权。
 func (s *Server) authorized(r *http.Request) bool {
 	if s.adminToken == "" {
-		return true
+		return false
 	}
 	return subtle.ConstantTimeCompare(
 		[]byte(r.Header.Get("Authorization")),

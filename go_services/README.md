@@ -72,7 +72,7 @@ login=18000+5*100=18500、mail=18600、chat=18700；2 号实例就是 +1。
 | 服务发现 | `etcdclient`：lease + KeepAlive，9 字段 `ServiceInstance` JSON | `cpp_services/component/middleware/etcd/service_registry.*` |
 | 线协议 | `protocol` + `tcpframe` | `cpp_services/component/net/io/message_meta.h`、`message_stream` |
 
-`/metrics` 与 `/admin/log/level` 在 `admin.token`（`GB_ADMIN_TOKEN`）非空时要求 `Authorization: Bearer <token>`。
+`/metrics` 与 `/admin/log/level` 始终要求 `Authorization: Bearer <token>`；`admin.token`（`GB_ADMIN_TOKEN`）必须非空且至少 16 字符，否则启动校验失败（与 C++ 侧一致，不再空 token 免鉴权）。
 `GB_ETCD_URL` 为空不启用 etcd；连不上只告警，不阻断启动。
 浏览器/看板里 Go 指标由 Prometheus 的 `gb_go` job 抓取（18500/18600/18700），看板是 `gb_go_services.json`。
 

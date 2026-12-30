@@ -39,7 +39,8 @@ class GzipInputStream : public AbstractCompressedInputStream {
   explicit GzipInputStream(
       ZeroCopyInputStream* sub_stream,
       Format format = AUTO,
-      int buffer_size = -1);
+      int buffer_size = -1,
+      size_t max_output_bytes = kMaxDecompressedBytes);
   virtual ~GzipInputStream();
 
   // 返回最后一条错误信息，无错误时返回 NULL。
@@ -59,9 +60,12 @@ class GzipInputStream : public AbstractCompressedInputStream {
   void BackUp(int count);
   bool Skip(int count);
   int64 ByteCount() const;
+  bool LimitExceeded() const { return limit_exceeded_; }
 
  private:
   Format format_;
+  size_t max_output_bytes_;
+  bool limit_exceeded_{false};
 
   ZeroCopyInputStream* sub_stream_;
 

@@ -24,7 +24,7 @@ func (s *Session) PlayerDataGet(ctx context.Context) (*msgpb.PlayerDataGetResp, 
 		return nil, NewStepError(frameErrKind(err), err)
 	}
 	seq := s.NextSeq()
-	req := &msgpb.PlayerDataGetReq{PlayerId: s.PlayerID, Sequence: seq}
+	req := &msgpb.PlayerDataGetReq{PlayerId: s.PlayerID, Sequence: seq, Token: s.Token}
 	body, err := proto.Marshal(req)
 	if err != nil {
 		return nil, NewStepError(ErrKindInternal, err)
@@ -82,7 +82,7 @@ func (s *Session) PlayerDataSet(ctx context.Context, level int32, exp int64) (*m
 		return nil, NewStepError(frameErrKind(err), err)
 	}
 	seq := s.NextSeq()
-	req := &msgpb.PlayerDataSetReq{PlayerId: s.PlayerID, Sequence: seq, Level: level, Exp: exp}
+	req := &msgpb.PlayerDataSetReq{PlayerId: s.PlayerID, Sequence: seq, Level: level, Exp: exp, Token: s.Token}
 	body, err := proto.Marshal(req)
 	if err != nil {
 		return nil, NewStepError(ErrKindInternal, err)

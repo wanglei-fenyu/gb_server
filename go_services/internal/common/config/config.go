@@ -49,7 +49,9 @@ type Config struct {
 	LogAsync     bool
 	LogMaxSizeMB int
 	LogMaxFiles  int
-	// AdminToken 与 C++ 共用 admin.token，用于 /metrics 与 /admin/log/level 的 Bearer 鉴权；为空时不鉴权。
+	// AdminToken 与 C++ 共用 admin.token，用于 /metrics 与 /admin/log/level 的 Bearer 鉴权。
+	// 必须非空且不少于 minAdminTokenLen 个字符（与 C++ kMinAdminTokenLength 一致），
+	// 否则启动校验失败，避免管理面静默免鉴权。
 	AdminToken string
 	// BindIP 来自 config.yml 的 bind_ip（${GB_BIND_IP}），通配地址只用于监听语义。
 	BindIP string
@@ -135,8 +137,15 @@ func (c Config) Validate() error {
 			return fmt.Errorf("GB_LOGIN_DB_HTTP_ADDR 非法 %q（期望 http://host:port）", c.DBHTTPAddr)
 		}
 	}
+	if token := strings.TrimSpace(c.AdminToken); len(token) < minAdminTokenLen {
+		return fmt.Errorf("admin.token（GB_ADMIN_TOKEN）不能为空且至少 %d 个字符，当前长度 %d",
+			minAdminTokenLen, len(token))
+	}
 	return nil
 }
+
+// minAdminTokenLen 与 C++ 侧 kMinAdminTokenLength 保持一致。
+const minAdminTokenLen = 16
 
 // ValidateClusterName 校验集群名（与 C++ IsValidClusterName 同规则）：
 // ^[a-z][a-z0-9_]{0,30}$，且不得为 NATS 保留词 broadcast / group / all。

@@ -559,6 +559,15 @@ namespace gb::http {
               return;
             }
             if(content_length > num_additional_bytes) {
+              // 先校验请求体上限再读取，避免按声明长度无限分配/等待
+              if(content_length > this->config.max_request_streambuf_size) {
+                auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
+                response->write(StatusCode::client_error_payload_too_large);
+                response->send();
+                if(this->on_error)
+                  this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+                return;
+              }
               session->connection->set_timeout(config.timeout_content);
               asio::async_read(*session->connection->socket, session->request->streambuf, asio::transfer_exactly(content_length - num_additional_bytes), [this, session](const error_code &ec, std::size_t /*bytes_transferred*/) {
                 session->connection->cancel_timeout();
@@ -624,6 +633,16 @@ namespace gb::http {
               this->on_error(session->request, make_error_code::make_error_code(errc::protocol_error));
             return;
           }
+          // 分块长度先于读取/分配校验，防超大 chunk 打满内存
+          if(length > this->config.max_request_streambuf_size ||
+             chunks_streambuf->size() + length > this->config.max_request_streambuf_size) {
+            auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
+            response->write(StatusCode::client_error_payload_too_large);
+            response->send();
+            if(this->on_error)
+              this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+            return;
+          }
 
           auto num_additional_bytes = session->request->streambuf.size() - bytes_transferred;
 
@@ -660,6 +679,15 @@ namespace gb::http {
     void read_chunked_transfer_encoded_chunk(const std::shared_ptr<Session> &session, const std::shared_ptr<asio::streambuf> &chunks_streambuf, unsigned long length) {
       std::ostream tmp_stream(chunks_streambuf.get());
       if(length > 0) {
+        if(length > this->config.max_request_streambuf_size ||
+           chunks_streambuf->size() + length > this->config.max_request_streambuf_size) {
+          auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
+          response->write(StatusCode::client_error_payload_too_large);
+          response->send();
+          if(this->on_error)
+            this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+          return;
+        }
         std::unique_ptr<char[]> buffer(new char[length]);
         session->request->content.read(buffer.get(), static_cast<std::streamsize>(length));
         tmp_stream.write(buffer.get(), static_cast<std::streamsize>(length));

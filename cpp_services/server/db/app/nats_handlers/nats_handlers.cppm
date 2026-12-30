@@ -62,6 +62,8 @@ private:
                     const std::string& reply_to);
     void OnLogin(const gb::Meta& meta, const std::vector<uint8_t>& data,
                  const std::string& reply_to);
+    void OnSessionVerify(const gb::Meta& meta, const std::vector<uint8_t>& data,
+                         const std::string& reply_to);
     void OnPlayerLoad(const gb::Meta& meta, const std::vector<uint8_t>& data,
                       const std::string& reply_to);
     void OnRouteGet(const gb::Meta& meta, const std::vector<uint8_t>& data,

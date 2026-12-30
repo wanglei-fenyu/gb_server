@@ -98,7 +98,7 @@ namespace gb
 class LZ4InputStream : public BlockCompressionInputStream {
  public:
 
-  explicit LZ4InputStream(ZeroCopyInputStream* sub_stream) : BlockCompressionInputStream(sub_stream) {};
+  explicit LZ4InputStream(ZeroCopyInputStream* sub_stream, size_t max_output_bytes = kMaxDecompressedBytes) : BlockCompressionInputStream(sub_stream, max_output_bytes) {};
   
   virtual void RawUncompress(char* input_buffer, uint32_t compressed_size);
   

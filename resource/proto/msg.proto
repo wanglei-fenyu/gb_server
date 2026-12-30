@@ -25,6 +25,21 @@ message LoginResp {
     string token = 4;
 }
 
+// ---- 会话 token 校验（gate/scene -> db，NATS 请求响应） ----
+// gateway 首包绑定前、scene 直连首包前向 db 校验：token 必须格式合法、存在于 Redis
+// session:<hash>、且仍是 session_user:<username> 的当前有效哈希（顶号/登出/过期即失效）。
+// player_id 非 0 时还要求 token 归属该玩家，返回体带权威 player_id 与 username。
+message SessionVerifyReq {
+    string token     = 1;
+    uint64 player_id = 2;
+}
+message SessionVerifyResp {
+    int32  code      = 1; // 0=ok 1=invalid session 2=internal error
+    string message   = 2;
+    uint64 player_id = 3;
+    string username  = 4;
+}
+
 // ---- 玩家数据加载（game -> db） ----
 message PlayerLoadReq { uint64 player_id = 1; string username = 2; }
 message PlayerLoadResp {
@@ -131,6 +146,7 @@ message ClientMessage {
     uint64 player_id = 1;
     string payload = 2;
     uint64 sequence = 3;
+    string token     = 4; // 登录签发的会话 token（gate 首包绑定 / game 二次校验）
 }
 message EchoMessage {
     uint64 player_id = 1;
@@ -146,6 +162,7 @@ message EnterSceneReq {
     uint64 slice_id   = 2;
     uint32 slice_type = 3; // 1=大世界区域 2=副本 3=房间 4=对局
     uint64 sequence   = 4;
+    string token      = 5; // 登录签发的会话 token
 }
 message EnterSceneResp {
     int32  code           = 1;
@@ -154,7 +171,7 @@ message EnterSceneResp {
     uint64 slice_id       = 4;
     string kcp_addr       = 5; // scene 实例的 KCP 地址 host:port
     uint32 conv           = 6; // 建议的 KCP conv（0 表示客户端自取）
-    string token          = 7; // 直连鉴权令牌
+    string token          = 7; // 直连鉴权令牌（登录签发的同一会话 token，scene 首包校验用）
     uint64 epoch          = 8;
     uint64 sequence       = 9;
     int32  scene_instance = 10;
@@ -166,6 +183,7 @@ message EnterSceneResp {
 message PlayerDataGetReq {
     uint64 player_id = 1;
     uint64 sequence  = 2;
+    string token     = 3; // 登录签发的会话 token
 }
 message PlayerDataGetResp {
     int32  code      = 1;
@@ -181,6 +199,7 @@ message PlayerDataSetReq {
     uint64 sequence  = 2;
     int32  level     = 3;
     int64  exp       = 4;
+    string token     = 5; // 登录签发的会话 token
 }
 message PlayerDataSetResp {
     int32  code      = 1;
@@ -205,6 +224,7 @@ message SceneClientMessage {
     uint32 op        = 3;
     string payload   = 4;
     uint64 sequence  = 5;
+    string token     = 6; // 直连鉴权令牌（enter 首包验真，后续消息须与已认证 token 一致）
 }
 message SceneReply {
     int32  code      = 1;
