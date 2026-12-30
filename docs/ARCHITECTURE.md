@@ -954,7 +954,7 @@ void HttpServer::Stop();
 
 **会话：** `HttpSession`（明文）/ `HttpsSession`（SSL），两者共用同一套 Dispatch 逻辑（`http_server_internal.h`）。
 
-**DbServer 认证接口（cpp_services/server/db/app/application/db_app-application-server.cpp）：**
+**DbServer 认证接口（cpp_services/server/db/app/application/application-server.cpp）：**
 
 `db_server` 在 `config.yml` 的 `service_types[APP_DB].http`（实例 1 为 `20100`）上提供
 `POST /api/login`、`/api/register`、`/api/session/verify`、`/api/logout`。`POST /api/login`
@@ -1205,7 +1205,7 @@ local err, resp = nats.Await("RequestProto", subject, meta_bytes, request_proto,
 
 基于 **etcd-cpp-apiv3（etcd v3 gRPC）** 的 KV + 租约 + Watch 中间件，**只用于服务注册与发现**：带 lease 的在线实例主键 `/<cluster>/services/`、组键 `/<cluster>/groups/`、组权重与负载上报；实例下线即自动消失。所有操作通过**自带的 `Asio::thread_pool op_pool_`（单线程）**执行阻塞的 `SyncClient` gRPC 调用，完成后自动回投**发起调用的 Worker**，不阻塞业务帧循环。中间件不使用全局 `ThreadPool` / `ThreadPoolScheduler`（那是游戏业务重度计算预留资源，会互相抢占线程）。
 
-> 片到 scene 实例的**持久归属表不在 etcd**，放在 Redis hash `<cluster>:slices`，由 db 的 `server/db/core/scene_store/db_core-scene_store.cppm` 统一代理读写：game 进场景时发 `db.req`（`slice.resolve`），db 在一条 Lua 里 `HGET/HSETNX` 返回权威归属，**不发 pub/sub、不在 game 侧缓存快照**，每次使用现查一次；玩家当前位置同理由 db 代理到 `<cluster>:player_scene:<player_id>`（进入/切图覆盖写、离开/离线按 `scene_instance + slice_id` 条件删，长 TTL 兜底）。片归属是不带 TTL、不容丢的业务状态，需要 Redis 开启 AOF。详见 [中间件说明](../cpp_services/component/middleware/README.md)。
+> 片到 scene 实例的**持久归属表不在 etcd**，放在 Redis hash `<cluster>:slices`，由 db 的 `server/db/core/scene_store/scene_store.cppm` 统一代理读写：game 进场景时发 `db.req`（`slice.resolve`），db 在一条 Lua 里 `HGET/HSETNX` 返回权威归属，**不发 pub/sub、不在 game 侧缓存快照**，每次使用现查一次；玩家当前位置同理由 db 代理到 `<cluster>:player_scene:<player_id>`（进入/切图覆盖写、离开/离线按 `scene_instance + slice_id` 条件删，长 TTL 兜底）。片归属是不带 TTL、不容丢的业务状态，需要 Redis 开启 AOF。详见 [中间件说明](../cpp_services/component/middleware/README.md)。
 
 ## 线程模型
 
@@ -1259,7 +1259,7 @@ local err       = etcd.Await("LeaseRevoke", lease_id)
 
 **现有调用方：** `ServerApp::BootstrapServices` 把所有服务注册到 `/<cluster>/services/<name>/<instance>`（`group >= 0` 时同时写 `/<cluster>/groups/<group>/<name>/<instance>`）。运行时发现目前有三处，均由 shard 0 的 Worker 拉起 watch + `AsyncLs` 拉存量，等价的键集合用 `RegistryCache` 汇总，实例下线 / 租约过期由 DELETE 事件移除：
 
-- **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway/app/discovery/gateway_app-discovery.cppm`）订阅 `/<cluster>/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
+- **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway/app/discovery/discovery.cppm`）订阅 `/<cluster>/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
 - **game → gateway**：`ServiceDirectory`（`cpp_services/component/middleware/etcd/`）订阅 `/<cluster>/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
 - **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/<cluster>/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。
 

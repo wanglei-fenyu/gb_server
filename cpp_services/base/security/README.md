@@ -3,7 +3,7 @@
 一句话：**口令不落仓库、密码用 Argon2id、会话 token 只存哈希、登录注册有限流、admin 管理面带 Bearer 鉴权**。
 
 相关代码：`cpp_services/base/security/`（`password_hasher`、`token`、`rate_limiter`、`crypto_util`、`credentials`）、
-`cpp_services/base/config/config-config_value.cppm`、`cpp_services/server/db/core/`（`db_core-auth_service.cppm`）、`cpp_services/server/db/app/`（`nats_handlers/db_app-nats_handlers.cppm`、`application/db_app-application-server.cpp` HTTP）、`cpp_services/runtime/admin/`（`admin-server.cpp`）。
+`cpp_services/base/config/config-value.cppm`、`cpp_services/server/db/core/`（`auth_service.cppm`）、`cpp_services/server/db/app/`（`nats_handlers/nats_handlers.cppm`、`application/application-server.cpp` HTTP）、`cpp_services/runtime/admin/`（`admin-server.cpp`）。
 
 ## 目录里有什么
 
@@ -31,7 +31,7 @@
 - 证书私钥 `resource/ssl/` 被 `.gitignore` 忽略；开发/测试证书用 `tools/gen_dev_certs.sh`（Windows `gen_dev_certs.bat`）重新生成，说明见 [resource/ssl/README.md](../../../resource/ssl/README.md)。
 - 历史上进入过 Git 的旧口令/旧证书需要人工轮换（`tests/lua/legacy/` 的历史脚本已改为读 `GB_*` 环境变量）。
 
-### 注入语法（`cpp_services/base/config/config-config_value.cppm`）
+### 注入语法（`cpp_services/base/config/config-value.cppm`）
 
 ```cpp
 gb::config::ResolveValue(raw);   // env:VAR / file:PATH / 字面量

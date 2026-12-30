@@ -1,0 +1,75 @@
+// ============================================================================
+// gb.server.gateway.core : forward — ForwardKind/ForwardDecision/ForwardRouter
+// ============================================================================
+module;
+#include <cstdint>
+#include <map>
+#include <string>
+#include <memory>
+
+export module gb.server.gateway.core : forward;
+import gb.contracts;
+import gb.net.io;
+import :game_link;
+export {
+// ============================================================================
+// server/gateway/core/forward/forward.cppm — gate 转发决策（纯逻辑，无 IO）
+//
+// 三层判定，顺序固定（对应整体方案）：
+//   ① 黑名单：命中直接丢（优先级最高，protected 由 MessageCatalog 保证拉黑不了）
+//   ② 按编号查清单：MessageCatalog::Find(type) 得到 transport/app/subject/group_scoped
+//      （message_ids.yml 是唯一事实源，不再有 config.yml 的 message_routes 第二份表）
+//   ③ 会话绑定 / 同组校验：TCP 专线段必须先绑定玩家，且只能走同组 game
+//
+// 决策结果只是一个结构体，怎么发（TCP 专线 / NATS / 本地回包）由适配层决定，
+// 因此这里可以完整单测所有分支，不需要网络。
+// ============================================================================
+
+
+namespace gb::gateway
+{
+
+enum class ForwardKind
+{
+    Drop,     ///< 拒绝（黑名单 / 未登记 / 未绑定 / 配置错误）
+    Local,    ///< 进程内段（0..3），gate 自己处理，例如心跳
+    TcpGame,  ///< 同组 game 的 TCP 专线（gate 唯一的 TCP 出向链路）
+    Nats,     ///< Go 服务的 NATS 旁路
+};
+
+const char* ForwardKindName(ForwardKind kind);
+
+struct ForwardDecision
+{
+    ForwardKind kind{ForwardKind::Drop};
+    std::string reason;        ///< 决策说明（日志 / 指标标签）
+    int         segment{0};
+    int         app_type{0};
+    std::string subject;       ///< Nats 时的目标 subject
+    bool        group_scoped{false};
+
+    bool Accepted() const { return kind != ForwardKind::Drop; }
+};
+
+class ForwardRouter
+{
+public:
+    /// catalog 为 message_ids.yml 视图（已 ApplyBlacklist），同时是段位路由的唯一事实源；
+    /// app_type_by_name 来自 config.yml 的 service_types，把清单里的 app 名换成 APP_TYPE 数字。
+    ForwardRouter(std::shared_ptr<gb::net::MessageCatalog> catalog,
+                  std::map<std::string, int> app_type_by_name);
+
+    /// @param bound 客户端会话是否已绑定玩家（花名册校验通过）
+    ForwardDecision Decide(uint32_t type, bool bound) const;
+
+    static bool IsInternalSegment(int segment) { return segment >= 0 && segment < 4; }
+
+private:
+    int AppTypeOf(const std::string& name) const;
+
+    std::shared_ptr<gb::net::MessageCatalog> catalog_;
+    std::map<std::string, int>               app_type_by_name_;
+};
+
+} // namespace gb::gateway
+} // export

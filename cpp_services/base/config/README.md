@@ -9,8 +9,8 @@
 
 | 文件 | 分片 | 作用 |
 |---|---|---|
-| `config-config_loader.cppm` | `:config_loader` | Endpoint 与 ConfigLoader |
-| `config-config_value.cppm` | `:config_value` | 配置值解析与集群命名规则 |
+| `config-loader.cppm` | `:loader` | Endpoint 与 ConfigLoader |
+| `config-value.cppm` | `:value` | 配置值解析与集群命名规则 |
 | `config.cppm`（主接口） | — | 配置值解析（env:/file:）、集群命名规则与 ConfigLoader |
-| `config-config_loader.cpp` | — | 实现单元（`module gb.base.config;`） |
-| `config-config_value.cpp` | — | 实现单元（`module gb.base.config;`） |
+| `config-loader.cpp` | — | 实现单元（`module gb.base.config;`） |
+| `config-value.cpp` | — | 实现单元（`module gb.base.config;`） |

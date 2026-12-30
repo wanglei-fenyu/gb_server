@@ -24,7 +24,7 @@ import gb.net.base;
 import gb.net.stream;
 import gb.base.proto_fwd;
 import :protocol;
-import :io_pool;
+import :pool;
 import :timer_worker;
 import :session;
 import :listener;

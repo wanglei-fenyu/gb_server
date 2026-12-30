@@ -117,7 +117,7 @@ def scan() -> tuple[int, list[str], list[str]]:
             if len(parts) >= 3 and parts[2] in ("core", "app"):
                 svc, kind = parts[1], parts[2]
                 expected = f"gb.server.{svc}.{kind}"
-                # 模块根只允许主接口；分片（<svc>_<kind>-<分片>*）必须进各自的分片子目录
+                # 模块根只允许主接口 <svc>_<kind>.cppm；分片文件必须进各自的分片子目录（子目录内直接用 <分片>*.cppm/.cpp）
                 if len(parts) == 4 and parts[3] != f"{svc}_{kind}.cppm":
                     mislayered.append(
                         f"{rel}: 分片文件应放进 server/{svc}/{kind}/<分片>/ 子目录，不要平铺在模块根")

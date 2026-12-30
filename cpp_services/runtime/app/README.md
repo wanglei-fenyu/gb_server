@@ -11,10 +11,10 @@
 | 文件 | 分片 | 作用 |
 |---|---|---|
 | `runtime_app.cppm`（主接口） | — | App 主循环基类、ServerAssembly 装配接口与 ServerApp 服务基类 |
-| `runtime_app-app.cppm` | `:app` | App 主循环与优雅关闭阶段 |
+| `runtime_app-application.cppm` | `:application` | App 主循环与优雅关闭阶段 |
 | `runtime_app-assembly.cppm` | `:assembly` | ServerAssembly 装配钩子接口 |
 | `runtime_app-server_app.cppm` | `:server_app` | DefaultWorkerLogic 与 ServerApp 服务基类 |
-| `runtime_app-app.cpp` | — | 实现单元（`module gb.runtime.app;`） |
+| `runtime_app-application.cpp` | — | 实现单元（`module gb.runtime.app;`） |
 | `runtime_app-server_app.cpp` | — | 实现单元（`module gb.runtime.app;`） |
 
 ## 每个 main.cpp 长什么样

@@ -8,11 +8,11 @@
 | 目录 | 模块 | 分片（`<模块名>-<分片>.cppm`） | 做什么 |
 |---|---|---|---|
 | `base/` | `gb.net.base` | —（单文件模块） | asio 类型别名与端点辅助 |
-| `io/` | `gb.net.io` | `protocol` / `pack` / `io_pool` / `timer_worker` / `session` / `listener` / `server` / `client` | 连接与收发：IO 线程池、定时器、`Session`、Listener/KcpListener、`Server`/`Client` |
-| `stream/` | `gb.net.stream` | `protocol` / `flow_control` / `transport` / `message_stream` | 帧格式与校验（`protocol`）、流控（`flow_control`）、TCP/SSL/KCP 传输（`transport`）、分片重组与粘包（`message_stream`） |
+| `io/` | `gb.net.io` | `protocol` / `pack` / `pool` / `timer_worker` / `session` / `listener` / `server` / `client` | 连接与收发：IO 线程池、定时器、`Session`、Listener/KcpListener、`Server`/`Client` |
+| `stream/` | `gb.net.stream` | `protocol` / `flow_control` / `transport` / `message` | 帧格式与校验（`protocol`）、流控（`flow_control`）、TCP/SSL/KCP 传输（`transport`）、分片重组与粘包（`message`） |
 | `http/` | `gb.net.http` | `status` / `utility` / `lock` / `crypto` / `api` / `server` / `https` | HTTP/HTTPS 服务端、统一 JSON 应答；手册见 [http/README.md](http/README.md) |
-| 上层 `runtime/network/` | `gb.runtime.network` | `util` / `rpc` / `network_manager` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
-| 上层 `runtime/router/` | `gb.runtime.router` | `lock_free_table` / `route_table` / `router` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话 |
+| 上层 `runtime/network/` | `gb.runtime.network` | `util` / `rpc` / `manager` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
+| 上层 `runtime/router/` | `gb.runtime.router` | `lock_free_table` / `route_table` / `facade` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话 |
 | 上层 `runtime/http/` | `gb.runtime.http` | `await` / `client` / `lua_bridge` | `Client<HTTP>`/`Client<HTTPS>` 客户端、HTTP 协程等待器（`await`）与 Lua 路由桥 |
 
 每个模块独占一个目录：主接口 `<模块名>.cppm`、分片 `<模块名>-<分片>.cppm`、实现单元 `.cpp` 扁平放置；
@@ -20,7 +20,7 @@
 
 **边界**：本层只放通用的收发与路由机制。业务领域的数据契约按载体归位，
 例如 Redis 上的 `<cluster>:slices` 片归属契约与快照在 [middleware/etcd](../middleware/README.md)，
-scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `cpp_services/server/scene/core/slice_worker/scene_core-slice_worker.cpp`，
+scene 进程内「片 ID → Worker」的全局映射是进程专属状态，在 `cpp_services/server/scene/core/slice_worker/slice_worker.cpp`，
 都不放进 `network/router/`。
 
 ## 一条消息怎么走

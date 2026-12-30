@@ -17,7 +17,7 @@ export {
 // 归属表存在 Redis 单个 hash `<cluster>:slices`：field 是十进制 slice_id，value 是
 // SliceRoute JSON。读写都只经 db 代理完成（game 发逻辑主题 db.req / slice.resolve，
 // db 在一条 Lua 里 HSETNX 首次登记并直接返回权威归属），不再发 pub/sub 通知，
-// 也不在 game 侧维护本地快照——每次进场景/切图现查一次，见 server/db/core/scene_store/db_core-scene_store.cppm。
+// 也不在 game 侧维护本地快照——每次进场景/切图现查一次，见 server/db/core/scene_store/scene_store.cppm。
 //
 // 本文件只放跨服务共用的纯逻辑（片 ID 位域、field 编解码、归属记录 JSON、
 // 首次分配候选取模），不碰 Redis/网络，便于单测。
@@ -30,7 +30,7 @@ export {
 //   - Slice：业务片，全局唯一 slice_id，一个 scene 进程可托管任意多个片；
 //   - shard：进程内逻辑 Worker 槽位，同片玩家同线程；
 //   - 「片 ID → Worker」的实例内映射是 scene 进程专属状态，见
-//     server/scene/core/slice_worker/scene_core-slice_worker.cppm，不放在公共层。
+//     server/scene/core/slice_worker/slice_worker.cppm，不放在公共层。
 // ============================================================================
 
 /// 片归属记录（Redis hash `<cluster>:slices` 某个 field 的值）。

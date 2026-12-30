@@ -303,12 +303,12 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 - `cpp_services/contracts/nats_subject.h/.cpp`、`tests/unit/middleware/nats_subject_test.cpp`
 - `go_services/internal/common/msgids/nats_subject.go`、`nats_subject_test.go`
 - 共享契约：`tests/fixtures/nats_subjects.yml`（`subjects` / `queues` / `subscribes` / `invalid` 四段，订阅端通配形态也在其中）
-- 多 Worker：`cpp_services/runtime/worker/sharding.h`、`cpp_services/runtime/router/router.*`、`cpp_services/runtime/network/network-network_manager.cpp`、
+- 多 Worker：`cpp_services/runtime/worker/sharding.h`、`cpp_services/runtime/router/router.*`、`cpp_services/runtime/network/network-manager.cpp`、
   `cpp_services/component/middleware/nats/nats_manager*.cpp`、`cpp_services/component/middleware/nats/nats_shard_dispatch.*`、
   `go_services/internal/common/natsclient/dispatcher.go`、`server/*/*_shard.h`、
   `tests/unit/worker/sharding_test.cpp`、`tests/unit/middleware/nats_shard_dispatch_test.cpp`、
   `go_services/internal/common/natsclient/dispatcher_test.go`
-- scene 实体路由：`cpp_services/server/scene/core/scene/scene_core-scene.*`、`cpp_services/server/scene/app/handlers/scene_app-handlers.*`、
-  `cpp_services/server/scene/app/application/scene_app-application-worker_logic.*`、`tests/unit/server/scene_shard_test.cpp`
+- scene 实体路由：`cpp_services/server/scene/core/scene/scene.*`、`cpp_services/server/scene/app/handlers/handlers.*`、
+  `cpp_services/server/scene/app/application/application-worker_logic.*`、`tests/unit/server/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`
-- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db/app/nats_handlers/db_app-nats_handlers.cpp`、`resource/proto/msg.proto`
+- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db/app/nats_handlers/nats_handlers.cpp`、`resource/proto/msg.proto`

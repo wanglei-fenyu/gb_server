@@ -14,7 +14,7 @@ import gb.net.io;
 import gb.runtime.admin;
 import gb.runtime.network;
 import gb.runtime.worker;
-import :app;
+import :application;
 import :assembly;
 export {
 

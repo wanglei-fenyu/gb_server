@@ -15,17 +15,17 @@ server/<svc>/
 ├── core/                   模块 gb.server.<svc>.core（纯逻辑，可单测）
 │   ├── <svc>_core.cppm     主接口（只聚合分片，不限业务）
 │   └── <分片>/
-│       ├── <svc>_core-<分片>.cppm
-│       └── <svc>_core-<分片>[-<描述>].cpp
+│       ├── <分片>.cppm
+│       └── <分片>[-<描述>].cpp
 └── app/                    模块 gb.server.<svc>.app（运行时装配）
     ├── <svc>_app.cppm      主接口
     └── <分片>/
-        ├── <svc>_app-<分片>.cppm
-        └── <svc>_app-<分片>[-<描述>].cpp
+        ├── <分片>.cppm
+        └── <分片>[-<描述>].cpp
 ```
 
 模块根只放主接口 `<svc>_<kind>.cppm`；每个分片一个以分片名命名的子目录，存放该分片的接口与实现单元。
-文件名编码身份不变：`<svc>_core.cppm` / `<svc>_core-<分片>.cppm` / `<svc>_core-<分片>[-<描述>].cpp`（app 同理）。
+文件名编码身份：模块根 `<svc>_<kind>.cppm`；分片子目录内直接用分片名命名——`<分片>.cppm` / `<分片>[-<描述>].cpp`（不再重复模块前缀；模块声明仍是 `export module <svc>_<kind> : <分片>;`，app 同理）。
 
 | 服务 | `core/` 分片子目录 | `app/` 分片子目录 |
 |---|---|---|
