@@ -347,7 +347,7 @@ w->Post([]() {
 
 # 模块三：传输层（TCP / SSL / KCP）
 
-`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`cpp_services/component/net/message_stream/stream-transport-byte.cpp`）：
+`Server` / `Client` 通过 `transport_type` 选择传输层，`ByteStream` 构造时按类型创建对应的 `ITransport` 实现（`cpp_services/component/net/stream/stream-transport-byte.cpp`）：
 
 ```cpp
 // cpp_services/base/define/define.h
@@ -381,7 +381,7 @@ enum class TRANSPORT_TYPE : int8_t
 
 ## KCP（可靠 UDP）
 
-基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`cpp_services/component/net/message_stream/transport/kcp_transport.h`）：
+基于 ikcp 的可靠 UDP 传输，在 UDP 之上实现重传、乱序重组与流量窗口（`cpp_services/component/net/stream/transport/kcp_transport.h`）：
 
 - **无连接语义**：客户端连接时生成唯一 `conv`（`GenerateKcpConv`，碰撞概率 ~1/2³²），服务端按 conv 区分连接。
 - **服务端模型**：`KcpListener` 只 bind 一个 UDP socket（`reuse_address`），收包后按 `ikcp_getconv` 路由到对应会话的 io_context（每连接独立 io_service，多连接复用同一端口）；首包到达时创建 Session。
@@ -413,7 +413,7 @@ gb::Client client(options);
 
 ## 消息头（MessageHeader）
 
-每个 TCP 消息以 **24 字节**消息头开始（`cpp_services/component/net/message_stream/message_header.h`）：
+每个 TCP 消息以 **24 字节**消息头开始（`cpp_services/component/net/stream/message_header.h`）：
 
 ```cpp
 #define MESSAGE_HEAD_MAGIC 322122u
@@ -490,7 +490,7 @@ write_buffer.SwapOut(read_buffer.get());
 
 **流程：** 发送时按 `meta.compress_type` 压缩消息体；接收时 `identify_message_header` 读出头后，按压缩类型解压还原。压缩类型通过 `Meta.compress_type` 逐消息指定。
 
-## 流量控制（cpp_services/component/net/message_stream/flow_controller.h）
+## 流量控制（cpp_services/component/net/stream/flow_controller.h）
 
 ```cpp
 class FlowController {
@@ -508,7 +508,7 @@ class FlowController {
 - 配额不足时 `acquire_*` 返回负序列号，调用方按"越接近零越早触发"排队等待充值；
 - 防止单个连接突发数据压垮接收缓冲 / 发送缓冲无界增长。
 
-## MessageStream（连接级消息流，cpp_services/component/net/message_stream/）
+## MessageStream（连接级消息流，cpp_services/component/net/stream/）
 
 一个连接上的**消息读写编排器**，继承自 `ByteStream`（`USER_SSL_SOCKET` 宏开启时继承 `SSLByteStream`）：
 
@@ -954,7 +954,7 @@ void HttpServer::Stop();
 
 **会话：** `HttpSession`（明文）/ `HttpsSession`（SSL），两者共用同一套 Dispatch 逻辑（`http_server_internal.h`）。
 
-**DbServer 认证接口（cpp_services/server/db/app/app/db_app-app-server.cpp）：**
+**DbServer 认证接口（cpp_services/server/db/app/application/db_app-application-server.cpp）：**
 
 `db_server` 在 `config.yml` 的 `service_types[APP_DB].http`（实例 1 为 `20100`）上提供
 `POST /api/login`、`/api/register`、`/api/session/verify`、`/api/logout`。`POST /api/login`

@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `base/` | `gb.net.base` | —（单文件模块） | asio 类型别名与端点辅助 |
 | `io/` | `gb.net.io` | `protocol` / `pack` / `io_pool` / `timer_worker` / `session` / `listener` / `server` / `client` | 连接与收发：IO 线程池、定时器、`Session`、Listener/KcpListener、`Server`/`Client` |
-| `message_stream/` | `gb.net.stream` | `protocol` / `flow_control` / `transport` / `message_stream` | 帧格式与校验（`protocol`）、流控（`flow_control`）、TCP/SSL/KCP 传输（`transport`）、分片重组与粘包（`message_stream`） |
+| `stream/` | `gb.net.stream` | `protocol` / `flow_control` / `transport` / `message_stream` | 帧格式与校验（`protocol`）、流控（`flow_control`）、TCP/SSL/KCP 传输（`transport`）、分片重组与粘包（`message_stream`） |
 | `http/` | `gb.net.http` | `status` / `utility` / `lock` / `crypto` / `api` / `server` / `https` | HTTP/HTTPS 服务端、统一 JSON 应答；手册见 [http/README.md](http/README.md) |
 | 上层 `runtime/network/` | `gb.runtime.network` | `util` / `rpc` / `network_manager` | `NetworkManager`：消息分发、Worker 投递、背压暂停/恢复、RPC 收件箱 |
 | 上层 `runtime/router/` | `gb.runtime.router` | `lock_free_table` / `route_table` / `router` | `Router` 与无锁路由表：决定一条消息交给哪个 Worker / 哪个会话 |
@@ -66,7 +66,7 @@ TCP/KCP 帧与 NATS 载荷前缀都是这 30 字节，长度单一；trace 不�
   同一连接这次读出来的多条消息按原顺序保留。
 - Worker 排干后 `ResumeBackpressuredSessions()` 按顺序重投，全部成功再恢复读；
   重投只调 Worker 投递接口，不回 IO 线程，避免互相等死锁。
-- 流控配额（`message_stream/flow_controller.*`）：读写配额扣减/充值，`pause_read` / `resume_read` 保存和恢复状态。
+- 流控配额（`stream/stream-flow_control.*`）：读写配额扣减/充值，`pause_read` / `resume_read` 保存和恢复状态。
 - 指标：`gb_worker_queue_depth{worker}`、`gb_worker_overloaded{worker}`（1=过载）、`gb_worker_pending_rpcs{worker}`、`gb_backpressure_paused_sessions`。
 
 ## 路由与 RPC

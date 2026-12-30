@@ -1,5 +1,5 @@
 // ============================================================================
-// gb.server.db.app : app — DbWorkerLogic 与 DbServer
+// gb.server.db.app : application — DbWorkerLogic 与 DbServer
 // ============================================================================
 module;
 #include <asio.hpp>
@@ -9,7 +9,7 @@ module;
 #include <memory>
 #include <string>
 
-export module gb.server.db.app : app;
+export module gb.server.db.app : application;
 import gb.base.metrics;
 import gb.base.security;
 import gb.contracts;
@@ -26,7 +26,7 @@ import :nats_handlers;
 import :shard;
 export {
 // ============================================================================
-// server/db/app/app/db_app-app.cppm — db 服务的逻辑 Worker（只做生命周期编排）
+// server/db/app/application/db_app-application.cppm — db 服务的逻辑 Worker（只做生命周期编排）
 //
 // 多逻辑 Worker：每个 shard 对应一个 Worker，持有自己那片的 RouteTable
 // 与 DbNatsHandlers；共享的 AuthService/RouteStore/PlayerPicker 由 App 注入。

@@ -1,5 +1,5 @@
 // ============================================================================
-// gb.server.gateway.app : app — GatewayApp 服务入口
+// gb.server.gateway.app : application — GatewayApp 服务入口
 // ============================================================================
 module;
 #include <cstddef>
@@ -17,7 +17,7 @@ class PlayerDataGetResp;
 class PlayerDataSetReq;
 class PlayerDataSetResp;
 
-export module gb.server.gateway.app : app;
+export module gb.server.gateway.app : application;
 import gb.base.metrics;
 import gb.contracts;
 import gb.middleware.etcd;
@@ -33,7 +33,7 @@ import :discovery;
 import :worker_logic;
 export {
 // ============================================================================
-// server/gateway/app/app/gateway_app-app.cppm — gate 服务进程
+// server/gateway/app/application/gateway_app-application.cppm — gate 服务进程
 //
 // 只负责「组装」：读配置 → 构造共享路由/链路与各分片状态/处理器 → 注入逻辑 Worker。
 //

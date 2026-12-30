@@ -1,5 +1,5 @@
 // ============================================================================
-// gb.server.game.app : app — GameApp 服务入口
+// gb.server.game.app : application — GameApp 服务入口
 // ============================================================================
 module;
 #include <cstddef>
@@ -16,7 +16,7 @@ class PlayerDataGetResp;
 class PlayerDataSetReq;
 class PlayerDataSetResp;
 
-export module gb.server.game.app : app;
+export module gb.server.game.app : application;
 import gb.base.metrics;
 import gb.contracts;
 import gb.middleware.etcd;
@@ -33,7 +33,7 @@ import :shard;
 import :worker_logic;
 export {
 // ============================================================================
-// server/game/app/app/game_app-app.cppm — game 服务进程
+// server/game/app/application/game_app-application.cppm — game 服务进程
 //
 // 只负责「组装」：读配置 → 构造各分片模块与进程级负载上报 → 注入逻辑 Worker。
 // 不含业务规则，规则在 game_login_service / game_state / game_*_handlers。

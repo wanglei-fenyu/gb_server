@@ -37,4 +37,4 @@ export import :handlers;
 export import :shard;
 export import :discovery;
 export import :worker_logic;
-export import :app;
+export import :application;

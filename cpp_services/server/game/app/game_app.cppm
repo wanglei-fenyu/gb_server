@@ -35,4 +35,4 @@ export import :adapters;
 export import :tcp_handlers;
 export import :shard;
 export import :worker_logic;
-export import :app;
+export import :application;

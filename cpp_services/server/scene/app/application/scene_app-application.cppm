@@ -1,5 +1,5 @@
 // ============================================================================
-// gb.server.scene.app : app — SceneWorkerLogic 与 SceneApp
+// gb.server.scene.app : application — SceneWorkerLogic 与 SceneApp
 // ============================================================================
 module;
 #include <utility>
@@ -8,7 +8,7 @@ module;
 #include <vector>
 class SceneClientMessage;
 
-export module gb.server.scene.app : app;
+export module gb.server.scene.app : application;
 import gb.base.metrics;
 import gb.net.io;
 import gb.runtime.app;
@@ -17,7 +17,7 @@ import gb.server.scene.core;
 import :handlers;
 export {
 // ============================================================================
-// server/scene/app/app/scene_app-app.cppm — scene 的逻辑 Worker（生命周期编排）
+// server/scene/app/application/scene_app-application.cppm — scene 的逻辑 Worker（生命周期编排）
 //
 // 每个 shard 对应一个 Worker，持有自己那片的 SceneShard 与 SceneHandlers；
 // 场景片由 SliceWorkerTable 全局映射表绑定到 Worker，同片玩家通过实体路由表绑到该 Worker。

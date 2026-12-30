@@ -1,7 +1,7 @@
 # 缓冲区与压缩（buffer）
 
 一句话：**网络收发用的分块缓冲区，以及 LZ4 / Gzip / Zlib 压缩流**。协议解析、消息序列化都靠它，
-配合 `cpp_services/component/net/message_stream/` 做分片重组与粘包处理。
+配合 `cpp_services/component/net/stream/` 做分片重组与粘包处理。
 
 ## 目录里有什么
 

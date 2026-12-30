@@ -319,10 +319,10 @@ C++ 服务要多写一点，但 `scene_server` 就是现成模板，照着复制
 | `main.cpp` | `cpp_services/server/scene/main.cpp` | `SceneApp` 改成 `RaidApp`，错误日志前缀改 `raid_server` |
 | `CMakeLists.txt` | `cpp_services/server/scene/CMakeLists.txt` | `gb_add_server(scene)` 改成 `gb_add_server(raid)` |
 | `core/raid_core.cppm` | `cpp_services/server/scene/core/scene_core.cppm` | 核心逻辑模块主接口（分片按需建 `core/<分片>/` 子目录） |
-| `app/raid_app.cppm` | `cpp_services/server/scene/app/scene_app.cppm` | 装配模块主接口，聚合 `export import :app;` 等分片 |
-| `app/app/raid_app-app.cppm` | `cpp_services/server/scene/app/app/scene_app-app.cppm` | 声明 `RaidApp`，继承 `ServerApp`，按需重写 `OnInit()` / `OnServerInit()` / `CreateWorkerLogic()` |
-| `app/app/raid_app-app.cpp` | `cpp_services/server/scene/app/app/scene_app-app.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
-| `app/app/raid_app-app-worker_logic.cpp` | `cpp_services/server/scene/app/app/scene_app-app-worker_logic.cpp` | 在 `OnStartup()` 里注册 TCP/NATS 消息处理函数 |
+| `app/raid_app.cppm` | `cpp_services/server/scene/app/scene_app.cppm` | 装配模块主接口，聚合 `export import :application;` 等分片 |
+| `app/application/raid_app-application.cppm` | `cpp_services/server/scene/app/application/scene_app-application.cppm` | 声明 `RaidApp`，继承 `ServerApp`，按需重写 `OnInit()` / `OnServerInit()` / `CreateWorkerLogic()` |
+| `app/application/raid_app-application.cpp` | `cpp_services/server/scene/app/application/scene_app-application.cpp` | 写自己的初始化逻辑（比如路由策略、分片构建） |
+| `app/application/raid_app-application-worker_logic.cpp` | `cpp_services/server/scene/app/application/scene_app-application-worker_logic.cpp` | 在 `OnStartup()` 里注册 TCP/NATS 消息处理函数 |
 
 `ServerApp` 已经帮你做好：命令行 `-t/-i/-r/-e/-g/-w`、按配置创建多个 Worker、注册 Router、启动 TCP 监听、加载 Lua、优雅退出。
 
@@ -342,7 +342,7 @@ add_subdirectory(cpp_services/server/raid)
 
 - TCP 消息：在 Worker 的 `OnStartup()` 里 `NetworkManager::Instance()->Listen(MT_xxx, ...)`；
 - NATS 消息：`NatsManager::Instance()->RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler, key_of)`，多 Worker 时按槽位分别注册；
-- 例子可以直接看 `cpp_services/server/scene/app/app/scene_app-app-worker_logic.cpp` 和 `cpp_services/server/db/app/nats_handlers/db_app-nats_handlers.cpp`。
+- 例子可以直接看 `cpp_services/server/scene/app/application/scene_app-application-worker_logic.cpp` 和 `cpp_services/server/db/app/nats_handlers/db_app-nats_handlers.cpp`。
 
 **5. 编译和启动**
 

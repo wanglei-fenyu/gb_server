@@ -29,10 +29,10 @@ server/<svc>/
 
 | 服务 | `core/` 分片子目录 | `app/` 分片子目录 |
 |---|---|---|
-| `db` | `auth_types` / `gateway_directory` / `auth_service` / `player_picker` / `group_ring` / `pg_catalog` / `pg_cluster` / `route_store` / `scene_store` | `nats_handlers` / `shard` / `app` |
-| `game` | `state` / `login` / `protocol` / `data` | `types` / `nats_handlers` / `adapters` / `tcp_handlers` / `shard` / `worker_logic` / `app` |
-| `scene` | `scene` / `slice_worker` | `handlers` / `app` |
-| `gateway` | `game_link` / `forward` / `session` | `link` / `handlers` / `shard` / `discovery` / `worker_logic` / `app` |
+| `db` | `auth_types` / `gateway_directory` / `auth_service` / `player_picker` / `group_ring` / `pg_catalog` / `pg_cluster` / `route_store` / `scene_store` | `application` / `nats_handlers` / `shard` |
+| `game` | `state` / `login` / `protocol` / `data` | `application` / `types` / `nats_handlers` / `adapters` / `tcp_handlers` / `shard` / `worker_logic` |
+| `scene` | `scene` / `slice_worker` | `application` / `handlers` |
+| `gateway` | `game_link` / `forward` / `session` | `application` / `link` / `handlers` / `shard` / `discovery` / `worker_logic` |
 
 外部统一 `import gb.server.<svc>.core;` / `import gb.server.<svc>.app;`；分片之间用 `import :<分片>;`。
 

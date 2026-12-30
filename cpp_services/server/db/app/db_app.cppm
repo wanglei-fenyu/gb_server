@@ -23,4 +23,4 @@ export import gb.base.proto_fwd;
 
 export import :nats_handlers;
 export import :shard;
-export import :app;
+export import :application;

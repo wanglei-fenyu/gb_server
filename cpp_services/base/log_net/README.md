@@ -10,3 +10,10 @@
 | 文件 | 分片 | 作用 |
 |---|---|---|
 | `log_net.cppm`（主接口） | — | 由 gb_base 原头文件合并而来（S4 模块化） |
+
+## 为什么单独一个目录（不并进 `base/log`）
+
+`gb.base.log` 依赖 spdlog、格式化与 trace 上下文，而 `base/buffer`、`component/net` 这类底层模块只需要一个极轻的日志出口；
+把 `gb.base.log.net` 单独成模块/目录，可以：
+- 让底层模块只依赖 `gb.base.log.net`，不被迫拖入 spdlog 和完整日志实现（编译时间与依赖面都更小）；
+- 保持「一个模块独占一个目录、一模块一主接口」的约定，不把两个模块混进 `base/log/`。

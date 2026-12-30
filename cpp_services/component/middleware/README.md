@@ -8,7 +8,7 @@
 每个中间件是一个独立模块（`gb.middleware.<name>`）并独占一个目录：主接口 `<name>.cppm`、
 分片 `<name>-<分片>.cppm`、实现单元 `<name>-<分片>[-<描述>].cpp` 全部扁平放在该目录下；
 主接口只做聚合，外部统一 `import gb.middleware.<name>;`。
-Lua 绑定（`register_*` 与回调桥）在 `cpp_services/assembly/middleware/`（模块 `gb.assembly.middleware`，分片 `redis` / `postgres` / `mongodb` / `nats_etcd`）。
+Lua 绑定（`register_*` 与回调桥）在 `cpp_services/assembly/middleware/`（模块 `gb.assembly.middleware`，主接口 `assembly_middleware.cppm` 在模块根，分片 `redis` / `postgres` / `mongodb` / `nats_etcd` 各自放在同名子目录）。
 
 | 目录 | 模块 | 分片（`<name>-<分片>.cppm`） | 做什么 |
 |---|---|---|---|

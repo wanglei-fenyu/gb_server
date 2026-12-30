@@ -17,4 +17,4 @@ export import gb.runtime.worker;
 export import gb.server.scene.core;
 
 export import :handlers;
-export import :app;
+export import :application;

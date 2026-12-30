@@ -309,6 +309,6 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
   `tests/unit/worker/sharding_test.cpp`、`tests/unit/middleware/nats_shard_dispatch_test.cpp`、
   `go_services/internal/common/natsclient/dispatcher_test.go`
 - scene 实体路由：`cpp_services/server/scene/core/scene/scene_core-scene.*`、`cpp_services/server/scene/app/handlers/scene_app-handlers.*`、
-  `cpp_services/server/scene/app/app/scene_app-app-worker_logic.*`、`tests/unit/server/scene_shard_test.cpp`
+  `cpp_services/server/scene/app/application/scene_app-application-worker_logic.*`、`tests/unit/server/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`
 - 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db/app/nats_handlers/db_app-nats_handlers.cpp`、`resource/proto/msg.proto`

@@ -47,7 +47,7 @@ cpp_services/
 ├── base/         L0 基础层   gb.base.*        （define/log/misc/buffer/timer/ctrl/security/observability/msgpack）
 ├── contracts/    L1 契约     gb.contracts
 ├── component/    L2 中层组件（物理归拢，模块前缀保持不变）
-│   ├── net/          gb.net.*         （io/message_stream/http/base）
+│   ├── net/          gb.net.*         （io/stream/http/base）
 │   ├── script/       gb.script.*
 │   └── middleware/   gb.middleware.*  （redis/postgres/nats/etcd/mongodb）
 ├── runtime/      L3 中上层   gb.runtime.*     （worker/router/rpc/network/http/admin/app）
