@@ -193,8 +193,10 @@ static uint16_t ProbeFreeUdpPort()
 
 static constexpr int kClientCount = 4;
 static constexpr int kRounds = 20;
-static constexpr size_t kPayloads[] = {100, 4096, 65536};
-static constexpr int kPayloadCount = 3;
+// 200KB 超过 KCP 128 段发送窗口（~176KB），用于覆盖「大消息分多次送入 KCP 窗口」
+// 的路径：窗口满时不能按部分字节回调（否则 MessageStream 会重复提交剩余数据）。
+static constexpr size_t kPayloads[] = {100, 4096, 65536, 200000};
+static constexpr int kPayloadCount = 4;
 
 static int RunKcpListenerTest()
 {

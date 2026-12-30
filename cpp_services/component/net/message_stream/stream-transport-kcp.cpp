@@ -188,6 +188,12 @@ void KcpTransport::async_read_some(char* data, size_t size)
 
 void KcpTransport::async_write_some(const char* data, size_t size)
 {
+    // 上一段数据完全送入 KCP 后才回调，MessageStream 才会提交下一段，因此这里
+    // _out_buffer 必然为空，整段数据作为一个整体缓存在 _out_buffer 里等待窗口推进。
+    if (_closed || size == 0)
+    {
+        return;
+    }
     _out_buffer.insert(_out_buffer.end(), data, data + size);
     FlushOutput();
 }
@@ -198,7 +204,6 @@ void KcpTransport::FlushOutput()
         return;
     _flushing = true;
 
-    size_t sent_total = 0;
     while (_out_head < _out_buffer.size())
     {
         size_t remaining = _out_buffer.size() - _out_head;
@@ -210,20 +215,26 @@ void KcpTransport::FlushOutput()
             break;
         }
         _out_head += static_cast<size_t>(ret);
-        if (_out_head == _out_buffer.size())
-        {
-            _out_buffer.clear();
-            _out_head = 0;
-        }
-        sent_total += static_cast<size_t>(ret);
+    }
+
+    size_t completed = 0;
+    if (_out_head >= _out_buffer.size())
+    {
+        // 本次 async_write_some 提交的整段数据已全部进入 KCP 发送队列，
+        // 才按完整长度回调一次；只回调部分字节会让 MessageStream 把剩余数据再提交一遍。
+        completed = _out_buffer.size();
+        _out_buffer.clear();
+        _out_head = 0;
     }
 
     _flushing = false;
 
-    // 窗口满时 hold,不回调 0 字节(MessageStream 收到 0 会死循环)
-    if (sent_total > 0)
+    if (completed > 0)
     {
-        _host->on_write_some(Error_code(), sent_total);
+        auto host = _host->shared_from_this();
+        Asio::post(_io_service, [host, completed]() {
+            host->on_write_some(Error_code(), completed);
+        });
     }
 }
 
