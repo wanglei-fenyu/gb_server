@@ -26,11 +26,12 @@ import (
 )
 
 type fakeBackend struct {
-	mu        sync.Mutex
-	loginCode int
-	registers int
-	logins    int
-	seen      map[string]bool
+	mu            sync.Mutex
+	loginCode     int
+	registers     int
+	logins        int
+	registerTimes []time.Time
+	seen          map[string]bool
 }
 
 func newFakeBackend() *fakeBackend {
@@ -48,6 +49,7 @@ func (f *fakeBackend) Do(req *http.Request) (*http.Response, error) {
 	switch req.URL.Path {
 	case "/api/register":
 		f.registers++
+		f.registerTimes = append(f.registerTimes, time.Now())
 		return httpReply(http.StatusOK, `{"code":0,"msg":"ok","data":{"player_id":1}}`), nil
 	case "/api/login":
 		f.logins++
@@ -268,6 +270,40 @@ func TestRunSuiteMultiVU(t *testing.T) {
 	data, err := os.ReadFile(cfg.Report.Output)
 	if err != nil || !strings.Contains(string(data), `"total_success": 24`) {
 		t.Fatalf("JSON 报告异常: %v %s", err, data)
+	}
+}
+
+func TestRunSuiteRampUpLaunchesWithinWindow(t *testing.T) {
+	cfg := robot.DefaultConfig()
+	cfg.Run.Cases = []robot.CaseRef{{ID: 1, Raw: "1"}}
+	cfg.Accounts = robot.AccountConfig{Mode: "range", Prefix: "u_", Start: 1, End: 10, Pad: 3, Password: "pwd"}
+	cfg.KeepAlive.Enabled = false
+	cfg.Load.Concurrency = 10
+	cfg.Load.Iterations = 1
+	cfg.Load.RampUp = 100 * time.Millisecond
+	cfg.Report.Format = []string{"console"}
+	cfg.Report.Interval = 0
+
+	backend := newFakeBackend()
+	rep, err := robot.RunSuite(context.Background(), cfg, robot.DefaultRegistry, robot.RunOptions{
+		LoginBaseURL: "http://login", HTTPDo: backend.Do, Dial: fakeDial, Log: testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.TotalExecutions != 10 || rep.TotalFail != 0 {
+		t.Fatalf("统计异常: exec=%d fail=%d", rep.TotalExecutions, rep.TotalFail)
+	}
+	backend.mu.Lock()
+	times := append([]time.Time(nil), backend.registerTimes...)
+	backend.mu.Unlock()
+	if len(times) != 10 {
+		t.Fatalf("注册次数异常: %d", len(times))
+	}
+	spread := times[len(times)-1].Sub(times[0])
+	// 爬坡 100ms 应均匀铺开在 ~100ms 内；旧实现按 i 累加 sleep 会拖到 ~450ms。
+	if spread > 250*time.Millisecond {
+		t.Fatalf("爬坡耗时过长: %v（应约 100ms）", spread)
 	}
 }
 

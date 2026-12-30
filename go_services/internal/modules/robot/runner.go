@@ -292,17 +292,22 @@ func RunSuite(ctx context.Context, cfg Config, reg *Registry, opts RunOptions) (
 	}
 
 	var wg sync.WaitGroup
+	// 爬坡以循环起点为基准计算每个 VU 的绝对启动时刻，按「距当前时刻还差多久」等待；
+	// 不能每个 i 都直接 sleep(ramp*i/VUs)，否则等待时间会累加（100 VU/10s 实际要 495s）。
+	rampStart := time.Now()
 	launchLoop:
 	for i := 0; i < plan.VUs; i++ {
 		if cfg.Load.RampUp > 0 && i > 0 {
-			delay := time.Duration(int64(cfg.Load.RampUp) * int64(i) / int64(plan.VUs))
-			timer := time.NewTimer(delay)
-			select {
-			case <-runCtx.Done():
-				timer.Stop()
-				setStoppedBy("signal")
-				break launchLoop
-			case <-timer.C:
+			target := time.Duration(int64(cfg.Load.RampUp) * int64(i) / int64(plan.VUs))
+			if delay := target - time.Since(rampStart); delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-runCtx.Done():
+					timer.Stop()
+					setStoppedBy("signal")
+					break launchLoop
+				case <-timer.C:
+				}
 			}
 		}
 		wg.Add(1)
