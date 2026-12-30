@@ -36,6 +36,14 @@ namespace gb
 
 static constexpr size_t kKcpListenerRecvBufferSize = 64 * 1024;
 
+// 已关闭 conv 的墓碑保留时长：覆盖会话刚关闭时客户端仍在途的 ACK/重传包，
+// 期间同 conv 的残留包一律丢弃；过期后允许复用（conv 为随机值，碰撞概率可忽略）。
+static constexpr std::chrono::seconds kClosedConvTtl{30};
+static constexpr std::chrono::seconds kClosedConvPurgeInterval{5};
+
+// KCP 最小合法包长（24 字节头）
+static constexpr std::size_t kKcpMinPacketSize = 24;
+
 KcpListener::KcpListener(IoService& io, IoServicePoolPtr& io_service_pool, const Endpoint& endpoint)
     : _ios(io)
     , _io_service_pool(io_service_pool)
@@ -72,6 +80,7 @@ void KcpListener::close()
     {
         std::lock_guard<std::mutex> lock(_kcp_map_mutex);
         _kcp_map.clear();
+        _closed_convs.clear();
     }
 
     netlog::info("kcp listener closed: {}", EndpointToString(_endpoint));
@@ -144,6 +153,34 @@ void KcpListener::StartReceive()
         });
 }
 
+void KcpListener::PurgeClosedLocked(std::chrono::steady_clock::time_point now)
+{
+    if (now < _next_purge)
+        return;
+    _next_purge = now + kClosedConvPurgeInterval;
+
+    for (auto it = _kcp_map.begin(); it != _kcp_map.end();)
+    {
+        auto session = it->second.lock();
+        if (!session || session->is_closed())
+        {
+            _closed_convs[it->first] = now + kClosedConvTtl;
+            it = _kcp_map.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+    for (auto it = _closed_convs.begin(); it != _closed_convs.end();)
+    {
+        if (it->second <= now)
+            it = _closed_convs.erase(it);
+        else
+            ++it;
+    }
+}
+
 void KcpListener::OnReceive(const Error_code& ec,
                             std::size_t bytes_transferred,
                             const std::shared_ptr<std::vector<char>>& buf)
@@ -151,36 +188,64 @@ void KcpListener::OnReceive(const Error_code& ec,
     if (_is_closed.load())
         return;
 
-    if (!ec && bytes_transferred > 0)
+    if (!ec && bytes_transferred >= kKcpMinPacketSize)
     {
         uint32_t conv = ikcp_getconv(buf->data());
 
         // 先在锁内完成查表/建表，后续回调均在锁外执行
         SessionPtr session;
         bool is_new = false;
+        bool dropped = false;
         {
             std::lock_guard<std::mutex> lock(_kcp_map_mutex);
-            auto it = _kcp_map.find(conv);
-            if (it != _kcp_map.end())
+            const auto now = std::chrono::steady_clock::now();
+            PurgeClosedLocked(now);
+
+            // 已关闭会话的残留包（ACK/重传等）：TTL 内直接丢弃，不重建会话，
+            // 否则会得到一个未绑定玩家、永不被业务心跳回收的僵尸会话。
+            auto closed_it = _closed_convs.find(conv);
+            if (closed_it != _closed_convs.end())
             {
-                session = it->second.lock();
-                if (!session || session->is_closed())
+                if (closed_it->second > now)
                 {
-                    // 会话已释放/已关闭:清除表项并按新连接处理
-                    _kcp_map.erase(it);
-                    session.reset();
+                    dropped = true;
+                }
+                else
+                {
+                    _closed_convs.erase(closed_it);
                 }
             }
-            if (!session)
+
+            if (!dropped)
             {
-                auto [io_index, ios] = _io_service_pool->GetIoService();
-                session = std::make_shared<Session>(NET_TYPE::NT_SERVER, ios, Endpoint(), TRANSPORT_TYPE::KCP);
-                _kcp_map[conv] = session;
-                is_new = true;
+                auto it = _kcp_map.find(conv);
+                if (it != _kcp_map.end())
+                {
+                    session = it->second.lock();
+                    if (!session || session->is_closed())
+                    {
+                        // 会话已关闭/释放但仍有同 conv 的包到达：记墓碑并丢弃
+                        _closed_convs[conv] = now + kClosedConvTtl;
+                        _kcp_map.erase(it);
+                        session.reset();
+                        dropped = true;
+                    }
+                }
+                if (!dropped && !session)
+                {
+                    auto [io_index, ios] = _io_service_pool->GetIoService();
+                    session = std::make_shared<Session>(NET_TYPE::NT_SERVER, ios, Endpoint(), TRANSPORT_TYPE::KCP);
+                    _kcp_map[conv] = session;
+                    is_new = true;
+                }
             }
         }
 
-        if (!is_new)
+        if (dropped)
+        {
+            netlog::debug("kcp listener: drop stray packet for closed conv={}", conv);
+        }
+        else if (!is_new)
         {
             if (session && !session->is_closed())
             {

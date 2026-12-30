@@ -427,6 +427,30 @@ static int RunKcpListenerTest()
         return 1;
     }
 
+    // 阶段 C:服务端 keep_alive 关闭会话后，旧客户端仍用同 conv 发包（ACK/重传或
+    // 继续发消息）不得重建会话，否则会产生未绑定玩家、永不回收的僵尸 KCP 会话。
+    int closes_before_stray = close_count.load();
+    LogInfo("idle 4s for keep_alive(2s) to close server sessions before stray-packet check...");
+    std::this_thread::sleep_for(std::chrono::seconds(4));
+    int accepted_before_stray = accept_count.load();
+    if (close_count.load() < closes_before_stray + kClientCount)
+    {
+        LogError("stage C: server sessions not closed before stray test (closes %d -> %d)",
+                 closes_before_stray, close_count.load());
+        return 1;
+    }
+    for (auto& client : clients)
+        client->on_echo = nullptr;
+    SendMessage(clients[0], RandomPayload(256));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    if (accept_count.load() != accepted_before_stray)
+    {
+        LogError("stage C: stray packet on closed conv recreated a server session (accepts %d -> %d)",
+                 accepted_before_stray, accept_count.load());
+        return 1;
+    }
+    LogInfo("stage C ok: stray packet on closed conv dropped, accepts stay %d", accepted_before_stray);
+
     for (auto& client : clients)
         client->close("test done");
     for (auto& ios : client_ios)

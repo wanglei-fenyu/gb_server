@@ -105,10 +105,13 @@ namespace gb
  *   - 本监听器收到未知 conv → 创建新 Session(KcpTransport 复用共享 socket)
  *     → post 到该 Session 的 io_context 完成 Setup + 回调,再投递首包
  *   - conv 即会话 key;会话关闭后表项持弱引用,对象释放后下次收包或
- *     lock 失败时懒清理(不阻止已关闭会话回收,也不占连接对象生命周期)
+ *     lock 失败时懒清理
+ *   - 已关闭 conv 记入墓碑表(_closed_convs)保留一个 TTL:会话关闭后客户端可能
+ *     还发出 ACK/重传等残留 UDP 包,若不拦截会按同 conv 重建僵尸 Session,
+ *     该会话未绑定任何玩家,永远不会被业务心跳回收,导致连接数持续泄漏
  *
- * 线程模型:_kcp_map 只在监听器 io_context 线程读写(无锁);
- * Setup/HandleInput 一律 post 到各 Session 自己的 io_context,避免与 update timer 竞争
+ * 线程模型:_kcp_map/_closed_convs 只在监听器 io_context 线程读写(由 _kcp_map_mutex 保护,
+ * 因为 OnReceive 与 close 跨线程);Setup/HandleInput 一律 post 到各 Session 自己的 io_context,避免与 update timer 竞争
  */
 class KcpListener : public std::enable_shared_from_this<KcpListener>
 {
@@ -134,6 +137,8 @@ private:
     void OnReceive(const Error_code& ec,
                    std::size_t bytes_transferred,
                    const std::shared_ptr<std::vector<char>>& buf);
+    /// 清理已关闭/已释放的会话表项与过期墓碑（调用方须持有 _kcp_map_mutex）
+    void PurgeClosedLocked(std::chrono::steady_clock::time_point now);
 
 private:
     IoService& _ios;
@@ -142,6 +147,9 @@ private:
     std::shared_ptr<Asio::ip::udp::socket> _socket;
     Asio::ip::udp::endpoint _sender_endpoint;
     std::unordered_map<uint32_t, std::weak_ptr<Session>> _kcp_map;
+    /// 已关闭 conv → 墓碑过期时刻；TTL 内的残留包直接丢弃，避免重建僵尸会话
+    std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> _closed_convs;
+    std::chrono::steady_clock::time_point _next_purge{};
     std::mutex _kcp_map_mutex;
 
     callback_t _create_callback;
