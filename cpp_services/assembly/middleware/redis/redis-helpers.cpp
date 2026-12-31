@@ -238,6 +238,10 @@ bool ParseConfig(const sol::table& cfg, RedisConfig& config, std::string& err)
 /// 从 Lua 获取连接（内部辅助）。
 RedisConnection* GetConn()
 {
+    // 服务器进程：优先复用进程级 RedisRuntime（由 assembly 按 config.yml 初始化，C++/Lua 共用）；
+    // 单测/无 ServerApp 的脚本仍走下方 Lua 独立连接池（redis.Connect 初始化）。
+    if (gb::RedisRuntime::Instance().IsInitialized())
+        return gb::RedisRuntime::Instance().GetConnection();
     EnsureRedisIoThread();
     std::call_once(GetRedisInitFlag(), []() {
         RedisConfig default_cfg;

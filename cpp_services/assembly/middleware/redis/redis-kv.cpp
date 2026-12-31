@@ -42,6 +42,10 @@ void RegisterRedisConnection(sol::table& redis)
     ///                 pool_size=4, timeout=5000})
     /// @return boolean 是否连接成功（第一次调用后忽略后续参数）
     redis["Connect"] = [](sol::table cfg) -> bool {
+        // 服务器进程已由 assembly 按 config.yml 初始化进程级 RedisRuntime：直接复用，无需重复建池。
+        auto& runtime = gb::RedisRuntime::Instance();
+        if (runtime.IsInitialized())
+            return runtime.IsHealthy();
         RedisConfig config;
         std::string err;
         if (!ParseConfig(cfg, config, err))
@@ -61,6 +65,9 @@ void RegisterRedisConnection(sol::table& redis)
 
     /// redis.IsHealthy() → boolean
     redis["IsHealthy"] = []() -> bool {
+        auto& runtime = gb::RedisRuntime::Instance();
+        if (runtime.IsInitialized())
+            return runtime.IsHealthy();
         return GetRedisPool().IsHealthy();
     };
 }

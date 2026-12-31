@@ -255,12 +255,6 @@ int DbServer::OnServerInit()
         gb::log::Error(std::source_location::current(), "DbServer: invalid SQL catalog: {}", cfg_err);
         return -1;
     }
-    RedisConfig redis_cfg;
-    if (!gb::LoadRedisConfig(redis_cfg, cfg_err))
-    {
-        gb::log::Error(std::source_location::current(), "DbServer: invalid redis config: {}", cfg_err);
-        return -1;
-    }
     if (!LoadSessionConfig(session_ttl_sec_, cfg_err))
     {
         gb::log::Error(std::source_location::current(), "DbServer: invalid session config: {}", cfg_err);
@@ -277,11 +271,14 @@ int DbServer::OnServerInit()
                   sql_root);
         return -1;
     }
-    redis_pool_ = std::make_unique<RedisConnectionPool>(io_service);
-
-    // Redis 连接池改为异步建连，避免外部依赖不可达时阻塞 HTTP 启动
-    redis_pool_->InitAsync(redis_cfg);
-    gb::log::Info(std::source_location::current(), "DbServer: redis pool async init started, host={}:{}", redis_cfg.host, redis_cfg.port);
+    // Redis：进程级连接池由 assembly 在 OnServicesReady 中统一初始化（所有 C++ 服务共用同一运行时）。
+    // db 依赖 Redis 存会话/路由/片归属，未初始化视为启动失败（与原行为一致）。
+    redis_pool_ = gb::RedisRuntime::Instance().Pool();
+    if (!redis_pool_)
+    {
+        gb::log::Error(std::source_location::current(), "DbServer: redis unavailable (redis pool not initialized)");
+        return -1;
+    }
 
     // ---- 业务模块：账号/会话/花名册走共享 PG/Redis；RouteTable 按分片独立 ----
     runtime_cfg_ = std::make_shared<gb::config::RuntimeConfig>(Runtime());
@@ -298,20 +295,20 @@ int DbServer::OnServerInit()
     gateway_directory_ =
         std::make_shared<gb::db::EtcdGatewayDirectory>(service_directory_, group_ring_);
     auth_service_ = std::make_shared<gb::db::AuthService>(
-        pg_cluster_->Get("user"), redis_pool_.get(), gateway_directory_,
+        pg_cluster_->Get("user"), redis_pool_, gateway_directory_,
         session_ttl_sec_, gb::config::ConfigLoader::Instance()->InstanceId(),
         auth_metrics_);
     gb::db::RouteOptions ropts;
     // Redis 键统一按集群隔离：<cluster>:player_route:<player_id>
     ropts.key_prefix = gb::config::ClusterScoped("player_route:");
     ropts.ttl_sec    = runtime_cfg_->player_route.ttl_sec;
-    route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_.get(), ropts);
+    route_store_ = std::make_shared<gb::db::RouteStore>(redis_pool_, ropts);
     gb::db::SceneStoreOptions sopts;
     // 片归属：<cluster>:slices；玩家场景位置：<cluster>:player_scene:<player_id>
     sopts.slice_hash_key  = gb::SliceDirectory::HashKey(gb::config::ClusterName());
     sopts.presence_prefix = gb::config::ClusterScoped("player_scene:");
     sopts.ttl_sec = runtime_cfg_->player_route.ttl_sec; // 与玩家路由同档长 TTL（默认 7 天兜底）
-    scene_store_ = std::make_shared<gb::db::SceneStore>(redis_pool_.get(), sopts);
+    scene_store_ = std::make_shared<gb::db::SceneStore>(redis_pool_, sopts);
     const size_t shard_count = WorkerShardCount();
     shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
         auto state   = std::make_shared<gb::db::DbShard>();
@@ -481,8 +478,6 @@ void DbServer::OnStopNetwork()
 {
     // 在 IO 线程排干前先关闭 HTTP 与中间件（它们与 TCP 服务器共用 IO 池）
     http_server_.stop();
-    if (redis_pool_)
-        redis_pool_->CloseAll();
     if (pg_cluster_)
         pg_cluster_->AsyncClose();
     ServerApp::OnStopNetwork();
@@ -493,10 +488,6 @@ int DbServer::OnCleanup()
     http_server_.stop();
     if (pg_cluster_)
         pg_cluster_->AsyncClose();
-    if (redis_pool_)
-    {
-        redis_pool_->CloseAll();
-    }
     // 所有 Worker 线程已退出后再取消发现 watch。
     if (service_directory_)
         service_directory_->Stop();

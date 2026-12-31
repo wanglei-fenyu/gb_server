@@ -12,7 +12,7 @@ Lua 绑定（`register_*` 与回调桥）在 `cpp_services/assembly/middleware/`
 
 | 目录 | 模块 | 分片（`<name>-<分片>.cppm`） | 做什么 |
 |---|---|---|---|
-| `redis/` | `gb.middleware.redis` | `config` / `value` / `connection` / `pool` / `slice` | Redis 连接池/重连、值树与片归属契约（纯逻辑） |
+| `redis/` | `gb.middleware.redis` | `config` / `value` / `connection` / `pool` / `slice` / `runtime` | Redis 连接池/重连、值树与片归属契约（纯逻辑） |
 | `postgres/` | `gb.middleware.postgres` | `config` / `value` / `result` / `connection` / `pool` / `pg_connection` / `pg_group` | PostgreSQL 值模型/结果集、连接与连接组、自动重连 |
 | `mongodb/` | `gb.middleware.mongodb` | `config` / `types` / `manager` | MongoDB 配置、错误/选项类型、专用 op 线程池与 `MongoManager` |
 | `nats/` | `gb.middleware.nats` | `types` / `manager` / `dispatch` / `internal` | NATS 发布/订阅/请求应答、分片订阅分发与内部载荷辅助 |
@@ -24,6 +24,41 @@ Lua 绑定（`register_*` 与回调桥）在 `cpp_services/assembly/middleware/`
 Lua 侧的接口大致是 `redis.Connect/Set/AsyncCall`、`pg.AsyncConnect/AsyncQuery`、
 `mongo.Connect/AsyncFindOne/AsyncUpdateOne`、`nats.Connect/Publish/Subscribe`、`etcd.Connect/Put`，
 完整列表看各 `register_*.cpp`。
+
+## Redis 直连读写（所有 C++ 服务 + Lua 共用）
+
+- **谁都能直接读写**：`db` / `game` / `scene` / `gateway` 启动时由 `gb.assembly` 统一按 `config.yml` 的 `redis:` 段
+  初始化进程级连接池 `gb::RedisRuntime::Instance()`，不需要各自再初始化；配置非法时只告警并保持未初始化
+  （`GetConnection()` 返回 `nullptr`），但 `db` 依赖 Redis，会在自己的启动阶段检查并失败。
+- **C++ 用法**（在 Handler / Worker 线程里）：
+
+  ```cpp
+  import gb.middleware.redis;
+
+  auto& rt = gb::RedisRuntime::Instance();
+  if (!rt.IsInitialized())
+  {
+      // 无 Redis 能力：按“缓存依赖不可用”处理（不要当成 key 不存在）
+  }
+  RedisConnection* conn = rt.GetConnection();   // round-robin；暂无健康连接时为 nullptr
+  if (!conn)
+      return;                                    // 连接池正在重连
+  conn->AsyncGet(key, [](RedisError err, std::string value) {
+      // 回调在共享 IO 线程；要访问 Worker 线程状态请 Post 回去
+  });
+  ```
+
+  连接对象提供 `AsyncGet / AsyncSet / AsyncSetEx / AsyncSetNx / AsyncDel / AsyncEval / AsyncHGet / ...`
+  （见 `redis-connection.cppm`）；值类型与 Lua 的 `redis.*` 一致。`GetConnection()` 返回的是池内连接，
+  不要缓存/长期持有；需要池本身（例如把 Redis 注入已有组件）用 `rt.Pool()`。
+- **Lua 用法**：服务进程里 `redis.Get/Set/AsyncGet/...` 自动走同一个 `RedisRuntime` 连接池，
+  **脚本无需再调用 `redis.Connect`**；`redis.IsHealthy()` 也看运行时池。没有 ServerApp 的单测/独立脚本
+  仍保留原行为（`redis.Connect` 建 Lua 自己的池）。
+- **生命周期**：启动在 `DefaultServerAssembly::OnServicesReady`（NATS 之后、etcd 之前）；停止在
+  `OnStopEndpoints` 里 `RedisRuntime::Instance().Close()`，早于 IO 线程停止。db 的
+  `AuthService / RouteStore / SceneStore` 现在复用同一个 `RedisRuntime` 池，不再自建池。
+- **线程约定**：Redis 异步回调运行在共享 IO 线程，与 `MongoManager` 相同；需要改 Worker 本地状态时
+  `Worker::Post` 回来。连接池自动重连，启动阶段异步建连，不必在启动时等 Redis ready。
 
 ## 0. MongoDB 用法（活动/玩法/存档数据直连）
 

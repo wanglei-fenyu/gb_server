@@ -22,8 +22,8 @@ struct RedisConfig {
 // ============================================================================
 // cpp_services/component/middleware/redis/redis-config.cppm — config.yml redis: 段加载
 //
-// 谁需要连 Redis 谁调用（db 的会话/花名册池、game 的片归属目录池），
-// 避免每个服务各写一份解析规则。只读 ConfigLoader，不触碰网络。
+// 所有 C++ 服务统一由 gb::RedisRuntime 在启动时调用（assembly::OnServicesReady），
+// 也可供需要独立 Redis 池的工具/单测调用；避免每个服务各写一份解析规则。只读 ConfigLoader，不触碰网络。
 // ============================================================================
 
 

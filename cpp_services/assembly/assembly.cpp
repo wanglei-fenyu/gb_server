@@ -20,6 +20,7 @@ import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.mongodb;
 import gb.middleware.nats;
+import gb.middleware.redis;
 import gb.runtime.app;
 import gb.runtime.network;
 import gb.runtime.router;
@@ -159,6 +160,17 @@ void DefaultServerAssembly::OnServicesReady(ServerApp& app)
     }
 
     // etcd：结构化注册（lease + keepalive + 组键），失败只告警
+    // Redis：所有 C++ 服务统一初始化进程级连接池（C++/Lua 直连读写；db 的会话/路由复用同一池）。
+    // 配置非法时不阻断启动：RedisRuntime 保持未初始化，GetConnection() 返回 nullptr；
+    // 强依赖 Redis 的 db 会在自己的 OnServerInit 中检查并启动失败。
+    {
+        std::string redis_err;
+        if (!gb::RedisRuntime::Instance().InitFromConfig(redis_err))
+            gb::log::Warn(std::source_location::current(), "ServerApp: Redis 直连不可用（{}）", redis_err);
+        else
+            gb::log::Info(std::source_location::current(), "ServerApp: Redis 直连连接池已启动（进程级，C++/Lua 共用）");
+    }
+
     std::string etcd_url;
     if (!loader->GetString("etcd.url", etcd_url, err, false) || etcd_url.empty())
     {
@@ -225,6 +237,7 @@ void DefaultServerAssembly::OnStopEndpoints(ServerApp& /*app*/)
 {
     // 阶段 1：先取消中间件在共享 IO 池上的异步连接/定时器等常驻工作，
     // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
+    gb::RedisRuntime::Instance().Close();
     ::CloseRedisPool();
     ::ClosePgConnection();
     ::CloseMongo();

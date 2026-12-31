@@ -110,7 +110,7 @@ private:
     /// 启动时按 resource/sql/ 目录建库并执行 migration；AuthService 持有其中 user 库的连接。
     std::shared_ptr<gb::db::PgCluster> pg_cluster_;
     /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
-    std::unique_ptr<RedisConnectionPool> redis_pool_;
+    RedisConnectionPool* redis_pool_{nullptr}; // 进程级池归 gb::RedisRuntime 所有（assembly 初始化/关闭）
     /// 会话 token 有效期（秒），来自 <session><ttl_sec>，默认 86400。
     int64_t session_ttl_sec_{86400};
     /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
