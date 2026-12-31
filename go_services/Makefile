@@ -2,7 +2,7 @@
 
 SERVICES := login mail chat
 # robot 是本地/CI 自测客户端，不部署，但与其他 cmd 一样纳入统一构建
-TOOLS := robot
+TOOLS := robot relaytest
 BIN_DIR := bin
 ifeq ($(OS),Windows_NT)
 EXT := .exe
@@ -15,6 +15,10 @@ build: $(addprefix build-,$(SERVICES)) $(addprefix build-,$(TOOLS))
 
 build-robot:
 	go build -trimpath -o $(BIN_DIR)/robot$(EXT) ./cmd/robot
+
+# 网关原始字节中转/解码健壮性端到端验证工具（显式 -login/-nats 才连真实环境）
+build-relaytest:
+	go build -trimpath -o $(BIN_DIR)/relaytest$(EXT) ./cmd/relaytest
 
 build-login:
 	go build -trimpath -o $(BIN_DIR)/login-server$(EXT) ./cmd/login

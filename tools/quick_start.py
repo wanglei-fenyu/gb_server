@@ -82,6 +82,7 @@ groups:
 # 共用同一份；数组顺序就是启动顺序。读不到或内容有错时记下 CATALOG_ERROR，入口处再报。
 from service_catalog import CatalogError, load_catalog
 from env_source import EnvSourceError, parse_remote_spec, resolve_local
+import readiness
 
 CATALOG_ERROR = ""
 try:
@@ -870,6 +871,112 @@ def prepare_run() -> tuple[Path, str, dict]:
     return log_root, stamp, child_env
 
 
+_LOCAL_PROCS: dict[tuple[int, int], subprocess.Popen] = {}
+
+
+def _win_identity(pid: int) -> int | None:
+    """进程创建时间（FILETIME），用于区分 PID 复用的同一数字。"""
+    handle = _k32.OpenProcess(0x1000, False, int(pid))
+    if not handle:
+        return None
+    try:
+        created = wintypes.FILETIME()
+        exited = wintypes.FILETIME()
+        kernel = wintypes.FILETIME()
+        user = wintypes.FILETIME()
+        ok = _k32.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
+                                  ctypes.byref(kernel), ctypes.byref(user))
+        if not ok:
+            return None
+        return (int(created.dwHighDateTime) << 32) | int(created.dwLowDateTime)
+    finally:
+        _k32.CloseHandle(handle)
+
+
+def _linux_identity(pid: int) -> str | None:
+    """进程启动时刻（/proc/<pid>/stat 第 22 字段 starttime）。"""
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="ascii").rsplit(")", 1)[1].split()
+        return fields[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _win_image_path(pid: int) -> str | None:
+    try:
+        handle = _k32.OpenProcess(0x1000, False, int(pid))
+        if not handle:
+            return None
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buf))
+            if _k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                return buf.value
+            return None
+        finally:
+            _k32.CloseHandle(handle)
+    except Exception:
+        return None
+
+
+def _same_image(entry: dict) -> bool:
+    """旧版 .pids.json（无 process_identity）的兼容判断：命令行/映像必须与记录 exe 一致。
+
+    只用于升级前遗留的 pid 记录；新记录一律带 process_identity 精确核对，避免 PID 复用误杀。
+    """
+    pid = int(entry.get("pid") or 0)
+    exe = str(entry.get("exe") or "")
+    if not pid or not exe:
+        return False
+    if IS_WIN:
+        image = _win_image_path(pid)
+        return bool(image) and os.path.normcase(os.path.realpath(image)) == os.path.normcase(os.path.realpath(exe))
+    try:
+        first = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode("utf-8", "replace")
+    except OSError:
+        return False
+    if not first:
+        return False
+    try:
+        return os.path.realpath(first) == os.path.realpath(exe) or os.path.basename(first) == os.path.basename(exe)
+    except OSError:
+        return False
+
+
+def _process_identity(entry: dict) -> bool:
+    """核对记录里的 pid 仍是当初启动的那个进程（创建时刻/PID 内建 starttime）。"""
+    pid = int(entry.get("pid") or 0)
+    if not pid:
+        return False
+    token = entry.get("process_identity")
+    if token is None:
+        return _same_image(entry)
+    key = (pid, int(entry.get("started_at") or 0))
+    proc = _LOCAL_PROCS.get(key)
+    if proc is not None and proc.pid == pid and proc.poll() is None:
+        # 本进程亲手启动且仍存活：子进程句柄本身即身份凭证；再核对一次以防极端复用。
+        if IS_WIN:
+            return _win_identity(pid) == token
+        return _linux_identity(pid) == token
+    if IS_WIN:
+        return isinstance(token, int) and _win_identity(pid) == token
+    return isinstance(token, str) and _linux_identity(pid) == token
+
+
+def _record_process(r: dict, entry: dict, proc: subprocess.Popen) -> bool:
+    """把子进程的创建身份写入 entry（随后随 .pids.json 落盘）。"""
+    pid = proc.pid
+    token = None
+    for _ in range(20):
+        token = _win_identity(pid) if IS_WIN else _linux_identity(pid)
+        if token is not None:
+            break
+        time.sleep(0.01)
+    entry["process_identity"] = token
+    _LOCAL_PROCS[(pid, int(entry.get("started_at") or 0))] = proc
+    return token is not None
+
+
 def spawn_instance(r: dict, background: bool, stamp: str,
                    log_root: Path, child_env: dict) -> dict:
     """启动单个实例，返回 .pids.json 里的一条记录（这里不落盘）。
@@ -907,12 +1014,19 @@ def spawn_instance(r: dict, background: bool, stamp: str,
     finally:
         if log:
             log.close()  # 子进程已继承句柄，父进程这份可以关掉
-    return {
+    entry = {
         "pid": proc.pid, "exe": r["exe"], "ports": r["ports"],
         "log": log_path.name if log_path else "",
         "console": str(log_path) if log_path else "",
         "stamp": stamp, "started_at": int(time.time()),
     }
+    if not _record_process(r, entry, proc):
+        print(f"  ! {r['label']} pid={proc.pid} 无法读取进程创建身份，将在停止/状态校验时按可执行映像核对")
+    return entry
+
+
+def _retry_spawn(row: dict, background: bool, stamp: str, log_root: Path, child_env: dict) -> dict:
+    return spawn_instance(row, background, stamp, log_root, child_env)
 
 
 def advertise_ip(out: Path) -> str:
@@ -938,20 +1052,8 @@ def wait_ready(rows: list[dict], pids: dict[str, dict], timeout: float = 10.0,
     kcp 是 UDP 端口，TCP 监听表里查不到，必须排除；其余端口可能绑在 advertise_ip 上，
     判定要带 adv（监听表读不到时 port_listening 会退回 connect 探测）。
     """
-    tcp_ports = {r["label"]: [p for kind, p in r["ports"].items() if kind != "kcp"]
-                 for r in rows}
-    pending = {r["label"] for r in rows if r["label"] in pids}
-    deadline = time.time() + timeout
-    while pending and time.time() < deadline:
-        table = listening_table()  # 一轮只读一次系统监听表
-        for label in list(pending):
-            if not pid_alive(int(pids[label].get("pid") or 0)):
-                continue  # 已退出，留在 pending 交给 ensure_started 补起
-            if all(port_listening(p, adv, table) for p in tcp_ports[label]):
-                pending.discard(label)
-        if pending:
-            time.sleep(0.15)
-    return sorted(pending)
+    results = readiness.wait(rows, pids, timeout, adv, identity=_process_identity)
+    return [r.label for r in results if not r.ready]
 
 
 def ensure_started(rows: list[dict], pids: dict[str, dict], out: Path, background: bool,
@@ -961,28 +1063,29 @@ def ensure_started(rows: list[dict], pids: dict[str, dict], out: Path, backgroun
 
     pids 会被就地更新并同步落盘，调用方拿到的仍是同一份 pid 表。面板和 CLI 共用。
     """
-    by_label = {r["label"]: r for r in rows}
-    for attempt in range(retries + 1):
-        pending = wait_ready([by_label[l] for l in pids if l in by_label], pids, timeout, adv)
-        if not pending:
-            return []
-        if attempt == retries:
-            return pending
-        for label in pending:
-            old = pids[label]
-            if pid_alive(int(old.get("pid") or 0)):
-                kill_tree(int(old["pid"]))  # 进程活着但始终没监听，先清干净再补
-            entry = spawn_instance(by_label[label], background, stamp, log_root, child_env)
-            pids[label] = entry
-            save_pids(out, pids)
-            if on_retry:
-                on_retry(label, entry, attempt + 1)
-    return []
+    def stop_unready(entry: dict) -> bool:
+        pid = int(entry.get("pid") or 0)
+        if not _process_identity(entry):
+            return False
+        kill_tree(pid)
+        return not pid_alive(pid)
+
+    def report(label: str, entry: dict, attempt: int, reason: str = "") -> None:
+        if on_retry:
+            try:
+                on_retry(label, entry, attempt, reason)
+            except TypeError:
+                on_retry(label, entry, attempt)
+    results = readiness.ensure(
+        rows, pids, out, lambda row: _retry_spawn(row, background, stamp, log_root, child_env),
+        lambda data: save_pids(out, data), timeout=timeout, retries=retries, adv=adv,
+        identity=_process_identity, stop=stop_unready, on_retry=report)
+    return [r.label for r in results if not r.ready]
 
 
 def start(rows: list[dict], out: Path, background: bool, delay: float,
           ready_timeout: float = 10.0, retries: int = 2) -> None:
-    alive = {k: v for k, v in load_pids(out).items() if pid_alive(v["pid"])}
+    alive = readiness.live_entries(load_pids(out), identity=_process_identity)
     if alive:
         raise LayoutError(f"已有 {len(alive)} 个实例在运行；先执行 stop，或换 -o 目录")
 
@@ -998,15 +1101,16 @@ def start(rows: list[dict], out: Path, background: bool, delay: float,
             time.sleep(delay)
     print(f"\n已启动 {len(pids)} 个进程，pid 记录在 {out / '.pids.json'}")
 
-    def on_retry(label: str, entry: dict, attempt: int) -> None:
-        print(f"  ~ {label:<12} 未就绪，自动补起 pid={entry['pid']}（第 {attempt} 次）")
+    def on_retry(label: str, entry: dict, attempt: int, reason: str = "") -> None:
+        print(f"  ~ {label:<12} {reason}，自动补起 pid={entry['pid']}（第 {attempt} 次）")
 
     failed = ensure_started(rows, pids, out, background, stamp, log_root, child_env,
                             ready_timeout, retries, adv=advertise_ip(out), on_retry=on_retry)
     if failed:
-        detail = [f"  {label}: pid={pids[label]['pid']} "
-                  f"日志={pids[label].get('console') or pids[label].get('log') or '-'}"
-                  for label in failed]
+        results = readiness.check([r for r in rows if r["label"] in failed], pids, advertise_ip(out), identity=_process_identity)
+        detail = [f"  {r.label}: pid={pids[r.label]['pid']} {r.describe()} "
+                  f"日志={pids[r.label].get('console') or pids[r.label].get('log') or '-'}"
+                  for r in results]
         raise LayoutError("启动后仍有实例未就绪（进程退出或端口未监听），自动补起也未成功：\n"
                           + "\n".join(detail))
     print("启动就绪校验通过：全部实例 pid 存活且端口已监听")
@@ -1041,6 +1145,9 @@ def stop(out: Path) -> None:
         if not pid_alive(pid):
             print(f"  - {label:<12} pid={pid} 已退出")
             continue
+        if not _process_identity(info):
+            print(f"  - {label:<12} pid={pid} 身份无法核实或已复用；未停止")
+            continue
         kill_tree(pid)
         print(f"  - {label:<12} pid={pid} 已停止")
     if not IS_WIN:
@@ -1061,13 +1168,13 @@ def status(rows: list[dict], out: Path) -> None:
     print("-" * 90)
     for r in rows:
         info = pids.get(r["label"])
-        alive = bool(info and pid_alive(info["pid"]))
+        alive = bool(info and pid_alive(info["pid"]) and _process_identity(info))
         state = "RUNNING" if alive else ("STALE" if info else "NOT STARTED")
         ports = ",".join(str(v) for v in r["ports"].values())
         print(f"{r['label']:<12}{state:<10}{(str(info['pid']) if info else '-'):<10}"
               f"{ports:<24}{info.get('log', '') if info else ''}")
     print("-" * 90)
-    running = sum(1 for r in rows if (i := pids.get(r["label"])) and pid_alive(i["pid"]))
+    running = sum(1 for r in rows if (i := pids.get(r["label"])) and pid_alive(i["pid"]) and _process_identity(i))
     print(f"{running}/{len(rows)} 在运行")
 
 

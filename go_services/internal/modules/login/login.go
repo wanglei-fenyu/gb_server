@@ -29,9 +29,13 @@ import (
 )
 
 const (
-	maxBodyBytes   = 8192
-	maxUsernameLen = 64
-	maxPasswordLen = 256
+	maxBodyBytes = 8192
+	// 与 C++ 权威校验（gb.base.security credentials）保持一致：
+	// 用户名 3..32（ASCII 字母/数字/下划线），密码 8..128 字节且不含控制字符。
+	minUsernameLen = 3
+	maxUsernameLen = 32
+	minPasswordLen = 8
+	maxPasswordLen = 128
 )
 
 // Caller 是 login 需要的唯一外部能力：一次带 Meta 的 NATS 请求。
@@ -45,6 +49,10 @@ type Module struct {
 	log     *slog.Logger
 	calls   Caller
 	timeout time.Duration
+
+	loginIPLimiter    *fixedWindowLimiter
+	loginUserLimiter  *fixedWindowLimiter
+	registerIPLimiter *fixedWindowLimiter
 }
 
 // New 返回模块工厂，供 cmd/login 的 lifecycle.Run 使用。
@@ -66,7 +74,21 @@ func (m *Module) Init(deps module.Deps) error {
 	mux := deps.HTTP.Mux()
 	mux.HandleFunc("POST /api/register", m.handleRegister)
 	mux.HandleFunc("POST /api/login", m.handleLogin)
+	m.ensureLimiters()
 	return nil
+}
+
+// ensureLimiters 懒初始化限流器：测试可直接构造 &Module{} 而不走 Init。
+func (m *Module) ensureLimiters() {
+	if m.loginIPLimiter == nil {
+		m.loginIPLimiter = newFixedWindowLimiter(loginLimiterMaxKeys)
+	}
+	if m.loginUserLimiter == nil {
+		m.loginUserLimiter = newFixedWindowLimiter(loginLimiterMaxKeys)
+	}
+	if m.registerIPLimiter == nil {
+		m.registerIPLimiter = newFixedWindowLimiter(registerLimiterMaxKeys)
+	}
 }
 
 type credentials struct {
@@ -115,12 +137,61 @@ func readCredentials(w http.ResponseWriter, r *http.Request) (credentials, bool)
 		httpapi.WriteError(w, http.StatusBadRequest, "invalid request")
 		return credentials{}, false
 	}
-	if cred.Username == "" || cred.Password == "" ||
-		len(cred.Username) > maxUsernameLen || len(cred.Password) > maxPasswordLen {
+	if !validCredentials(cred.Username, cred.Password) {
 		httpapi.WriteError(w, http.StatusUnauthorized, "invalid credentials")
 		return credentials{}, false
 	}
 	return cred, true
+}
+
+// validCredentials 与 C++ gb::security::ValidateUsername/ValidatePassword 规则一致。
+func validCredentials(username, password string) bool {
+	if len(username) < minUsernameLen || len(username) > maxUsernameLen {
+		return false
+	}
+	for i := 0; i < len(username); i++ {
+		c := username[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+		if !ok {
+			return false
+		}
+	}
+	if len(password) < minPasswordLen || len(password) > maxPasswordLen {
+		return false
+	}
+	for i := 0; i < len(password); i++ {
+		c := password[i]
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// allowRate 按入口限流；被限流时写 429 并返回 false。
+// 维度：登录=IP+用户名，注册=IP。db 侧鉴权仍是权威校验，这里只减少暴力尝试。
+func (m *Module) allowRate(w http.ResponseWriter, r *http.Request, action string, username string) bool {
+	m.ensureLimiters()
+	ip := clientAddress(r.RemoteAddr)
+	var ok bool
+	switch action {
+	case "login":
+		ok = m.loginIPLimiter.allow("login:ip:"+ip, defaultLoginLimits.max, defaultLoginLimits.window)
+		if ok && username != "" {
+			ok = m.loginUserLimiter.allow("login:user:"+username, loginUserLimits.max, loginUserLimits.window)
+		}
+	case "register":
+		ok = m.registerIPLimiter.allow("register:ip:"+ip, defaultRegisterLimits.max, defaultRegisterLimits.window)
+	default:
+		ok = true
+	}
+	if !ok {
+		if m.log != nil {
+			m.log.Warn("入口请求触发限流", "action", action, "ip", ip, "username", username)
+		}
+		httpapi.WriteError(w, http.StatusTooManyRequests, "too many requests, please retry later")
+	}
+	return ok
 }
 
 // call 把 proto 请求序列化后发出，并把响应反序列化进 out。
@@ -276,6 +347,9 @@ func (m *Module) handleRegister(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !m.allowRate(w, r, "register", cred.Username) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
 	playerID, err := m.doRegister(ctx, cred.Username, cred.Password)
@@ -290,6 +364,9 @@ func (m *Module) handleRegister(w http.ResponseWriter, r *http.Request) {
 func (m *Module) handleLogin(w http.ResponseWriter, r *http.Request) {
 	cred, ok := readCredentials(w, r)
 	if !ok {
+		return
+	}
+	if !m.allowRate(w, r, "login", cred.Username) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)

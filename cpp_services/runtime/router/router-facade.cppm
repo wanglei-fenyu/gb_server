@@ -61,6 +61,12 @@ namespace gb
 		/// 与 GetExecutor 使用同一套策略，供 NetworkManager 按 Worker 取处理器表。
 		size_t ResolveWorkerIndex(uint32_t message_type, uint64_t user_unique_id) const;
 
+		/// 一次解析得到目标 Worker 下标与执行器（同一次路由决策，供 NetworkManager
+		/// 同时确定处理器槽位与投递目标，避免两次解析之间绑定/策略变化造成串槽）。
+		/// 返回 false 表示消息不可路由。
+		bool ResolveTarget(uint32_t message_type, uint64_t user_unique_id,
+		                   size_t& worker_index, WorkerExecutor& executor) const;
+
 		/// 兼容旧接口，内部转发到 GetExecutor
 		WorkerExecutor GetServiceExecutor(uint32_t message_type, uint64_t route_id) const;
 

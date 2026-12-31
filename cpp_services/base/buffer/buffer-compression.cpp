@@ -11,7 +11,9 @@ module;
 #include <mutex>
 #include <string>
 #include <vector>
+#include <climits>
 
+#include <google/protobuf/io/zero_copy_stream_impl_lite.h>
 #include <google/protobuf/io/zero_copy_stream_impl.h>
 #include <google/protobuf/message.h>
 #include <asio.hpp>
@@ -68,6 +70,56 @@ AbstractCompressedInputStream* get_compressed_input_stream(google::protobuf::io:
             // 非法压缩类型返回空指针；调用方必须判空
             return nullptr;
     }
+}
+
+CompressionError DecodeCompressedPayload(CompressType type,
+                                         const char* compressed,
+                                         size_t compressed_size,
+                                         size_t max_output_bytes,
+                                         std::string& output)
+{
+    output.clear();
+    if (!IsSupportedCompressType(static_cast<int8_t>(type)) || type == CompressTypeNone)
+        return CompressionError::Unsupported;
+    if (compressed == nullptr && compressed_size != 0)
+        return CompressionError::InvalidArgument;
+    if (compressed_size > static_cast<size_t>(INT_MAX))
+        return CompressionError::LimitExceeded;
+
+    google::protobuf::io::ArrayInputStream input(compressed ? compressed : "", static_cast<int>(compressed_size));
+    std::unique_ptr<AbstractCompressedInputStream> stream(get_compressed_input_stream(&input, type, max_output_bytes));
+    if (!stream)
+        return CompressionError::Unsupported;
+
+    if (max_output_bytes == 0)
+        max_output_bytes = kMaxDecompressedBytes;
+
+    const void* data = nullptr;
+    int         size = 0;
+    while (stream->Next(&data, &size))
+    {
+        if (data == nullptr || size <= 0)
+            break;
+        if (output.size() + static_cast<size_t>(size) > max_output_bytes)
+        {
+            output.clear();
+            return CompressionError::LimitExceeded;
+        }
+        output.append(static_cast<const char*>(data), static_cast<size_t>(size));
+    }
+    const CompressionError err = stream->Error();
+    if (err != CompressionError::None)
+    {
+        output.clear();
+        return err;
+    }
+    // 未完整结束（例如流被截断但未报告错误）也不能把半截数据交给调用方。
+    if (!stream->ExpectAtEnd())
+    {
+        output.clear();
+        return CompressionError::Truncated;
+    }
+    return CompressionError::None;
 }
 
 }

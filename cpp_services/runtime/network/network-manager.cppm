@@ -211,9 +211,10 @@ private:
     std::mutex rpc_interface_mutex_;
 
     /// 冻结的只读快照——由 Freeze() 填充；Lua 热重载后通过写时复制发布新快照
-    /// 生命周期：旧快照不释放（有意为之——读端无锁，避免并发读悬空）
-    std::atomic<const FrozenListenTables*> frozen_listen_tables_{nullptr};
-    std::atomic<const FrozenRpcTables*>    frozen_rpc_tables_{nullptr};
+    /// 生命周期：读端 load 出 shared_ptr 局部持有旧快照，发布新快照后旧快照由最后一个
+    /// 读者释放——既无时延也无内存泄漏（此前“旧快照永不释放”会泄漏，裸指针 delete 又会 UAF）。
+    std::atomic<std::shared_ptr<const FrozenListenTables>> frozen_listen_tables_{nullptr};
+    std::atomic<std::shared_ptr<const FrozenRpcTables>>    frozen_rpc_tables_{nullptr};
     /// 热重载更新冻结快照时的串行化锁（锁顺序：listen/rpc 映射锁 -> frozen_mutex_）
     mutable std::mutex frozen_mutex_;
 

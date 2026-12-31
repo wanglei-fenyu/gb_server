@@ -78,9 +78,17 @@ void MessageStream::async_send_message(const ReadBufferPtr& message)
         on_send_failed("status is close", message);
         return;
 	}
-	
+
+	// 入队是线程安全的（_mutex）；真正读写发送状态、启动 async_write 必须回到所属
+	// io_context 线程执行（调用方可能来自任意 Worker 线程）。即使此刻发送方恰好
+	// 释放令牌，本次 post 也会重新拉起发送，不会遗漏唤醒。
 	put_into_pending_queue(message);
-    try_start_send();
+    auto self = std::static_pointer_cast<MessageStream>(shared_from_this());
+    Asio::post(ioservice(), [self]() {
+        if (self->is_closed())
+            return;
+        self->try_start_send();
+    });
 }
 
 void MessageStream::set_flow_controller(const FlowControllerPtr& flow_controller)
@@ -104,17 +112,22 @@ void MessageStream::ResumeReceive()
 {
     // 恢复 pause_read 保存的原读配额配置（原子）
     _flow_controller->resume_read();
-    // 死链场景（acquire 失败时 _read_quota_token 已被置负且无在途读）：
-    // 置正令牌并重新拉起读链。活链场景不写令牌，由 IO 线程在途读完成后自然续读。
-    // 并发说明：死链时 IO 线程不再触碰令牌，此处写入无竞争；
-    // 活链时不写令牌，仅 reset 配额（原子），无数据竞争。
-    if (_read_quota_token <= 0)
-    {
-        _read_quota_token = 1;
-        try_start_receive();
-    }
+    // 恢复读链涉及 _read_quota_token/_receive_token/_receiving_data 与 async_read_some，
+    // 统一 post 回所属 IO 线程：Worker 线程直接操作 socket 读状态不安全（DES-09）。
+    auto self = std::static_pointer_cast<MessageStream>(shared_from_this());
+    Asio::post(ioservice(), [self]() {
+        if (self->is_closed())
+            return;
+        // 死链场景（acquire 失败时 _read_quota_token 已被置负且无在途读）：
+        // 置正令牌并重新拉起读链。活链场景不写令牌，由 IO 线程在途读完成后自然续读。
+        if (self->_read_quota_token <= 0)
+        {
+            self->_read_quota_token = 1;
+            self->try_start_receive();
+        }
+    });
 }
-    
+
 void MessageStream::set_max_pending_buffer_size(int64_t max_pending_buffer_size)
 {
     _max_pending_buffer_size = max_pending_buffer_size;
@@ -320,7 +333,7 @@ void MessageStream::insert_into_pending_queue(const ReadBufferPtr& message)
 
 bool MessageStream::get_from_pending_queue(ReadBufferPtr* message)
 {
-	if (_swapped_calls.empty() && _pending_message_count > 0)
+	if (_swapped_calls.empty())
 	{
         std::lock_guard<std::mutex> _lock(_mutex);
 		if (!_pending_calls.empty())
@@ -424,12 +437,10 @@ bool MessageStream::try_start_send()
 		}
 		else
 		{
-
 			atomic_comp_swap(&_send_token, TOKEN_FREE, TOKEN_LOCK);
-			// 防止竞态条件：如果其他线程在我们释放令牌后、检查_pending_message_count之前添加消息，
-			// 持有令牌会阻止其他线程访问，所以如果计数现在为0，我们可以安全退出。
-            if (_pending_message_count == 0)
-                break;
+			// 队列已空：退出。新消息入队后由 async_send_message 的 post 重新拉起发送
+			//（所有发送状态只在 IO 线程变更），不存在释放令牌后无人唤醒的竞态。
+			break;
 		}
 	}
 

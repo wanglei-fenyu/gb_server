@@ -7,6 +7,7 @@ module;
 #include <zlib.h>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 export module gb.base.buffer : gzip;
 import gb.base.define;
@@ -41,43 +42,50 @@ class GzipInputStream : public AbstractCompressedInputStream {
       Format format = AUTO,
       int buffer_size = -1,
       size_t max_output_bytes = kMaxDecompressedBytes);
-  virtual ~GzipInputStream();
+  ~GzipInputStream() override;
 
   // 返回最后一条错误信息，无错误时返回 NULL。
   inline const char* ZlibErrorMessage() const {
       return zcontext_.msg;
   }
   inline int ZlibErrorCode() const {
-    return zerror_;
+      return zerror_;
   }
 
-  // 压缩流是否已到达末尾
-  // 会读取 zlib 尾部，因此本流销毁后仍可继续读取底层流。
-  bool ExpectAtEnd();
+  // 压缩流是否已到达正常末尾（会推进读取；出错或截断返回 false）。
+  bool ExpectAtEnd() override;
 
   // 实现 ZeroCopyInputStream ----------------------------------
-  bool Next(const void** data, int* size);
-  void BackUp(int count);
-  bool Skip(int count);
-  int64 ByteCount() const;
+  bool Next(const void** data, int* size) override;
+  void BackUp(int count) override;
+  bool Skip(int count) override;
+  int64 ByteCount() const override;
+  CompressionError Error() const override { return error_; }
   bool LimitExceeded() const { return limit_exceeded_; }
 
  private:
+  bool FetchInput();
+
   Format format_;
   size_t max_output_bytes_;
   bool limit_exceeded_{false};
+  CompressionError error_{CompressionError::None};
 
   ZeroCopyInputStream* sub_stream_;
 
   z_stream zcontext_;
   int zerror_;
+  bool initialized_{false};
+  bool member_finished_{false};
+  bool eof_{false};
 
   void* output_buffer_;
-  void* output_position_;
   size_t output_buffer_length_;
-
-  int Inflate(int flush);
-  void DoNextOutput(const void** data, int* size);
+  size_t produced_{0};
+  size_t consumed_{0};
+  size_t last_size_{0};
+  size_t total_output_{0};
+  size_t byte_count_{0};
 
   GzipInputStream(const GzipInputStream&) = delete;
   GzipInputStream& operator=(const GzipInputStream&) = delete;
@@ -125,50 +133,52 @@ class GzipOutputStream : public AbstractCompressedOutputStream {
       Format format,
       int buffer_size = -1);
 
-  virtual ~GzipOutputStream();
+  ~GzipOutputStream() override;
 
   // 返回最后一条错误信息，无错误时返回 NULL。
   inline const char* ZlibErrorMessage() const {
       return zcontext_.msg;
   }
   inline int ZlibErrorCode() const {
-    return zerror_;
+      return zerror_;
   }
 
   // 将已写入的数据刷新为压缩数据并写入底层流。
   // 必要时由调用方负责刷新底层流。
-  // 在刷新点反复启停会降低压缩效率。
   // 无错误返回 true。
-  virtual bool Flush();
+  bool Flush() override;
 
   // 写出所有数据并关闭 gzip 流。
   // 必要时由调用方负责关闭底层流。
   // 无错误返回 true。
-  virtual bool Close();
+  bool Close() override;
+
+  CompressionError Error() const override { return error_; }
 
   // 实现 ZeroCopyOutputStream ---------------------------------
-  bool Next(void** data, int* size);
-  void BackUp(int count);
-  int64 ByteCount() const;
+  bool Next(void** data, int* size) override;
+  void BackUp(int count) override;
+  int64 ByteCount() const override;
 
  private:
-  ZeroCopyOutputStream* sub_stream_;
-  // 调用 sub_stream_ 的 Next() 得到的结果
-  void* sub_data_;
-  int sub_data_size_;
-
-  z_stream zcontext_;
-  int zerror_;
-  void* input_buffer_;
-  size_t input_buffer_length_;
+  ZeroCopyOutputStream* sub_stream_{nullptr};
+  Options options_{};
+  z_stream zcontext_{};
+  int zerror_{Z_OK};
+  CompressionError error_{CompressionError::None};
+  bool initialized_{false};
+  bool closed_{false};
+  std::unique_ptr<char[]> input_buffer_;
+  size_t buffer_size_{0};
+  size_t pending_{0};
+  size_t backed_up_{0};
+  size_t byte_count_{0};
 
   // 构造函数公共代码。
   void Init(ZeroCopyOutputStream* sub_stream, const Options& options);
 
-  // 执行压缩。
-  // 接收 zlib flush 模式。
-  // 返回 zlib 错误码。
-  int Deflate(int flush);
+  // 驱动 zlib 压缩 pending_ - backed_up_ 字节，flush 为 zlib 刷新模式。
+  bool DeflatePending(int flush);
 
   GzipOutputStream(const GzipOutputStream&) = delete;
   GzipOutputStream& operator=(const GzipOutputStream&) = delete;

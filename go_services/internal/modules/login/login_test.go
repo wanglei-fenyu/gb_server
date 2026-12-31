@@ -235,7 +235,7 @@ func TestDoLoginFailureBranches(t *testing.T) {
 			handler := newTestHandler(f)
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
-				strings.NewReader(`{"username":"alice","password":"secret"}`)))
+				strings.NewReader(`{"username":"alice","password":"secret123"}`)))
 			if rec.Code != c.status {
 				t.Fatalf("status = %d, want %d, body=%s", rec.Code, c.status, rec.Body.String())
 			}
@@ -255,7 +255,7 @@ func TestHTTPRegisterAndLogin(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/register",
-		strings.NewReader(`{"username":"alice","password":"secret"}`)))
+		strings.NewReader(`{"username":"alice","password":"secret123"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("register status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -271,7 +271,7 @@ func TestHTTPRegisterAndLogin(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/login",
-		strings.NewReader(`{"username":"alice","password":"secret"}`)))
+		strings.NewReader(`{"username":"alice","password":"secret123"}`)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -295,10 +295,14 @@ func TestHTTPValidation(t *testing.T) {
 		status int
 	}{
 		{"invalid json", `{`, http.StatusBadRequest},
-		{"empty username", `{"username":"","password":"x"}`, http.StatusUnauthorized},
+		{"empty username", `{"username":"","password":"secret123"}`, http.StatusUnauthorized},
 		{"empty password", `{"username":"alice","password":""}`, http.StatusUnauthorized},
-		{"username too long", `{"username":"` + strings.Repeat("a", 65) + `","password":"x"}`, http.StatusUnauthorized},
-		{"password too long", `{"username":"alice","password":"` + strings.Repeat("x", 257) + `"}`, http.StatusUnauthorized},
+		{"username too short", `{"username":"ab","password":"secret123"}`, http.StatusUnauthorized},
+		{"username too long", `{"username":"` + strings.Repeat("a", 33) + `","password":"secret123"}`, http.StatusUnauthorized},
+		{"username bad chars", `{"username":"alice!","password":"secret123"}`, http.StatusUnauthorized},
+		{"password too short", `{"username":"alice","password":"short"}`, http.StatusUnauthorized},
+		{"password too long", `{"username":"alice","password":"` + strings.Repeat("x", 129) + `"}`, http.StatusUnauthorized},
+		{"password control char", `{"username":"alice","password":"secret\u0001123"}`, http.StatusUnauthorized},
 		{"body too large", `{"username":"alice","password":"` + strings.Repeat("x", 9000) + `"}`, http.StatusRequestEntityTooLarge},
 	}
 	for _, tc := range cases {

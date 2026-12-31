@@ -112,6 +112,9 @@ void GameTcpHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
     reply_meta.mode           = gb::MsgMode::Msg;
     reply_meta.user_unique_id = msg.player_id();
     reply_meta.type           = gb::MT_Game_ClientEcho;
+    // 网关对回包按 Meta 的 (user_unique_id, sequence) 查等待表，不再解析回包 body。
+    // 这里必须把请求序号写进 Meta；Body 里的 sequence 仍保持原值供客户端对账。
+    reply_meta.sequence       = msg.sequence();
     gb::NetworkManager::Instance()->Send(session, reply_meta, echo);
     metrics_.OnClientMessageAccepted();
 }

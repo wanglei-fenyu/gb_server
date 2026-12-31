@@ -208,6 +208,46 @@ namespace gb
 		return target->GetIndex();
 	}
 
+	bool Router::ResolveTarget(uint32_t message_type, uint64_t user_unique_id,
+	                           size_t& worker_index, WorkerExecutor& executor) const
+	{
+		worker_index = kInvalidWorkerIndex;
+		executor     = WorkerExecutor{};
+		if (user_unique_id == 0)
+		{
+			auto main_worker = WorkerManager::Instance()->GetMainWorker();
+			if (!main_worker)
+				return false;
+			worker_index = 0;
+			auto ex = main_worker->GetExecutor();
+			executor = ex ? *ex : WorkerExecutor::Worker(main_worker);
+			return executor.HasWorker();
+		}
+		if (policy_ == Policy::Stateful)
+		{
+			const uint32_t bound = entity_route_table_.Lookup(user_unique_id);
+			if (bound != LockFreeRouteTable::kInvalidWorker)
+			{
+				auto worker = WorkerManager::Instance()->GetWorker(bound);
+				if (!worker)
+					return false;
+				worker_index = bound;
+				auto ex = worker->GetExecutor();
+				executor = ex ? *ex : WorkerExecutor::Worker(worker);
+				return executor.HasWorker();
+			}
+			if (!IsUnboundAllowed(message_type))
+				return false;
+		}
+		auto target = PickStatelessWorker(message_type, user_unique_id).lock();
+		if (!target)
+			return false;
+		worker_index = target->GetIndex();
+		auto ex = target->GetExecutor();
+		executor = ex ? *ex : WorkerExecutor::Worker(target);
+		return executor.HasWorker();
+	}
+
     void Router::BindSingleEntity(uint64_t entity_id, uint32_t worker_index)
     {
         entity_route_table_.BindSingle(entity_id, worker_index);

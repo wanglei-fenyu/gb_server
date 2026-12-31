@@ -63,7 +63,6 @@ TEST_CASE("password_hasher: Argon2id 哈希格式与校验", "[unit][security]")
     const std::string hash = PasswordHasher::Hash("correct horse battery");
     REQUIRE(hash.rfind("$argon2id$v=19$m=19456,t=2,p=1$", 0) == 0);
     REQUIRE(PasswordHasher::IsCurrentFormat(hash));
-    REQUIRE_FALSE(PasswordHasher::IsLegacyMd5(hash));
 
     REQUIRE(PasswordHasher::Verify("correct horse battery", hash) == PasswordVerifyResult::Ok);
     REQUIRE(PasswordHasher::Verify("wrong password", hash) == PasswordVerifyResult::Failed);
@@ -82,14 +81,14 @@ TEST_CASE("password_hasher: 同一密码两次哈希因随机盐不同", "[unit]
     REQUIRE(PasswordHasher::Verify("same-password-123", h2) == PasswordVerifyResult::Ok);
 }
 
-TEST_CASE("password_hasher: 兼容历史 MD5 并标记需要升级", "[unit][security]")
+TEST_CASE("password_hasher: 历史 64 位 MD5 等非 Argon2id 格式一律拒绝", "[unit][security]")
 {
     const std::string pwd    = "legacy-pass-1";
     const std::string legacy = std::to_string(gb::md5::MD5Hash64(pwd.c_str()));
-    REQUIRE(PasswordHasher::IsLegacyMd5(legacy));
     REQUIRE_FALSE(PasswordHasher::IsCurrentFormat(legacy));
 
-    REQUIRE(PasswordHasher::Verify(pwd, legacy) == PasswordVerifyResult::OkNeedsRehash);
+    // 不再保留 64 位无盐 MD5 兼容路径：即使哈希值正确也必须拒绝
+    REQUIRE(PasswordHasher::Verify(pwd, legacy) == PasswordVerifyResult::Failed);
     REQUIRE(PasswordHasher::Verify("legacy-pass-2", legacy) == PasswordVerifyResult::Failed);
 }
 
@@ -99,9 +98,8 @@ TEST_CASE("password_hasher: 非法或未知格式一律失败", "[unit][security
     REQUIRE(PasswordHasher::Verify("x", "$argon2id$garbage") == PasswordVerifyResult::Failed);
     // 21 位数字超出 uint64 十进制范围，不按历史 MD5 处理
     REQUIRE(PasswordHasher::Verify("x", "123456789012345678901") == PasswordVerifyResult::Failed);
-    REQUIRE(PasswordHasher::IsLegacyMd5("") == false);
-    REQUIRE(PasswordHasher::IsLegacyMd5("12a3") == false);
-    REQUIRE(PasswordHasher::IsLegacyMd5("123") == true);
+    REQUIRE(PasswordHasher::Verify("12345678", "123") == PasswordVerifyResult::Failed);
+    REQUIRE(PasswordHasher::Verify("12345678", "00000000000000000000") == PasswordVerifyResult::Failed);
 }
 
 TEST_CASE("password_hasher: 旧参数 Argon2id 哈希校验通过但需重算", "[unit][security]")

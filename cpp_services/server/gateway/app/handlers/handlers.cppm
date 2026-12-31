@@ -84,26 +84,24 @@ public:
 private:
     void OnPing(const gb::SessionPtr& session, const gb::Meta& meta, const Ping& ping);
     void OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& session, ClientMessage msg);
-    void OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game, EchoMessage echo);
     void OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& session, EnterSceneReq msg);
-    void OnGameEnterSceneResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
-                              EnterSceneResp resp);
     void OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
                          PlayerDataGetReq msg);
-    void OnGamePlayerDataGetResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
-                                 PlayerDataGetResp resp);
     void OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
                          PlayerDataSetReq msg);
-    void OnGamePlayerDataSetResp(const gb::Meta& meta, const gb::SessionPtr& from_game,
-                                 PlayerDataSetResp resp);
     template <typename Msg>
     void ForwardToGame(uint32_t type, const gb::SessionPtr& session, Msg msg,
                        const ClientSession& bound);
-    template <typename Resp>
-    void SendGameReply(uint32_t type, const gb::Meta& meta,
-                       const gb::SessionPtr& from_game, Resp resp);
-    void OnMailSend(const gb::SessionPtr& session, MailSend msg);
-    void OnChatMessage(const gb::SessionPtr& session, ChatMessage msg);
+
+    /// 纯中转回包（game→client）：不构造业务 proto，按 Meta 的 (user_unique_id, sequence)
+    /// 匹配等待表；校验来源专线与未压缩帧后，把原始 body 字节原样下发给客户端。
+    void ForwardGameReplyRaw(uint32_t type, const gb::Meta& meta,
+                             const gb::SessionPtr& from_game,
+                             const gb::ReadBufferPtr& buffer, int64_t data_size);
+    /// 纯中转旁路（client→NATS，mail/chat）：会话已绑定即放行，未压缩 body 原样交给 NATS。
+    void ForwardNatsRaw(uint32_t type, const gb::Meta& meta,
+                        const gb::SessionPtr& session,
+                        const gb::ReadBufferPtr& buffer, int64_t data_size);
 
     /// 首包未绑定：先向 db 校验 token 归属（session_verify），再查花名册确认本组后绑定并转发。
     void QueryRouteAndBind(uint64_t player_id, const gb::SessionPtr& session,

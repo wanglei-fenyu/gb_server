@@ -9,7 +9,6 @@ module;
 #include <asio.hpp>
 #include <asio/error.hpp>
 module gb.base.security;
-import gb.base.misc;
 
 namespace gb::security
 {
@@ -20,7 +19,6 @@ namespace
 /// 当前参数对应的 PHC 前缀；Hash() 生成的串必然以它开头。
 constexpr std::string_view kCurrentPrefix = "$argon2id$v=19$m=19456,t=2,p=1$";
 constexpr std::string_view kArgon2Prefix  = "$argon2id$";
-constexpr size_t           kLegacyMd5MaxDigits = 20; // uint64 十进制最多 20 位
 
 } // namespace
 
@@ -65,34 +63,14 @@ PasswordVerifyResult PasswordHasher::Verify(std::string_view password, std::stri
         return IsCurrentFormat(stored) ? PasswordVerifyResult::Ok : PasswordVerifyResult::OkNeedsRehash;
     }
 
-    if (IsLegacyMd5(stored))
-    {
-        // 历史实现：std::to_string(gb::md5::MD5Hash64(password.c_str()))，保持 C 字符串截断语义一致
-        const std::string pwd(password);
-        const std::string legacy = std::to_string(gb::md5::MD5Hash64(pwd.c_str()));
-        if (ConstantTimeEquals(legacy, stored))
-            return PasswordVerifyResult::OkNeedsRehash;
-        return PasswordVerifyResult::Failed;
-    }
-
+    // 非 Argon2id PHC 格式（含历史 64 位无盐 MD5）一律拒绝：测试工程无历史账号兼容义务，
+    // 保留快速弱哈希兼容只会扩大 DB 泄漏后的离线爆破面。
     return PasswordVerifyResult::Failed;
 }
 
 bool PasswordHasher::IsCurrentFormat(std::string_view stored)
 {
     return stored.rfind(kCurrentPrefix, 0) == 0;
-}
-
-bool PasswordHasher::IsLegacyMd5(std::string_view stored)
-{
-    if (stored.empty() || stored.size() > kLegacyMd5MaxDigits)
-        return false;
-    for (char c : stored)
-    {
-        if (c < '0' || c > '9')
-            return false;
-    }
-    return true;
 }
 
 const std::string& PasswordHasher::DummyHash()

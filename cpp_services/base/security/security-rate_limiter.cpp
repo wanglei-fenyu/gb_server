@@ -4,6 +4,7 @@ module;
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <mutex>
 
 #include <asio.hpp>
 #include <asio/error.hpp>
@@ -22,14 +23,18 @@ bool FixedWindowLimiter::Allow(std::string_view key, int64_t now_ms, int limit, 
     if (key.empty() || limit <= 0 || window_ms <= 0)
         return false;
 
+    std::lock_guard<std::mutex> lock(mutex_);
+
     auto it = entries_.find(std::string(key));
     if (it == entries_.end())
     {
         if (entries_.size() >= max_keys_)
         {
-            Prune(now_ms, window_ms);
+            // 满表时先清理当前已过期的窗口；仍满则拒绝新 key。
+            // 绝不 entries_.clear()：否则灌满随机 key 就能把已有 key 的限流计数一并重置。
+            PruneLocked(now_ms, window_ms);
             if (entries_.size() >= max_keys_)
-                entries_.clear();
+                return false;
         }
         entries_.emplace(std::string(key), Entry{now_ms, 1});
         return true;
@@ -51,10 +56,17 @@ bool FixedWindowLimiter::Allow(std::string_view key, int64_t now_ms, int limit, 
 
 void FixedWindowLimiter::Reset()
 {
+    std::lock_guard<std::mutex> lock(mutex_);
     entries_.clear();
 }
 
 void FixedWindowLimiter::Prune(int64_t now_ms, int64_t window_ms)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    PruneLocked(now_ms, window_ms);
+}
+
+void FixedWindowLimiter::PruneLocked(int64_t now_ms, int64_t window_ms)
 {
     if (window_ms <= 0)
         return;
@@ -65,6 +77,12 @@ void FixedWindowLimiter::Prune(int64_t now_ms, int64_t window_ms)
         else
             ++it;
     }
+}
+
+size_t FixedWindowLimiter::Size() const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    return entries_.size();
 }
 
 } // namespace gb::security

@@ -3,6 +3,9 @@ module;
 #include "protobuf/msg.pb.h"
 #include <utility>
 #include <vector>
+#include <algorithm>
+#include <cstring>
+#include <string_view>
 
 #include <string>
 #include <functional>
@@ -42,6 +45,15 @@ void CloseSessionAsync(const gb::SessionPtr& session)
         return;
     asio::post(session->ioservice(), [session]() { session->ShutDown(); });
 }
+
+/// 第一版纯中转只接受未压缩帧；压缩中转若在网关解压再重编码，就回到了旧的
+/// “解码→重编码”路径，且会把网关拖入有界压缩解析。这里显式拒绝并计入丢弃指标，
+/// 需要网关检查业务字段的消息（token 等）仍走类型化处理器，不经过本函数。
+bool IsRawRelayCompressionSupported(const gb::Meta& meta)
+{
+    return meta.compress_type == CompressType::CompressTypeNone;
+}
+
 } // namespace
 
 Pong GatewayHandlers::BuildPong(const Ping& ping)
@@ -66,63 +78,75 @@ void GatewayHandlers::Register()
     auto* net = gb::NetworkManager::Instance();
 
     // 心跳：拿得到 Meta 才能按 user_unique_id 刷新会话活性；pong 直接秒回。
-    net->ListenOption(gb::MT_Heartbeat_Ping,
-        [this](const gb::SessionPtr& s, const gb::ReadBufferPtr& buf,
-               gb::Meta& meta, int /*meta_size*/, int64_t /*data_size*/) {
-            Ping ping;
-            if (ping.ParsePartialFromZeroCopyStream(buf.get()))
-                OnPing(s, meta, ping);
+    // 走统一类型化解码路径，与其它消费式消息一致支持压缩且畸形/截断帧被拒绝。
+    net->Listen(gb::MT_Heartbeat_Ping,
+        [this](const gb::Meta& meta, const gb::SessionPtr& s, Ping ping) {
+            OnPing(s, meta, ping);
         },
         "Ping");
 
+    // 网关需要检查 token / player_id / 进场景等业务字段的请求：保留类型化处理器。
     net->Listen(gb::MT_Game_ClientMsg,
         [this](const gb::Meta& meta, gb::SessionPtr s, ClientMessage m) {
             OnClientMessage(meta, s, std::move(m));
         },
         "ClientMessage");
-    net->Listen(gb::MT_Game_ClientEcho,
-        [this](const gb::Meta& meta, gb::SessionPtr from_game, EchoMessage m) {
-            OnGameEcho(meta, from_game, std::move(m));
-        },
-        "EchoMessage");
     net->Listen(gb::MT_Game_EnterScene,
         [this](const gb::Meta& meta, gb::SessionPtr s, EnterSceneReq m) {
             OnEnterScene(meta, s, std::move(m));
         },
         "EnterSceneReq");
-    net->Listen(gb::MT_Game_EnterSceneResp,
-        [this](const gb::Meta& meta, gb::SessionPtr from_game, EnterSceneResp m) {
-            OnGameEnterSceneResp(meta, from_game, std::move(m));
-        },
-        "EnterSceneResp");
     net->Listen(gb::MT_Game_PlayerDataGet,
         [this](const gb::Meta& meta, gb::SessionPtr s, PlayerDataGetReq m) {
             OnPlayerDataGet(meta, s, std::move(m));
         },
         "PlayerDataGetReq");
-    net->Listen(gb::MT_Game_PlayerDataGetResp,
-        [this](const gb::Meta& meta, gb::SessionPtr from_game, PlayerDataGetResp m) {
-            OnGamePlayerDataGetResp(meta, from_game, std::move(m));
-        },
-        "PlayerDataGetResp");
     net->Listen(gb::MT_Game_PlayerDataSet,
         [this](const gb::Meta& meta, gb::SessionPtr s, PlayerDataSetReq m) {
             OnPlayerDataSet(meta, s, std::move(m));
         },
         "PlayerDataSetReq");
-    net->Listen(gb::MT_Game_PlayerDataSetResp,
-        [this](const gb::Meta& meta, gb::SessionPtr from_game, PlayerDataSetResp m) {
-            OnGamePlayerDataSetResp(meta, from_game, std::move(m));
+
+    // 纯中转路径：网关只处理帧头/Meta 与必要的会话归属校验，不为转发构造业务 proto，
+    // 也不对 body 做反序列化/重新序列化。body 字节原样交给发送或 NATS 发布层。
+    net->ListenOption(gb::MT_Game_ClientEcho,
+        [this](const gb::SessionPtr& from_game, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardGameReplyRaw(gb::MT_Game_ClientEcho, meta, from_game, buf, data_size);
+        },
+        "EchoMessage");
+    net->ListenOption(gb::MT_Game_EnterSceneResp,
+        [this](const gb::SessionPtr& from_game, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardGameReplyRaw(gb::MT_Game_EnterSceneResp, meta, from_game, buf, data_size);
+        },
+        "EnterSceneResp");
+    net->ListenOption(gb::MT_Game_PlayerDataGetResp,
+        [this](const gb::SessionPtr& from_game, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardGameReplyRaw(gb::MT_Game_PlayerDataGetResp, meta, from_game, buf, data_size);
+        },
+        "PlayerDataGetResp");
+    net->ListenOption(gb::MT_Game_PlayerDataSetResp,
+        [this](const gb::SessionPtr& from_game, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardGameReplyRaw(gb::MT_Game_PlayerDataSetResp, meta, from_game, buf, data_size);
         },
         "PlayerDataSetResp");
-    net->Listen(gb::MT_Mail_Send,
-        [this](gb::SessionPtr s, MailSend m) { OnMailSend(s, std::move(m)); },
+    net->ListenOption(gb::MT_Mail_Send,
+        [this](const gb::SessionPtr& s, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardNatsRaw(gb::MT_Mail_Send, meta, s, buf, data_size);
+        },
         "MailSend");
-    net->Listen(gb::MT_Chat_Message,
-        [this](gb::SessionPtr s, ChatMessage m) { OnChatMessage(s, std::move(m)); },
+    net->ListenOption(gb::MT_Chat_Message,
+        [this](const gb::SessionPtr& s, const gb::ReadBufferPtr& buf,
+               gb::Meta& meta, int /*meta_size*/, int64_t data_size) {
+            ForwardNatsRaw(gb::MT_Chat_Message, meta, s, buf, data_size);
+        },
         "ChatMessage");
 
-    gb::log::Info(std::source_location::current(), "GatewayHandlers: 11 个监听已注册 (ping/client_msg/echo/enter_scene/enter_scene_resp/player_data_get/player_data_get_resp/player_data_set/player_data_set_resp/mail/chat)");
+    gb::log::Info(std::source_location::current(), "GatewayHandlers: 11 个监听已注册 (ping/client_msg/enter_scene/player_data_get/player_data_set 消费式；echo/enter_scene_resp/player_data_get_resp/player_data_set_resp/mail/chat 原始字节中转)");
 }
 
 void GatewayHandlers::Drop(const std::string& reason, uint64_t player_id)
@@ -439,70 +463,111 @@ void GatewayHandlers::Forward(const gb::SessionPtr& session, ClientMessage msg,
     metrics_.OnForward(ForwardKindName(d.kind));
 }
 
-void GatewayHandlers::OnGameEcho(const gb::Meta& meta, const gb::SessionPtr& from_game,
-                                 EchoMessage echo)
+void GatewayHandlers::ForwardGameReplyRaw(uint32_t type, const gb::Meta& meta,
+                                          const gb::SessionPtr& from_game,
+                                          const gb::ReadBufferPtr& buffer, int64_t data_size)
 {
-    if (meta.user_unique_id != echo.player_id())
+    if (!deps_.pending || !deps_.links)
     {
-        IncDropped(metrics_, "player id mismatch");
+        IncDropped(metrics_, "handlers not ready");
         return;
     }
-    if (!deps_.pending || !deps_.links)
+    if (meta.type != type)
+    {
+        IncDropped(metrics_, "type mismatch");
         return;
+    }
+    if (meta.user_unique_id == 0)
+    {
+        IncDropped(metrics_, "player_id required");
+        return;
+    }
+    if (!IsRawRelayCompressionSupported(meta))
+    {
+        IncDropped(metrics_, "compressed relay unsupported");
+        return;
+    }
+    // 先确认来源是已知 game 专线，再取等待项：非 game 连接（例如恶意客户端伪造回包类型）
+    // 不能消耗其他玩家正在等待的回包条目。
+    const int from_instance = deps_.links->InstanceOfSession(from_game);
+    if (from_instance <= 0)
+    {
+        IncDropped(metrics_, "not a game link");
+        return;
+    }
+    std::string payload;
+    if (!CopyRelayPayload(buffer, data_size, payload))
+    {
+        IncDropped(metrics_, "invalid payload");
+        return;
+    }
     PendingReply pr;
-    if (!deps_.pending->Take(echo.player_id(), echo.sequence(), pr))
+    if (!deps_.pending->Take(meta.user_unique_id, meta.sequence, pr))
     {
         IncDropped(metrics_, "no pending client");
         return;
     }
     // 回包必须来自该玩家绑定的那条 game 专线：地址横跳/旧连接迟到回包一律丢弃，
     // 不把别的 game 的响应错投给客户端。
-    const int from_instance = deps_.links->InstanceOfSession(from_game);
     if (from_instance != pr.game_instance)
     {
-        gb::log::Warn(std::source_location::current(), "GatewayHandlers: echo game mismatch player={} expect_game={} from_game={}",
-                 echo.player_id(), pr.game_instance, from_instance);
+        gb::log::Warn(std::source_location::current(),
+                      "GatewayHandlers: relay game mismatch player={} expect_game={} from_game={} type={}",
+                      meta.user_unique_id, pr.game_instance, from_instance, type);
         IncDropped(metrics_, "game instance mismatch");
         return;
     }
-    const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_ClientEcho, echo.player_id(),
-                                             echo.sequence());
-    gb::NetworkManager::Instance()->Send(pr.client, reply_meta, echo);
+    if (!pr.client)
+    {
+        IncDropped(metrics_, "no pending client");
+        return;
+    }
+    // 回包 Meta 由等待项与入站 Meta 重建；body 保持原字节，不构造业务 proto。
+    const gb::Meta reply_meta = ForwardMeta(type, meta.user_unique_id, meta.sequence);
+    pr.client->Send(&reply_meta, std::string_view(payload));
     metrics_.OnEcho();
 }
 
-void GatewayHandlers::OnMailSend(const gb::SessionPtr& session, MailSend msg)
+void GatewayHandlers::ForwardNatsRaw(uint32_t type, const gb::Meta& meta,
+                                     const gb::SessionPtr& session,
+                                     const gb::ReadBufferPtr& buffer, int64_t data_size)
 {
-    // 旁路消息不携带 player_id：必须先通过业务消息完成 token 校验并绑定会话。
-    if (!deps_.sessions || !deps_.sessions->FindBySession(session))
+    if (!deps_.sessions || !deps_.router)
+    {
+        Drop("handlers not ready", 0);
+        return;
+    }
+    if (meta.type != type)
+    {
+        IncDropped(metrics_, "type mismatch");
+        return;
+    }
+    if (!IsRawRelayCompressionSupported(meta))
+    {
+        IncDropped(metrics_, "compressed relay unsupported");
+        return;
+    }
+    // 旁路消息不携带 player_id：必须先通过业务消息完成 token 校验并绑定会话，且只认当前绑定连接。
+    if (!deps_.sessions->FindBySession(session))
     {
         Drop("unauthenticated session", 0);
         return;
     }
-    const ForwardDecision d = deps_.router->Decide(gb::MT_Mail_Send, false);
+    const ForwardDecision d = deps_.router->Decide(type, false);
     if (!d.Accepted() || d.kind != ForwardKind::Nats)
     {
         Drop(d.reason, 0);
         return;
     }
-    NatsManager::Instance()->Publish(d.subject, ForwardMeta(gb::MT_Mail_Send, 0, 0), msg);
-    metrics_.OnForward(ForwardKindName(d.kind));
-}
-
-void GatewayHandlers::OnChatMessage(const gb::SessionPtr& session, ChatMessage msg)
-{
-    if (!deps_.sessions || !deps_.sessions->FindBySession(session))
+    std::string payload;
+    if (!CopyRelayPayload(buffer, data_size, payload))
     {
-        Drop("unauthenticated session", 0);
+        IncDropped(metrics_, "invalid payload");
         return;
     }
-    const ForwardDecision d = deps_.router->Decide(gb::MT_Chat_Message, false);
-    if (!d.Accepted() || d.kind != ForwardKind::Nats)
-    {
-        Drop(d.reason, 0);
-        return;
-    }
-    NatsManager::Instance()->Publish(d.subject, ForwardMeta(gb::MT_Chat_Message, 0, 0), msg);
+    // body 只拷一次：发布层按 Meta + body 组 NATS 消息，不再反序列化/重新序列化 proto。
+    std::vector<uint8_t> body(payload.begin(), payload.end());
+    NatsManager::Instance()->Publish(d.subject, ForwardMeta(type, 0, 0), body);
     metrics_.OnForward(ForwardKindName(d.kind));
 }
 
@@ -568,37 +633,6 @@ void GatewayHandlers::ForwardEnterScene(const gb::SessionPtr& session, EnterScen
     metrics_.OnForward(ForwardKindName(d.kind));
 }
 
-void GatewayHandlers::OnGameEnterSceneResp(const gb::Meta& meta,
-                                           const gb::SessionPtr& from_game,
-                                           EnterSceneResp resp)
-{
-    if (meta.user_unique_id != resp.player_id())
-    {
-        IncDropped(metrics_, "player id mismatch");
-        return;
-    }
-    if (!deps_.pending || !deps_.links)
-        return;
-    PendingReply pr;
-    if (!deps_.pending->Take(resp.player_id(), resp.sequence(), pr))
-    {
-        IncDropped(metrics_, "no pending client");
-        return;
-    }
-    const int from_instance = deps_.links->InstanceOfSession(from_game);
-    if (from_instance != pr.game_instance)
-    {
-        gb::log::Warn(std::source_location::current(), "GatewayHandlers: enter_scene game mismatch player={} expect_game={} from_game={}",
-                 resp.player_id(), pr.game_instance, from_instance);
-        IncDropped(metrics_, "game instance mismatch");
-        return;
-    }
-    const gb::Meta reply_meta = ForwardMeta(gb::MT_Game_EnterSceneResp, resp.player_id(),
-                                             resp.sequence());
-    gb::NetworkManager::Instance()->Send(pr.client, reply_meta, resp);
-    metrics_.OnEcho();
-}
-
 template <typename Msg>
 void GatewayHandlers::ForwardToGame(uint32_t type, const gb::SessionPtr& session, Msg msg,
                                     const ClientSession& bound)
@@ -633,36 +667,6 @@ void GatewayHandlers::ForwardToGame(uint32_t type, const gb::SessionPtr& session
     metrics_.OnForward(ForwardKindName(d.kind));
 }
 
-template <typename Resp>
-void GatewayHandlers::SendGameReply(uint32_t type, const gb::Meta& meta,
-                                    const gb::SessionPtr& from_game, Resp resp)
-{
-    if (meta.user_unique_id != resp.player_id())
-    {
-        IncDropped(metrics_, "player id mismatch");
-        return;
-    }
-    if (!deps_.pending || !deps_.links)
-        return;
-    PendingReply pr;
-    if (!deps_.pending->Take(resp.player_id(), resp.sequence(), pr))
-    {
-        IncDropped(metrics_, "no pending client");
-        return;
-    }
-    const int from_instance = deps_.links->InstanceOfSession(from_game);
-    if (from_instance != pr.game_instance)
-    {
-        gb::log::Warn(std::source_location::current(), "GatewayHandlers: reply game mismatch player={} expect_game={} from_game={}",
-                 resp.player_id(), pr.game_instance, from_instance);
-        IncDropped(metrics_, "game instance mismatch");
-        return;
-    }
-    const gb::Meta reply_meta = ForwardMeta(type, resp.player_id(), resp.sequence());
-    gb::NetworkManager::Instance()->Send(pr.client, reply_meta, resp);
-    metrics_.OnEcho();
-}
-
 void GatewayHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
                                       PlayerDataGetReq msg)
 {
@@ -691,13 +695,6 @@ void GatewayHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
         });
 }
 
-void GatewayHandlers::OnGamePlayerDataGetResp(const gb::Meta& meta,
-                                              const gb::SessionPtr& from_game,
-                                              PlayerDataGetResp resp)
-{
-    SendGameReply(gb::MT_Game_PlayerDataGetResp, meta, from_game, std::move(resp));
-}
-
 void GatewayHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
                                       PlayerDataSetReq msg)
 {
@@ -724,13 +721,6 @@ void GatewayHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardToGame(gb::MT_Game_PlayerDataSet, session, msg, cs);
         });
-}
-
-void GatewayHandlers::OnGamePlayerDataSetResp(const gb::Meta& meta,
-                                              const gb::SessionPtr& from_game,
-                                              PlayerDataSetResp resp)
-{
-    SendGameReply(gb::MT_Game_PlayerDataSetResp, meta, from_game, std::move(resp));
 }
 
 } // namespace gb::gateway

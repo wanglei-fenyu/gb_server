@@ -99,9 +99,11 @@ class LZ4InputStream : public BlockCompressionInputStream {
  public:
 
   explicit LZ4InputStream(ZeroCopyInputStream* sub_stream, size_t max_output_bytes = kMaxDecompressedBytes) : BlockCompressionInputStream(sub_stream, max_output_bytes) {};
-  
-  virtual void RawUncompress(char* input_buffer, uint32_t compressed_size);
-  
+
+  CompressionError RawUncompress(const char* input, size_t compressed_size,
+                                 char* output, size_t output_capacity,
+                                 size_t& output_size) override;
+
   LZ4InputStream(const LZ4InputStream&) = delete;
   LZ4InputStream& operator=(const LZ4InputStream&) = delete;
 };
@@ -109,10 +111,10 @@ class LZ4InputStream : public BlockCompressionInputStream {
 class LZ4OutputStream : public BlockCompressionOutputStream {
  public:
   explicit LZ4OutputStream(ZeroCopyOutputStream* sub_stream) : BlockCompressionOutputStream(sub_stream) {};
-  
-  virtual uint32_t MaxCompressedLength(size_t input_size);
-  virtual uint32_t RawCompress(char* input_buffer, size_t input_size, char* output_buffer);
-  
+
+  int RawCompress(const char* input_buffer, size_t input_size,
+                  char* output_buffer, size_t output_capacity) override;
+
   LZ4OutputStream(const LZ4OutputStream&) = delete;
   LZ4OutputStream& operator=(const LZ4OutputStream&) = delete;
 };

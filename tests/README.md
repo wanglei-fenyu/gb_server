@@ -104,7 +104,8 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/network/route_table_test.cpp` | `LockFreeRouteTable` Bind/Unbind/Freeze/Lookup、覆盖与拆分、快照隔离、4 读线程 + 200 轮改写并发不崩溃 |
 | `unit/network/flow_controller_test.cpp` | 无限制模式、配额扣减/耗尽/充值欠债语义、`pause_read`/`resume_read` 保存还原、并发扣减不超发 |
 | `unit/buffer/buffer_test.cpp` | `WriteBuffer`/`ReadBuffer` 往返、空缓冲、跨多块扩展、Reserve/SetData、Next/BackUp/Skip/ByteCount、`Append(ReadBuffer*)` |
-| `unit/buffer/compression_test.cpp` | LZ4 / Gzip / Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型返回空指针 |
+| `unit/buffer/compression_test.cpp` | LZ4 / Gzip / Zlib 小数据、空数据、单字节、1MB 多块可压缩/随机往返、未知类型返回空指针；畸形 LZ4 块/未终止 varint/超单块上限拒绝且不发布负长度；gzip 截断/损坏被当作错误而非正常 EOF；多 gzip member 拼接时输出上限累计生效；`DecodeCompressedPayload` 拒绝截断/超限并完整返回合法数据；块流 BackUp/Skip 边界 |
+| `unit/network/rpc/rpc_decode_reject_test.cpp` | RPC/Net 处理器解码边界：gzip 压缩 protobuf 正常解码与截断/长度不符/非法压缩类型拒绝；msgpack 非法/截断参数拒绝且不以默认值调用 handler；LZ4 压缩 msgpack 帧（完整/截断/内层尾随垃圾）与压缩 protobuf 参数（合法/损坏）|
 | `unit/timer/timer_test.cpp` | 一次性定时器、循环定时器、系统定时器、到期顺序、回调异常隔离、关闭模式拒绝新注册并取消未到期、剩余时间查询 |
 | `unit/worker/thread_pool_test.cpp` | 初始化/任务执行/`IsThreadPoolThread`、停止后丢弃任务、重复启停、4 线程并发投递 1000 任务；`size=0` 不启动且丢弃计数、投递/执行/耗时/积压指标（注入独立 `Registry`） |
 | `unit/middleware/redis_value_test.cpp` | 所有类型工厂与 `as_*` 容错转换、数组/键值对、`FromReply` 覆盖 NIL/INT/DOUBLE/BOOL/STATUS/ERROR/ARRAY/MAP |
@@ -122,9 +123,9 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/observability/admin_server_test.cpp` | 真实回环 HTTP：`/healthz` `/livez` `/readyz`（200/503 与逐项检查）、Bearer 鉴权 401、`/metrics` Prometheus 文本与注册表指标、`/version`、`/admin/log/level`（JSON/query/400）、404、Stop 幂等 |
 | `unit/observability/metrics_test.cpp` | `metrics::Registry` Counter/Gauge 读写与 Prometheus 渲染格式、负增量/空名忽略、4 线程并发递增不丢计数；标签隔离与转义渲染；Histogram 累积分桶/`_sum`/`_count`（含带标签）；`# HELP` 输出、类型冲突忽略与 `Reset` |
 | `unit/observability/metrics_instrumentation_test.cpp` | 真实 LoopbackServer：连接计数 `gb_connections_total/current`、消息收发计数与字节数、断链后连接数回落；`RpcCall` 无会话时 `gb_rpc_failed_total` 递增；NATS 未连接发布计入 `gb_nats_messages_dropped_total` |
-| `unit/security/password_hasher_test.cpp` | `PasswordHasher`：Argon2id PHC 格式前缀与校验、随机盐（同密码两次哈希不同）、错误密码/空输入失败、历史 MD5 兼容并返回 `OkNeedsRehash`、旧参数 Argon2id 标记需重算、非法格式失败、`DummyHash` 合法且不接受任意密码；`ValidateUsername`/`ValidatePassword` 规则与通用错误文案 |
+| `unit/security/password_hasher_test.cpp` | `PasswordHasher`：Argon2id PHC 格式前缀与校验、随机盐（同密码两次哈希不同）、错误密码/空输入失败、历史 MD5 等非 Argon2id 格式被拒绝、旧参数 Argon2id 标记需重算、非法格式失败、`DummyHash` 合法且不接受任意密码；`ValidateUsername`/`ValidatePassword` 规则与通用错误文案 |
 | `unit/security/session_token_test.cpp` | `GenerateSessionToken` 64 位小写十六进制且每次不同、格式校验拒绝非法输入、SHA-256 标准向量与 `HashSessionToken`、`ConstantTimeEquals` 语义、`RandomHex` 长度/上限 |
-| `unit/security/rate_limiter_test.cpp` | `FixedWindowLimiter`：窗口内放行 limit 次后拒绝、窗口滚动重置、不同 key 隔离、`Prune` 清理过期、`max_keys` 超限时有界、非法参数拒绝、`Reset` |
+| `unit/security/rate_limiter_test.cpp` | `FixedWindowLimiter`：窗口内放行 limit 次后拒绝、窗口滚动重置、不同 key 隔离、`Prune` 清理过期、`max_keys` 满表时拒绝新 key 且不清空已有计数、非法参数拒绝、`Reset` |
 | `unit/script/lua_sandbox_reload_test.cpp` | Lua 生产沙箱（io/debug/ffi/jit 关闭、os 白名单、load/dofile/string.dump 禁用、package.loadlib 剥离）；require 仅允许脚本根目录模块并拒绝 `../` 与绝对路径；脚本快照 sha256 指纹随修改变化；预检编译定位语法错误且不执行脚本；`LuaReloadManager` dry_run 成功/失败与无 last-good 时回滚拒绝；主线程入口默认 `common/main_worker.lua` 与 `lua.main_entry` 外部切换、路径归一化 |
 | `unit/observability/trace_test.cpp` | trace_id 生成/校验/归一化（空/过短/非 hex/空白与换行注入均拒绝并重新生成）；`ScopedTrace` 嵌套恢复；`WrapCallback` 同步/跨线程与空回调；`gb::log::*` 有/无上下文前缀；真实回环 HTTP：`X-Trace-Id` 请求头归一化继承、缺省自动生成、非法忽略、handler 上下文与响应头回写、HTTP Client 自动附带当前 trace_id |
 | `unit/msgpack/msgpack_codec_test.cpp` | **迁自旧 `test/unit_test`**：int8~uint64 全整数族、float/double/bool/nil/enum/时间点、string/binary、vector/list/map/set/unordered 容器与嵌套、tuple/多参数、`Packer`/`Unpacker` API、编码格式与错误码，40 用例 |
@@ -133,7 +134,7 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/server/scene_shard_test.cpp` | scene 分片纯逻辑：运行期 `OwnsWorker` 线程归属判断（不含选址公式）、同场景多玩家进入/遍历/同片切图/离开与空场景回收、重复进入幂等、`SetSession` 与计数；`EvictPlayer` 断线强制移出并回收空场景 |
 | `unit/server/pg_catalog_test.cpp` | SQL 目录契约：标识符白名单、`V<序号>__<描述>.sql` 文件名解析、目录扫描与库/版本排序、版本不连续或重复与非法目录名拒绝、`schema_migrations` 版本表契约、真实 `resource/sql` 目录启动守护（三业务库、V1 连续、文件非空、game 已有 V2） |
 | `unit/server/slice_worker_table_test.cpp` | 片 ID → Worker 全局映射表：首次登记确定性与查表不漂移、无/单 Worker 边界、显式 `Rebind`/`Release`（迁移/片销毁）、`Init` 重新拓扑清表与上限钳制、并发首次登记同一片结果一致；片选址公式的唯一测试点 |
-| `unit/server/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、`ForwardRouter` 按编号查清单转发（黑名单 / 内部段 / TCP 专线 / NATS / 未登记 / 清单写歪兜底）、GameLink 增删改差异与 etcd 组键事件驱动同步 |
+| `unit/server/gateway_module_test.cpp` | gateway 模块：SessionTable / SessionDirectory 绑定解绑与顶号重绑、Take/TakeMissed/TakeExpired 携带会话信息、`ForwardRouter` 按编号查清单转发（黑名单 / 内部段 / TCP 专线 / NATS / 未登记 / 清单写歪兜底）、GameLink 增删改差异与 etcd 组键事件驱动同步；`CopyRelayPayload` 原始字节中转按 Meta 后游标读取（含二进制/空 body、长度不符/超限/空缓冲拒绝且不交付半截内容） |
 | `unit/server/game_module_test.cpp` | game 模块：PlayerTable / GateSelector、协议转换、GameLoginService 登录编排（含实时读取可变的 gate 目录）、PlayerTable 移出与 `RemovePlayerOnOffline` 的 epoch 校验 |
 | `unit/middleware/service_directory_test.cpp` | etcd 通用服务目录快照：按 group/service/instance 排序与过滤、增删改实时生效、非法值等同下线、未连接 etcd / 空前缀启动失败 |
 | `unit/middleware/service_registry_test.cpp` | 10 字段服务实例 JSON 契约（含 `weight`，C++/Go 双向解码）、注册键集合（`group < 0` 不写组键、空组/非法值边界） |
@@ -174,6 +175,17 @@ GB_TEST_LOG_LEVEL=info gb_tests.exe "[unit][framing]"
 | `unit/network/router/service_worker_type_test.cpp` | `ServiceWorkerType`/`MessageType` 段位与 stride 契约 |
 | `unit/observability/metrics_facade_test.cpp` | 门面单例、独立 Registry 注入、Render 的 uptime/build_info/HELP、标签转义 |
 | `unit/worker/worker_logic_interface_test.cpp` | `IWorkerLogic` 四钩子契约与虚析构 |
+
+### Python / 工具侧用例（离线、不启动或停止任何真实服务）
+
+| 用例 | 覆盖 |
+|---|---|
+| `tests/tools/test_readiness_and_identity.py` | `readiness.check`：端口仅由记录的 PID 监听才算就绪、外部进程占用判 BUSY、进程退出/身份不匹配、UDP/KCP 端口不按 TCP 监听要求、系统监听表不可用时 UNKNOWN；`readiness.ensure`：退出/启动中实例有界重试且 BUSY 结果不被重试遗漏、BUSY 端口永不停止/重试；`quick_start` 进程身份：当前进程身份往返、错误身份拒绝、旧记录缺身份时仅当可执行映像一致才认可 |
+
+运行：`python -m unittest discover -s tests/tools -v`
+
+真实环境 E2E 脚本（默认指向 186，可用 `GB_E2E_DB_HTTP` / `GB_E2E_LOGIN` 覆盖目标）：
+- `tests/tools/e2e_http_strict.py`：对 db HTTP 端口发送原始 socket 请求，验证 C++ HTTP 严格分帧（CL+TE、冲突/非法 CL、非 chunked TE、非法 chunk/缺 CRLF/超限 → 400/413 且关闭连接；合法请求与合法 chunked 正常响应），并验证 Go login 的凭据规则与登录/注册 429 限流。
 
 ### 微基准 `[microbench]`
 

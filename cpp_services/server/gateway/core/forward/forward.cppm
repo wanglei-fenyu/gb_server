@@ -9,6 +9,7 @@ module;
 
 export module gb.server.gateway.core : forward;
 import gb.contracts;
+import gb.base.buffer;
 import gb.net.io;
 import :game_link;
 export {
@@ -38,6 +39,11 @@ enum class ForwardKind
 };
 
 const char* ForwardKindName(ForwardKind kind);
+
+/// 纯中转取 body：ReadBuffer 读游标已越过 Meta（ReadMeta 已消费），按帧声明的
+/// data_size 拷出剩余字节；声明长度与缓冲区实际剩余不符、越界或读取不足时返回 false，
+/// 且不向调用方交付半截数据。成功时只做一次 body 拷贝，后续由发送/发布层拼帧。
+bool CopyRelayPayload(const gb::ReadBufferPtr& buffer, int64_t data_size, std::string& out);
 
 struct ForwardDecision
 {

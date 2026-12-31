@@ -25,7 +25,13 @@ import gb.base.proto_fwd;
 export {
 namespace gb
 {
-	void GetMsgData(Meta& meta, ReadBufferPtr buffer, int meta_size, int64_t data_size, std::string& out_s);
+	/// 从消息帧中解出 RPC 载荷（msgpack 字节）：非压缩时直接拷贝 data_size 字节；
+	/// 压缩时先完整解压校验（拒绝截断/损坏/超限/尾随垃圾），再解出 varint32 长度前缀后的数据。
+	/// 返回 false 时必须拒绝本次请求，调用方不得使用 out_s（其中不保留半截内容）。
+	bool GetMsgData(Meta& meta, ReadBufferPtr buffer, int meta_size, int64_t data_size, std::string& out_s);
+
+	/// 从当前读游标精确读取 data_size 字节；不足则失败并清空输出。
+	bool ReadPayloadBytes(ReadBufferPtr buffer, int64_t data_size, std::string& out_s);
 
 	// ---------------------------------------------------------------------------
 	// function_traits — 从任意可调用对象中提取退化后的参数类型

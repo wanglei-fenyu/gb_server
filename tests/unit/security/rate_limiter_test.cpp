@@ -98,18 +98,21 @@ TEST_CASE("rate_limiter: Prune 清理过期窗口", "[unit][security]")
     REQUIRE(limiter.Allow("a", 1500, 5, 1000)); // 清理后重新计数
 }
 
-TEST_CASE("rate_limiter: 条目数有界（max_keys 超限时清理/重置）", "[unit][security]")
+TEST_CASE("rate_limiter: 条目数有界（max_keys 满时拒绝新 key 且不清空已有计数）", "[unit][security]")
 {
     FixedWindowLimiter limiter(4);
+    // 每个 key 只允许 1 次，填满 4 个槽位
     for (int i = 0; i < 4; ++i)
-        REQUIRE(limiter.Allow("k" + std::to_string(i), 0, 10, 1000));
+        REQUIRE(limiter.Allow("k" + std::to_string(i), 0, 1, 1000));
     REQUIRE(limiter.Size() == 4);
 
-    // 未过期时超限：整体重置后插入新 key，容量保持有界
-    REQUIRE(limiter.Allow("k9", 10, 10, 1000));
-    REQUIRE(limiter.Size() <= 4);
+    // 未过期时满表：拒绝新 key（而不清空已有条目）
+    REQUIRE_FALSE(limiter.Allow("k9", 10, 1, 1000));
+    REQUIRE(limiter.Size() == 4);
+    // 已有 key 的限流计数未被重置：k0 仍然拒绝
+    REQUIRE_FALSE(limiter.Allow("k0", 10, 1, 1000));
 
-    // 窗口过期后：清理过期条目，容量保持有界
+    // 窗口过期后：先清理过期条目再接纳新 key，容量保持有界
     REQUIRE(limiter.Allow("k10", 5000, 10, 1000));
     limiter.Prune(5000, 1000);
     REQUIRE(limiter.Size() == 1);

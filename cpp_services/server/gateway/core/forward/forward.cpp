@@ -1,5 +1,7 @@
 module;
 #include <utility>
+#include <algorithm>
+#include <cstring>
 
 #include <string>
 #include <memory>
@@ -26,6 +28,37 @@ const char* ForwardKindName(ForwardKind kind)
         case ForwardKind::Nats:   return "nats";
         default:                   return "unknown";
     }
+}
+
+bool CopyRelayPayload(const gb::ReadBufferPtr& buffer, int64_t data_size, std::string& out)
+{
+    constexpr int64_t kMaxRelayBodyBytes = 16 * 1024 * 1024;
+    out.clear();
+    if (!buffer || data_size < 0 || data_size > kMaxRelayBodyBytes)
+        return false;
+    // Meta 已被 ReadMeta 消费：缓冲区剩余字节必须与帧头声明的 data_size 完全一致。
+    if (buffer->TotalCount() - buffer->ByteCount() != data_size)
+        return false;
+    out.resize(static_cast<size_t>(data_size));
+    size_t offset = 0;
+    while (offset < out.size())
+    {
+        const void* data = nullptr;
+        int         size = 0;
+        if (!buffer->Next(&data, &size) || data == nullptr || size <= 0)
+            break;
+        const size_t take = std::min(static_cast<size_t>(size), out.size() - offset);
+        std::memcpy(out.data() + offset, data, take);
+        offset += take;
+        if (take < static_cast<size_t>(size))
+            buffer->BackUp(size - static_cast<int>(take));
+    }
+    if (offset != out.size())
+    {
+        out.clear();
+        return false;
+    }
+    return true;
 }
 
 ForwardRouter::ForwardRouter(std::shared_ptr<gb::net::MessageCatalog> catalog,

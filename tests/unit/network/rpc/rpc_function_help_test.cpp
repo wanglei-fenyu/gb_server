@@ -112,16 +112,126 @@ TEST_CASE("rpc_function_help: GetMsgData 未压缩按 meta_size/data_size 切片
 
     auto rb = std::make_shared<gb::ReadBuffer>();
     gb::WriteBuffer wb;
-    const std::string frame = "META" + std::string("payload-bytes") + "TRAIL";
-    wb.Append(frame.data(), static_cast<int>(frame.size()));
+    gb::Meta wire{};
+    wire.user_unique_id = 7;
+    wire.type = 40010;
+    const std::string payload = "payload-bytes";
+    wb.Append(reinterpret_cast<const char*>(&wire), sizeof(wire));
+    wb.Append(payload.data(), static_cast<int>(payload.size()));
+    wb.Append("TRAIL", 5);
     wb.SwapOut(rb.get());
 
+    // 真实路径：先由 ReadMeta 消费 30 字节帧头，GetMsgData 从当前读游标取 data_size 字节。
+    gb::Meta parsed{};
+    REQUIRE(gb::ReadMeta(rb.get(), parsed, sizeof(gb::Meta)));
     std::string out;
-    gb::GetMsgData(meta, rb, 4, 13, out);
+    gb::GetMsgData(meta, rb, sizeof(gb::Meta), static_cast<int64_t>(payload.size()), out);
     REQUIRE(out == "payload-bytes");
 
-    gb::GetMsgData(meta, rb, 0, 4, out);
-    REQUIRE(out == "META");
-    gb::GetMsgData(meta, rb, 0, 0, out);
+    // data_size 与剩余字节不符：不足读取失败、多余读取失败，都不能交付半截/越界内容。
+    gb::GetMsgData(meta, rb, sizeof(gb::Meta), 100, out);
     REQUIRE(out.empty());
+    gb::GetMsgData(meta, rb, sizeof(gb::Meta), 0, out);
+    REQUIRE(out.empty());
+}
+
+namespace
+{
+std::string CompressBody(CompressType type, const std::string& input)
+{
+    gb::WriteBuffer wb;
+    std::unique_ptr<gb::AbstractCompressedOutputStream> os(gb::get_compressed_output_stream(&wb, type, 1));
+    REQUIRE(os != nullptr);
+    size_t offset = 0;
+    while (offset < input.size())
+    {
+        void* data = nullptr;
+        int   size = 0;
+        REQUIRE(os->Next(&data, &size));
+        const size_t take = std::min<size_t>(static_cast<size_t>(size), input.size() - offset);
+        std::memcpy(data, input.data() + offset, take);
+        if (take < static_cast<size_t>(size))
+            os->BackUp(size - static_cast<int>(take));
+        offset += take;
+    }
+    REQUIRE(os->Close());
+    auto rb = std::make_shared<gb::ReadBuffer>();
+    wb.SwapOut(rb.get());
+    return rb->ToString();
+}
+
+gb::ReadBufferPtr MakeFrame(const gb::Meta& meta, const std::string& body)
+{
+    gb::WriteBuffer wb;
+    wb.Append(reinterpret_cast<const char*>(&meta), sizeof(meta));
+    if (!body.empty())
+        wb.Append(body.data(), static_cast<int>(body.size()));
+    auto rb = std::make_shared<gb::ReadBuffer>();
+    wb.SwapOut(rb.get());
+    return rb;
+}
+
+std::string VarintLenFrame(const std::string& payload)
+{
+    std::string inner;
+    uint32_t len = static_cast<uint32_t>(payload.size());
+    do
+    {
+        uint8_t b = static_cast<uint8_t>(len & 0x7F);
+        len >>= 7;
+        if (len != 0)
+            b |= 0x80;
+        inner.push_back(static_cast<char>(b));
+    } while (len != 0);
+    inner.append(payload);
+    return inner;
+}
+} // namespace
+
+TEST_CASE("rpc_function_help: GetMsgData 压缩载荷完整校验", "[unit][rpc][traits]")
+{
+    const std::string payload = "compressed-rpc-payload-" + std::string(512, 'z');
+    const std::string inner   = VarintLenFrame(payload);
+
+    for (const CompressType type : {CompressTypeLZ4, CompressTypeGzip, CompressTypeZlib})
+    {
+        gb::Meta meta{};
+        meta.compress_type = type;
+
+        // 正常压缩帧
+        const std::string comp = CompressBody(type, inner);
+        auto rb = MakeFrame(meta, comp);
+        gb::Meta parsed{};
+        REQUIRE(gb::ReadMeta(rb.get(), parsed, sizeof(gb::Meta)));
+        std::string out = "stale";
+        REQUIRE(gb::GetMsgData(meta, rb, sizeof(gb::Meta), static_cast<int64_t>(comp.size()), out));
+        REQUIRE(out == payload);
+
+        // 截断的压缩数据：必须拒绝，且不能留下部分内容
+        if (comp.size() > 4)
+        {
+            auto truncated = MakeFrame(meta, comp.substr(0, comp.size() - 3));
+            REQUIRE(gb::ReadMeta(truncated.get(), parsed, sizeof(gb::Meta)));
+            out = "stale";
+            REQUIRE_FALSE(gb::GetMsgData(meta, truncated, sizeof(gb::Meta), static_cast<int64_t>(comp.size() - 3), out));
+            REQUIRE(out.empty());
+        }
+
+        // 内层长度前缀与数据不一致（声明比实际长 / 存在尾随垃圾）：必须拒绝
+        std::string bad_inner = inner;
+        bad_inner.push_back('X');
+        const std::string comp_bad = CompressBody(type, bad_inner);
+        auto rb_bad = MakeFrame(meta, comp_bad);
+        REQUIRE(gb::ReadMeta(rb_bad.get(), parsed, sizeof(gb::Meta)));
+        out = "stale";
+        REQUIRE_FALSE(gb::GetMsgData(meta, rb_bad, sizeof(gb::Meta), static_cast<int64_t>(comp_bad.size()), out));
+        REQUIRE(out.empty());
+
+        // data_size 与帧内声明不符：读取不足必须拒绝
+        auto rb_short = MakeFrame(meta, comp);
+        REQUIRE(gb::ReadMeta(rb_short.get(), parsed, sizeof(gb::Meta)));
+        out = "stale";
+        REQUIRE_FALSE(gb::GetMsgData(meta, rb_short, sizeof(gb::Meta), static_cast<int64_t>(comp.size()) + 1, out));
+        REQUIRE(out.empty());
+    }
 }

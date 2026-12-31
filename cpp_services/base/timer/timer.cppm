@@ -20,7 +20,7 @@ namespace gb
 
 class Timer
 {
-    using TimerCallBack = std::function<void()> ;
+    using TimerCallBack = std::function<void()>;
     friend class TimerManager;
 
 public:
@@ -34,11 +34,12 @@ public:
     uint64_t Owner() const;
     virtual bool IsExpired() const = 0;
     virtual int64_t RemainingTime() const = 0;
+    /// 到期时刻（各自时钟的 tick 表示）。只用于同一时钟队列内排序，避免比较器每次读时钟。
+    virtual int64_t ExpireTicks() const = 0;
     int64_t         DurationTime() const;
 
 protected:
     virtual void Reset() = 0;
-    void operator()() const;
 
 protected:
     bool	active_;
@@ -56,6 +57,7 @@ public:
     SteadyTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc, uint64_t owner = 0);
     virtual bool IsExpired() const override;
     virtual int64_t RemainingTime() const override;
+    virtual int64_t ExpireTicks() const override;
 
 protected:
     virtual void Reset() override;
@@ -72,6 +74,7 @@ public:
     SystemTimer(std::chrono::milliseconds time, int64_t id, bool loop, std::function<void()>&& callFunc, uint64_t owner = 0);
     virtual bool IsExpired() const override;
     virtual int64_t RemainingTime() const override;
+    virtual int64_t ExpireTicks() const override;
 
 protected:
     virtual void Reset() override;
@@ -101,8 +104,11 @@ class TimerManager
 {
 public:
     TimerManager() = default;
-    
-    void Update();
+    ~TimerManager();
+    TimerManager(const TimerManager&) = delete;
+    TimerManager& operator=(const TimerManager&) = delete;
+
+    bool Update();
     int64_t RegisterTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
     int64_t RegisterTimer(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
     int64_t RegisterSystemTimer(int64_t milliseconds, std::function<void()>&& callFunc, bool loop = false, uint64_t owner = 0);
@@ -120,26 +126,37 @@ public:
     bool IsShuttingDown() const { return shutting_down_.load(); }
 
 private:
-    struct SteadyCompare
+    int64_t RegisterTimerImpl(std::chrono::milliseconds time, std::function<void()>&& callFunc, bool loop, uint64_t owner, bool system);
+
+    /// 堆条目只保存（到期时刻, id），不保存 Timer*：
+    /// 取消/按 owner 清理时可以立即销毁 Timer（含回调捕获的 Lua state 引用），
+    /// 堆中残留的过期条目在到达堆顶时按 id 查表丢弃，不存在悬空指针。
+    struct TimerEntry
     {
-        bool operator()(const SteadyTimer* l, const SteadyTimer* r) const 
+        int64_t deadline = 0;
+        int64_t id       = 0;
+    };
+    struct TimerCompare
+    {
+        bool operator()(const TimerEntry& l, const TimerEntry& r) const
         {
-            return l->end_time_point_ > r->end_time_point_ || (l->end_time_point_ == r->end_time_point_ && l->Id() > r->Id());
+            if (l.deadline != r.deadline)
+                return l.deadline > r.deadline; // 小顶堆：最早到期的在堆顶
+            return l.id > r.id;                 // 同一时刻按注册顺序稳定触发
         }
     };
-
-    struct SystemCompare {
-		bool operator()(const SystemTimer* l, const SystemTimer* r) const
-		{
-			return l->end_time_point_ > r->end_time_point_ || (l->end_time_point_ == r->end_time_point_ && l->Id() > r->Id());
-		}
-    };
+    using TimerQueue = std::priority_queue<TimerEntry, std::pmr::vector<TimerEntry>, TimerCompare>;
+    void ProcessQueue(TimerQueue& timers);
 
 private :
-    std::priority_queue<SteadyTimer*, std::pmr::vector<SteadyTimer*>, SteadyCompare> steady_timers_{}; // 大顶堆
-    std::priority_queue<SystemTimer*, std::pmr::vector<SystemTimer*>, SystemCompare> system_timers_{};
+    TimerQueue steady_timers_{};
+    TimerQueue system_timers_{};
 
     std::pmr::unordered_map<int64_t, std::unique_ptr<Timer>> all_timers_{};
+    /// 正在执行回调（ProcessQueue 内）；期间 UnRegister 只置失效标记，不销毁正在/可能正在执行的 Timer。
+    bool processing_ = false;
+    /// 回调期间收到按 owner 清理请求：本帧结束后统一移除已失效 Timer。
+    bool purge_inactive_pending_ = false;
 	int64_t generate_timer_id_ = 0;
     std::atomic<bool> shutting_down_{false};
 };

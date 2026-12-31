@@ -7,6 +7,7 @@ module;
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <mutex>
 
 export module gb.base.security : rate_limiter;
 export {
@@ -16,8 +17,9 @@ export {
 //   FixedWindowLimiter limiter;
 //   if (!limiter.Allow("login:ip:" + ip, now_ms, 20, 60000)) { /* 429 */ }
 //
-// 注意：非线程安全，请在单一线程（如 HTTP 所在的 io_context 线程）调用。
-// 条目数有上限：超过 max_keys 时先清理过期窗口，仍超限则整体清空（宁可短暂放宽也不无限增长）。
+// 线程安全（内部互斥，允许 HTTP/NATS 等不同线程共享同一个限流器）。
+// 条目数有上限：超过 max_keys 时先清理过期窗口，仍超限则**拒绝新 key**（不整体清空，
+// 否则攻击者灌满随机 key 即可重置所有计数、绕过登录限流）。
 
 namespace gb::security
 {
@@ -38,9 +40,11 @@ public:
     void Prune(int64_t now_ms, int64_t window_ms);
 
     /// 当前跟踪的 key 数量。
-    size_t Size() const { return entries_.size(); }
+    size_t Size() const;
 
 private:
+    void PruneLocked(int64_t now_ms, int64_t window_ms);
+
     struct Entry
     {
         int64_t window_start_ms{0};
@@ -48,6 +52,7 @@ private:
     };
 
     size_t                                  max_keys_;
+    mutable std::mutex                      mutex_;
     std::unordered_map<std::string, Entry> entries_;
 };
 

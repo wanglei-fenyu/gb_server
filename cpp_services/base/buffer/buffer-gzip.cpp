@@ -2,397 +2,467 @@ module;
 #include <google/protobuf/io/coded_stream.h>
 #include <google/protobuf/io/zero_copy_stream.h>
 #include <zlib.h>
-#include <condition_variable>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <deque>
+#include <cstring>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <vector>
-#include <google/protobuf/stubs/common.h>
 
 #include <asio.hpp>
 #include <asio/error.hpp>
 module gb.base.buffer;
 import gb.base.log.net;
 
-// Copyright (c) 2014 Baidu.com, Inc. All rights reserved.
-// Use of this source code is governed by a BSD-style license that can be
-// found in the LICENSE file.
-
-// This file is modified from Protocal Buffers.
-//
-// Protocol Buffers - Google's data interchange format
-// Copyright 2008 Google Inc.  All rights reserved.
-// http://code.google.com/p/protobuf/
-//
-// Redistribution and use in source and binary forms, with or without
-// modification, are permitted provided that the following conditions are
-// met:
-//
-//     * Redistributions of source code must retain the above copyright
-// notice, this list of conditions and the following disclaimer.
-//     * Redistributions in binary form must reproduce the above
-// copyright notice, this list of conditions and the following disclaimer
-// in the documentation and/or other materials provided with the
-// distribution.
-//     * Neither the name of Google Inc. nor the names of its
-// contributors may be used to endorse or promote products derived from
-// this software without specific prior written permission.
-//
-// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
-// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
-// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
-// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
-// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
-// Author: brianolson@google.com (Brian Olson)
-//
-// This file contains the implementation of classes GzipInputStream and
-// GzipOutputStream.
-
-//#include <google/protobuf/io/gzip_stream.h>
-
-
+// GzipInputStream / GzipOutputStream 基于 zlib 的 ZeroCopy 流封装。
+// 设计要点：
+//   - 输入流：zlib 错误（Z_DATA_ERROR 等）与“输入提前结束”（截断）绝不当作正常 EOF；
+//     累计输出上限跨 gzip 拼接 member 生效；Skip/BackUp 有边界保护。
+//   - 输出流：Close() 写出完整 trailer；Flush() 只刷新当前缓冲；任何失败记录在 Error()。
 
 namespace gb {
 
 static const int kDefaultBufferSize = 65536;
 
+// ============================================================================
+// GzipInputStream
+// ============================================================================
+
 GzipInputStream::GzipInputStream(
     ZeroCopyInputStream* sub_stream, Format format, int buffer_size, size_t max_output_bytes)
-    : format_(format), sub_stream_(sub_stream), zerror_(Z_OK), max_output_bytes_(max_output_bytes) {
-  zcontext_.next_in = NULL;
-  zcontext_.avail_in = 0;
-  zcontext_.total_in = 0;
-  zcontext_.next_out = NULL;
-  zcontext_.avail_out = 0;
-  zcontext_.total_out = 0;
-  zcontext_.msg = NULL;
-  zcontext_.state = NULL;
-  zcontext_.zalloc = Z_NULL;
-  zcontext_.zfree = Z_NULL;
-  zcontext_.opaque = Z_NULL;
-  zcontext_.total_out = 0;
-  zcontext_.data_type = Z_BINARY;
-  zcontext_.adler = 0;
-  zcontext_.reserved = 0;
-  if (buffer_size == -1) {
-    output_buffer_length_ = kDefaultBufferSize;
-  } else {
-    output_buffer_length_ = buffer_size;
-  }
-  output_buffer_ = operator new(output_buffer_length_);
-  netlog::check((output_buffer_ != NULL), "output_buffer_ != NULL");
-  zcontext_.next_out = static_cast<Bytef*>(output_buffer_);
-  zcontext_.avail_out = output_buffer_length_;
-  output_position_ = output_buffer_;
+    : format_(format)
+    , max_output_bytes_(max_output_bytes)
+    , sub_stream_(sub_stream)
+    , zerror_(Z_OK)
+    , output_buffer_(nullptr)
+    , output_buffer_length_(0)
+{
+    std::memset(&zcontext_, 0, sizeof(zcontext_));
+    output_buffer_length_ = (buffer_size == -1) ? static_cast<size_t>(kDefaultBufferSize)
+                                                : static_cast<size_t>(buffer_size);
+    if (output_buffer_length_ == 0)
+        output_buffer_length_ = kDefaultBufferSize;
+    output_buffer_ = ::operator new(output_buffer_length_);
 }
 
-GzipInputStream::~GzipInputStream() {
-  operator delete(output_buffer_);
-  // 如果有未使用的字节，回退输入流
-  if (ExpectAtEnd() && zcontext_.avail_in > 0) {
-    sub_stream_->BackUp(zcontext_.avail_in);
-    zcontext_.avail_in = 0;
-  }
-  zerror_ = inflateEnd(&zcontext_);
-}
-
-static inline int internalInflateInit2(
-    z_stream* zcontext, GzipInputStream::Format format) {
-  int windowBitsFormat = 0;
-  switch (format) {
-    case GzipInputStream::GZIP: windowBitsFormat = 16; break;
-    case GzipInputStream::AUTO: windowBitsFormat = 32; break;
-    case GzipInputStream::ZLIB: windowBitsFormat = 0; break;
-  }
-  return inflateInit2(zcontext, /* windowBits */15 | windowBitsFormat);
-}
-
-int GzipInputStream::Inflate(int flush) {
-  if ((zerror_ == Z_OK) && (zcontext_.avail_out == 0)) {
-    // 上一次 inflate 已填满输出缓冲，暂不改变输入参数。
-  } else if (zcontext_.avail_in == 0) {
-    const void* in;
-    int in_size;
-    bool first = zcontext_.next_in == NULL;
-    bool ok = sub_stream_->Next(&in, &in_size);
-    if (!ok) {
-      zcontext_.next_out = NULL;
-      zcontext_.avail_out = 0;
-      return Z_STREAM_END;
+GzipInputStream::~GzipInputStream()
+{
+    if (initialized_)
+    {
+        // 未消费的底层输入归还给上层流（嵌套流时由上层决定后续如何读取）。
+        if (zcontext_.avail_in > 0 && sub_stream_)
+        {
+            sub_stream_->BackUp(static_cast<int>(zcontext_.avail_in));
+            zcontext_.avail_in = 0;
+        }
+        inflateEnd(&zcontext_);
+        initialized_ = false;
     }
+    ::operator delete(output_buffer_);
+    output_buffer_ = nullptr;
+}
+
+bool GzipInputStream::FetchInput()
+{
+    if (!sub_stream_)
+        return false;
+    const void* in = nullptr;
+    int         in_size = 0;
+    if (!sub_stream_->Next(&in, &in_size) || in == nullptr || in_size <= 0)
+        return false;
     zcontext_.next_in = static_cast<Bytef*>(const_cast<void*>(in));
-
-    zcontext_.avail_in = in_size;
-    if (first) {
-      int error = internalInflateInit2(&zcontext_, format_);
-      if (error != Z_OK) {
-        return error;
-      }
-    }
-  }
-  zcontext_.next_out = static_cast<Bytef*>(output_buffer_);
-  zcontext_.avail_out = output_buffer_length_;
-  output_position_ = output_buffer_;
-  int error = inflate(&zcontext_, flush);
-  return error;
-}
-
-void GzipInputStream::DoNextOutput(const void** data, int* size) {
-  *data = output_position_;
-  *size = ((uintptr_t)zcontext_.next_out) - ((uintptr_t)output_position_);
-  output_position_ = zcontext_.next_out;
-}
-
-// 实现 ZeroCopyInputStream ----------------------------------
-bool GzipInputStream::Next(const void** data, int* size) {
-  bool ok = (zerror_ == Z_OK) || (zerror_ == Z_STREAM_END)
-      || (zerror_ == Z_BUF_ERROR);
-  if ((!ok) || (zcontext_.next_out == NULL)) {
-    return false;
-  }
-  if (zcontext_.next_out != output_position_) {
-    DoNextOutput(data, size);
+    zcontext_.avail_in = static_cast<uInt>(in_size);
     return true;
-  }
-  if (zerror_ == Z_STREAM_END) {
-    // 先回退底层流
-    if (zcontext_.avail_in) {
-      sub_stream_->BackUp(zcontext_.avail_in);
-    }
-    if (zcontext_.next_out != NULL) {
-      // sub_stream_ 后面可能还有拼接的流
-      zerror_ = inflateEnd(&zcontext_);
-      if (zerror_ != Z_OK) {
+}
+
+bool GzipInputStream::Next(const void** data, int* size)
+{
+    if (data == nullptr || size == nullptr)
+    {
+        error_ = CompressionError::InvalidArgument;
         return false;
-      }
-      zerror_ = internalInflateInit2(&zcontext_, format_);
-      if (zerror_ != Z_OK) {
+    }
+    if (error_ != CompressionError::None)
         return false;
-      }
-    } else {
-      *data = NULL;
-      *size = 0;
-      return false;
+
+    for (;;)
+    {
+        if (consumed_ < produced_)
+        {
+            const size_t n = produced_ - consumed_;
+            *data = static_cast<const char*>(output_buffer_) + consumed_;
+            *size = static_cast<int>(n);
+            consumed_ = produced_;
+            last_size_ = n;
+            byte_count_ += n;
+            return true;
+        }
+        if (eof_)
+            return false;
+
+        if (member_finished_)
+        {
+            // 当前 gzip/zlib member 已完整结束：后面若是新 member 则继续，
+            // 没有更多输入则正常结束；若后面是垃圾数据，inflate 会报 Z_DATA_ERROR。
+            if (zcontext_.avail_in == 0 && !FetchInput())
+            {
+                eof_ = true;
+                return false;
+            }
+            const int rc = inflateReset(&zcontext_);
+            if (rc != Z_OK)
+            {
+                error_ = CompressionError::InvalidData;
+                return false;
+            }
+            member_finished_ = false;
+            continue;
+        }
+
+        if (!initialized_)
+        {
+            if (zcontext_.avail_in == 0 && !FetchInput())
+            {
+                // 完全没有压缩数据：gzip/zlib 合法流至少包含头与尾，视为截断。
+                error_ = CompressionError::Truncated;
+                return false;
+            }
+            int window_bits = 15;
+            if (format_ == GZIP)
+                window_bits += 16;
+            else if (format_ == AUTO)
+                window_bits += 32;
+            zerror_ = inflateInit2(&zcontext_, window_bits);
+            if (zerror_ != Z_OK)
+            {
+                error_ = CompressionError::InvalidData;
+                return false;
+            }
+            initialized_ = true;
+        }
+        else if (zcontext_.avail_in == 0)
+        {
+            if (!FetchInput())
+            {
+                // 输入耗尽但还没看到流结束标记：截断，绝不当正常 EOF。
+                error_ = CompressionError::Truncated;
+                return false;
+            }
+        }
+
+        zcontext_.next_out = static_cast<Bytef*>(output_buffer_);
+        zcontext_.avail_out = static_cast<uInt>(output_buffer_length_);
+        zerror_ = inflate(&zcontext_, Z_NO_FLUSH);
+        const size_t produced = output_buffer_length_ - zcontext_.avail_out;
+
+        if (produced > 0)
+        {
+            produced_ = produced;
+            consumed_ = 0;
+            last_size_ = 0;
+            total_output_ += produced;
+            if (max_output_bytes_ > 0 && total_output_ > max_output_bytes_)
+            {
+                limit_exceeded_ = true;
+                error_ = CompressionError::LimitExceeded;
+                produced_ = consumed_ = 0;
+                return false;
+            }
+            // 本批输出正好是流的结尾时，标记 member 已结束：
+            // 下一次 Next 交付完本批后可直接判断 EOF，而不是误报截断。
+            if (zerror_ == Z_STREAM_END)
+                member_finished_ = true;
+            continue; // 交给下一次循环交付
+        }
+
+        if (zerror_ == Z_STREAM_END)
+        {
+            member_finished_ = true;
+            continue;
+        }
+        if (zerror_ == Z_BUF_ERROR)
+        {
+            // 通常表示需要更多输入；回到循环头部补充输入。
+            if (zcontext_.avail_in == 0)
+                continue;
+            // 有输入却既无产出也无进展：防止死循环，按损坏处理。
+            error_ = CompressionError::InvalidData;
+            return false;
+        }
+        if (zerror_ != Z_OK)
+        {
+            error_ = CompressionError::InvalidData;
+            return false;
+        }
+        // Z_OK 且无产出：若还有输入且还有输出空间却无进展，视为损坏，避免死循环。
+        if (zcontext_.avail_in > 0 && zcontext_.avail_out > 0)
+        {
+            error_ = CompressionError::InvalidData;
+            return false;
+        }
     }
-  }
-  zerror_ = Inflate(Z_NO_FLUSH);
-  if (max_output_bytes_ > 0 && static_cast<size_t>(ByteCount()) > max_output_bytes_) {
-    // 解压炸弹防护：输出超过上限直接按错误结束，上层解析失败丢弃消息
-    limit_exceeded_ = true;
-    zerror_ = Z_MEM_ERROR;
-    return false;
-  }
-  if ((zerror_ == Z_STREAM_END) && (zcontext_.next_out == NULL)) {
-    // 底层流的 Next 在 Inflate 内部返回了 false。
-    return false;
-  }
-  ok = (zerror_ == Z_OK) || (zerror_ == Z_STREAM_END)
-      || (zerror_ == Z_BUF_ERROR);
-  if (!ok) {
-    return false;
-  }
-  DoNextOutput(data, size);
-  return true;
 }
 
-bool GzipInputStream::ExpectAtEnd() {
-  if (zerror_ == Z_STREAM_END) return true;
-  bool ok = (zerror_ == Z_OK) || (zerror_ == Z_BUF_ERROR);
-  if (!ok) {
+bool GzipInputStream::ExpectAtEnd()
+{
+    if (error_ != CompressionError::None)
+        return false;
+    if (consumed_ < produced_)
+        return false;
+    const void* data = nullptr;
+    int         size = 0;
+    if (!Next(&data, &size))
+        return error_ == CompressionError::None && eof_;
+    BackUp(size);
     return false;
-  }
-  const void* data;
-  int size = 0;
-  while (size == 0) {
-    bool ok = Next(&data, &size);
-    if (zerror_ == Z_STREAM_END) return true;
-    if (!ok) {
-      return false;
+}
+
+void GzipInputStream::BackUp(int count)
+{
+    if (count <= 0)
+        return;
+    if (static_cast<size_t>(count) > last_size_)
+    {
+        netlog::error("GzipInputStream::BackUp out of range count={} last={}", count, last_size_);
+        return;
     }
-  }
-  BackUp(size);
-  return false;
+    consumed_ -= static_cast<size_t>(count);
+    last_size_ -= static_cast<size_t>(count);
+    byte_count_ -= static_cast<size_t>(count);
 }
 
-void GzipInputStream::BackUp(int count) {
-  output_position_ = reinterpret_cast<void*>(
-      reinterpret_cast<uintptr_t>(output_position_) - count);
+bool GzipInputStream::Skip(int count)
+{
+    if (count < 0)
+    {
+        error_ = CompressionError::InvalidArgument;
+        return false;
+    }
+    while (count > 0)
+    {
+        const void* data = nullptr;
+        int         size = 0;
+        if (!Next(&data, &size))
+            return false;
+        if (size > count)
+        {
+            BackUp(size - count);
+            return true;
+        }
+        count -= size;
+    }
+    return true;
 }
 
-bool GzipInputStream::Skip(int count) {
-  const void* data;
-  int size;
-  bool ok = Next(&data, &size);
-  while (ok && (size < count)) {
-    count -= size;
-    ok = Next(&data, &size);
-  }
-  if (size > count) {
-    BackUp(size - count);
-  }
-  return ok;
+int64 GzipInputStream::ByteCount() const
+{
+    return static_cast<int64>(byte_count_);
 }
 
-int64 GzipInputStream::ByteCount() const {
-  return zcontext_.total_out +
-    (((uintptr_t)zcontext_.next_out) - ((uintptr_t)output_position_));
-}
-
-// =========================================================================
+// ============================================================================
+// GzipOutputStream
+// ============================================================================
 
 GzipOutputStream::Options::Options()
-    : format(GZIP),
-      buffer_size(kDefaultBufferSize),
-      compression_level(Z_DEFAULT_COMPRESSION),
-      compression_strategy(Z_DEFAULT_STRATEGY) {}
-
-GzipOutputStream::GzipOutputStream(ZeroCopyOutputStream* sub_stream) {
-  Init(sub_stream, Options());
+    : format(GZIP)
+    , buffer_size(kDefaultBufferSize)
+    , compression_level(Z_DEFAULT_COMPRESSION)
+    , compression_strategy(Z_DEFAULT_STRATEGY)
+{
 }
 
-GzipOutputStream::GzipOutputStream(ZeroCopyOutputStream* sub_stream,
-                                   const Options& options) {
-  Init(sub_stream, options);
+GzipOutputStream::GzipOutputStream(ZeroCopyOutputStream* sub_stream)
+{
+    Init(sub_stream, Options());
 }
 
-GzipOutputStream::GzipOutputStream(
-    ZeroCopyOutputStream* sub_stream, Format format, int buffer_size) {
-  Options options;
-  options.format = format;
-  if (buffer_size != -1) {
-    options.buffer_size = buffer_size;
-  }
-  Init(sub_stream, options);
+GzipOutputStream::GzipOutputStream(ZeroCopyOutputStream* sub_stream, const Options& options)
+{
+    Init(sub_stream, options);
 }
 
-void GzipOutputStream::Init(ZeroCopyOutputStream* sub_stream,
-                            const Options& options) {
-  sub_stream_ = sub_stream;
-  sub_data_ = NULL;
-  sub_data_size_ = 0;
-
-  input_buffer_length_ = options.buffer_size;
-  input_buffer_ = operator new(input_buffer_length_);
-  netlog::check((input_buffer_ != NULL), "input_buffer_ != NULL");
-
-  zcontext_.zalloc = Z_NULL;
-  zcontext_.zfree = Z_NULL;
-  zcontext_.opaque = Z_NULL;
-  zcontext_.next_out = NULL;
-  zcontext_.avail_out = 0;
-  zcontext_.total_out = 0;
-  zcontext_.next_in = NULL;
-  zcontext_.avail_in = 0;
-  zcontext_.total_in = 0;
-  zcontext_.msg = NULL;
-  // 默认为 GZIP 格式
-  int windowBitsFormat = 16;
-  if (options.format == ZLIB) {
-    windowBitsFormat = 0;
-  }
-  zerror_ = deflateInit2(
-      &zcontext_,
-      options.compression_level,
-      Z_DEFLATED,
-      /* windowBits */15 | windowBitsFormat,
-      /* memLevel (default) */8,
-      options.compression_strategy);
+GzipOutputStream::GzipOutputStream(ZeroCopyOutputStream* sub_stream, Format format, int buffer_size)
+{
+    Options options;
+    options.format = format;
+    if (buffer_size != -1)
+        options.buffer_size = buffer_size;
+    Init(sub_stream, options);
 }
 
-GzipOutputStream::~GzipOutputStream() {
-  Close();
-  if (input_buffer_ != NULL) {
-    operator delete(input_buffer_);
-  }
+void GzipOutputStream::Init(ZeroCopyOutputStream* sub_stream, const Options& options)
+{
+    sub_stream_ = sub_stream;
+    options_ = options;
+    std::memset(&zcontext_, 0, sizeof(zcontext_));
+    buffer_size_ = options.buffer_size > 0 ? static_cast<size_t>(options.buffer_size)
+                                           : static_cast<size_t>(kDefaultBufferSize);
+    input_buffer_ = std::make_unique<char[]>(buffer_size_);
+
+    const int window_bits_format = (options.format == ZLIB) ? 0 : 16;
+    zerror_ = deflateInit2(&zcontext_,
+                           options.compression_level,
+                           Z_DEFLATED,
+                           15 | window_bits_format,
+                           8,
+                           options.compression_strategy);
+    initialized_ = (zerror_ == Z_OK);
+    if (!initialized_)
+        error_ = CompressionError::InvalidData;
 }
 
-// 私有
-int GzipOutputStream::Deflate(int flush) {
-  int error = Z_OK;
-  do {
-    if ((sub_data_ == NULL) || (zcontext_.avail_out == 0)) {
-      bool ok = sub_stream_->Next(&sub_data_, &sub_data_size_);
-      if (!ok) {
-        sub_data_ = NULL;
-        sub_data_size_ = 0;
-        return Z_BUF_ERROR;
-      }
-      netlog::check((sub_data_size_) > (0), "sub_data_size_ > 0");
-      zcontext_.next_out = static_cast<Bytef*>(sub_data_);
-      zcontext_.avail_out = sub_data_size_;
+GzipOutputStream::~GzipOutputStream()
+{
+    if (initialized_ && !closed_)
+    {
+        // 调用方未 Close 就销毁：尽力完成压缩流，避免生成截断的 gzip 数据。
+        Close();
     }
-    error = deflate(&zcontext_, flush);
-  } while (error == Z_OK && zcontext_.avail_out == 0);
-  if ((flush == Z_FULL_FLUSH) || (flush == Z_FINISH)) {
-    // 通知底层有数据。
-    sub_stream_->BackUp(zcontext_.avail_out);
-    // 我们不再拥有该缓冲。
-    sub_data_ = NULL;
-    sub_data_size_ = 0;
-  }
-  return error;
-}
-
-// 实现 ZeroCopyOutputStream ---------------------------------
-bool GzipOutputStream::Next(void** data, int* size) {
-  if ((zerror_ != Z_OK) && (zerror_ != Z_BUF_ERROR)) {
-    return false;
-  }
-  if (zcontext_.avail_in != 0) {
-    zerror_ = Deflate(Z_NO_FLUSH);
-    if (zerror_ != Z_OK) {
-      return false;
+    if (initialized_)
+    {
+        deflateEnd(&zcontext_);
+        initialized_ = false;
     }
-  }
-  if (zcontext_.avail_in == 0) {
-    // 所有输入已消费，重置缓冲。
-    zcontext_.next_in = static_cast<Bytef*>(input_buffer_);
-    zcontext_.avail_in = input_buffer_length_;
-    *data = input_buffer_;
-    *size = input_buffer_length_;
-  } else {
-    // Deflate 中的循环应消费全部 avail_in
-    //GOOGLE_LOG(DFATAL) << "Deflate left bytes unconsumed";
-  }
-  return true;
-}
-void GzipOutputStream::BackUp(int count) {
-  netlog::check((int(zcontext_.avail_in)) >= (count), "int(zcontext_.avail_in) >= count");
-  zcontext_.avail_in -= count;
-}
-int64 GzipOutputStream::ByteCount() const {
-  return zcontext_.total_in + zcontext_.avail_in;
 }
 
-bool GzipOutputStream::Flush() {
-  do {
-    zerror_ = Deflate(Z_FULL_FLUSH);
-  } while (zerror_ == Z_OK);
-  return zerror_ == Z_OK;
+bool GzipOutputStream::DeflatePending(int flush)
+{
+    if (error_ != CompressionError::None)
+        return false;
+    if (!initialized_)
+    {
+        error_ = CompressionError::InvalidData;
+        return false;
+    }
+    zcontext_.next_in = reinterpret_cast<Bytef*>(input_buffer_.get());
+    zcontext_.avail_in = static_cast<uInt>(pending_ - backed_up_);
+
+    for (;;)
+    {
+        if (!sub_stream_)
+        {
+            error_ = CompressionError::OutputError;
+            return false;
+        }
+        void* out = nullptr;
+        int   n = 0;
+        if (!sub_stream_->Next(&out, &n) || out == nullptr || n <= 0)
+        {
+            error_ = CompressionError::OutputError;
+            return false;
+        }
+        zcontext_.next_out = static_cast<Bytef*>(out);
+        zcontext_.avail_out = static_cast<uInt>(n);
+        const int rc = deflate(&zcontext_, flush);
+        zerror_ = rc;
+        const uInt left = zcontext_.avail_out;
+        if (left > 0)
+            sub_stream_->BackUp(static_cast<int>(left));
+
+        if (rc == Z_STREAM_END)
+            break;
+        if (rc != Z_OK && rc != Z_BUF_ERROR)
+        {
+            error_ = CompressionError::InvalidData;
+            return false;
+        }
+        if (flush == Z_FINISH)
+        {
+            // Z_FINISH 尚未收尾（输出空间已满）：继续下一块输出。
+            if (rc == Z_BUF_ERROR)
+            {
+                error_ = CompressionError::InvalidData;
+                return false;
+            }
+            continue;
+        }
+        if (flush == Z_NO_FLUSH)
+        {
+            if (zcontext_.avail_in == 0)
+                break;
+            continue; // 输出空间不足，继续压缩剩余输入
+        }
+        // Z_SYNC_FLUSH / Z_FULL_FLUSH：输出空间还有剩余且返回 Z_OK 表示刷新完成。
+        if (left > 0)
+            break;
+    }
+
+    pending_ = 0;
+    backed_up_ = 0;
+    return true;
 }
 
-bool GzipOutputStream::Close() {
-  if ((zerror_ != Z_OK) && (zerror_ != Z_BUF_ERROR)) {
-    return false;
-  }
-  do {
-    zerror_ = Deflate(Z_FINISH);
-  } while (zerror_ == Z_OK);
-  zerror_ = deflateEnd(&zcontext_);
-  bool ok = zerror_ == Z_OK;
-  zerror_ = Z_STREAM_END;
-  return ok;
+bool GzipOutputStream::Next(void** data, int* size)
+{
+    if (data == nullptr || size == nullptr)
+    {
+        error_ = CompressionError::InvalidArgument;
+        return false;
+    }
+    if (error_ != CompressionError::None || closed_)
+        return false;
+    if (pending_ > 0)
+    {
+        if (!DeflatePending(Z_NO_FLUSH))
+            return false;
+    }
+    *data = input_buffer_.get();
+    *size = static_cast<int>(buffer_size_);
+    pending_ = buffer_size_;
+    backed_up_ = 0;
+    byte_count_ += buffer_size_;
+    return true;
+}
+
+void GzipOutputStream::BackUp(int count)
+{
+    if (count <= 0)
+        return;
+    if (static_cast<size_t>(count) > pending_ - backed_up_)
+    {
+        netlog::error("GzipOutputStream::BackUp out of range count={} pending={}", count, pending_ - backed_up_);
+        return;
+    }
+    backed_up_ += static_cast<size_t>(count);
+    byte_count_ -= static_cast<size_t>(count);
+}
+
+int64 GzipOutputStream::ByteCount() const
+{
+    return static_cast<int64>(byte_count_);
+}
+
+bool GzipOutputStream::Flush()
+{
+    if (error_ != CompressionError::None)
+        return false;
+    if (closed_)
+        return true;
+    return DeflatePending(Z_SYNC_FLUSH);
+}
+
+bool GzipOutputStream::Close()
+{
+    if (closed_)
+        return error_ == CompressionError::None;
+    closed_ = true;
+    if (error_ != CompressionError::None)
+        return false;
+    if (!DeflatePending(Z_FINISH))
+        return false;
+    if (initialized_)
+    {
+        const int rc = deflateEnd(&zcontext_);
+        initialized_ = false;
+        if (rc != Z_OK)
+        {
+            error_ = CompressionError::InvalidData;
+            return false;
+        }
+    }
+    zerror_ = Z_STREAM_END;
+    return true;
 }
 
 } // namespace gb

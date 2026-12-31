@@ -22,6 +22,8 @@ module;
 #include <istream>
 #include <functional>
 #include <limits>
+#include <string_view>
+#include <cctype>
 #include <mutex>
 #include <thread>
 #include <unordered_set>
@@ -516,204 +518,359 @@ namespace gb::http {
       return connection;
     }
 
+    /// 严格解析单个 Content-Length 值：纯十进制数字（允许两侧 OWS），拒绝符号、十六进制、
+    /// 尾随字符与溢出。
+    static bool ParseContentLengthValue(std::string_view value, std::uint64_t &out) noexcept {
+      while(!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+        value.remove_prefix(1);
+      while(!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+        value.remove_suffix(1);
+      if(value.empty() || value.size() > 20)
+        return false;
+      std::uint64_t result = 0;
+      for(const char c : value) {
+        if(c < '0' || c > '9')
+          return false;
+        const std::uint64_t digit = static_cast<std::uint64_t>(c - '0');
+        if(result > (std::numeric_limits<std::uint64_t>::max() - digit) / 10)
+          return false;
+        result = result * 10 + digit;
+      }
+      out = result;
+      return true;
+    }
+
+    /// Content-Length 只允许出现一个值（多个同名头也允许，但值必须相同）；
+    /// 值非法或互相冲突一律拒绝，避免 CL.CL 走私。
+    static bool ParseContentLength(const CaseInsensitiveMultimap &header, std::uint64_t &length) noexcept {
+      bool found = false;
+      std::uint64_t value = 0;
+      const auto range = header.equal_range("Content-Length");
+      for(auto it = range.first; it != range.second; ++it) {
+        // 单个头字段值里以逗号分隔的多个 CL 也按重复处理，必须全部合法且一致。
+        std::string_view remaining = it->second;
+        while(!remaining.empty()) {
+          const auto comma = remaining.find(',');
+          std::uint64_t parsed = 0;
+          if(!ParseContentLengthValue(remaining.substr(0, comma), parsed))
+            return false;
+          if(found && parsed != value)
+            return false;
+          found = true;
+          value = parsed;
+          remaining = comma == std::string_view::npos ? std::string_view{} : remaining.substr(comma + 1);
+        }
+      }
+      length = value;
+      return true;
+    }
+
+    /// Transfer-Encoding 只接受唯一的 "chunked"（大小写无关）。
+    static bool HasOnlyChunkedEncoding(const CaseInsensitiveMultimap &header, bool &present) noexcept {
+      present = false;
+      const auto range = header.equal_range("Transfer-Encoding");
+      for(auto it = range.first; it != range.second; ++it) {
+        if(present)
+          return false; // 多个 Transfer-Encoding 头：拒绝
+        present = true;
+        std::string_view value = it->second;
+        while(!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+          value.remove_prefix(1);
+        while(!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+          value.remove_suffix(1);
+        static constexpr std::string_view kChunked = "chunked";
+        if(value.size() != kChunked.size())
+          return false;
+        for(std::size_t i = 0; i < value.size(); ++i) {
+          if(static_cast<char>(std::tolower(static_cast<unsigned char>(value[i]))) != kChunked[i])
+            return false;
+        }
+      }
+      return true;
+    }
+
+    /// 严格解析 chunk-size 行（不含 CRLF）：十六进制数字，可带 ";扩展"，拒绝符号/空白/控制字符。
+    static bool ParseChunkSizeLine(std::string_view line, std::uint64_t &size) noexcept {
+      const auto semi = line.find(';');
+      std::string_view digits = semi == std::string_view::npos ? line : line.substr(0, semi);
+      while(!digits.empty() && (digits.front() == ' ' || digits.front() == '\t'))
+        digits.remove_prefix(1);
+      while(!digits.empty() && (digits.back() == ' ' || digits.back() == '\t'))
+        digits.remove_suffix(1);
+      if(digits.empty() || digits.size() > 16)
+        return false;
+      std::uint64_t value = 0;
+      for(const char c : digits) {
+        unsigned nibble = 0;
+        if(c >= '0' && c <= '9')
+          nibble = static_cast<unsigned>(c - '0');
+        else if(c >= 'a' && c <= 'f')
+          nibble = static_cast<unsigned>(c - 'a' + 10);
+        else if(c >= 'A' && c <= 'F')
+          nibble = static_cast<unsigned>(c - 'A' + 10);
+        else
+          return false;
+        if(value > (std::numeric_limits<std::uint64_t>::max() >> 4))
+          return false;
+        value = (value << 4) | nibble;
+      }
+      if(semi != std::string_view::npos) {
+        // 扩展内容不解释，但拒绝控制字符（保留合法可打印扩展）。
+        const auto ext = line.substr(semi + 1);
+        for(const char c : ext) {
+          const auto u = static_cast<unsigned char>(c);
+          if((u < 0x20 && c != '\t') || u == 0x7f)
+            return false;
+        }
+      }
+      size = value;
+      return true;
+    }
+
+    /// 协议错误 / 超限：返回明确状态码，并在响应写完后关闭连接（协议错误或超大报文不复用连接）。
+    void reject(const std::shared_ptr<Session> &session, StatusCode code, errc reason) {
+      if(!session || !session->connection)
+        return;
+      auto connection = session->connection;
+      auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
+      response->close_connection_after_response = true;
+      response->write(code);
+      response->send([connection](const error_code &) { connection->close(); });
+      if(this->on_error) {
+        try {
+          this->on_error(session->request, make_error_code::make_error_code(reason));
+        }
+        catch(...) {}
+      }
+    }
+
+    /// 当前 streambuf 中已缓冲的数据视图（不消费）。
+    static std::string_view buffered_view(const asio::streambuf &buf) noexcept {
+      const auto data = buf.data();
+      return std::string_view(static_cast<const char *>(data.data()), data.size());
+    }
+
+    /// 读取一行（含 CRLF，长度上限受 max_request_streambuf_size 约束）；成功时回调拿到的 line 不含 CRLF。
+    /// 与 async_read_until 不同，这里不依赖 bytes_transferred，而是直接在缓冲区里查找分隔符，
+    /// 因此对“请求头读超时后已缓冲的下一行/流水线字节”也成立。
+    template <typename Handler>
+    void read_crlf_line(const std::shared_ptr<Session> &session, std::size_t total_used, Handler &&handler) {
+      auto consume_available = [&]() -> bool {
+        const auto view = buffered_view(session->request->streambuf);
+        const auto pos = view.find("\r\n");
+        if(pos == std::string_view::npos)
+          return false;
+        std::string line(view.substr(0, pos));
+        session->request->streambuf.consume(pos + 2);
+        handler(line);
+        return true;
+      };
+      if(consume_available())
+        return;
+      if(total_used >= this->config.max_request_streambuf_size || session->request->streambuf.size() >= session->request->streambuf.max_size()) {
+        reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+        return;
+      }
+      session->connection->set_timeout(config.timeout_content);
+      asio::async_read_until(*session->connection->socket, session->request->streambuf, "\r\n", [this, session, total_used, handler = std::forward<Handler>(handler)](const error_code &ec, std::size_t) mutable {
+        session->connection->cancel_timeout();
+        auto lock = session->connection->handler_runner->continue_lock();
+        if(!lock)
+          return;
+        if(ec) {
+          if(ec == asio::error::not_found)
+            reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          else if(ec != asio::error::operation_aborted)
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        const auto view = buffered_view(session->request->streambuf);
+        const auto pos = view.find("\r\n");
+        if(pos == std::string_view::npos) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        std::string line(view.substr(0, pos));
+        session->request->streambuf.consume(pos + 2);
+        handler(line);
+      });
+    }
+
+    /// 确保 streambuf 中至少缓冲区有 need 字节（不消费）；不够就继续读。
+    template <typename Handler>
+    void ensure_buffered(const std::shared_ptr<Session> &session, std::size_t need, Handler &&handler) {
+      if(session->request->streambuf.size() >= need) {
+        handler();
+        return;
+      }
+      if(need > this->config.max_request_streambuf_size) {
+        reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+        return;
+      }
+      session->connection->set_timeout(config.timeout_content);
+      asio::async_read(*session->connection->socket, session->request->streambuf, asio::transfer_exactly(need - session->request->streambuf.size()), [this, session, need, handler = std::forward<Handler>(handler)](const error_code &ec, std::size_t) mutable {
+        session->connection->cancel_timeout();
+        auto lock = session->connection->handler_runner->continue_lock();
+        if(!lock)
+          return;
+        if(ec) {
+          if(ec != asio::error::operation_aborted)
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        if(session->request->streambuf.size() < need) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        handler();
+      });
+    }
+
     void read(const std::shared_ptr<Session> &session) {
       session->connection->set_timeout(config.timeout_request);
-      asio::async_read_until(*session->connection->socket, session->request->streambuf, "\r\n\r\n", [this, session](const error_code &ec, std::size_t bytes_transferred) {
+      asio::async_read_until(*session->connection->socket, session->request->streambuf, "\r\n\r\n", [this, session](const error_code &ec, std::size_t /*bytes_transferred*/) {
         session->connection->cancel_timeout();
         auto lock = session->connection->handler_runner->continue_lock();
         if(!lock)
           return;
         session->request->header_read_time = std::chrono::system_clock::now();
-        if((!ec || ec == asio::error::not_found) && session->request->streambuf.size() == session->request->streambuf.max_size()) {
-          auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-          response->write(StatusCode::client_error_payload_too_large);
-          response->send();
-          if(this->on_error)
-            this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+        if(ec) {
+          if(ec == asio::error::not_found)
+            reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          else if(ec != asio::error::operation_aborted)
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          else if(this->on_error)
+            this->on_error(session->request, ec);
           return;
         }
-        if(!ec) {
-          // request->streambuf.size() 不一定等于 bytes_transferred，参见 Boost 文档：
-          // "async_read_until 操作成功后，streambuf 可能包含分隔符之外的额外数据"
-          // 因此解析请求头时直接从流中逐行提取。streambuf 中剩余的
-          // 内容字节将在下面的 async_read 函数中继续读取（用于获取请求内容）。
-          std::size_t num_additional_bytes = session->request->streambuf.size() - bytes_transferred;
-
-          if(!RequestMessage::parse(session->request->content, session->request->method, session->request->path,
-                                    session->request->query_string, session->request->http_version, session->request->header)) {
-            if(this->on_error)
-              this->on_error(session->request, make_error_code::make_error_code(errc::protocol_error));
+        if(!RequestMessage::parse(session->request->content, session->request->method, session->request->path,
+                                  session->request->query_string, session->request->http_version, session->request->header)) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        // 头解析已消费完请求头（含空行），streambuf 里剩下的是本次已缓冲的 body 或流水线字节。
+        const std::size_t already = session->request->streambuf.size();
+        const bool has_length = session->request->header.find("Content-Length") != session->request->header.end();
+        bool has_encoding = false;
+        if(!HasOnlyChunkedEncoding(session->request->header, has_encoding)) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        // CL 与 TE 并存是明确的走私歧义，直接拒绝。
+        if(has_length && has_encoding) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        if(has_length) {
+          std::uint64_t content_length = 0;
+          if(!ParseContentLength(session->request->header, content_length)) {
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
             return;
           }
-
-          // 如果有内容，则继续读取
-          auto header_it = session->request->header.find("Content-Length");
-          if(header_it != session->request->header.end()) {
-            unsigned long long content_length = 0;
-            try {
-              content_length = stoull(header_it->second);
-            }
-            catch(const std::exception &) {
-              if(this->on_error)
-                this->on_error(session->request, make_error_code::make_error_code(errc::protocol_error));
-              return;
-            }
-            if(content_length > num_additional_bytes) {
-              // 先校验请求体上限再读取，避免按声明长度无限分配/等待
-              if(content_length > this->config.max_request_streambuf_size) {
-                auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-                response->write(StatusCode::client_error_payload_too_large);
-                response->send();
-                if(this->on_error)
-                  this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+          if(content_length > this->config.max_request_streambuf_size) {
+            reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+            return;
+          }
+          if(already > content_length) {
+            // 已缓冲字节多于声明的 body：多余字节来源不明（流水线或走私），拒绝并关闭。
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+            return;
+          }
+          if(already < content_length) {
+            const std::size_t need = static_cast<std::size_t>(content_length);
+            ensure_buffered(session, need, [this, session, content_length]() {
+              if(session->request->streambuf.size() != content_length) {
+                reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
                 return;
               }
-              session->connection->set_timeout(config.timeout_content);
-              asio::async_read(*session->connection->socket, session->request->streambuf, asio::transfer_exactly(content_length - num_additional_bytes), [this, session](const error_code &ec, std::size_t /*bytes_transferred*/) {
-                session->connection->cancel_timeout();
-                auto lock = session->connection->handler_runner->continue_lock();
-                if(!lock)
-                  return;
-                if(!ec) {
-                  if(session->request->streambuf.size() == session->request->streambuf.max_size()) {
-                    auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-                    response->write(StatusCode::client_error_payload_too_large);
-                    response->send();
-                    if(this->on_error)
-                      this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
-                    return;
-                  }
-                  this->find_resource(session);
-                }
-                else if(this->on_error)
-                  this->on_error(session->request, ec);
-              });
-            }
-            else
               this->find_resource(session);
-          }
-          else if((header_it = session->request->header.find("Transfer-Encoding")) != session->request->header.end() && header_it->second == "chunked") {
-            auto chunks_streambuf = std::make_shared<asio::streambuf>(this->config.max_request_streambuf_size);
-            this->read_chunked_transfer_encoded(session, chunks_streambuf);
-          }
-          else
-            this->find_resource(session);
-        }
-        else if(this->on_error)
-          this->on_error(session->request, ec);
-      });
-    }
-
-    void read_chunked_transfer_encoded(const std::shared_ptr<Session> &session, const std::shared_ptr<asio::streambuf> &chunks_streambuf) {
-      session->connection->set_timeout(config.timeout_content);
-      asio::async_read_until(*session->connection->socket, session->request->streambuf, "\r\n", [this, session, chunks_streambuf](const error_code &ec, size_t bytes_transferred) {
-        session->connection->cancel_timeout();
-        auto lock = session->connection->handler_runner->continue_lock();
-        if(!lock)
-          return;
-        if((!ec || ec == asio::error::not_found) && session->request->streambuf.size() == session->request->streambuf.max_size()) {
-          auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-          response->write(StatusCode::client_error_payload_too_large);
-          response->send();
-          if(this->on_error)
-            this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
-          return;
-        }
-        if(!ec) {
-          std::string line;
-          getline(session->request->content, line);
-          bytes_transferred -= line.size() + 1;
-          line.pop_back();
-          unsigned long length = 0;
-          try {
-            length = stoul(line, 0, 16);
-          }
-          catch(...) {
-            if(this->on_error)
-              this->on_error(session->request, make_error_code::make_error_code(errc::protocol_error));
-            return;
-          }
-          // 分块长度先于读取/分配校验，防超大 chunk 打满内存
-          if(length > this->config.max_request_streambuf_size ||
-             chunks_streambuf->size() + length > this->config.max_request_streambuf_size) {
-            auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-            response->write(StatusCode::client_error_payload_too_large);
-            response->send();
-            if(this->on_error)
-              this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
-            return;
-          }
-
-          auto num_additional_bytes = session->request->streambuf.size() - bytes_transferred;
-
-          if((2 + length) > num_additional_bytes) {
-            session->connection->set_timeout(config.timeout_content);
-            asio::async_read(*session->connection->socket, session->request->streambuf, asio::transfer_exactly(2 + length - num_additional_bytes), [this, session, chunks_streambuf, length](const error_code &ec, size_t /*bytes_transferred*/) {
-              session->connection->cancel_timeout();
-              auto lock = session->connection->handler_runner->continue_lock();
-              if(!lock)
-                return;
-              if(!ec) {
-                if(session->request->streambuf.size() == session->request->streambuf.max_size()) {
-                  auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-                  response->write(StatusCode::client_error_payload_too_large);
-                  response->send();
-                  if(this->on_error)
-                    this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
-                  return;
-                }
-                this->read_chunked_transfer_encoded_chunk(session, chunks_streambuf, length);
-              }
-              else if(this->on_error)
-                this->on_error(session->request, ec);
             });
+            return;
           }
-          else
-            this->read_chunked_transfer_encoded_chunk(session, chunks_streambuf, length);
-        }
-        else if(this->on_error)
-          this->on_error(session->request, ec);
-      });
-    }
-
-    void read_chunked_transfer_encoded_chunk(const std::shared_ptr<Session> &session, const std::shared_ptr<asio::streambuf> &chunks_streambuf, unsigned long length) {
-      std::ostream tmp_stream(chunks_streambuf.get());
-      if(length > 0) {
-        if(length > this->config.max_request_streambuf_size ||
-           chunks_streambuf->size() + length > this->config.max_request_streambuf_size) {
-          auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-          response->write(StatusCode::client_error_payload_too_large);
-          response->send();
-          if(this->on_error)
-            this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+          this->find_resource(session);
           return;
         }
-        std::unique_ptr<char[]> buffer(new char[length]);
-        session->request->content.read(buffer.get(), static_cast<std::streamsize>(length));
-        tmp_stream.write(buffer.get(), static_cast<std::streamsize>(length));
-        if(chunks_streambuf->size() == chunks_streambuf->max_size()) {
-          auto response = std::shared_ptr<Response>(new Response(session, this->config.timeout_content));
-          response->write(StatusCode::client_error_payload_too_large);
-          response->send();
-          if(this->on_error)
-            this->on_error(session->request, make_error_code::make_error_code(errc::message_size));
+        if(has_encoding) {
+          auto body = std::make_shared<std::string>();
+          auto used = std::make_shared<std::size_t>(0);
+          read_chunk_size_line(session, body, used);
           return;
         }
-      }
-
-      // 移除 "\r\n"
-      session->request->content.get();
-      session->request->content.get();
-
-      if(length > 0)
-        read_chunked_transfer_encoded(session, chunks_streambuf);
-      else {
-        if(chunks_streambuf->size() > 0) {
-          std::ostream ostream(&session->request->streambuf);
-          ostream << chunks_streambuf.get();
+        // 没有 CL/TE 的请求不带 body；已有多余字节按协议错误处理。
+        if(already != 0) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
         }
         this->find_resource(session);
-      }
+      });
+    }
+
+    /// chunked 传输：严格按 RFC 9112 读取；payload 总量与分块行/扩展均受请求上限约束。
+    void read_chunk_size_line(const std::shared_ptr<Session> &session, const std::shared_ptr<std::string> &body, const std::shared_ptr<std::size_t> &used) {
+      read_crlf_line(session, *used, [this, session, body, used](std::string line) {
+        std::uint64_t chunk_size = 0;
+        if(!ParseChunkSizeLine(line, chunk_size)) {
+          reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+          return;
+        }
+        *used += line.size() + 2;
+        if(*used > this->config.max_request_streambuf_size || chunk_size > static_cast<std::uint64_t>(this->config.max_request_streambuf_size) ||
+           chunk_size > static_cast<std::uint64_t>(this->config.max_request_streambuf_size - *used)) {
+          reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          return;
+        }
+        if(chunk_size == 0) {
+          read_chunk_trailer_lines(session, body, used);
+          return;
+        }
+        const std::size_t payload = static_cast<std::size_t>(chunk_size);
+        const std::size_t need = payload + 2; // 数据 + CRLF
+        if(*used + need > this->config.max_request_streambuf_size) {
+          reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          return;
+        }
+        ensure_buffered(session, need, [this, session, body, used, payload, need]() {
+          const auto view = buffered_view(session->request->streambuf);
+          if(view.size() < need || view.substr(payload, 2) != "\r\n") {
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+            return;
+          }
+          body->append(view.data(), payload);
+          session->request->streambuf.consume(need);
+          *used += need;
+          read_chunk_size_line(session, body, used);
+        });
+      });
+    }
+
+    void read_chunk_trailer_lines(const std::shared_ptr<Session> &session, const std::shared_ptr<std::string> &body, const std::shared_ptr<std::size_t> &used) {
+      read_crlf_line(session, *used, [this, session, body, used](std::string line) {
+        *used += line.size() + 2;
+        if(*used > this->config.max_request_streambuf_size) {
+          reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          return;
+        }
+        if(!line.empty()) {
+          // Trailer 字段：仅接受 "token: value" 形式，值不参与业务；继续读取直到空行。
+          const auto colon = line.find(':');
+          if(colon == std::string::npos || colon == 0) {
+            reject(session, StatusCode::client_error_bad_request, errc::protocol_error);
+            return;
+          }
+          read_chunk_trailer_lines(session, body, used);
+          return;
+        }
+        // 结束空行：把解码后的 body 交还给 request streambuf，供 handler 以标准流读取。
+        if(body->size() > this->config.max_request_streambuf_size) {
+          reject(session, StatusCode::client_error_payload_too_large, errc::message_size);
+          return;
+        }
+        if(!body->empty()) {
+          std::ostream body_stream(&session->request->streambuf);
+          body_stream.write(body->data(), static_cast<std::streamsize>(body->size()));
+        }
+        this->find_resource(session);
+      });
     }
 
     void find_resource(const std::shared_ptr<Session> &session) {

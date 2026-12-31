@@ -103,14 +103,17 @@ void NetworkManager::UnListen(uint32_t type, std::string signal, int level)
         std::lock_guard<std::mutex> lock(listen_mutex_);
         listen_function_maps_[slot].erase(key);
     }
-    // 冻结后热重载：写时复制发布新快照（删除当前 Worker 槽位的监听项）
-    if (auto* old = frozen_listen_tables_.load(std::memory_order_acquire))
+    // 冻结后热重载：写时复制发布新快照（旧快照由仍持有它的读者释放）。
+    auto frozen = frozen_listen_tables_.load(std::memory_order_acquire);
+    if (frozen)
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_listen_tables_.load(std::memory_order_acquire);
-        auto* snap = new FrozenListenTables(*old);
+        frozen = frozen_listen_tables_.load(std::memory_order_acquire);
+        if (!frozen)
+            return;
+        auto snap = std::make_shared<FrozenListenTables>(*frozen);
         snap->by_worker[slot].erase(key);
-        frozen_listen_tables_.store(snap, std::memory_order_release);
+        frozen_listen_tables_.store(std::move(snap), std::memory_order_release);
     }
 }
 
@@ -145,17 +148,20 @@ void NetworkManager::ListenOption(uint32_t type, net_listen_fun f, std::string p
     uint64_t     key  = type;
     const size_t slot = CurrentWorkerSlot();
     // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新的只读快照
-    if (auto* old = frozen_listen_tables_.load(std::memory_order_acquire))
+    auto frozen = frozen_listen_tables_.load(std::memory_order_acquire);
+    if (frozen)
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_listen_tables_.load(std::memory_order_acquire);
-        auto* snap = new FrozenListenTables(*old);
-        snap->by_worker[slot][key] = f;
-        frozen_listen_tables_.store(snap, std::memory_order_release);
+        frozen = frozen_listen_tables_.load(std::memory_order_acquire);
+        auto snap = std::make_shared<FrozenListenTables>();
+        if (frozen)
+            *snap = *frozen;
+        snap->by_worker[slot][key] = std::move(f);
+        frozen_listen_tables_.store(std::move(snap), std::memory_order_release);
         return;
     }
     std::lock_guard<std::mutex> lock(listen_mutex_);
-    listen_function_maps_[slot][key] = f;
+    listen_function_maps_[slot][key] = std::move(f);
 }
 
 void NetworkManager::CallImpl(RpcCallPtr call, std::string method, uint64_t id, sol::variadic_args& args)
@@ -224,37 +230,43 @@ void NetworkManager::CallImpl(gb::Meta& meta, RpcCallPtr call, const ReadBufferP
 
 void NetworkManager::RegisterOption(std::string method, rpc_listen_fun fn)
 {
-	uint64_t key = gb::md5::MD5Hash64(method.c_str());
+    uint64_t key = gb::md5::MD5Hash64(method.c_str());
     const size_t slot = CurrentWorkerSlot();
     // 已冻结（运行期 Lua 热重载重新注册处理器）：写时复制发布新快照并覆盖旧处理器
-    if (auto* old = frozen_rpc_tables_.load(std::memory_order_acquire))
+    auto frozen = frozen_rpc_tables_.load(std::memory_order_acquire);
+    if (frozen)
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_rpc_tables_.load(std::memory_order_acquire);
-        auto* snap = new FrozenRpcTables(*old);
-        snap->by_worker[slot][key] = fn;
-        frozen_rpc_tables_.store(snap, std::memory_order_release);
+        frozen = frozen_rpc_tables_.load(std::memory_order_acquire);
+        auto snap = std::make_shared<FrozenRpcTables>();
+        if (frozen)
+            *snap = *frozen;
+        snap->by_worker[slot][key] = std::move(fn);
+        frozen_rpc_tables_.store(std::move(snap), std::memory_order_release);
         return;
     }
     std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
-    rpc_interface_maps_[slot][key] = fn;
+    rpc_interface_maps_[slot][key] = std::move(fn);
 }
 
 void NetworkManager::UnRegister(std::string method)
 {
-	uint64_t key = gb::md5::MD5Hash64(method.c_str());
+    uint64_t key = gb::md5::MD5Hash64(method.c_str());
     const size_t slot = CurrentWorkerSlot();
     {
         std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
         rpc_interface_maps_[slot].erase(key);
     }
-    if (auto* old = frozen_rpc_tables_.load(std::memory_order_acquire))
+    auto frozen = frozen_rpc_tables_.load(std::memory_order_acquire);
+    if (frozen)
     {
         std::lock_guard<std::mutex> flock(frozen_mutex_);
-        old = frozen_rpc_tables_.load(std::memory_order_acquire);
-        auto* snap = new FrozenRpcTables(*old);
+        frozen = frozen_rpc_tables_.load(std::memory_order_acquire);
+        if (!frozen)
+            return;
+        auto snap = std::make_shared<FrozenRpcTables>(*frozen);
         snap->by_worker[slot].erase(key);
-        frozen_rpc_tables_.store(snap, std::memory_order_release);
+        frozen_rpc_tables_.store(std::move(snap), std::memory_order_release);
     }
 }
 
@@ -265,8 +277,8 @@ net_listen_fun NetworkManager::FindListenFunction(uint32_t type)
 
 net_listen_fun NetworkManager::FindListenFunction(size_t worker_index, uint32_t type)
 {
-    // 快速路径：从冻结的只读映射读取——无锁
-    if (auto* frozen = frozen_listen_tables_.load(std::memory_order_acquire))
+    // 快速路径：load 出的 shared_ptr 在本次查找期间保活快照，发布新快照/清表并发安全。
+    if (auto frozen = frozen_listen_tables_.load(std::memory_order_acquire))
         return LookupListen(frozen->by_worker, worker_index, type);
     // 回退：冻结前走锁
     std::lock_guard<std::mutex> lock(listen_mutex_);
@@ -280,10 +292,8 @@ rpc_listen_fun NetworkManager::FindRpcFunction(uint64_t method)
 
 rpc_listen_fun NetworkManager::FindRpcFunction(size_t worker_index, uint64_t method)
 {
-    // 快速路径：从冻结的只读映射读取——无锁
-    if (auto* frozen = frozen_rpc_tables_.load(std::memory_order_acquire))
+    if (auto frozen = frozen_rpc_tables_.load(std::memory_order_acquire))
         return LookupRpc(frozen->by_worker, worker_index, method);
-    // 回退：冻结前走锁
     std::lock_guard<std::mutex> lock(rpc_interface_mutex_);
     return LookupRpc(rpc_interface_maps_, worker_index, method);
 }
@@ -294,17 +304,15 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
     {
         case MsgMode::Msg:
         {
-            // 统一路由入口：根据 ServerApp::SetRouterPolicy 设定的策略自动走对应路径
-            //   Stateful：按 user_unique_id 精确绑定
-            //   Stateless：纯 hash 路由
-            // 先解析目标 Worker 下标，再取该 Worker 自己的处理器（未注册回退主线程槽位）
-            const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
-            if (target_worker == Router::kInvalidWorkerIndex)
+            // 统一路由入口：一次解析同时得到目标 Worker 下标与执行器（同一套策略/同一时刻
+            // 的实体绑定快照），避免分别调用导致处理器取自 A 槽位、消息投递给 B Worker。
+            size_t         target_worker = Router::kInvalidWorkerIndex;
+            WorkerExecutor executor;
+            if (!router_.ResolveTarget(meta.type, meta.user_unique_id, target_worker, executor) || !executor.HasWorker())
             {
                 gb::metrics::Metrics::Instance().Messages().OnDropped("no_worker");
                 return;
             }
-            auto           executor    = router_.GetExecutor(meta.type, meta.user_unique_id);
             net_listen_fun listen_func = FindListenFunction(target_worker, meta.type);
             if (!listen_func)
             {
@@ -323,14 +331,14 @@ void NetworkManager::Dispatch(const SessionPtr& session, const ReadBufferPtr& bu
         }
         case MsgMode::Request:
         {
-            const size_t target_worker = router_.ResolveWorkerIndex(meta.type, meta.user_unique_id);
-            if (target_worker == Router::kInvalidWorkerIndex)
+            size_t         target_worker = Router::kInvalidWorkerIndex;
+            WorkerExecutor executor;
+            if (!router_.ResolveTarget(meta.type, meta.user_unique_id, target_worker, executor) || !executor.HasWorker())
             {
                 gb::metrics::Metrics::Instance().Messages().OnDropped("no_worker");
                 return;
             }
-            auto           executor  = router_.GetExecutor(meta.type, meta.user_unique_id);
-            rpc_listen_fun rpc_func  = FindRpcFunction(target_worker, meta.method);
+            rpc_listen_fun rpc_func = FindRpcFunction(target_worker, meta.method);
             if (!rpc_func)
             {
                 gb::metrics::Metrics::Instance().Messages().OnDropped("no_rpc_handler");
@@ -390,6 +398,12 @@ void NetworkManager::SubmitOrBackpressure(const SessionPtr& session, RetryFn att
         return;
     if (!session)
         return;
+    // 已关闭会话没有恢复机会：不入表，避免连同一整串重试闭包/读缓冲永久滞留（DES-08）。
+    if (session->is_closed())
+    {
+        gb::metrics::Metrics::Instance().Messages().OnDropped("backpressure_closed_session");
+        return;
+    }
 
     // 投递失败：暂停来源连接接收，并把本次消息挂在会话的滞留队列头部之后
     // 同一会话后续到达的消息（同一次读回调中拆出的多条）也按序追加
@@ -408,7 +422,7 @@ void NetworkManager::SubmitOrBackpressure(const SessionPtr& session, RetryFn att
 
 void NetworkManager::PauseSession(const SessionPtr& session)
 {
-    if (!session)
+    if (!session || session->is_closed())
         return;
     // 暂停接收：读配额归零，TCP 层背压传导回客户端（客户端感知延迟后主动降速）
     session->PauseReceive();
@@ -433,21 +447,32 @@ void NetworkManager::ResumeBackpressuredSessions()
     }
 
     size_t resumed = 0;
+    size_t dropped_closed = 0;
     for (auto it = paused_sessions_.begin(); it != paused_sessions_.end();)
     {
-        auto&    session = it->first;
-        auto&    pending = it->second;
-        size_t   idx     = 0;
+        auto session = it->first;
+        // 会话已关闭（客户端超时/断开）：丢弃滞留项，释放闭包持有的会话/读缓冲引用。
+        if (!session || session->is_closed())
+        {
+            it = paused_sessions_.erase(it);
+            ++dropped_closed;
+            continue;
+        }
+        auto&  pending = it->second;
+        size_t idx     = 0;
         // 按原顺序逐条重投：任一失败即停止本轮，剩余消息下一轮继续
         while (idx < pending.size() && pending[idx]())
             ++idx;
 
         if (idx == pending.size())
         {
-            auto session_copy = session;
             it = paused_sessions_.erase(it);
-            session_copy->ResumeReceive();
-            ++resumed;
+            // 重投期间会话可能刚被关闭：不再恢复读链。
+            if (!session->is_closed())
+            {
+                session->ResumeReceive();
+                ++resumed;
+            }
         }
         else
         {
@@ -456,16 +481,17 @@ void NetworkManager::ResumeBackpressuredSessions()
         }
     }
     gb::metrics::Metrics::Instance().Backpressure().SetPausedSessions(paused_sessions_.size());
-    if (resumed > 0)
-        gb::log::Info(std::source_location::current(), "Backpressure released: {} session(s) resumed, {} still pending", resumed, paused_sessions_.size());
+    if (resumed > 0 || dropped_closed > 0)
+        gb::log::Info(std::source_location::current(), "Backpressure released: {} session(s) resumed, {} closed session(s) dropped, {} still pending",
+                      resumed, dropped_closed, paused_sessions_.size());
 }
 
 void NetworkManager::Freeze()
 {
-    // 为每个 Worker 槽位创建只读快照（此后读取走原子指针无锁路径）。
-    // 旧快照有意不释放（并发读端可能仍在引用）；Freeze 后热重载通过写时复制发布新快照。
-    auto* listen_snapshot = new FrozenListenTables();
-    auto* rpc_snapshot    = new FrozenRpcTables();
+    // 为每个 Worker 槽位创建只读快照（此后读取走原子 shared_ptr 无锁路径）。
+    // 旧快照由仍持有它的读者在本次查找结束后释放，不再泄漏、也不再裸 delete。
+    auto listen_snapshot = std::make_shared<FrozenListenTables>();
+    auto rpc_snapshot    = std::make_shared<FrozenRpcTables>();
     size_t listeners = 0, rpc_methods = 0;
     {
         std::lock_guard<std::mutex> lock(listen_mutex_);
@@ -485,8 +511,8 @@ void NetworkManager::Freeze()
             m.clear();
         }
     }
-    frozen_listen_tables_.store(listen_snapshot, std::memory_order_release);
-    frozen_rpc_tables_.store(rpc_snapshot, std::memory_order_release);
+    frozen_listen_tables_.store(std::move(listen_snapshot), std::memory_order_release);
+    frozen_rpc_tables_.store(std::move(rpc_snapshot), std::memory_order_release);
     router_.Freeze();
     gb::log::Info(std::source_location::current(), "NetworkManager frozen: {} listeners, {} RPC methods (per-worker tables)",
              listeners, rpc_methods);
@@ -504,18 +530,14 @@ void NetworkManager::ClearLuaRegistrations()
         for (auto& m : rpc_interface_maps_)
             m.clear();
     }
-    // 冻结快照持有 Freeze 之前登记的全部 Lua 函数；必须在 Lua state 仍存活时释放，
-    // 之后本函数与析构函数看到的都是 nullptr（delete nullptr 安全）。
+    // 发布空快照：读端已取出的 shared_ptr 仍安全持有旧表直到本次查找结束，
+    // 之后的读端看到 nullptr 走回退路径；不再对并发读端正在使用的快照裸 delete（BUG-07）。
     std::lock_guard<std::mutex> flock(frozen_mutex_);
-    delete frozen_listen_tables_.exchange(nullptr, std::memory_order_acq_rel);
-    delete frozen_rpc_tables_.exchange(nullptr, std::memory_order_acq_rel);
+    frozen_listen_tables_.store(nullptr, std::memory_order_release);
+    frozen_rpc_tables_.store(nullptr, std::memory_order_release);
 }
 
-NetworkManager::~NetworkManager()
-{
-    delete frozen_listen_tables_.load();
-    delete frozen_rpc_tables_.load();
-}
+NetworkManager::~NetworkManager() = default;
 
 void NetworkManager::OnReceiveCall(const SessionPtr& session, const ReadBufferPtr& buffer, int meta_size, int64_t data_size)
 {
@@ -570,17 +592,11 @@ net_listen_fun NetFunctionaTraits<sol::function, sol::function>::make(sol::funct
                 lua_settop(lstate, top);
                 return;
             }
-            if (meta.compress_type == CompressType::CompressTypeNone)
-            {
-                if (msg->ParsePartialFromZeroCopyStream(buffer.get()))
-                    func(session, lua_messgae);
-            }
+            // 与 C++ MakeNetHandler 同一套解码规则：压缩帧先完整解压校验，失败拒绝调用 Lua handler。
+            if (detail::ParseProtoPayload(*msg, buffer, meta, data_size))
+                func(session, lua_messgae);
             else
-            {
-                std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                if (is && msg->ParsePartialFromZeroCopyStream(is.get()))
-                    func(session, lua_messgae);
-            }
+                detail::RejectDecode(meta, "LuaNetHandler", "protobuf");
             lua_settop(lstate, top);
         };
     }

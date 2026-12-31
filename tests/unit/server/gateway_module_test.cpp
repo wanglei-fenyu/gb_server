@@ -66,6 +66,7 @@
 import gb.contracts;
 import gb.middleware.etcd;
 import gb.net.base;
+import gb.net.io;
 import gb.server.gateway.core;
 import gb.test.common;
 
@@ -581,4 +582,76 @@ TEST_CASE("gateway etcd 组键事件驱动 game 链路同步", "[unit][gateway]"
     CHECK(c.changed[0].addr == "10.0.0.1:11210");
     REQUIRE(c.removed.size() == 1);
     CHECK(c.removed[0].instance == 2);
+}
+
+namespace
+{
+/// 构造一个“已消费 Meta、读游标位于 body 起点”的 ReadBuffer，并回读 Meta 做前置断言。
+gb::ReadBufferPtr MakeRelayBuffer(const std::string& body, gb::Meta& meta_out)
+{
+    gb::Meta in{};
+    in.mode           = gb::MsgMode::Msg;
+    in.user_unique_id = 42;
+    in.type           = 40002;
+    in.sequence       = 7;
+    gb::WriteBuffer wb;
+    wb.Append(reinterpret_cast<const char*>(&in), sizeof(in));
+    if (!body.empty())
+        wb.Append(body.data(), static_cast<int>(body.size()));
+    gb::ReadBufferPtr rb(new gb::ReadBuffer());
+    wb.SwapOut(rb.get());
+    REQUIRE(gb::ReadMeta(rb.get(), meta_out, sizeof(gb::Meta)));
+    REQUIRE(meta_out.user_unique_id == 42);
+    REQUIRE(meta_out.sequence == 7);
+    return rb;
+}
+} // namespace
+
+TEST_CASE("gateway CopyRelayPayload 按 Meta 后游标读取原始 body", "[unit][gateway]")
+{
+    // 含内嵌 NUL、非 UTF-8 字节，验证按字节搬运而不是字符串截断。
+    const std::string body("raw\0\xff\x01" "payload", 13);
+    gb::Meta meta{};
+    auto rb = MakeRelayBuffer(body, meta);
+    std::string out = "stale";
+    REQUIRE(CopyRelayPayload(rb, static_cast<int64_t>(body.size()), out));
+    REQUIRE(out.size() == body.size());
+    REQUIRE(out == body);
+
+    // 游标已到尾部：再读必须失败且不交付旧内容/半截内容。
+    REQUIRE_FALSE(CopyRelayPayload(rb, static_cast<int64_t>(body.size()), out));
+    REQUIRE(out.empty());
+
+    // 空 body 是合法帧。
+    auto empty = MakeRelayBuffer("", meta);
+    REQUIRE(CopyRelayPayload(empty, 0, out));
+    REQUIRE(out.empty());
+}
+
+TEST_CASE("gateway CopyRelayPayload 拒绝长度不符、超限与空缓冲区", "[unit][gateway]")
+{
+    const std::string body("0123456789");
+    gb::Meta meta{};
+
+    // 声明长度大于实际剩余 → 拒绝并清空输出。
+    auto shorter = MakeRelayBuffer(body, meta);
+    std::string out = "stale";
+    REQUIRE_FALSE(CopyRelayPayload(shorter, static_cast<int64_t>(body.size()) + 1, out));
+    REQUIRE(out.empty());
+
+    // 声明长度小于实际剩余 → 同样拒绝，不允许只转发前缀。
+    auto longer = MakeRelayBuffer(body, meta);
+    out = "stale";
+    REQUIRE_FALSE(CopyRelayPayload(longer, static_cast<int64_t>(body.size()) - 1, out));
+    REQUIRE(out.empty());
+
+    // 负数长度、超过单帧上限、空缓冲区指针。
+    auto valid = MakeRelayBuffer(body, meta);
+    out = "stale";
+    REQUIRE_FALSE(CopyRelayPayload(valid, -1, out));
+    REQUIRE(out.empty());
+    REQUIRE_FALSE(CopyRelayPayload(valid, 16 * 1024 * 1024 + 1, out));
+    REQUIRE(out.empty());
+    REQUIRE_FALSE(CopyRelayPayload(nullptr, 0, out));
+    REQUIRE(out.empty());
 }

@@ -56,6 +56,37 @@ namespace gb
 namespace
 {
 std::atomic<LuaBindingsRegistrar> g_lua_bindings_registrar{nullptr};
+
+void ReportWorkerTaskError(const char* where, const std::exception* error = nullptr) noexcept
+{
+    try
+    {
+        if (error)
+            gb::log::Error(std::source_location::current(), "worker task exception in {}: {}", where, error->what());
+        else
+            gb::log::Error(std::source_location::current(), "worker task unknown exception in {}", where);
+    }
+    catch (...) {} // 日志故障不得将正常的关闭流程改道为 std::terminate。
+}
+
+template<typename Task>
+bool RunWorkerTask(Task& task, const char* where) noexcept
+{
+    try
+    {
+        task();
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        ReportWorkerTaskError(where, &e);
+    }
+    catch (...)
+    {
+        ReportWorkerTaskError(where);
+    }
+    return false;
+}
 } // namespace
 
 void SetLuaBindingsRegistrar(LuaBindingsRegistrar fn)
@@ -120,7 +151,7 @@ void Worker::Run()
             if (!events_.try_dequeue(func))
                 break;
             if (func)
-                func();
+                RunWorkerTask(func, "shutdown drain");
             continue;
         }
 
@@ -156,6 +187,8 @@ void Worker::Run()
 
 void Worker::ProcessFrame(float elapsed)
 {
+    if (shutting_down_.load())
+        return;
     const auto frame_begin = std::chrono::steady_clock::now();
     OnUpdate(elapsed);
 
@@ -214,13 +247,13 @@ void Worker::EnterShutdownMode()
 
 bool Worker::CleanupInWorkerThread(int timeout_ms)
 {
-    if (worker_type_ == WorkerType::MAIN)
+    if (worker_type_ == WorkerType::MAIN || !runing_.load())
     {
         OnCleanup();
         return true;
     }
 
-    if (!runing_.load())
+    if (cleanup_done_.load())
     {
         return true;
     }
@@ -228,8 +261,12 @@ bool Worker::CleanupInWorkerThread(int timeout_ms)
     auto done = std::make_shared<std::promise<void>>();
     auto future = done->get_future();
     if (!EnqueueTask([self = shared_from_this(), done]() {
+            struct Complete
+            {
+                std::shared_ptr<std::promise<void>> promise;
+                ~Complete() { promise->set_value(); } // 即使 OnCleanup 抛异常也解除等待。
+            } complete{std::move(done)};
             self->OnCleanup();
-            done->set_value();
         }, true))
     {
         return false;
@@ -259,7 +296,7 @@ int Worker::OnUpdate(float elapsed)
     while (events_.try_dequeue(func))
     {
         if (func)
-            func();
+            RunWorkerTask(func, "OnUpdate");
         if (metrics_)
             metrics_->OnTaskExecuted();
     }
@@ -271,7 +308,7 @@ int Worker::OnUpdate(float elapsed)
     {
         overloaded_.store(false, std::memory_order_release);
         if (recovered_callback_)
-            recovered_callback_();
+            RunWorkerTask(recovered_callback_, "recovery");
     }
 
     if (worker_logic_)
@@ -294,9 +331,29 @@ int Worker::OnCleanup()
     // 保证只清理一次（普通 worker 由 Run 退出时调用，主 worker 由 App 关闭阶段调用）
     if (cleanup_done_.exchange(true))
         return 0;
+    shutting_down_.store(true);
+    if (timer_manager_)
+        timer_manager_->EnterShutdownMode();
     if (worker_logic_)
-		worker_logic_->OnCleanup();
+    {
+        try
+        {
+            worker_logic_->OnCleanup();
+        }
+        catch (...)
+        {
+            ReportWorkerTaskError("OnCleanup");
+        }
+    }
+    pending_rpcs_.clear();
     Stop();
+    // 关闭时丢弃尚未执行的任务：真正排空队列以释放回调捕获的脚本/会话资源；
+    // 不执行这些任务（阶段 2/3 在此之前已完成必要排干）。
+    {
+        std::function<void()> discarded;
+        while (events_.try_dequeue(discarded))
+            discarded = nullptr;
+    }
 	return 0;
 }
 
@@ -324,8 +381,12 @@ bool Worker::InvokeSync(std::function<void()> fn)
     auto done = std::make_shared<std::promise<void>>();
     auto fut  = done->get_future();
     if (!Post([fn = std::move(fn), done]() mutable {
+            struct Complete
+            {
+                std::shared_ptr<std::promise<void>> promise;
+                ~Complete() { promise->set_value(); }
+            } complete{std::move(done)};
             fn();
-            done->set_value();
         }))
     {
         return false;
@@ -586,6 +647,8 @@ bool Worker::EnqueueTask(std::function<void(void)>&& handler, bool force)
         return false;
 
     if (!runing_.load())
+        return false;
+    if (!force && shutting_down_.load())
         return false;
 
     // 背压 L4（硬上限兜底）：队列超过绝对上限，拒绝入队防止内存爆炸

@@ -17,6 +17,7 @@ module;
 #include <atomic>
 #include <chrono>
 #include <string>
+#include <climits>
 #include <unordered_map>
 
 export module gb.runtime.network : rpc;
@@ -25,6 +26,7 @@ import gb.base.define;
 import gb.base.handoff;
 import gb.base.log;
 import gb.base.misc;
+import gb.base.metrics;
 import gb.base.msgpack;
 import gb.net.base;
 import gb.net.io;
@@ -36,6 +38,39 @@ import :util;
 export {
 namespace gb
 {
+
+namespace detail
+{
+    /// 解码失败统一入口：记录丢弃指标与原因，绝不把默认构造/半截数据交给业务 handler。
+    inline void RejectDecode(const Meta& meta, const char* where, const char* what)
+    {
+        gb::metrics::Metrics::Instance().Messages().OnDropped("decode_failed");
+        gb::log::Warn(std::source_location::current(), "{}: {} decode failed, message rejected (type={} uid={} compress={})",
+                      where, what, meta.type, meta.user_unique_id, static_cast<int>(meta.compress_type));
+    }
+
+    /// 解析 protobuf 消息体：
+    ///   - 未压缩：直接从当前读游标零拷贝解析（保持原有热路径）；
+    ///   - 压缩：先按帧声明长度完整解压并校验完整性/上限/尾随数据，再解析；任何错误返回 false。
+    template <typename Msg>
+    bool ParseProtoPayload(Msg& msg, const ReadBufferPtr& buffer, const Meta& meta, int64_t data_size)
+    {
+        if (meta.compress_type == CompressType::CompressTypeNone)
+            return msg.ParsePartialFromZeroCopyStream(buffer.get());
+        if (!IsSupportedCompressType(static_cast<int8_t>(meta.compress_type)))
+            return false;
+        std::string raw;
+        if (!ReadPayloadBytes(buffer, data_size, raw))
+            return false;
+        std::string decoded;
+        if (DecodeCompressedPayload(static_cast<CompressType>(meta.compress_type), raw.data(), raw.size(),
+                                    kMaxDecompressedBytes, decoded) != CompressionError::None)
+            return false;
+        if (decoded.size() > static_cast<size_t>(INT_MAX))
+            return false;
+        return msg.ParsePartialFromArray(decoded.data(), static_cast<int>(decoded.size()));
+    }
+} // namespace detail
 
 
 class RpcReply : public std::enable_shared_from_this<RpcReply>
@@ -137,17 +172,10 @@ net_listen_fun MakeNetHandler(F fn)
             else if constexpr (std::is_base_of_v<google::protobuf::Message, P0>)
             {
                 P0 p0;
-                if (meta.compress_type == CompressType::CompressTypeNone)
-                {
-                    if (p0.ParsePartialFromZeroCopyStream(buffer.get()))
-                        fn(p0);
-                }
+                if (detail::ParseProtoPayload(p0, buffer, meta, data_size))
+                    fn(p0);
                 else
-                {
-                    std::shared_ptr<AbstractCompressedInputStream> is(gb::get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (is && p0.ParsePartialFromZeroCopyStream(is.get()))
-                        fn(p0);
-                }
+                    detail::RejectDecode(meta, "NetHandler", "protobuf");
             }
         }
         else if constexpr (N == 2)
@@ -157,32 +185,18 @@ net_listen_fun MakeNetHandler(F fn)
             if constexpr (std::is_same_v<P0, std::shared_ptr<Session>> && std::is_base_of_v<google::protobuf::Message, P1>)
             {
                 P1 p1;
-                if (meta.compress_type == CompressType::CompressTypeNone)
-                {
-                    if (p1.ParsePartialFromZeroCopyStream(buffer.get()))
-                        fn(session, std::move(p1));
-                }
+                if (detail::ParseProtoPayload(p1, buffer, meta, data_size))
+                    fn(session, std::move(p1));
                 else
-                {
-                    std::shared_ptr<AbstractCompressedInputStream> is(gb::get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (is && p1.ParsePartialFromZeroCopyStream(is.get()))
-                        fn(session, std::move(p1));
-                }
+                    detail::RejectDecode(meta, "NetHandler", "protobuf");
             }
             else if constexpr (std::is_base_of_v<google::protobuf::Message, P0> && std::is_base_of_v<google::protobuf::Message, P1>)
             {
                 P0 p0;
-                if (meta.compress_type == CompressType::CompressTypeNone)
-                {
-                    if (p0.ParsePartialFromZeroCopyStream(buffer.get()))
-                        fn(meta, std::move(p0));
-                }
+                if (detail::ParseProtoPayload(p0, buffer, meta, data_size))
+                    fn(meta, std::move(p0));
                 else
-                {
-                    std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (is && p0.ParsePartialFromZeroCopyStream(is.get()))
-                        fn(meta, std::move(p0));
-                }
+                    detail::RejectDecode(meta, "NetHandler", "protobuf");
             }
         }
         else if constexpr (N == 3)
@@ -196,17 +210,10 @@ net_listen_fun MakeNetHandler(F fn)
                           std::is_base_of_v<google::protobuf::Message, P2>)
             {
                 P2 p2;
-                if (meta.compress_type == CompressType::CompressTypeNone)
-                {
-                    if (p2.ParsePartialFromZeroCopyStream(buffer.get()))
-                        fn(meta, session, std::move(p2));
-                }
+                if (detail::ParseProtoPayload(p2, buffer, meta, data_size))
+                    fn(meta, session, std::move(p2));
                 else
-                {
-                    std::shared_ptr<AbstractCompressedInputStream> is(get_compressed_input_stream(buffer.get(), meta.compress_type));
-                    if (is && p2.ParsePartialFromZeroCopyStream(is.get()))
-                        fn(meta, session, std::move(p2));
-                }
+                    detail::RejectDecode(meta, "NetHandler", "protobuf");
             }
         }
     };
@@ -276,17 +283,35 @@ typedef std::function<void(const SessionPtr& session, const ReadBufferPtr& buffe
 namespace detail
 {
 	template <typename Tuple, std::size_t... Is>
-	auto msgpack_unpack_tuple_impl(const uint8_t* data, std::size_t size, std::index_sequence<Is...>)
+	auto msgpack_unpack_tuple_impl(const uint8_t* data, std::size_t size, std::error_code& ec, std::index_sequence<Is...>)
 	{
-		return gb::msgpack::unpack<std::tuple_element_t<Is, Tuple>...>(data, size);
+		return gb::msgpack::unpack<std::tuple_element_t<Is, Tuple>...>(data, size, ec);
 	}
 } // namespace detail
 
 template <typename Tuple>
-auto msgpack_unpack_tuple(const uint8_t* data, std::size_t size)
+auto msgpack_unpack_tuple(const uint8_t* data, std::size_t size, std::error_code& ec)
 {
 	return detail::msgpack_unpack_tuple_impl<Tuple>(
-		data, size, std::make_index_sequence<std::tuple_size_v<Tuple>>{});
+		data, size, ec, std::make_index_sequence<std::tuple_size_v<Tuple>>{});
+}
+
+// 跳过前 Offset 个元素（例如 RpcReply），只解包剩余参数；用显式 tuple_element 展开，
+// 不依赖 tuple_tail_t 别名在 MSVC 模块接口中的两阶段求值行为。
+namespace detail
+{
+	template <typename Tuple, std::size_t Offset, std::size_t... Is>
+	auto msgpack_unpack_tail_impl(const uint8_t* data, std::size_t size, std::error_code& ec, std::index_sequence<Is...>)
+	{
+		return gb::msgpack::unpack<std::tuple_element_t<Offset + Is, Tuple>...>(data, size, ec);
+	}
+} // namespace detail
+
+template <typename Tuple, std::size_t Offset>
+auto msgpack_unpack_tail(const uint8_t* data, std::size_t size, std::error_code& ec)
+{
+	return detail::msgpack_unpack_tail_impl<Tuple, Offset>(
+		data, size, ec, std::make_index_sequence<std::tuple_size_v<Tuple> - Offset>{});
 }
 
 
@@ -298,69 +323,104 @@ auto msgpack_unpack_tuple(const uint8_t* data, std::size_t size)
 //   — google::protobuf::Message 派生类（从零拷贝流解析）
 //   — 任何 msgpack 可序列化类型（通过 gb::msgpack::unpack 解包）
 // ---------------------------------------------------------------------------
+namespace detail
+{
+// 独立函数模板承载 if constexpr 分派：MSVC 在模块接口的泛型 lambda 内会错误实例化
+// 未选中的 else 分支（曾导致 f(RpcReply, T) 处理器的 msgpack 元组解包编译失败）。
+template <typename ArgsTuple, typename F>
+void InvokeRpcHandler(F& f, const SessionPtr& session, const ReadBufferPtr& buffer, gb::Meta& meta, int meta_size, int64_t data_size)
+{
+	if constexpr (std::tuple_size_v<ArgsTuple> == 0)
+	{
+		f();
+	}
+	else
+	{
+		using P0 = tuple_elem_or_void_t<ArgsTuple, 0>;
+
+		if constexpr (std::is_same_v<P0, RpcReply>)
+		{
+			if constexpr (std::tuple_size_v<ArgsTuple> == 1)
+			{
+				// 仅 f(RpcReply)
+				f(RpcReply(std::move(meta), session));
+			}
+			else if constexpr (std::tuple_size_v<ArgsTuple> == 2 && std::is_base_of_v<google::protobuf::Message, tuple_elem_or_void_t<ArgsTuple, 1>>)
+			{
+				// f(RpcReply, ProtoMsg) — 从流中解析第二个参数
+				using P1 = tuple_elem_or_void_t<ArgsTuple, 1>;
+				P1 p1;
+				if (detail::ParseProtoPayload(p1, buffer, meta, data_size))
+					f(RpcReply(std::move(meta), session), std::move(p1));
+				else
+					detail::RejectDecode(meta, "RpcHandler", "protobuf");
+			}
+			else
+			{
+				// f(RpcReply, T1, T2, ...) — msgpack解包剩余参数
+				std::string s;
+				if (!GetMsgData(meta, buffer, meta_size, data_size, s))
+				{
+					detail::RejectDecode(meta, "RpcHandler", "msgpack payload");
+					return;
+				}
+				std::error_code ec;
+				auto result = msgpack_unpack_tail<ArgsTuple, 1>(reinterpret_cast<const uint8_t*>(s.data()), s.size(), ec);
+				if (ec)
+				{
+					detail::RejectDecode(meta, "RpcHandler", "msgpack arguments");
+					return;
+				}
+				std::apply(
+					[&](auto&&... args) {
+						f(RpcReply(std::move(meta), session), std::forward<decltype(args)>(args)...);
+					},
+					std::move(result));
+			}
+		}
+		else if constexpr (std::tuple_size_v<ArgsTuple> == 1 && std::is_base_of_v<google::protobuf::Message, P0>)
+		{
+			// f(ProtoMsg) — 单个protobuf参数
+			P0 p0;
+			if (detail::ParseProtoPayload(p0, buffer, meta, data_size))
+				f(std::move(p0));
+			else
+				detail::RejectDecode(meta, "RpcHandler", "protobuf");
+		}
+		else
+		{
+			// f(T0, T1, ...) — msgpack解包所有参数
+			std::string s;
+			if (!GetMsgData(meta, buffer, meta_size, data_size, s))
+			{
+				detail::RejectDecode(meta, "RpcHandler", "msgpack payload");
+				return;
+			}
+			std::error_code ec;
+			auto result = msgpack_unpack_tuple<ArgsTuple>(reinterpret_cast<const uint8_t*>(s.data()), s.size(), ec);
+			if (ec)
+			{
+				detail::RejectDecode(meta, "RpcHandler", "msgpack arguments");
+				return;
+			}
+			std::apply(
+				[&](auto&&... args) {
+					f(std::forward<decltype(args)>(args)...);
+				},
+				std::move(result));
+		}
+	}
+
+}
+} // namespace detail
+
 template <typename F>
 rpc_listen_fun MakeRpcHandler(F f)
 {
 	using ArgsTuple = typename function_traits<std::decay_t<F>>::args_tuple;
 
 	return [f](const SessionPtr& session, const ReadBufferPtr& buffer, gb::Meta& meta, int meta_size, int64_t data_size) mutable -> void {
-		if constexpr (std::tuple_size_v<ArgsTuple> == 0)
-		{
-			f();
-		}
-		else
-		{
-			using P0 = tuple_elem_or_void_t<ArgsTuple, 0>;
-
-			if constexpr (std::is_same_v<P0, RpcReply>)
-			{
-				if constexpr (std::tuple_size_v<ArgsTuple> == 1)
-				{
-					// 仅 f(RpcReply)
-					f(RpcReply(std::move(meta), session));
-				}
-				else if constexpr (std::tuple_size_v<ArgsTuple> == 2 && std::is_base_of_v<google::protobuf::Message, tuple_elem_or_void_t<ArgsTuple, 1>>)
-				{
-					// f(RpcReply, ProtoMsg) — 从流中解析第二个参数
-					using P1 = tuple_elem_or_void_t<ArgsTuple, 1>;
-					P1 p1;
-					if (p1.ParsePartialFromZeroCopyStream(buffer.get()))
-						f(RpcReply(std::move(meta), session), std::move(p1));
-				}
-				else
-				{
-					// f(RpcReply, T1, T2, ...) — msgpack解包剩余参数
-					using TailTuple = tuple_tail_t<1, ArgsTuple>;
-					std::string s;
-					GetMsgData(meta, buffer, meta_size, data_size, s);
-					auto result = msgpack_unpack_tuple<TailTuple>((uint8_t*)s.data(), s.size());
-					std::apply(
-						[&](auto&&... args) {
-							f(RpcReply(std::move(meta), session), std::forward<decltype(args)>(args)...);
-						},
-						std::move(result));
-				}
-			}
-			else if constexpr (std::tuple_size_v<ArgsTuple> == 1 && std::is_base_of_v<google::protobuf::Message, P0>)
-			{
-				// f(ProtoMsg) — 单个protobuf参数
-				P0 p0;
-				if (p0.ParsePartialFromZeroCopyStream(buffer.get()))
-					f(std::move(p0));
-			}
-			else
-			{
-				// f(T0, T1, ...) — msgpack解包所有参数
-				std::string s;
-				GetMsgData(meta, buffer, meta_size, data_size, s);
-				auto result = msgpack_unpack_tuple<ArgsTuple>((uint8_t*)s.data(), s.size());
-				std::apply(
-					[&](auto&&... args) {
-						f(std::forward<decltype(args)>(args)...);
-					},
-					std::move(result));
-			}
-		}
+		detail::InvokeRpcHandler<ArgsTuple>(f, session, buffer, meta, meta_size, data_size);
 	};
 }
 
@@ -388,12 +448,23 @@ struct RpcFunctionaTraits<sol::function, sol::function>
         return [lstate, func = std::move(main_func)](const SessionPtr& session, const ReadBufferPtr& buffer, gb::Meta& meta, int meta_size, int64_t data_size) -> void {
             int         top = lua_gettop(lstate);
             std::string s   = "";
-            GetMsgData(meta, buffer, meta_size, data_size, s);
+            if (!GetMsgData(meta, buffer, meta_size, data_size, s))
+            {
+                detail::RejectDecode(meta, "LuaRpcHandler", "payload");
+                return;
+            }
             RpcReply reply(std::move(meta), session);
             sol::state_view lua_view(lstate);
             if (data_size > 0)
             {
-                sol::variadic_args               arg = gb::msgpack::unpack(lua_view, (uint8_t*)s.data(), s.size());
+                std::error_code ec;
+                sol::variadic_args               arg = gb::msgpack::unpack(lua_view, (uint8_t*)s.data(), s.size(), ec);
+                if (ec)
+                {
+                    gb::log::Warn(std::source_location::current(), "LuaRpcHandler: msgpack unpack failed, message rejected");
+                    lua_settop(lstate, top);
+                    return;
+                }
 				sol::protected_function_result result = func(reply, arg);
 				if (!result.valid())
 				{
@@ -588,16 +659,30 @@ inline void RpcCall::SetCallBack(F f)
         {
             int top = lua_gettop(lstate);
             std::string s = "";
-            GetMsgData(meta, buffer, meta_size, data_size, s);
+            const bool payload_ok = GetMsgData(meta, buffer, meta_size, data_size, s);
             RpcReply reply(std::move(meta), session);
             sol::state_view lua_view(lstate);
 
             sol::protected_function_result result;
-            if (err == RpcErrorCode::None && data_size > 0)
+            if (err == RpcErrorCode::None && data_size > 0 && payload_ok)
             {
+                std::error_code ec;
                 sol::variadic_args arg = gb::msgpack::unpack(
-                    lua_view, reinterpret_cast<const uint8_t*>(s.data()), s.size());
-                result = func(reply, static_cast<int>(err), arg);
+                    lua_view, reinterpret_cast<const uint8_t*>(s.data()), s.size(), ec);
+                if (ec)
+                {
+                    // 响应体解包失败：把错误码交给回调，不把默认构造/半截参数当成功结果。
+                    gb::log::Warn(std::source_location::current(), "RpcCall callback: response msgpack unpack failed");
+                    result = func(reply, static_cast<int>(RpcErrorCode::InvalidRequest));
+                }
+                else
+                {
+                    result = func(reply, static_cast<int>(err), arg);
+                }
+            }
+            else if (err == RpcErrorCode::None && data_size > 0 && !payload_ok)
+            {
+                result = func(reply, static_cast<int>(RpcErrorCode::InvalidRequest));
             }
             else
             {
@@ -634,9 +719,25 @@ inline void RpcCall::SetCallBack(F f)
                 if (err == RpcErrorCode::None)
                 {
                     std::string s;
-                    GetMsgData(meta, buffer, meta_size, data_size, s);
+                    std::error_code ec;
+                    if (!GetMsgData(meta, buffer, meta_size, data_size, s))
+                    {
+                        gb::log::Warn(std::source_location::current(), "RpcCall callback: response payload decode failed");
+                        std::apply([&f](auto&&... args) {
+                            f(RpcErrorCode::InvalidRequest, std::forward<decltype(args)>(args)...);
+                        }, ValueTypes{});
+                        return;
+                    }
                     auto values = msgpack_unpack_tuple<ValueTypes>(
-                        reinterpret_cast<const uint8_t*>(s.data()), s.size());
+                        reinterpret_cast<const uint8_t*>(s.data()), s.size(), ec);
+                    if (ec)
+                    {
+                        gb::log::Warn(std::source_location::current(), "RpcCall callback: response msgpack unpack failed");
+                        std::apply([&f](auto&&... args) {
+                            f(RpcErrorCode::InvalidRequest, std::forward<decltype(args)>(args)...);
+                        }, ValueTypes{});
+                        return;
+                    }
                     std::apply([&](auto&&... args) {
                         f(RpcErrorCode::None, std::forward<decltype(args)>(args)...);
                     }, std::move(values));

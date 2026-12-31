@@ -215,6 +215,9 @@ void Listener::on_accept(const SessionPtr& session, const Error_code& ec)
                     else
                     {
                         netlog::error("handshake: {} : {} error:{}", EndpointToString(self->_endpoint), EndpointToString(session->remote_endpoint()), error.message());
+                        // TLS 握手失败：显式关闭会话并释放该连接，不再让半开会话长期占用 fd。
+                        if (session && !session->is_closed())
+                            session->ShutDown();
                     }
                 });
             }

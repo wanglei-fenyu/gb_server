@@ -48,10 +48,15 @@ void SslTransport::async_connect(const Endpoint& remote_endpoint)
     });
 }
 
-// 与原始 SSLByteStream::on_connect 一致:第一层连接错误不检查,直接进入握手
 void SslTransport::on_connect(const Error_code& error)
 {
-    (void)error;
+    // 底层 TCP 连接失败时立即上报并关闭：不再对已失败的连接发 TLS 握手。
+    if (error)
+    {
+        netlog::error("ssl connect error: {}", error.message());
+        _host->close("connect failed:" + error.message());
+        return;
+    }
     auto host = _host->shared_from_this();
     _socket.async_handshake(Asio::ssl::stream_base::client, [host, this](const Error_code& hs_error) {
         on_handshake(hs_error);

@@ -3,6 +3,7 @@ module;
 #include <google/protobuf/message.h>
 
 #include <vector>
+#include <exception>
 #include <chrono>
 #include <thread>
 #include <memory>
@@ -53,7 +54,28 @@ void IoWorker::Run()
     work_guard_.emplace(Asio::make_work_guard(m_ioContext_));
 	m_threadPtr_ = std::make_unique<std::thread>([this]() {
 		OnStart();
-		m_ioContext_.run();
+		// io_context::run() 抛异常（业务回调/握手/反序列化等未捕获异常）不能逃出线程函数，
+		// 否则会 std::terminate 整个进程；记录后继续运行剩余 handler（停止时正常退出）。
+		for (;;)
+		{
+			try
+			{
+				m_ioContext_.run();
+				break;
+			}
+			catch (const std::exception& e)
+			{
+				gb::log::Error(std::source_location::current(), "IoWorker unhandled exception in io handler: {}", e.what());
+				if (m_ioContext_.stopped())
+					break;
+			}
+			catch (...)
+			{
+				gb::log::Error(std::source_location::current(), "IoWorker unhandled unknown exception in io handler");
+				if (m_ioContext_.stopped())
+					break;
+			}
+		}
 		{
 			std::lock_guard<std::mutex> lk(m_exit_mutex_);
 			m_exited_ = true;

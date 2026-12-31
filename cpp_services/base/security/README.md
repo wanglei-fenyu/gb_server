@@ -15,7 +15,7 @@
 | `security.cppm`（主接口） | — | 账号校验、OpenSSL 基础工具、密码哈希、限流与会话 token |
 | `security-credentials.cppm` | `:credentials` | 账号与密码格式校验 |
 | `security-crypto_util.cppm` | `:crypto_util` | 随机字节/SHA-256/十六进制/常量时间比较 |
-| `security-password_hasher.cppm` | `:password_hasher` | Argon2id 密码哈希与历史 MD5 兼容校验 |
+| `security-password_hasher.cppm` | `:password_hasher` | Argon2id 密码哈希与校验（不再兼容历史 MD5） |
 | `security-rate_limiter.cppm` | `:rate_limiter` | 进程内固定窗口限流器 |
 | `security-token.cppm` | `:token` | 会话 token 生成与存储哈希 |
 | `security-credentials.cpp` | — | 实现单元（`module gb.base.security;`） |
@@ -56,7 +56,7 @@ gb::config::ResolveSecret(raw);  // 同上，但结果为空视为失败
 | 参数 | m = 19456 KiB (19 MiB)、t = 2、p = 1、salt 16 字节、hash 32 字节 |
 | 存储格式 | PHC 字符串 `$argon2id$v=19$m=19456,t=2,p=1$<salt-b64>$<hash-b64>` |
 | 校验 | `Verify(password, stored, out_needs_rehash)`；`IsArgon2id(stored)` 判前缀 |
-| 兼容旧 MD5 | 老用户仍可登录，返回 `OkNeedsRehash`，登录成功后异步 `UPDATE users SET password=$1` 渐进升级为 Argon2id |
+| 兼容旧 MD5 | **已移除**：只接受 Argon2id PHC；历史 64 位无盐 MD5 等格式一律校验失败（测试工程无历史账号，避免保留弱哈希兼容扩大离线爆破面） |
 | 抗枚举 | `DummyHash(password)` 对不存在的用户也做一次等耗时校验，避免靠响应时间猜账号是否存在 |
 
 用户名规则：3..32 位 `[A-Za-z0-9_]`；密码 8..128 字节、不含控制字符。
@@ -79,7 +79,7 @@ gb::config::ResolveSecret(raw);  // 同上，但结果为空视为失败
 
 ## 4. 登录 / 注册限流
 
-`FixedWindowLimiter`（单线程 HTTP 处理上下文使用，有界 `max_keys`，时钟可注入）：
+`FixedWindowLimiter`（内部互斥锁，可跨 HTTP/NATS 线程共享；有界 `max_keys`，时钟可注入；满表时先清理过期窗口，仍满则**拒绝新 key**而不清空已有计数）：
 
 | 接口 | 维度 | 限制 |
 |---|---|---|
@@ -87,7 +87,9 @@ gb::config::ResolveSecret(raw);  // 同上，但结果为空视为失败
 | `POST /api/login` | 用户名 | 10 次 / 分钟 |
 | `POST /api/register` | 来源 IP | 10 次 / 分钟 |
 
-超限返回 `429` + `{"code":1,"msg":"too many requests"}`，并计入 `gb_auth_rate_limited_total`。
+超限返回 `429`（Go 入口 `{"code":1,"msg":"too many requests, please retry later"}`；C++ 兜底口为 `too many requests`），C++ 侧计入 `gb_auth_rate_limited_total`。
+
+Go `login-server` 主入口同样做了进程内固定窗口限流：登录=来源 IP 30 次/分钟 + 用户名 10 次/分钟，注册=来源 IP 10 次/分钟；只使用 TCP 对端地址，不信任 `X-Forwarded-For`（无代理配置时不可伪造）；多实例部署下每实例独立额度，db 侧仍是权威校验方。
 
 ## 5. 认证接口在哪
 
@@ -130,7 +132,7 @@ curl -s -X POST http://127.0.0.1:20100/api/login \
 
 | 文件 | 覆盖 |
 |---|---|
-| `tests/unit/security/password_hasher_test.cpp` | Argon2id 往返、PHC 前缀、旧 MD5 兼容与 `OkNeedsRehash`、`DummyHash`、用户名/密码规则 |
+| `tests/unit/security/password_hasher_test.cpp` | Argon2id 往返、PHC 前缀、旧参数 Argon2id `OkNeedsRehash`、历史 MD5 被拒绝、`DummyHash`、用户名/密码规则 |
 | `tests/unit/security/session_token_test.cpp` | token 生成格式、SHA-256 哈希、格式校验、常量时间比较 |
 | `tests/unit/security/rate_limiter_test.cpp` | 固定窗口计数、过期重置、key 上限、非法参数 |
 | `tests/unit/config/config_value_test.cpp` | `env:` / `file:` / 字面量解析、空值拒绝、文件尾部换行 |
