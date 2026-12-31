@@ -1,0 +1,35 @@
+%%{init: {"theme":"base","flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":30,"rankSpacing":34,"padding":14}}}%%
+flowchart TD
+    A["旧连接 C1 在线：绑定在 gateway G1<br/>token = T1，epoch = E1"]:::client
+    A --> B["客户端再次 POST /api/login（同一账号）<br/>走完整登录链路：AuthLogin → RoutePick →<br/>player.login → SessionActivate"]:::client
+    B --> C["login：AuthLogin 验密，签发新 token T2<br/>（T2 ≠ T1；不立即改 Redis 会话）"]:::login
+    C --> D["db route.pick：存在有效旧路由<br/>→ 粘性复用同一 game / group<br/>但 epoch = NextEpoch() = E2（E2 &gt; E1）"]:::db
+    D --> E["game PlayerTable::Add<br/>玩家 token：T1 → T2，epoch：E1 → E2"]:::game
+    E --> F["db session_activate（校验 route.epoch == E2）<br/>Redis 覆盖：session:&lt;hash(T2)&gt;、<br/>session_user:&lt;username&gt; = hash(T2)"]:::redis
+    F --> G["login 返回新 token T2 + gateway 地址"]:::login
+    G --> H["新连接 C2 连 gateway（G2 与 G1 可能同实例或不同实例）<br/>首包触发 SessionVerify(T2) 通过 → RouteGet → Bind"]:::gw
+    H --> I{"G2 与 C1 绑定的 G1 是同一实例？"}:::dec
+    I -->|"是"| J["Bind 新会话 → PurgeBySession(C1)<br/>+ CloseSessionAsync(C1)：立即踢掉旧连接"]:::gw
+    I -->|"否（跨 gateway 实例）"| K["G2 只绑定 C2；C1 暂留，<br/>等 G1 的周期复核"]:::gw
+    J --> L["C1 关闭 → G1 OnSessionClosed<br/>→ NotifyOffline(epoch = E1)"]:::gw
+    K --> M["G1 约每 20s 复核：session_verify(T1)<br/>session_user 已指向 hash(T2) → code=1 invalid"]:::gw
+    M --> L
+    L --> N["旧连接离线通知：<br/>game PlayerOffline(epoch=E1) / 场景离线广播 / route.del(E1)"]:::gw
+    N --> O{"game：当前 player.epoch == 通知的 E1？"}:::dec
+    O -->|"否（E2 ≠ E1）→ stale_epoch，忽略"| P["新会话 C2 的玩家保留；<br/>route.del(E1) 按 epoch 条件不删新路由"]:::game
+    O -->|"是（非重登场景 / 换到了另一个 game）"| P2["正常离线清理该 game 上的旧副本<br/>（不影响新 game 上的 E2 会话）"]:::game
+    P --> Q["C2 持续 ping / echo 正常<br/>首次访问玩家数据：缓存 epoch ≠ E2<br/>→ 从 Mongo 重新加载"]:::game
+
+    E -.->|"旧 token 失效"| X["C1 关闭前用 T1 发业务消息<br/>game 比较 token：T1 ≠ T2 → token_mismatch 丢弃"]:::game
+    P --> S["边界：C1 被踢前（跨实例最长约 20s）<br/>经 gateway 原始中转的 Mail / Chat 只看会话绑定，不校验 token"]:::note
+    S --> T["待改进：旧连接关闭向 scene 广播的离线通知带 E1，<br/>scene 侧当前未校验 epoch；若 C2 已进场景可能被误清出"]:::note
+
+    classDef client fill:#e3f2fd,stroke:#1976d2,stroke-width:1.5px,color:#0d47a1
+    classDef login fill:#e8f5e9,stroke:#2e7d32,stroke-width:1.5px,color:#1b5e20
+    classDef db fill:#fff3e0,stroke:#ef6c00,stroke-width:1.5px,color:#e65100
+    classDef game fill:#f3e5f5,stroke:#7b1fa2,stroke-width:1.5px,color:#4a148c
+    classDef gw fill:#e0f7fa,stroke:#00838f,stroke-width:1.5px,color:#006064
+    classDef redis fill:#eceff1,stroke:#546e7a,stroke-width:1.5px,color:#263238
+    classDef err fill:#ffebee,stroke:#c62828,stroke-width:1.5px,color:#b71c1c
+    classDef dec fill:#fff8e1,stroke:#f57f17,stroke-width:1.5px,color:#5d4037
+    classDef note fill:#fffde7,stroke:#f9a825,stroke-width:1.5px,stroke-dasharray:5 3,color:#6d4c41

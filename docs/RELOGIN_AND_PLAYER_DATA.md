@@ -1,6 +1,7 @@
 # 重新登录（顶号）、Proto 拆分与玩家数据存储设计
 
 > 本文件记录本轮实现的设计取舍与已知边界，配合代码一起阅读。
+> 流程图（注册 / 登录 / 首包绑定 / 重登）见 [`docs/FLOWCHARTS.md`](FLOWCHARTS.md)。
 > 相关代码：`cpp_services/server/db/{core/auth_service,app/nats_handlers,app/application}`、
 > `cpp_services/server/game/{app/tcp_handlers,core/data}`、`cpp_services/server/gateway/{core/session,app/handlers,app/worker_logic}`、
 > `go_services/internal/modules/login`、`resource/proto/`。

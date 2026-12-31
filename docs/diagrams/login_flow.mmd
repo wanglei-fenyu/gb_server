@@ -1,0 +1,41 @@
+%%{init: {"theme":"base","flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":30,"rankSpacing":34,"padding":14}}}%%
+flowchart TD
+    A["客户端<br/>POST /api/login {username, password}"]:::client
+    A --> B["login（Go）：读取 JSON（超限 413）<br/>校验凭据格式<br/>限流：IP 30 次/分 + 用户名 10 次/分"]:::login
+    B -->|"格式非法"| E1["401 invalid credentials"]:::err
+    B -->|"限流超限"| E2["429 too many requests"]:::err
+    B -->|"通过"| C["NATS db.req · MT_Auth_Login（LoginReq）"]:::login
+    C --> D["db（C++）AuthService::Login<br/>查 users → Argon2id 校验密码<br/>成功生成随机 token；<b>不写 Redis 会话</b>"]:::db
+    D -->|"账号或密码错误"| E3["401 Unauthorized"]:::err
+    D -->|"code=0（player_id, token）"| F["NATS db.req · MT_Route_Pick<br/>RouteRequest{player_id, exclude=0}"]:::login
+    F --> G{"db：存在有效旧路由<br/>且未排除该实例？"}:::dec
+    G -->|"是（粘性）"| H["复用原 group / game 实例 / gate 地址<br/>epoch = NextEpoch()（新代次）"]:::db
+    G -->|"否（首次登录或旧路由失效）"| I["GroupRing 实时选组<br/>一致性哈希选 game 实例（可排除失败实例）<br/>epoch = NextEpoch()"]:::db
+    H --> J["返回 RouteReply{group, game_instance, epoch}"]:::db
+    I --> J
+    J --> K["NATS game.&lt;group&gt;.&lt;instance&gt;.player.login<br/>PlayerLoginReq{pid, username, token, epoch}"]:::login
+    K --> L["game：校验字段；实时从 etcd 选同组 gateway<br/>无可用 gateway → 失败"]:::game
+    L --> M["game → db.req · PlayerLoadReq<br/>PG 读 players（username, level, exp）"]:::db
+    M --> N["game：组装 GamePlayer{token, epoch, group,<br/>game_instance, gate_addr}；PlayerTable::Add<br/>（拒绝旧/同 epoch 覆盖）"]:::game
+    N --> O["game → db.req · RouteSet(epoch, group,<br/>game_instance, gate_addr) 写路由<br/>失败则回滚 PlayerTable"]:::game
+    O --> P["game 返回 PlayerLoginResp<br/>{gate_addr, group, game_instance, epoch}"]:::game
+    P --> Q{"login：调用 game 失败且为<br/>不可达/超时（NoResponders/Timeout）？"}:::dec
+    Q -->|"是"| R["按 epoch 回滚路由 → 排除该实例<br/>重新 RoutePick + player.login（仅重试一次）"]:::login
+    R -->|"仍失败或返回错误"| E4["503 no game available / game login failed"]:::err
+    R -->|"重试成功"| S
+    Q -->|"否"| S["NATS db.req · MT_Session_Activate<br/>{token, pid, username, epoch, gate_addr}"]:::login
+    S --> T{"db：route.epoch == req.epoch<br/>且 game_instance &gt; 0 且有 gate_addr？"}:::dec
+    T -->|"否（被更新登录覆盖或路由失效）"| E5["code=1 → 409 login superseded"]:::err
+    T -->|"是"| U["Redis Lua 原子写入：<br/>session:&lt;hash(token)&gt; = username<br/>session_user:&lt;username&gt; = hash(token)<br/>TTL = session_ttl_sec"]:::redis
+    U -->|"失败"| E6["code=2 → 503 session activation failed<br/>（按 epoch 回滚路由；旧会话仍有效）"]:::err
+    U --> V["返回 SessionActivateResp{code:0}"]:::db
+    V --> W["login（Go）→ 客户端<br/>200 {player_id, token, gateway, group,<br/>game_instance, epoch, expires_in}"]:::login
+    W --> X["客户端带 token 连接 gateway TCP<br/>发业务首包 → 见「登录续：首包绑定」"]:::client
+
+    classDef client fill:#e3f2fd,stroke:#1976d2,stroke-width:1.5px,color:#0d47a1
+    classDef login fill:#e8f5e9,stroke:#2e7d32,stroke-width:1.5px,color:#1b5e20
+    classDef db fill:#fff3e0,stroke:#ef6c00,stroke-width:1.5px,color:#e65100
+    classDef game fill:#f3e5f5,stroke:#7b1fa2,stroke-width:1.5px,color:#4a148c
+    classDef redis fill:#eceff1,stroke:#546e7a,stroke-width:1.5px,color:#263238
+    classDef err fill:#ffebee,stroke:#c62828,stroke-width:1.5px,color:#b71c1c
+    classDef dec fill:#fff8e1,stroke:#f57f17,stroke-width:1.5px,color:#5d4037

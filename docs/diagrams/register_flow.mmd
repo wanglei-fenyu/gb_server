@@ -1,0 +1,27 @@
+%%{init: {"theme":"base","flowchart":{"htmlLabels":false,"curve":"basis","nodeSpacing":30,"rankSpacing":34,"padding":14}}}%%
+flowchart TD
+    A["客户端<br/>POST /api/register {username, password}"]:::client
+    A --> B["login（Go）：读取 JSON（超限 413）<br/>校验凭据格式：用户名 3..32 [A-Za-z0-9_]<br/>密码 8..128 且无控制字符"]:::login
+    B -->|"格式非法"| E1["401 invalid credentials"]:::err
+    B -->|"格式合法"| C["login（Go）：注册 IP 限流<br/>10 次/分钟"]:::login
+    C -->|"超限"| E2["429 too many requests"]:::err
+    C -->|"通过"| D["NATS db.req · MT_Auth_Register（RegisterReq）"]:::login
+    D --> F["db（C++）AuthService::Register<br/>再次校验用户名/密码规则<br/>生成 player_id（Snowflake）"]:::db
+    F -->|"校验失败"| E3["RegisterResp.code != 0<br/>→ login 返回 409"]:::err
+    F --> G{"SELECT 1 FROM users<br/>用户名已存在？"}:::dec
+    G -->|"是"| E4["UserExists → 409"]:::err
+    G -->|"否"| H["Argon2id 哈希密码<br/>INSERT INTO users(username, password)"]:::db
+    H -->|"写库失败"| E5["InternalError → 409<br/>（NATS 调用失败则 502/503/504）"]:::err
+    H --> I["INSERT INTO players(player_id, username)<br/>ON CONFLICT DO NOTHING；撞 ID 时换新 ID 重试"]:::db
+    I -->|"写库失败"| E5
+    I --> J["若已发现 gateway：尝试写 Redis<br/>gateway:&lt;username&gt;（无 gateway 则跳过）"]:::redis
+    J --> K["返回 RegisterResp{code:0, player_id}"]:::db
+    K --> L["login（Go）→ 客户端<br/>200 {code:0, data:{player_id}}"]:::login
+    L --> M["注册完成：不签发 token、不建立会话<br/>客户端随后调用 /api/login 登录"]:::client
+
+    classDef client fill:#e3f2fd,stroke:#1976d2,stroke-width:1.5px,color:#0d47a1
+    classDef login fill:#e8f5e9,stroke:#2e7d32,stroke-width:1.5px,color:#1b5e20
+    classDef db fill:#fff3e0,stroke:#ef6c00,stroke-width:1.5px,color:#e65100
+    classDef redis fill:#eceff1,stroke:#546e7a,stroke-width:1.5px,color:#263238
+    classDef err fill:#ffebee,stroke:#c62828,stroke-width:1.5px,color:#b71c1c
+    classDef dec fill:#fff8e1,stroke:#f57f17,stroke-width:1.5px,color:#5d4037
