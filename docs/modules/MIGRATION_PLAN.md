@@ -58,7 +58,7 @@
 
 规则：
 
-- 只能向下依赖；`gb_base` 不得依赖其他第一方库；`gb_runtime` 不得依赖 middleware / assembly；`gb_assembly` 是唯一允许同时依赖 runtime、middleware、script、proto 的库。
+- 只能向下依赖；`gb_base` 不得依赖其他第一方库；`gb_runtime` 不得依赖 assembly（可向下依赖 L2 middleware，例如 L3 `runtime/redis` 使用 `gb.middleware.redis`；nats/etcd 仍保持不反向依赖 runtime，经 assembly 注入运行时钩子）；`gb_assembly` 是唯一允许同时依赖 runtime、middleware、script、proto 的库。
 - **一个模块只属于一个 target，import 边界等于链接边界**；模块接口单元与实现单元都在所属库 target 内。
 - 库内私有头改为模块分区（partition），模块之间不再 include 第一方 `.h`。
 - 只有一种合法 `#include "..."`：模块 GMF 中引入第三方头与 `protobuf/msg.pb.h`；第一方头在最终阶段全部删除。
@@ -111,6 +111,7 @@ common 侧 10 个库 + `gb_contracts` + 1 个 proto 生成库：
 | | `gb.runtime.http` | `network/http/{http_coro.h,client_http.hpp,client_https.hpp,register_http.*}` |
 | | `gb.runtime.admin` | `observability/{admin_server,admin_config}.*`（S3 从 assembly 归 runtime） |
 | | `gb.runtime.app` | `app/{app,server_assembly,server_app}.*`（ServerApp 去中间件装配，经 `ServerAssembly` 钩子注入） |
+| | `gb.runtime.redis` | `runtime/redis/{redis.cppm,redis-runtime.cpp}`：进程级 `gb::RedisRuntime`（由 assembly 按 `redis:` 初始化/关闭，L3 向下依赖 L2 `gb.middleware.redis` 的连接池与命令） |
 | `gb_assembly` | `gb.assembly.middleware` | 全部 `middleware/*/register_*`、`middleware/mongodb/lua_bson.*`、`register_redis_internal.h`（`register_nats`/`register_etcd` 的 Worker 胶水归此） |
 | | `gb.assembly.script` | `script/register_script.*`、`script/register_proto_msg.cpp`、`timer/register_timer.cpp` |
 | | `gb.assembly` | `app/server_assembly_default.*`：`DefaultServerAssembly` + `InstallMiddlewareRuntimeHooks()` |

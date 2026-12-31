@@ -24,6 +24,7 @@ import gb.base.log;
 import gb.middleware.redis;
 import gb.net.base;
 import gb.net.io;
+import gb.runtime.redis;
 import gb.runtime.worker;
 import gb.script.core;
 // 注册辅助：全局 IO 上下文、连接池、配置解析与 Lua 值转换。

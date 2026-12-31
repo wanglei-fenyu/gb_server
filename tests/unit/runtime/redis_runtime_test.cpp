@@ -3,7 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-import gb.middleware.redis;
+import gb.runtime.redis;
 
 TEST_CASE("redis runtime: init/close 生命周期（连不上不阻塞，GetConnection 返回空）", "[unit][redis_runtime]")
 {

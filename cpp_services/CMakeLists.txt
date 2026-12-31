@@ -8,7 +8,7 @@
 #     net/               gb.net.*         → gb_net
 #     script/            gb.script.*      → gb_script
 #     middleware/        gb.middleware.*  → gb_mw_*（五个独立 target）
-#   runtime/     中上层   gb.runtime.*     → gb_runtime（worker/router/rpc/network/http/admin/app）
+#   runtime/     中上层   gb.runtime.*     → gb_runtime（worker/router/rpc/network/http/admin/app/redis）
 #   assembly/    高层     gb.assembly.*    → gb_assembly（注册胶水 / Lua 绑定 / 中间件装配）
 #   server/      业务层   gb.server.<svc>  → 各服务
 #   protobuf/    生成的 protobuf 代码（gb_proto）
@@ -51,6 +51,7 @@ target_link_libraries(gb_runtime PUBLIC
     gb_net
     gb_script
     gb_contracts
+    gb_mw_redis  # L3 runtime 向下使用 L2 中间件：runtime/redis 的进程级 RedisRuntime
 )
 
 target_link_libraries(gb_assembly PUBLIC

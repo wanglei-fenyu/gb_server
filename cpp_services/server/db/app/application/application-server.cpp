@@ -29,6 +29,7 @@ import gb.net.base;
 import gb.net.http;
 import gb.net.io;
 import gb.runtime.app;
+import gb.runtime.redis;
 import gb.runtime.worker;
 import gb.server.db.core;
 /// POST /api/login 与 /api/register 的 JSON 请求体。

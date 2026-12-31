@@ -20,9 +20,9 @@ import gb.contracts;
 import gb.middleware.etcd;
 import gb.middleware.mongodb;
 import gb.middleware.nats;
-import gb.middleware.redis;
 import gb.runtime.app;
 import gb.runtime.network;
+import gb.runtime.redis;
 import gb.runtime.router;
 import gb.runtime.worker;
 namespace gb::assembly

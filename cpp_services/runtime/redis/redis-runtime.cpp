@@ -6,8 +6,9 @@ module;
 
 #include <asio.hpp>
 
-module gb.middleware.redis;
+module gb.runtime.redis;
 import gb.base.log;
+import gb.middleware.redis;
 import gb.net.io;
 namespace gb
 {

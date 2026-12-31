@@ -22,6 +22,7 @@ import gb.base.define;
 import gb.base.log;
 import gb.middleware.redis;
 import gb.net.io;
+import gb.runtime.redis;
 import gb.runtime.worker;
 import gb.script.core;
 // 连接与 KV/Hash/List 异步命令注册。

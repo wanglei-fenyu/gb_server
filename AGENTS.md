@@ -464,10 +464,11 @@ the client layers prepend the cluster:
   validate the first token as cluster. `message_ids.yml` keeps logical subjects (`db.req`, `scene.switch`, `mail.cmd.send`, `chat.cmd.message`).
 - etcd: keys `/<cluster>/services/<name>/<instance>` and `/<cluster>/groups/<group>/<name>/<instance>`.
 - Redis: every key `<cluster>:...` (`<cluster>:slices`, `<cluster>:player_route:<id>`, `<cluster>:player_scene:<id>`, `<cluster>:session:<hash>`, `<cluster>:session_user:<username>`, `<cluster>:gateway:<username>`).
-- Direct Redis: every C++ service (db/game/scene/gateway) gets a process-wide `gb::RedisRuntime` pool initialized by
-  `gb.assembly` from the `redis:` config section (`RedisRuntime::GetConnection()` for C++ handlers; Lua `redis.*` reuses the same
-  pool without `redis.Connect`). db AuthService/RouteStore/SceneStore also use this shared pool. Closed in `OnStopEndpoints`
-  before the IO pool stops; Redis callbacks run on shared IO threads like Mongo callbacks.
+- Direct Redis: every C++ service (db/game/scene/gateway) gets a process-wide `gb::RedisRuntime` (`cpp_services/runtime/redis/`,
+  L3 module `gb.runtime.redis`) initialized by `gb.assembly` from the `redis:` config section; the pool/commands live in
+  `gb.middleware.redis` (L2) and are re-exported by `gb.runtime.redis` (`import gb.runtime.redis;` + `RedisRuntime::GetConnection()`
+  for C++ handlers; Lua `redis.*` reuses the same pool without `redis.Connect`). db AuthService/RouteStore/SceneStore also use this
+  shared pool. Closed in `OnStopEndpoints` before the IO pool stops; Redis callbacks run on shared IO threads like Mongo callbacks.
 - MongoDB: database name `<cluster>_<name>` (e.g. `win_dev_game`).
 - PostgreSQL: schema is `<cluster>` (no `pgsql.schema` / `GB_PG_SCHEMA` anymore).
 C++ helpers live in `gb.base.config`: `gb::config::ClusterName()`, `ClusterSubject()`, `ClusterQueue()`, `ClusterScoped(suffix, sep)`.
