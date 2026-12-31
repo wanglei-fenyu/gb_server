@@ -308,7 +308,7 @@ resource/
     common/ auth/ session/ route/ player/ game/ scene/ sidecar/
                       — 每个域一个或多个 .proto；消息编号见 resource/config/message_ids.yml
     proto.sh/.bat     — 递归生成 C++（cpp_services/protobuf/<domain>/）与 Go（go_services/protobuf/*.pb.go）
-    proto_to_lua.py   — Lua/sol2 绑定生成器（assembly_script-proto_msg.cpp，当前只用 TestMsg）
+    proto_to_lua.py   — Lua/sol2 绑定生成器（输出 cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp）
   ssl/                — self-signed CA, server, client certs
   logs/               — runtime logs, logs/<service>/<service><instance>_<stamp>.log
 
@@ -321,7 +321,7 @@ script/               — Lua business scripts (top level, moved from resource/s
   debug/start_debug.lua   — LuaPanda debugger starter (127.0.0.1:8828, debug mode only)
   debug/LuaPanda.lua      — LuaPanda debugger
 
-cpp_services/protobuf/ — generated .pb.h/.pb.cc output directory (mirrors go_services/protobuf/)
+cpp_services/protobuf/ — generated .pb.h/.pb.cc output (mirrors go_services/protobuf/) + register_lua/ (generated Lua registration cpp)
 build/                — Build output (gitignored)
 3rd/                  — 3rd-party bootstrap (packages.json, setup scripts)
 ```
@@ -375,7 +375,8 @@ cd resource/proto
 - Go 所有 proto 共用 `option go_package = "gbserver/go_services/protobuf;msgpb";`，生成到同一目录；文件名取 proto 基名，须全局唯一。
 - 新增/删除 proto 文件时同步 `cpp_services/protobuf/CMakeLists.txt` 的源文件列表。
 - 新增消息类型时同时更新 `resource/config/message_ids.yml`、C++ `MT_*`、Go `msgids` 常量与测试。
-- 历史单文件 `msg.proto` 已删除；Lua 绑定生成器改为 `proto_to_lua.py`（输出 `cpp_services/assembly/script/assembly_script-proto_msg.cpp`）。
+- 历史单文件 `msg.proto` 已删除；Lua 绑定生成器 `resource/proto/proto_to_lua.py` 递归注册全部消息，输出
+  `cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp`（模块实现单元 `gb.assembly.script`，按模块名自动归属 `gb_assembly`；改 proto 后重跑）。
 
 ## Lua scripting
 

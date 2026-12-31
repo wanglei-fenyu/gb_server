@@ -1,1 +1,1 @@
-python proto_to_lua.py
+python "%~dp0proto_to_lua.py"

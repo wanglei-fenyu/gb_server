@@ -33,5 +33,7 @@
   - Windows：`resource\proto\proto.bat`
   - Linux：`resource/proto/proto.sh`
   - 脚本会递归收集 `resource/proto/**/*.proto`；新增/删除 proto 后同步更新
-    `cpp_services/protobuf/CMakeLists.txt` 的源文件列表（以及需要时 `proto_to_lua.py`）。
-- 历史 `msg.proto` 已按域拆分；`assembly_script-proto_msg.cpp` 的 Lua 绑定改引 `common/common.pb.h`。
+    `cpp_services/protobuf/CMakeLists.txt` 的源文件列表；改消息后重跑 `proto_to_lua.py` 更新 Lua 绑定。
+- 历史 `msg.proto` 已按域拆分；Lua 绑定生成物在 `cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp`
+  （`proto_to_lua.py` 生成，含全部消息类型；改 proto 后执行 `python3 resource/proto/proto_to_lua.py`，
+  Windows 可跑 `register_sol.bat`）。

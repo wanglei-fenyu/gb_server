@@ -39,7 +39,13 @@
 |---|---|
 | `resource/proto/proto.sh` / `proto.bat` | 递归生成 C++（`cpp_services/protobuf/<domain>/`）+ Go（`go_services/protobuf/`） |
 | `resource/proto/proto_go.sh` / `proto_go.bat` | 只生成 Go（`--go_opt=paths=import --go_opt=module=gbserver/go_services`） |
-| `resource/proto/proto_to_lua.py` | Lua/sol2 绑定（当前只覆盖 `TestMsg`，输出 `assembly_script-proto_msg.cpp`） |
+| `resource/proto/proto_to_lua.py` | Lua/sol2 绑定：递归注册全部消息/枚举，输出
+  `cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp`（模块实现单元，自动归属 `gb_assembly`）；
+  Windows 可用 `register_sol.bat`，Linux 用 `register_sol.sh` 或直接 `python3 resource/proto/proto_to_lua.py` |
+
+Lua 绑定生成物放在 `cpp_services/protobuf/register_lua/`：它不属于 `gb_proto`，而是按模块名
+`module gb.assembly.script;` 自动归属 `gb_assembly`。改了 proto 后记得重跑生成器，否则 Lua 侧看到的
+消息类型/字段会过期。生成器会显式拒绝当前不支持的字段形态（map/group），避免悄悄生成编译不过的代码。
 
 C++ 生成物由 `gb_proto` 静态库编译（`cpp_services/protobuf/CMakeLists.txt`）；Go 生成物在
 `go_services/protobuf/`，由 `go.mod` 管理。

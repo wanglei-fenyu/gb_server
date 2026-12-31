@@ -42,14 +42,15 @@ cd resource/proto
   所有 proto 共用 `option go_package = "gbserver/go_services/protobuf;msgpb"`，仍生成到单一
   `go_services/protobuf/*.pb.go`（文件名取 proto 基名，必须全局唯一）。
 - 新增/删除 proto 文件时同步更新 `cpp_services/protobuf/CMakeLists.txt` 的源文件列表。
-- Lua 绑定生成器 `resource/proto/proto_to_lua.py` 已改为递归收集，产物
-  `cpp_services/assembly/script/assembly_script-proto_msg.cpp` 当前只依赖 `common/common.pb.h`。
+- Lua 绑定生成器 `resource/proto/proto_to_lua.py` 递归收集全部 proto，产物在
+  `cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp`（模块实现单元，
+  按 `module gb.assembly.script;` 自动归属 `gb_assembly`；覆盖全部消息类型，改 proto 后需重新生成）。
 
 ## 需要注意
 
 - **Windows 上 protobuf 用 DLL**：`PROTOBUF_USE_DLLS` 必须定义（各目标通过
   `add_definitions(-DPROTOBUF_USE_DLLS)` 处理）。
-- Lua 侧通过 `cpp_services/assembly/script/assembly_script-proto_msg.cpp` 的 proto 绑定访问消息类型，
+- Lua 侧通过 `cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp` 的 proto 绑定访问消息类型，
   `tests/lua/unit/proto_test.lua` 覆盖 `TestMsg.new()`、setter/getter、重复字段 `add_person`/`person_size`、
   `clear_*`、`create_msg` 等。
 - 协议里还有一层 **30 字节 `Meta`**（`cpp_services/component/net/io/message_meta.h`，`#pragma pack(1)`），
