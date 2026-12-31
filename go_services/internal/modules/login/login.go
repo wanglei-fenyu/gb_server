@@ -261,9 +261,44 @@ func (m *Module) loginPlayer(ctx context.Context, playerID uint64, username, tok
 	return &logged, nil
 }
 
+// activateSession 登录链最后一步：整条链路（验密 → 选路 → game 就绪并写路由）成功后才在 db
+// 激活会话（写 session + 切换 session_user），此前的任何失败都不会作废旧会话。
+func (m *Module) activateSession(ctx context.Context, playerID uint64, username, token, gateAddr string, epoch uint64) error {
+	var resp msgpb.SessionActivateResp
+	if err := m.call(ctx, msgids.SubjectDbReq, msgids.TypeSessionActivate, &msgpb.SessionActivateReq{
+		Token:    token,
+		PlayerId: playerID,
+		Username: username,
+		Epoch:    epoch,
+		GateAddr: gateAddr,
+	}, &resp); err != nil {
+		return &flowError{status: http.StatusServiceUnavailable, msg: "session activation failed"}
+	}
+	switch resp.GetCode() {
+	case 0:
+		return nil
+	case 1:
+		// 路由已不是本次登录写的路由（被并发的新登录覆盖或已回滚）：让客户端重试，不覆盖新会话。
+		return &flowError{status: http.StatusConflict, msg: "login superseded by a newer login, please retry"}
+	default:
+		return &flowError{status: http.StatusServiceUnavailable, msg: "session activation failed"}
+	}
+}
+
+// rollbackRoute 尽力删除本次登录尝试对应的路由；按 epoch 条件删除，不误删并发新登录写入的路由。
+func (m *Module) rollbackRoute(ctx context.Context, playerID, epoch uint64) {
+	var delResp msgpb.RouteReply
+	if derr := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRouteDel,
+		&msgpb.RouteRequest{PlayerId: playerID, Epoch: epoch}, &delResp); derr != nil {
+		m.log.Warn("回滚路由失败（忽略，由 TTL / 下次登录覆盖兜底）",
+			"player_id", playerID, "epoch", epoch, "err", derr)
+	}
+}
+
 // doLogin 的四个阶段：验证 → 选址 → 玩家登录 → 组装客户端连接凭据。
 // 若目标 game 超时 / 503 无响应者（实例挂了或刚重启），清掉共享花名册里
 // 的旧路由并重新选一次（最多一次），避免玩家被路由表钉死在死实例上。
+// 连接凭据只有在会话激活成功后才返回；激活前旧会话始终保持有效。
 func (m *Module) doLogin(ctx context.Context, username, password string) (*loginResult, error) {
 	// ① 向 db 验证用户名密码
 	var auth msgpb.LoginResp
@@ -293,13 +328,9 @@ func (m *Module) doLogin(ctx context.Context, username, password string) (*login
 		m.log.Warn("目标 game 不可达，清理旧路由后重选",
 			"player_id", playerID, "group", failedGroup, "game", failedInstance, "err", err)
 
-		// 清掉花名册旧记录（幂等）；失败不阻断，下文 pick 带 exclude 兜底
-		var delResp msgpb.RouteReply
-		if derr := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRouteDel,
-			&msgpb.RouteRequest{PlayerId: playerID}, &delResp); derr != nil {
-			m.log.Warn("清理失效路由失败，继续带排除实例重选",
-				"player_id", playerID, "err", derr)
-		}
+		// 清掉本次尝试的路由（按 epoch 条件删除，不会误删并发新登录的路由）；
+		// 失败不阻断，下文 pick 带 exclude 兜底。
+		m.rollbackRoute(ctx, playerID, pick.GetEpoch())
 
 		retryPick, perr := m.pickRoute(ctx, playerID, username, int(failedInstance))
 		if perr != nil {
@@ -322,14 +353,24 @@ func (m *Module) doLogin(ctx context.Context, username, password string) (*login
 		return nil, &flowError{status: http.StatusServiceUnavailable, msg: "game login failed"}
 	}
 
-	// ④ 把 gate 地址返回客户端；该 gate 与加载玩家数据的 game 同组
+	epoch := logged.GetEpoch()
+	if epoch == 0 {
+		epoch = pick.GetEpoch()
+	}
+	// ④ 激活会话：整条链路就绪后才切换 session / session_user；失败回滚本次路由并保留旧会话。
+	if err := m.activateSession(ctx, playerID, username, auth.GetToken(), logged.GetGateAddr(), epoch); err != nil {
+		m.rollbackRoute(ctx, playerID, epoch)
+		return nil, err
+	}
+
+	// ⑤ 把 gate 地址返回客户端；该 gate 与加载玩家数据的 game 同组
 	return &loginResult{
 		PlayerID:     playerID,
 		Token:        auth.GetToken(),
 		Gateway:      logged.GetGateAddr(),
 		Group:        logged.GetGroup(),
 		GameInstance: logged.GetGameInstance(),
-		Epoch:        logged.GetEpoch(),
+		Epoch:        epoch,
 		ExpiresIn:    sessionTTLSec,
 	}, nil
 }

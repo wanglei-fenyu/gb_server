@@ -1,0 +1,79 @@
+// ============================================================================
+// resource/proto/scene/scene.proto — 场景域消息
+//
+//   EnterSceneReq/Resp           : client -> gateway -> game；game 回包带 scene KCP 地址与 token
+//   SliceResolveReq/Resp         : game -> db；解析片归属（<cluster>:slices）
+//   ScenePresenceRequest/Reply   : scene -> db；玩家当前场景位置 get/bind/unbind
+//   SceneClientMessage/SceneReply: client <-> scene（KCP 直连；gate 也复用消息体做场景切换）
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message EnterSceneReq {
+    uint64 player_id  = 1;
+    uint64 slice_id   = 2;
+    uint32 slice_type = 3; // 1=大世界区域 2=副本 3=房间 4=对局
+    uint64 sequence   = 4;
+    string token      = 5; // 登录签发的会话 token
+}
+message EnterSceneResp {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 player_id      = 3;
+    uint64 slice_id       = 4;
+    string kcp_addr       = 5; // scene 实例的 KCP 地址 host:port
+    uint32 conv           = 6; // 分配的 KCP conv；0 表示由客户端生成
+    string token          = 7; // 直连鉴权令牌（与登录签发的同一会话 token，scene 首包校验）
+    uint64 epoch          = 8;
+    uint64 sequence       = 9;
+    int32  scene_instance = 10;
+}
+
+message SliceResolveReq {
+    uint64 slice_id       = 1;
+    int32  scene_instance = 2; // 首次绑定由该 scene 实例注册；0=仅查询
+    string kcp_addr       = 3; // 可选：scene 的 KCP 直连地址
+    uint64 epoch          = 4;
+}
+message SliceResolveResp {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 slice_id       = 3;
+    int32  scene_instance = 4;
+    string kcp_addr       = 5;
+    uint64 epoch          = 6;
+}
+
+message ScenePresenceRequest {
+    uint64 player_id      = 1;
+    uint64 slice_id       = 2;
+    int32  scene_instance = 3;
+    string kcp_addr       = 4; // Bind 时必填，Unbind 忽略
+}
+message ScenePresenceReply {
+    int32  code           = 1;
+    string message        = 2;
+    uint64 player_id      = 3;
+    uint64 slice_id       = 4;
+    int32  scene_instance = 5;
+    string kcp_addr       = 6;
+}
+
+message SceneClientMessage {
+    uint64 player_id = 1;
+    uint64 scene_id  = 2;
+    uint32 op        = 3;
+    string payload   = 4;
+    uint64 sequence  = 5;
+    string token     = 6; // 直连鉴权令牌：enter 首包绑定，后续消息必须与绑定 token 一致
+}
+message SceneReply {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 scene_id  = 4;
+    uint32 op        = 5;
+    string payload   = 6;
+    uint64 sequence  = 7;
+}

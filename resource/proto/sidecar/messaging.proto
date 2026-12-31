@@ -1,0 +1,30 @@
+// ============================================================================
+// resource/proto/sidecar/messaging.proto — Go 旁路服务消息（mail / chat）
+//
+// 归属：client -> gateway（原始字节中转，不解码）-> NATS -> mail/chat Go 服务。
+// 回复由 Go 服务直接发布到 NATS 回复主题；gateway 不参与编码。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message MailSend {
+    string from    = 1;
+    string to      = 2;
+    string subject = 3;
+    string body    = 4;
+}
+message MailSendResp {
+    int32  code    = 1;
+    string message = 2;
+}
+
+message ChatMessage {
+    string from    = 1;
+    string channel = 2;
+    string text    = 3;
+}
+message ChatMessageResp {
+    int32  code    = 1;
+    string message = 2;
+}

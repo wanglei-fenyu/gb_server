@@ -182,9 +182,10 @@ def generate_sol2_code(file_descs):
 
 
 def main():
-    proto_files = glob.glob("*.proto")
+    # 与 proto.sh/proto.bat 一致：递归收集按功能域分目录的 proto。
+    proto_files = sorted(p.replace(os.sep, '/') for p in glob.glob("**/*.proto", recursive=True))
     if not proto_files:
-        print("No .proto files found in current directory.")
+        print("No .proto files found under resource/proto.")
         sys.exit(1)
 
     file_desc_set = generate_descriptor_set(proto_files)
@@ -204,6 +205,7 @@ def main():
     with open(output_file, 'w') as f:
         f.write('#include "script.h"\n')
         for head_file in header_files:
+            # 生成物位于 cpp_services/protobuf/<domain>/<name>.pb.h，旧 include 根 cpp_services 仍保留。
             f.write(f'#include "cpp_services/protobuf/{head_file}"\n')
         f.write('\nvoid register_proto_msg(std::shared_ptr<Script>& scriptPtr) {\n')
         for line in sol2_code:

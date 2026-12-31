@@ -2,7 +2,7 @@
 
 SERVICES := login mail chat
 # robot 是本地/CI 自测客户端，不部署，但与其他 cmd 一样纳入统一构建
-TOOLS := robot relaytest
+TOOLS := robot relaytest relogintest
 BIN_DIR := bin
 ifeq ($(OS),Windows_NT)
 EXT := .exe
@@ -19,6 +19,10 @@ build-robot:
 # 网关原始字节中转/解码健壮性端到端验证工具（显式 -login/-nats 才连真实环境）
 build-relaytest:
 	go build -trimpath -o $(BIN_DIR)/relaytest$(EXT) ./cmd/relaytest
+
+# 同账号重复登录（顶号）端到端验证工具
+build-relogintest:
+	go build -trimpath -o $(BIN_DIR)/relogintest$(EXT) ./cmd/relogintest
 
 build-login:
 	go build -trimpath -o $(BIN_DIR)/login-server$(EXT) ./cmd/login

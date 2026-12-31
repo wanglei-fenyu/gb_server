@@ -12,7 +12,8 @@
 一条消息就是 **一个数字编号 + 一串数据**。
 
 - 数字编号告诉程序「这是干什么的事」，比如 `20` 是注册、`21` 是登录、`60001` 是发邮件；
-- 数据是具体的内容，比如用户名、密码，用 protobuf 定义（在 `resource/proto/msg.proto`）。
+- 数据是具体的内容，比如用户名、密码，用 protobuf 定义（在 `resource/proto/<功能域>/*.proto`，
+  目录归属见 `resource/proto/README.md`；消息方式见 `docs/PROTO_GUIDE.md`）。
 
 发消息的人带上编号，收消息的人按编号查表找到对应的处理函数。**两边数字对不上，就谁也收不到谁。**
 
@@ -90,7 +91,7 @@ TypePlayerBagGet = 31
 
 **第 4 步：如果数据格式是新的，改 proto 并重新生成**
 
-打开 `resource/proto/msg.proto`，加上你的消息体，比如：
+在对应功能域的 proto 里（例如玩家业务数据放 `resource/proto/player/player_data.proto`）加上你的消息体，比如：
 
 ```protobuf
 message PlayerBagGetReq {
@@ -144,7 +145,7 @@ bash resource/proto/proto.sh
 | `cpp_services/contracts/message_type.h` | 加 `MT_xxx = 编号` | C++ 用到就要 |
 | `go_services/internal/common/msgids/msgids.go` | 加 `TypeXxx = 编号` | Go 用到就要 |
 | `go_services/internal/common/msgids/msgids_test.go` | 清单对照表补一条 | 加了 Go 常量时 |
-| `resource/proto/msg.proto` | 加消息体，再跑 `proto.bat` / `proto.sh` | 数据结构是新的时 |
+| `resource/proto/<domain>/*.proto` | 加消息体，再跑 `proto.bat` / `proto.sh`（新增文件同步 `cpp_services/protobuf/CMakeLists.txt`） | 数据结构是新的时 |
 | 接收方业务代码 | 注册编号 → 处理函数 | **每次都要** |
 | 发送方业务代码 | 调用时带上编号 | **每次都要** |
 | `cpp_services/server/gateway/app/handlers/handlers.cpp` | `net->Listen(...)` | 客户端直接发的消息 |

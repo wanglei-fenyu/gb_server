@@ -223,80 +223,84 @@ void AuthService::Login(const std::string& username, const std::string& password
                         });
                 }
             }
-            IssueSession(username, player_id, cb);
+            // 只验密并生成 token：会话在整条登录链（选路 → game 就绪 → route.set）
+            // 成功后由 ActivateSession 写入；中途失败不会作废旧会话。
+            const std::string token = gb::security::GenerateSessionToken();
+            if (token.empty())
+            {
+                if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
+                return;
+            }
+            metrics_.OnLoginSuccess();
+            LoginResult r;
+            r.code       = AuthCode::Ok;
+            r.message    = CodeName(AuthCode::Ok);
+            r.player_id  = player_id;
+            r.token      = token;
+            r.expires_in = session_ttl_sec_;
+            if (cb) cb(r);
         });
 }
 
-void AuthService::IssueSession(std::string username, uint64_t player_id, LoginCb cb)
+void AuthService::ActivateSession(const std::string& username, uint64_t player_id, uint64_t epoch,
+                                  const std::string& token, ActivateCb cb)
 {
+    auto fail = [cb](AuthCode code) {
+        if (cb) cb(ActivateResult{code, CodeName(code), 0, 0});
+    };
+    // epoch=0 仅用于兼容不经过选路的直连 HTTP 登录入口；选路登录由 NATS 适配层校验 epoch。
+    if (username.empty() || player_id == 0 ||
+        !gb::security::IsWellFormedSessionToken(token))
+    {
+        fail(AuthCode::InvalidInput);
+        return;
+    }
     auto* conn = redis_ ? redis_->GetConnection() : nullptr;
     if (!conn)
     {
-        if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
+        fail(AuthCode::InternalError);
         return;
     }
-    conn->AsyncGet(gb::config::ClusterScoped("gateway:" + username),
-        [this, username, player_id, cb](RedisError err, std::string gateway) {
-            if (err)
+    const std::string token_hash = gb::security::HashSessionToken(token);
+    if (token_hash.empty())
+    {
+        fail(AuthCode::InternalError);
+        return;
+    }
+
+    // 一次 EVAL 原子写两把 key：任一步失败都不会把 session_user
+    // 指向一个不存在的 session；旧 token 因指针被切换而立即失效。
+    static const std::string kScript =
+        "redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3]) "
+        "redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3]) "
+        "return 1";
+    const std::vector<std::string> keys{
+        gb::config::ClusterScoped("session:" + token_hash),
+        gb::config::ClusterScoped("session_user:" + username),
+    };
+    const std::vector<std::string> args{
+        username,
+        token_hash,
+        std::to_string(session_ttl_sec_),
+    };
+    conn->AsyncEval(kScript, keys, args,
+        [this, cb, username, player_id, epoch](RedisError err, RedisValue v) {
+            if (err || v.is_error())
             {
-                if (cb) cb(LoginResult{AuthCode::GatewayNotFound, CodeName(AuthCode::GatewayNotFound)});
+                gb::log::Error(std::source_location::current(),
+                               "AuthService: activate session failed username={} player={} epoch={} err={}",
+                               username, player_id, epoch,
+                               err ? err.message : std::string("redis error reply"));
+                if (cb) cb(ActivateResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0, 0});
                 return;
             }
-            // Redis 里缓存的是上次选出的 gate：仍在线就沿用（保持与玩家所在组一致），
-            // 已下线或缺失则按当前 etcd 在线快照重新选（gate 扩容 / 换地址立即生效）。
-            if (gateways_ && (gateway.empty() || !gateways_->IsOnline(gateway)))
-                gateway = gateways_->PickForPlayer(player_id);
-            if (gateway.empty())
-            {
-                if (cb) cb(LoginResult{AuthCode::GatewayNotFound, CodeName(AuthCode::GatewayNotFound)});
-                return;
-            }
-            const std::string token      = gb::security::GenerateSessionToken();
-            const std::string token_hash = gb::security::HashSessionToken(token);
-            if (token.empty() || token_hash.empty())
-            {
-                if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
-                return;
-            }
-            auto* c = redis_ ? redis_->GetConnection() : nullptr;
-            if (!c)
-            {
-                if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
-                return;
-            }
-            const int64_t ttl = session_ttl_sec_;
-            c->AsyncSetEx(gb::config::ClusterScoped("session:" + token_hash), username, ttl,
-                [this, username, player_id, cb, token, token_hash, gateway, ttl](RedisError e) {
-                    if (e)
-                    {
-                        if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
-                        return;
-                    }
-                    auto* c2 = redis_ ? redis_->GetConnection() : nullptr;
-                    if (!c2)
-                    {
-                        if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
-                        return;
-                    }
-                    c2->AsyncSetEx(gb::config::ClusterScoped("session_user:" + username), token_hash, ttl,
-                        [this, cb, token, gateway, ttl, player_id](RedisError e2) {
-                            if (e2)
-                            {
-                                if (cb) cb(LoginResult{AuthCode::InternalError, CodeName(AuthCode::InternalError)});
-                                return;
-                            }
-                            metrics_.OnLoginSuccess();
-                            metrics_.OnSessionIssued();
-                            LoginResult r;
-                            r.code        = AuthCode::Ok;
-                            r.message     = "ok";
-                            r.player_id   = player_id;
-                            r.token       = token;
-                            r.gateway     = gateway;
-                            r.expires_in  = ttl;
-                            if (cb) cb(r);
-                        });
-                });
+            metrics_.OnSessionIssued();
+            ActivateResult r;
+            r.code      = AuthCode::Ok;
+            r.message   = CodeName(AuthCode::Ok);
+            r.player_id = player_id;
+            r.epoch     = epoch;
+            if (cb) cb(r);
         });
 }
 

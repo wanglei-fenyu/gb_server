@@ -1,6 +1,9 @@
 module;
 #include <source_location>
-#include "protobuf/msg.pb.h"
+#include "common/common.pb.h"
+#include "session/session.pb.h"
+#include "player/player_offline.pb.h"
+#include "scene/scene.pb.h"
 #include <chrono>
 #include <string>
 #include <utility>

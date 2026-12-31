@@ -53,6 +53,7 @@ messages:
   - { segment: 0, index: 35, name: scene_presence_unbind, proto: ScenePresenceRequest, transport: nats, app: db, subject: db.req }
   # 会话 token 校验：gateway 首包绑定前 / scene 直连首包前查 db（Redis session + session_user + players）。
   - { segment: 0, index: 36, name: session_verify,      proto: SessionVerifyReq,      transport: nats, app: db, subject: db.req }
+  - { segment: 0, index: 37, name: session_activate,    proto: SessionActivateReq,    transport: nats, app: db, subject: db.req }
 
   # ---- 段 4：game（TCP 专线，同组） ----
   - { segment: 4, index: 1,  name: game_client_msg,   proto: ClientMessage, transport: tcp, app: game,  group_scoped: true }

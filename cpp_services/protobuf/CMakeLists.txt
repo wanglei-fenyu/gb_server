@@ -1,16 +1,34 @@
 # ============================================================================
-# cpp_services/protobuf — protobuf 生成代码（S1：独立静态库，非模块）
-# S9：include 路径收敛为 cpp_services，统一以 protobuf/msg.pb.h 引入。
-# 生成物 msg.pb.h / msg.pb.cc 不入模块导出，使用方在 GMF/普通 TU 中 include。
+# cpp_services/protobuf — protobuf 生成代码（独立静态库，非模块）
+#
+# 源文件：resource/proto/<domain>/*.proto（按功能域分目录，见 resource/proto/README.md）。
+# 生成物按 domain 镜像在 cpp_services/protobuf/<domain>/<name>.pb.{h,cc}。
+# 使用方以 include 根 cpp_services/protobuf 引入，例如：
+#     #include "auth/auth.pb.h"
+#     #include "session/session.pb.h"
+# 重新生成：resource/proto/proto.sh（Linux）或 resource/proto/proto.bat（Windows）。
+# 注意：生成物不进模块导出；新增/删除 proto 后需同步下面的源文件列表并重新生成。
 # ============================================================================
 
-add_library(gb_proto STATIC
-    msg.pb.cc
+set(GB_PROTO_SOURCES
+    common/common.pb.cc
+    auth/auth.pb.cc
+    session/session.pb.cc
+    route/route.pb.cc
+    player/player_login.pb.cc
+    player/player_offline.pb.cc
+    player/player_data.pb.cc
+    game/game_client.pb.cc
+    scene/scene.pb.cc
+    sidecar/messaging.pb.cc
 )
 
-# 消费方统一 `#include "protobuf/msg.pb.h"`；msg.pb.cc 自身 `#include "msg.pb.h"`
-# 由同目录相对查找解析，不需要旧根目录 include 路径。
+add_library(gb_proto STATIC ${GB_PROTO_SOURCES})
+
+# 生成物内部 self-include/import 使用相对 resource/proto 的虚拟路径（auth/auth.pb.h），
+# 所以要以 cpp_services/protobuf 为 include 根；保留 cpp_services 以兼容旧式 protobuf/ 前缀。
 target_include_directories(gb_proto PUBLIC
+    ${CMAKE_SOURCE_DIR}/cpp_services/protobuf
     ${CMAKE_SOURCE_DIR}/cpp_services
 )
 

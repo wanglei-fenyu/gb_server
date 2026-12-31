@@ -284,7 +284,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 1. `resource/config/message_ids.yml` 加一行：`segment + index + name + proto + transport + app [+ subject/group_scoped]`。
    这一行同时也是路由规则：`app` 名必须在 `config.yml` 的 `service_types` 里（由它反查 APP_TYPE 数字），
    且与**同段位其它条目**的 `transport / app / subject / group_scoped` 完全一致；启动自校验会检查。
-2. `resource/proto/msg.proto` 加消息体（如需新结构），重新生成 protobuf。
+2. 在 `resource/proto/<domain>/*.proto` 加消息体（按功能域归属，见 `resource/proto/README.md`），重新生成 protobuf。
 3. 业务侧注册回调：
    - C++ TCP：`NetworkManager::Listen(type, ...)`；
    - C++ NATS 分片：`RegisterShardTypeHandler(subject, queue, 当前槽位, type, handler)`，
@@ -311,4 +311,4 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
 - scene 实体路由：`cpp_services/server/scene/core/scene/scene.*`、`cpp_services/server/scene/app/handlers/handlers.*`、
   `cpp_services/server/scene/app/application/application-worker_logic.*`、`tests/unit/server/scene_shard_test.cpp`
 - 队列订阅集成测试：`tests/lua/integration/nats_test.lua`
-- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db/app/nats_handlers/nats_handlers.cpp`、`resource/proto/msg.proto`
+- 路由兜底：`go_services/internal/modules/login/login.go`、`cpp_services/server/db/app/nats_handlers/nats_handlers.cpp`、`resource/proto/<domain>/*.proto`

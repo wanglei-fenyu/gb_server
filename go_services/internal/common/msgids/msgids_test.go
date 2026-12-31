@@ -2,6 +2,7 @@ package msgids
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 const (
 	realCatalogPath = "../../../../resource/config/message_ids.yml"
 	realConfigPath  = "../../../../resource/config/config.yml"
-	realProtoGoPath = "../../../protobuf/msg.pb.go"
+	realProtoGoDir  = "../../../protobuf"
 )
 
 func loadReal(t *testing.T) *Catalog {
@@ -186,17 +187,28 @@ func TestBlacklist(t *testing.T) {
 
 func TestProtoNamesExistInGeneratedGo(t *testing.T) {
 	c := loadReal(t)
-	data, err := os.ReadFile(realProtoGoPath)
+	// proto 已按功能域拆成多个 .proto；Go 侧仍生成到单一 msgpb 包（protobuf/*.pb.go）。
+	entries, err := os.ReadDir(realProtoGoDir)
 	if err != nil {
-		t.Fatalf("读取 Go protobuf 生成物失败: %v", err)
+		t.Fatalf("读取 Go protobuf 生成目录失败: %v", err)
 	}
-	src := string(data)
+	var src strings.Builder
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".pb.go") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(realProtoGoDir, entry.Name()))
+		if err != nil {
+			t.Fatalf("读取 Go protobuf 生成物 %s 失败: %v", entry.Name(), err)
+		}
+		src.Write(data)
+	}
 	for _, e := range c.Entries {
 		if e.Proto == "" {
 			continue
 		}
-		if !strings.Contains(src, "type "+e.Proto+" struct") {
-			t.Errorf("清单条目 %s 引用的 proto %s 在 msg.pb.go 中不存在", e.Name, e.Proto)
+		if !strings.Contains(src.String(), "type "+e.Proto+" struct") {
+			t.Errorf("清单条目 %s 引用的 proto %s 在 go_services/protobuf/*.pb.go 中不存在", e.Name, e.Proto)
 		}
 	}
 }
@@ -283,6 +295,7 @@ func TestTypeConstantsMatchCatalog(t *testing.T) {
 		{"scene_player_offline", TypeScenePlayerOffline},
 		{"scene_switch", TypeSceneSwitch},
 		{"session_verify", TypeSessionVerify},
+		{"session_activate", TypeSessionActivate},
 		{"game_client_msg", TypeGameClientMsg},
 		{"game_client_echo", TypeGameClientEcho},
 		{"game_enter_scene", TypeGameEnterScene},

@@ -1,6 +1,8 @@
 module;
 #include <source_location>
-#include "protobuf/msg.pb.h"
+#include "auth/auth.pb.h"
+#include "route/route.pb.h"
+#include "scene/scene.pb.h"
 #include <utility>
 #include <vector>
 

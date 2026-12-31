@@ -101,6 +101,9 @@ void GatewayWorkerLogic::Maintain(float elapsed)
     }
     if (shard_->pending)
         shard_->pending->Expire(now, 30000);
+    // 周期复核绑定会话是否仍有效（顶号/过期/登出后旧连接被踢；raw Mail/Chat 旁路随绑定一起失效）。
+    if (shard_->handlers)
+        shard_->handlers->RevalidateSessions(now);
 
     // etcd 只在注册/负载变化时 PUT，单纯 lease keepalive 不产生 watch 事件；
     // 若 gateway -> game 专线因 IO 错误断开，仅靠 watch 无法及时补连。

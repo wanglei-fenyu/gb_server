@@ -33,6 +33,7 @@ const char* CodeName(AuthCode code)
         case AuthCode::InternalError:      return "internal error";
         case AuthCode::GatewayNotFound:    return "gateway not found";
         case AuthCode::InvalidSession:     return "invalid session";
+        case AuthCode::RouteMismatch:      return "route mismatch";
     }
     return "unknown";
 }

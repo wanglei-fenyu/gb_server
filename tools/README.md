@@ -71,11 +71,14 @@ python tools/gen_deploy.py --login 3 --out deploy_prod --force \
 
 ## 重新生成 protobuf 代码
 
-`resource/proto/*.proto` 改动后，用 `tools/protoc` 重新生成 `cpp_services/protobuf/msg.pb.cc` / `msg.pb.h`；
-Go 侧产物在 `go_services/protobuf/`，由 `resource/proto/proto_go.sh`（Windows `proto_go.bat`）用
-`protoc-gen-go` 生成。一次生成两套用 `resource/proto/proto.sh` / `proto.bat`。
-C++ 生成文件会被各可执行目标通过 `collectAllSrcFiles` 一并编译，见 [构建配置](../cmake/README.md)；
-Go 生成物由 `go_services/go.mod` 管理，见 [Go protobuf 生成物](../go_services/protobuf/README.md)。
+`resource/proto/<domain>/*.proto` 改动后跑 `resource/proto/proto.sh`（Windows `proto.bat`）：
+脚本递归收集全部 `.proto`，C++ 生成到 `cpp_services/protobuf/<domain>/<name>.pb.{h,cc}`
+（include 根 `cpp_services/protobuf`，用 `#include "auth/auth.pb.h"` 这类按域引入），
+Go 生成到 `go_services/protobuf/<name>.pb.go`（仍是单一 `msgpb` 包）。
+只生成 Go 用 `resource/proto/proto_go.sh`（Windows `proto_go.bat`）。
+C++ 生成文件由 `gb_proto` 静态库编译（见 [构建配置](../cmake/README.md)）；
+Go 生成物由 `go_services/go.mod` 管理，见 [Go protobuf 生成物](../go_services/protobuf/README.md)；
+源 proto 的目录归属见 [resource/proto/README.md](../resource/proto/README.md)。
 
 ## 多实例部署生成：`gen_deploy.py`
 

@@ -47,6 +47,8 @@ struct ClientSession
     std::string   token;
     /// 连续未收到 ping 的次数（客户端心跳漏报计数）。
     int           miss_count{0};
+    /// 最近一次向 db 复核会话有效性（session_verify）的时间；顶号后旧连接靠周期复核被踢。
+    int64_t       last_verified_ms{0};
 };
 
 struct HeartbeatPolicy
@@ -54,6 +56,8 @@ struct HeartbeatPolicy
     int interval_sec{10};
     int miss{3};
     int idle_timeout_sec{45};
+    /// 已绑定会话向 db 复核 token 有效性的间隔（秒）；0=不主动复核（仅首包/消息 token 校验生效）。
+    int verify_interval_sec{20};
 
     int64_t IdleTimeoutMs() const { return static_cast<int64_t>(idle_timeout_sec) * 1000; }
     int64_t IntervalMs() const { return static_cast<int64_t>(interval_sec) * 1000; }
@@ -91,6 +95,10 @@ public:
     /// game_instance / epoch / session），用于踢线并通知 game/scene。
     std::vector<ClientSession> TakeMissed(int64_t now_ms, const HeartbeatPolicy& policy);
     std::vector<ClientSession> TakeExpired(int64_t now_ms, const HeartbeatPolicy& policy);
+    /// 周期复核：返回超过 interval_ms 未向 db 验证的已绑定会话快照（调用方需在 Worker 线程使用）。
+    std::vector<ClientSession> CollectStaleVerifications(int64_t now_ms, int64_t interval_ms) const;
+    /// 仅当 session 仍是该玩家的当前绑定时，刷新 last_verified_ms（避免旧会话/已踢连接改到新会话）。
+    bool MarkVerified(uint64_t player_id, const gb::Session* session, int64_t now_ms);
 
 private:
     std::map<uint64_t, ClientSession> sessions_;
@@ -145,6 +153,8 @@ public:
     /// 取出并移除；不存在返回 false。
     bool Take(uint64_t player_id, uint64_t sequence, PendingReply& out);
     std::size_t Size() const { return pending_.size(); }
+    /// 删除属于指定连接的全部等待项（顶号/断线时清理，避免旧回包或新序号与旧等待项串线）。
+    std::size_t PurgeBySession(const gb::SessionPtr& client);
     /// 删除超时等待项，返回清理条数。
     std::size_t Expire(int64_t now_ms, int64_t ttl_ms);
 

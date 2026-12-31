@@ -48,6 +48,7 @@ enum MessageType : uint32_t
 	MT_Scene_Presence_Bind	= 34, // scene -> db：进入/切图后覆盖写玩家场景位置
 	MT_Scene_Presence_Unbind = 35, // scene -> db：离开/离线按 scene_instance+slice_id 条件删
 	MT_Session_Verify		= 36, // gate/scene -> db：校验会话 token 归属与有效性
+	MT_Session_Activate		= 37, // login -> db：登录整链成功后原子激活会话（写 session + 切换 session_user）
 
 	// 跨进程段位起点（stride=10000；0..3 保留给进程内，gate 不转发）
 	MT_Segment_Game_Begin	= 40000,

@@ -1,6 +1,13 @@
 module;
 #include <source_location>
-#include "protobuf/msg.pb.h"
+#include "common/common.pb.h"
+#include "session/session.pb.h"
+#include "route/route.pb.h"
+#include "player/player_data.pb.h"
+#include "player/player_offline.pb.h"
+#include "game/game_client.pb.h"
+#include "scene/scene.pb.h"
+#include "sidecar/messaging.pb.h"
 #include <utility>
 #include <vector>
 #include <algorithm>
@@ -328,6 +335,7 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
                     cs.session        = session;
                     cs.token          = std::move(token);
                     cs.last_active_ms = NowMs();
+                    cs.last_verified_ms = cs.last_active_ms;
                     std::string bind_err;
                     if (!deps_.sessions->Bind(cs, bind_err))
                     {
@@ -338,6 +346,9 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
                         deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
                     if (old_session)
                     {
+                        // 顶号：先清掉旧连接尚未回包的等待项，避免旧回包/旧序号与新连接串线。
+                        if (deps_.pending)
+                            deps_.pending->PurgeBySession(old_session);
                         gb::log::Info(std::source_location::current(),
                                       "GatewayHandlers: kick old session player={} reason=relogin",
                                       player_id);
@@ -356,10 +367,63 @@ void GatewayHandlers::OnSessionClosed(const gb::SessionPtr& session)
 {
     if (!deps_.sessions || !session)
         return;
+    if (deps_.pending)
+        deps_.pending->PurgeBySession(session);
     ClientSession removed;
     if (!deps_.sessions->TakeBySession(session, removed))
         return; // 已被顶号/心跳踢线移除，或从未绑定过玩家
     NotifyOffline(removed, "connection_closed");
+}
+
+void GatewayHandlers::RevalidateSessions(int64_t now_ms)
+{
+    if (!deps_.sessions)
+        return;
+    const int64_t interval_ms = static_cast<int64_t>(deps_.heartbeat.verify_interval_sec) * 1000;
+    if (interval_ms <= 0)
+        return;
+    const auto stale = deps_.sessions->CollectStaleVerifications(now_ms, interval_ms);
+    for (const auto& cs : stale)
+    {
+        if (!cs.session || cs.token.empty())
+            continue;
+        // 先在 Worker 线程刷新复核时间（避免重复发起），再异步向 db 校验收到的 token 是否仍是
+        // 该玩家当前有效会话。只有明确 invalid（code=1）才踢线；db 不可达/内部错误不踢，
+        // 避免 db 抖动导致大面积误踢，下一轮复核再试。
+        if (!deps_.sessions->MarkVerified(cs.player_id, cs.session.get(), now_ms))
+            continue;
+        SessionVerifyReq vreq;
+        vreq.set_token(cs.token);
+        vreq.set_player_id(cs.player_id);
+        std::string body;
+        if (!vreq.SerializeToString(&body))
+            continue;
+        std::vector<uint8_t> data(body.begin(), body.end());
+        const gb::Meta vmeta = ForwardMeta(gb::MT_Session_Verify, cs.player_id, 0);
+        NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), vmeta, data,
+            [player_id = cs.player_id, session = cs.session](int err, std::vector<uint8_t> reply) {
+                if (err == NatsError::OK)
+                {
+                    SessionVerifyResp vr;
+                    if (vr.ParseFromArray(reply.data(), static_cast<int>(reply.size())))
+                    {
+                        if (vr.code() == 0 && vr.player_id() == player_id)
+                            return; // 会话仍然有效
+                        if (vr.code() == 1)
+                        {
+                            gb::log::Warn(std::source_location::current(),
+                                          "GatewayHandlers: session re-verify invalid player={}, kicking old connection",
+                                          player_id);
+                            CloseSessionAsync(session);
+                            return;
+                        }
+                    }
+                }
+                gb::log::Warn(std::source_location::current(),
+                              "GatewayHandlers: session re-verify inconclusive player={} err={}, keep connection",
+                              player_id, err);
+            });
+    }
 }
 
 void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& reason)

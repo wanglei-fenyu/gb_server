@@ -17,7 +17,7 @@
 #include <sol/sol.hpp>
 #include <lua.hpp>
 
-#include "protobuf/msg.pb.h"
+#include "game/game_client.pb.h"
 
 import gb.base.buffer;
 import gb.net.base;

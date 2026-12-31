@@ -41,6 +41,7 @@ class AuthService
 public:
     using RegisterCb = std::function<void(const RegisterResult&)>;
     using LoginCb    = std::function<void(const LoginResult&)>;
+    using ActivateCb = std::function<void(const ActivateResult&)>;
     using LoadCb     = std::function<void(int code, const PlayerData&)>;
     using VerifyCb   = std::function<void(const VerifyResult&)>;
 
@@ -54,7 +55,13 @@ public:
     /// 注册：校验 → 查重 → 雪花分配玩家 ID → Argon2id → 写 users + players → 记录在线网关提示。
     void Register(const std::string& username, const std::string& password, RegisterCb cb);
     /// 登录：校验密码（含旧哈希渐进升级）→ 按 username 查 players 取 player_id → 签发会话。
+    /// 登录验密（不写会话）：校验密码 → 查 players 拿 player_id → 生成 token。
+    /// 整条登录链成功后由 ActivateSession 激活会话；中途失败时旧会话保持有效。
     void Login(const std::string& username, const std::string& password, LoginCb cb);
+    /// 激活会话（登录链最后一步）：路由已是本次 epoch 时（由 NATS 适配层先校验），
+    /// 用一次 Redis Lua 原子写 session:<hash> 与 session_user:<username>（旧 token 立即失效）。
+    void ActivateSession(const std::string& username, uint64_t player_id, uint64_t epoch,
+                         const std::string& token, ActivateCb cb);
     /// 加载玩家数据（players 表；无记录时返回初始数据，本次只跑通流程）。
     void LoadPlayer(uint64_t player_id, const std::string& username, LoadCb cb);
 
@@ -67,7 +74,7 @@ public:
     // 以后改表结构只改 SQL 文件，本类不再持有任何 DDL。
 
 private:
-    void IssueSession(std::string username, uint64_t player_id, LoginCb cb);
+
     /// 写 players 初始记录；ON CONFLICT 未插入（极低概率的雪花 ID 撞车）时换号重试。
     void CreatePlayerRecord(const std::string& username, uint64_t player_id, int attempts,
                             std::function<void(uint64_t player_id, bool ok)> done);

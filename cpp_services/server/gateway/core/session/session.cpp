@@ -99,6 +99,33 @@ bool SessionTable::Touch(uint64_t player_id, int64_t now_ms)
     return true;
 }
 
+std::vector<ClientSession> SessionTable::CollectStaleVerifications(int64_t now_ms,
+                                                                  int64_t interval_ms) const
+{
+    std::vector<ClientSession> stale;
+    if (interval_ms <= 0)
+        return stale;
+    for (const auto& [id, s] : sessions_)
+    {
+        (void)id;
+        if (!s.session || s.token.empty())
+            continue;
+        if (now_ms - s.last_verified_ms < interval_ms)
+            continue;
+        stale.push_back(s);
+    }
+    return stale;
+}
+
+bool SessionTable::MarkVerified(uint64_t player_id, const gb::Session* session, int64_t now_ms)
+{
+    auto it = sessions_.find(player_id);
+    if (it == sessions_.end() || !session || it->second.session.get() != session)
+        return false;
+    it->second.last_verified_ms = now_ms;
+    return true;
+}
+
 std::vector<ClientSession> SessionTable::TakeMissed(int64_t now_ms,
                                                     const HeartbeatPolicy& policy)
 {
@@ -244,6 +271,11 @@ bool PendingReplyTable::Add(uint64_t player_id, uint64_t sequence,
 {
     if (!client || player_id == 0 || game_instance <= 0)
         return false;
+    // 同一 (player, sequence) 的等待项只允许属于当前客户端连接：顶号前旧连接未回包时，
+    // 新连接复用同一 sequence 不得覆盖旧等待项（旧项会在重绑时被 PurgeBySession 清掉）。
+    const auto existing = pending_.find(Key{player_id, sequence});
+    if (existing != pending_.end() && existing->second.client.get() != client.get())
+        return false;
     PendingReply p;
     p.player_id       = player_id;
     p.client          = client;
@@ -262,6 +294,21 @@ bool PendingReplyTable::Take(uint64_t player_id, uint64_t sequence, PendingReply
     out = it->second;
     pending_.erase(it);
     return true;
+}
+
+std::size_t PendingReplyTable::PurgeBySession(const gb::SessionPtr& client)
+{
+    if (!client)
+        return 0;
+    const std::size_t before = pending_.size();
+    for (auto it = pending_.begin(); it != pending_.end();)
+    {
+        if (it->second.client.get() == client.get())
+            it = pending_.erase(it);
+        else
+            ++it;
+    }
+    return before - pending_.size();
 }
 
 std::size_t PendingReplyTable::Expire(int64_t now_ms, int64_t ttl_ms)

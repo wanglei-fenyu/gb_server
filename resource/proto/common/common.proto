@@ -1,0 +1,20 @@
+// ============================================================================
+// resource/proto/common/common.proto — 协议层公共消息
+//
+// 归属：无业务归属的通用消息（心跳、测试/历史保留）。
+// 变更：改完后在 resource/proto 下执行 proto.sh（Linux）或 proto.bat（Windows）重新生成 C++/Go。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+// 测试/示例消息（Lua 绑定与历史用例仍在使用，保留）。
+message TestMsg {
+    string          msg    = 1;
+    int32           index  = 2;
+    repeated string person = 3;
+}
+
+// 心跳：客户端 → gateway → 回 Pong（不查库、不查路由）。
+message Ping { uint64 timestamp_ms = 1; }
+message Pong { uint64 timestamp_ms = 1; }

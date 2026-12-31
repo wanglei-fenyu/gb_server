@@ -1,0 +1,35 @@
+// ============================================================================
+// resource/proto/route/route.proto — 在线路由（花名册）消息
+//
+// 归属：login / game / gateway -> db（db.req）。
+// 语义：
+//   - route_pick：挑落点（有有效路由时落点粘性复用，但**每次登录都分配新 epoch**）；
+//   - route_set ：game 登录就绪后写入（按 epoch 拒绝旧代次覆盖）；
+//   - route_get ：gateway 首包绑定前查询玩家当前落点；
+//   - route_del ：下线/回滚删除（epoch=0 兼容旧调用，按 epoch 条件删除）。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+// exclude_game_instance：route.pick 使用，路由失效重选时排除刚失败的实例；0=不排除。
+message RouteRequest {
+    uint64 player_id             = 1;
+    string username              = 2;
+    int32  group                 = 3;
+    int32  game_instance         = 4;
+    string gate_addr             = 5;
+    uint64 epoch                 = 6;
+    string subject               = 7;
+    int32  exclude_game_instance = 8;
+}
+message RouteReply {
+    int32  code          = 1;
+    string message       = 2;
+    uint64 player_id     = 3;
+    int32  group         = 4;
+    int32  game_instance = 5;
+    string gate_addr     = 6;
+    uint64 epoch         = 7;
+    string subject       = 8;
+}

@@ -44,7 +44,7 @@
 #include <cstdarg>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-#include "protobuf/msg.pb.h"
+#include "common/common.pb.h"
 #include <string>
 #include <tuple>
 #include <type_traits>

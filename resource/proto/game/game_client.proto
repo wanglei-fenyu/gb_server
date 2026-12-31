@@ -1,0 +1,21 @@
+// ============================================================================
+// resource/proto/game/game_client.proto — 客户端 ⇄ gateway ⇄ game 通用消息
+//
+// ClientMessage：类型化消费式消息（gateway 检查 token/player_id/sequence，game 业务处理）；
+// EchoMessage  ：范围内置 echo，game 回包带 Meta.sequence，gateway 原字节回传。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message ClientMessage {
+    uint64 player_id = 1;
+    string payload   = 2;
+    uint64 sequence  = 3;
+    string token     = 4; // 登录签发的会话 token（gateway 首包校验 / game 每条校验）
+}
+message EchoMessage {
+    uint64 player_id = 1;
+    string payload   = 2;
+    uint64 sequence  = 3;
+}

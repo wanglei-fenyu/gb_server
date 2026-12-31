@@ -143,6 +143,7 @@ func TestDoLoginFullFlow(t *testing.T) {
 		callKey(loginSubject, msgids.TypePlayerLogin): mustMarshal(t, &msgpb.PlayerLoginResp{
 			Code: 0, PlayerId: 1001, GateAddr: "127.0.0.1:11401", Group: 1, GameInstance: 1, Epoch: 7,
 		}),
+		callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate): mustMarshal(t, &msgpb.SessionActivateResp{Code: 0, Message: "ok"}),
 	}}
 	m := newTestModule(f)
 	res, err := m.doLogin(context.Background(), "alice", "secret")
@@ -154,11 +155,12 @@ func TestDoLoginFullFlow(t *testing.T) {
 		t.Fatalf("登录结果错误: %+v", res)
 	}
 
-	if len(f.calls) != 3 {
-		t.Fatalf("期望 3 次调用，实际 %d: %+v", len(f.calls), f.calls)
+	if len(f.calls) != 4 {
+		t.Fatalf("期望 4 次调用，实际 %d: %+v", len(f.calls), f.calls)
 	}
-	wantSubjects := []string{callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(loginSubject, msgids.TypePlayerLogin)}
-	wantTypes := []uint32{msgids.TypeAuthLogin, msgids.TypeRoutePick, msgids.TypePlayerLogin}
+	wantSubjects := []string{callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick),
+		callKey(loginSubject, msgids.TypePlayerLogin), callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate)}
+	wantTypes := []uint32{msgids.TypeAuthLogin, msgids.TypeRoutePick, msgids.TypePlayerLogin, msgids.TypeSessionActivate}
 	for i, c := range f.calls {
 		if c.key() != wantSubjects[i] || c.msgType != wantTypes[i] {
 			t.Errorf("第 %d 次调用 subject/type = %s/%d", i+1, c.subject, c.msgType)
@@ -174,6 +176,80 @@ func TestDoLoginFullFlow(t *testing.T) {
 	}
 	if pl.GetPlayerId() != 1001 || pl.GetUsername() != "alice" || pl.GetToken() != "tk-1" || pl.GetEpoch() != 7 {
 		t.Fatalf("玩家登录请求错误: %+v", &pl)
+	}
+	var act msgpb.SessionActivateReq
+	if err := proto.Unmarshal(f.calls[3].body, &act); err != nil {
+		t.Fatal(err)
+	}
+	if act.GetPlayerId() != 1001 || act.GetUsername() != "alice" || act.GetToken() != "tk-1" ||
+		act.GetEpoch() != 7 || act.GetGateAddr() != "127.0.0.1:11401" {
+		t.Fatalf("会话激活请求错误: %+v", &act)
+	}
+}
+
+func TestDoLoginActivationFailureRollsBackRoute(t *testing.T) {
+	loginSubject := msgids.PlayerLoginSubject(1, 1)
+	cases := []struct {
+		name        string
+		activateErr error
+		activateRes *msgpb.SessionActivateResp
+		wantStatus  int
+	}{
+		{
+			name:        "route mismatch",
+			activateRes: &msgpb.SessionActivateResp{Code: 1, Message: "route mismatch"},
+			wantStatus:  http.StatusConflict,
+		},
+		{
+			name:        "activate timeout",
+			activateErr: natsclient.ErrTimeout,
+			wantStatus:  http.StatusServiceUnavailable,
+		},
+		{
+			name:        "activate internal error",
+			activateRes: &msgpb.SessionActivateResp{Code: 2, Message: "internal error"},
+			wantStatus:  http.StatusServiceUnavailable,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeCaller{
+				replies: map[string][]byte{
+					callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin): mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+					callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): mustMarshal(t, &msgpb.RouteReply{
+						Code: 0, Group: 1, GameInstance: 1, Epoch: 7, Subject: msgids.SubjectForGame(1, 1),
+					}),
+					callKey(loginSubject, msgids.TypePlayerLogin): mustMarshal(t, &msgpb.PlayerLoginResp{
+						Code: 0, PlayerId: 1001, GateAddr: "127.0.0.1:11401", Group: 1, GameInstance: 1, Epoch: 7,
+					}),
+					callKey(msgids.SubjectDbReq, msgids.TypeRouteDel): mustMarshal(t, &msgpb.RouteReply{Code: 0, Message: "ok"}),
+				},
+				errors: map[string]error{},
+			}
+			actKey := callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate)
+			if tc.activateErr != nil {
+				f.errors[actKey] = tc.activateErr
+			} else {
+				f.replies[actKey] = mustMarshal(t, tc.activateRes)
+			}
+			m := newTestModule(f)
+			_, err := m.doLogin(context.Background(), "alice", "secret")
+			var fe *flowError
+			if !errors.As(err, &fe) || fe.status != tc.wantStatus {
+				t.Fatalf("want status %d, got %v", tc.wantStatus, err)
+			}
+			// 激活失败必须按 epoch 回滚本次路由
+			if len(f.calls) != 5 || f.calls[4].key() != callKey(msgids.SubjectDbReq, msgids.TypeRouteDel) {
+				t.Fatalf("期望激活失败后回滚路由，实际调用: %+v", f.calls)
+			}
+			var del msgpb.RouteRequest
+			if err := proto.Unmarshal(f.calls[4].body, &del); err != nil {
+				t.Fatal(err)
+			}
+			if del.GetPlayerId() != 1001 || del.GetEpoch() != 7 {
+				t.Fatalf("rollback route request: %+v", &del)
+			}
+		})
 	}
 }
 
@@ -250,6 +326,7 @@ func TestHTTPRegisterAndLogin(t *testing.T) {
 		callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin):    mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
 		callKey(msgids.SubjectDbReq, msgids.TypeRoutePick):    mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
 		callKey(loginSubject, msgids.TypePlayerLogin):         mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
+		callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate): mustMarshal(t, &msgpb.SessionActivateResp{Code: 0, Message: "ok"}),
 	}}
 	handler := newTestHandler(f)
 
@@ -340,6 +417,7 @@ func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
 					callKey(login2, msgids.TypePlayerLogin): mustMarshal(t, &msgpb.PlayerLoginResp{
 						Code: 0, PlayerId: 1001, GateAddr: "10.0.0.2:11402", Group: 1, GameInstance: 2, Epoch: 8,
 					}),
+					callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate): mustMarshal(t, &msgpb.SessionActivateResp{Code: 0, Message: "ok"}),
 				},
 				replySeq: map[string][][]byte{
 					callKey(msgids.SubjectDbReq, msgids.TypeRoutePick): {
@@ -363,6 +441,7 @@ func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
 			wantSubjects := []string{
 				callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(login1, msgids.TypePlayerLogin),
 				callKey(msgids.SubjectDbReq, msgids.TypeRouteDel), callKey(msgids.SubjectDbReq, msgids.TypeRoutePick), callKey(login2, msgids.TypePlayerLogin),
+				callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate),
 			}
 			if len(f.calls) != len(wantSubjects) {
 				t.Fatalf("调用次数 = %d, want %d: %+v", len(f.calls), len(wantSubjects), f.calls)
@@ -373,13 +452,17 @@ func TestDoLoginRetryAfterGameUnavailable(t *testing.T) {
 				}
 			}
 			var delReq msgpb.RouteRequest
-			if err := proto.Unmarshal(f.calls[3].body, &delReq); err != nil || delReq.GetPlayerId() != 1001 {
+			if err := proto.Unmarshal(f.calls[3].body, &delReq); err != nil || delReq.GetPlayerId() != 1001 || delReq.GetEpoch() != 7 {
 				t.Fatalf("route.del 请求错误: %+v %v", &delReq, err)
 			}
 			var retryPick msgpb.RouteRequest
 			if err := proto.Unmarshal(f.calls[4].body, &retryPick); err != nil ||
 				retryPick.GetPlayerId() != 1001 || retryPick.GetExcludeGameInstance() != 1 {
 				t.Fatalf("重选请求错误: %+v %v", &retryPick, err)
+			}
+			var act msgpb.SessionActivateReq
+			if err := proto.Unmarshal(f.calls[6].body, &act); err != nil || act.GetEpoch() != 8 || act.GetPlayerId() != 1001 {
+				t.Fatalf("会话激活请求错误: %+v %v", &act, err)
 			}
 		})
 	}

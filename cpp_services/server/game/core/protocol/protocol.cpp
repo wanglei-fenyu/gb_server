@@ -1,5 +1,8 @@
 module;
-#include "protobuf/msg.pb.h"
+#include "auth/auth.pb.h"
+#include "route/route.pb.h"
+#include "player/player_login.pb.h"
+#include "game/game_client.pb.h"
 
 #include <string>
 #include <vector>

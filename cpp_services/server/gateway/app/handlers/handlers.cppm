@@ -80,6 +80,9 @@ public:
     void OnSessionClosed(const gb::SessionPtr& session);
     /// 心跳漏报 / idle 超时踢线后调用（会话已由调用方从 SessionTable 移除）。
     void NotifyOffline(const ClientSession& cs, const std::string& reason);
+    /// 周期复核已绑定会话的 token 是否仍有效（顶号/过期/登出后旧连接会被踢掉）。
+    /// 只在所属分片 Worker 线程调用；复核失败（明确 invalid）时关闭连接，由断线清理路径发离线通知。
+    void RevalidateSessions(int64_t now_ms);
 
 private:
     void OnPing(const gb::SessionPtr& session, const gb::Meta& meta, const Ping& ping);

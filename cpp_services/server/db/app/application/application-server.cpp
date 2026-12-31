@@ -524,7 +524,7 @@ void DbServer::HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
                            std::string username, std::string password)
 {
     auth_service_->Login(username, password,
-        [res](const gb::db::LoginResult& r) {
+        [this, res, username](const gb::db::LoginResult& r) {
             if (r.code != gb::db::AuthCode::Ok)
             {
                 gb::http::StatusCode status = gb::http::StatusCode::server_error_internal_server_error;
@@ -535,8 +535,19 @@ void DbServer::HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
                 SendJson(res, status, ApiResponse{1, r.message});
                 return;
             }
-            SendJson(res, gb::http::StatusCode::success_ok,
-                     DataResponse<LoginData>{0, "ok", LoginData{r.gateway, r.token, r.expires_in}});
+            // 兼容旧的直连 HTTP 登录：该入口不经过 login 选路/game 登录链，
+            // 验密成功后立即激活会话（新客户端统一走 Go login 的 NATS 登录链）。
+            auth_service_->ActivateSession(username, r.player_id, 0, r.token,
+                [res, r](const gb::db::ActivateResult& a) {
+                    if (a.code != gb::db::AuthCode::Ok)
+                    {
+                        SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
+                                 ApiResponse{1, a.message});
+                        return;
+                    }
+                    SendJson(res, gb::http::StatusCode::success_ok,
+                             DataResponse<LoginData>{0, "ok", LoginData{"", r.token, r.expires_in}});
+                });
         });
 }
 

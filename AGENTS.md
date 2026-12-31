@@ -95,7 +95,7 @@ cpp_services/server/scene/main.cpp  ← scene server (SceneApp extends ServerApp
        │    ├─ RPC system (msgpack + protobuf + coroutine via async_simple)
        │    ├─ ThreadLocalRpcContext (per-thread RPC pending map)
        │    └─ IoServicePool → N io_service threads
-       ├─ Protobuf (cpp_services/protobuf/)  ← generated .pb.h/.pb.cc from resource/proto/*.proto
+       ├─ Protobuf (cpp_services/protobuf/<domain>/)  ← generated .pb.h/.pb.cc from resource/proto/<domain>/*.proto
        ├─ Lua scripting (entry: script/server/<service>/main.lua; Main Worker entry: script/common/main_worker.lua via lua.main_entry, cpp_services/component/script/)
         ├─ Middleware modules (cpp_services/component/middleware/redis/, cpp_services/component/middleware/postgres/, cpp_services/component/middleware/nats/, cpp_services/component/middleware/etcd/)
         ├─ HTTP client/server (cpp_services/component/net/http/)
@@ -156,8 +156,8 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 - App entrypoints: `server/*/main.cpp`; unified test entrypoint: `tests/common/test_main.cpp`.
 - Server config: `resource/config/.env` holds secrets (IP, passwords, token, URLs), `resource/config/config.yml` holds structure with `${KEY}` references. Port = `port_bases[kind] + app_type * port_stride + (instance_id - 1)` (instance_id starts at 1); C++ and Go services share this table and `-t <APP_TYPE> -i <instance> -e <.env> -r <resource>` CLI; no OS-specific IP or win/linux tags.
 - Grouping / weights (no `groups:` section in config.yml): game / gateway take `-g <1..100>` (default 1) and write etcd group keys `/<cluster>/groups/<group>/<name>/<instance>`; only game takes `-w <1..100>` (default 1), stored as `weight` (10th field) in `ServiceInstance` JSON; scene and Go services always register group=-1 and no group key. db's `DynamicGroupRing` (`cpp_services/server/db/core/group_ring/group_ring.cppm`) aggregates online game `weight` per group from etcd in real time and rebuilds `PlayerPicker` (group ring nodes = `group_weight * virtual_nodes`, compressed above `kMaxRingNodes=65536`); `route.pick` and `EtcdGatewayDirectory` both pick the group via this ring (`Sync` before pick). `tools/quick_start.py` / `gen_deploy.py` turn LAYOUT groups / `--group` / `--weight` / plans into per-instance `-g` / `-w`; grouping changes only restart the affected instance itself (etcd discovery is live).
-- Go services: single `go_services/go.mod` — `internal/common` (appconst/config/protocol/natsclient/httpapi/logging/metrics/etcdclient/module/lifecycle) + `internal/modules/<name>` + `cmd/<name>/main.go` thin entry; generated protobuf code lives in `go_services/protobuf/` (from `resource/proto/*.proto` via `resource/proto/proto_go.sh|.bat`). Common layer provides zap+lumberjack logging, `gb_go_*` Prometheus metrics with `/metrics` and `/admin/log/level` (Bearer `admin.token`), and optional etcd clientv3 service registration injected via `module.Deps`. Add a service by registering its APP_TYPE and adding one module + thin entry; common code needs no changes.
-- Login (`APP_LOGIN=5`) is a Go HTTP service (`/api/register`, `/api/login` on `go_http` 18500). It validates the JSON body, then talks to `db_server` and `game_server` over NATS: register → db `db.req` (`MT_Auth_Register`); login → db `db.req` (`MT_Auth_Login`) → `route.pick` (consistent-hash group pick) → `game.<group>.<instance>.player.login` on the chosen game, which records the player, picks a gateway in the same group, writes the Redis roster, and returns the gateway TCP address plus session token to the client. The legacy `GB_LOGIN_DB_HTTP_ADDR` config key is kept for compatibility only; login no longer calls db over HTTP.
+- Go services: single `go_services/go.mod` — `internal/common` (appconst/config/protocol/natsclient/httpapi/logging/metrics/etcdclient/module/lifecycle) + `internal/modules/<name>` + `cmd/<name>/main.go` thin entry; generated protobuf code lives in `go_services/protobuf/` (from `resource/proto/<domain>/*.proto` via `resource/proto/proto_go.sh|.bat`, one flat `msgpb` package). Common layer provides zap+lumberjack logging, `gb_go_*` Prometheus metrics with `/metrics` and `/admin/log/level` (Bearer `admin.token`), and optional etcd clientv3 service registration injected via `module.Deps`. Add a service by registering its APP_TYPE and adding one module + thin entry; common code needs no changes.
+- Login (`APP_LOGIN=5`) is a Go HTTP service (`/api/register`, `/api/login` on `go_http` 18500). It validates the JSON body, then talks to `db_server` and `game_server` over NATS: register → db `db.req` (`MT_Auth_Register`); login → db `db.req` (`MT_Auth_Login`, verify + token issue without touching Redis session) → `route.pick` (consistent-hash group pick; sticky reuses the game but always allocates a new epoch) → `game.<group>.<instance>.player.login` on the chosen game, which records the player, picks a gateway in the same group, writes the Redis roster, and returns the gateway TCP address plus session token → db `db.req` (`MT_Session_Activate`) atomically writes `session:<hash>` + `session_user:<username>` (only if the route is still this epoch; activation failure rolls the route back by epoch and leaves the old session valid) → client receives gateway address + token. The legacy `GB_LOGIN_DB_HTTP_ADDR` config key is kept for compatibility only; login no longer calls db over HTTP.
 
 ## Code conventions
 
@@ -276,7 +276,7 @@ common/
   script/             — Lua state wrapper, protobuf-lua bridge
     script.h/.cpp           — Script (extends sol::state), ProtoEncode/ProtoDecode
     register_script.h/.cpp  — _lua_() entry: register_log, register_msgpack, register_proto_msg, register_net
-    register_proto_msg.cpp  — TestMsg sol2 binding (generated by proto_to_sol.py)
+    register_proto_msg.cpp  — TestMsg sol2 binding (generated by resource/proto/proto_to_lua.py)
     lua_pb_parse.h/.cpp     — Protobuf ↔ Lua table conversion
   timer/              — New dir (was src/common/timer/)
     timer.h/.cpp            — Timer base, SteadyTimer, SystemTimer
@@ -304,12 +304,11 @@ tools/
 
 resource/
   config/             — .env.example / .env (secrets, gitignored), config.yml (structure + port table)
-  proto/              — .proto files + proto.bat codegen
-    meta.proto        — Meta (MsgMode, MsgCompressType)
-    msg.proto         — TestMsg (msg, index, person)
-    proto.bat         — calls protoc for .pb.h/.pb.cc + descriptors.pb
-    proto_to_sol.py   — Python script for sol2 binding codegen
-    register_sol.bat  — bat to run proto_to_sol.py
+  proto/              — 线协议定义（按功能域分目录，见 resource/proto/README.md）
+    common/ auth/ session/ route/ player/ game/ scene/ sidecar/
+                      — 每个域一个或多个 .proto；消息编号见 resource/config/message_ids.yml
+    proto.sh/.bat     — 递归生成 C++（cpp_services/protobuf/<domain>/）与 Go（go_services/protobuf/*.pb.go）
+    proto_to_lua.py   — Lua/sol2 绑定生成器（assembly_script-proto_msg.cpp，当前只用 TestMsg）
   ssl/                — self-signed CA, server, client certs
   logs/               — runtime logs, logs/<service>/<service><instance>_<stamp>.log
 
@@ -359,16 +358,24 @@ The current `src/` layout has been restructured from an older layout:
 
 ## Protobuf codegen
 
-```bash
-cd resource/proto
-proto.bat   # generates C++ output: ../../cpp_services/protobuf/*.pb.h/.pb.cc
+源 proto 按**功能域**分目录（`resource/proto/README.md` 有归属表）：
+
+```
+resource/proto/<domain>/<name>.proto   →  C++: cpp_services/protobuf/<domain>/<name>.pb.{h,cc}
+                                        →  Go : go_services/protobuf/<name>.pb.go  （单一 msgpb 包）
 ```
 
-The bat file calls `tools/protoc.exe` to write C++ output into `cpp_services/protobuf/`, then calls `proto_go.bat` for Go output into `go_services/protobuf/`.
+```bash
+cd resource/proto
+./proto.sh    # Windows: proto.bat —— 递归生成 C++ + Go
+./proto_go.sh # 只生成 Go（Windows: proto_go.bat）
+```
 
-Also available:
-- `resource/proto/proto_to_sol.py` — Python codegen for sol2 bindings from .proto
-- `resource/proto/register_sol.bat` — runs proto_to_sol.py
+- C++ include 根为 `cpp_services/protobuf`：`#include "auth/auth.pb.h"`、`#include "session/session.pb.h"`（按需只引自己的域）。
+- Go 所有 proto 共用 `option go_package = "gbserver/go_services/protobuf;msgpb";`，生成到同一目录；文件名取 proto 基名，须全局唯一。
+- 新增/删除 proto 文件时同步 `cpp_services/protobuf/CMakeLists.txt` 的源文件列表。
+- 新增消息类型时同时更新 `resource/config/message_ids.yml`、C++ `MT_*`、Go `msgids` 常量与测试。
+- 历史单文件 `msg.proto` 已删除；Lua 绑定生成器改为 `proto_to_lua.py`（输出 `cpp_services/assembly/script/assembly_script-proto_msg.cpp`）。
 
 ## Lua scripting
 

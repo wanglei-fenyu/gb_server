@@ -1,5 +1,5 @@
 module;
-#include "protobuf/msg.pb.h"
+#include "common/common.pb.h"
 
 #include <string>
 #include <memory>

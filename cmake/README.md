@@ -88,7 +88,7 @@ gb_add_server(db)
   并列出文件路径，不会静默漏编。
 - `tests/CMakeLists.txt` 用 `GLOB_RECURSE CONFIGURE_DEPENDS` 收集 `tests/**/*.cpp`
   与 `tests/**/*.cppm`，新增用例无需改 CMake。
-- `gb_proto`（`protobuf/msg.pb.cc` 生成代码）仍由 `cpp_services/protobuf/CMakeLists.txt`
+- `gb_proto`（`protobuf/<domain>/*.pb.cc` 生成代码，源 proto 按功能域分目录）仍由 `cpp_services/protobuf/CMakeLists.txt`
   手工 `add_library` 声明，不属于模块发现范围。
 
 产出的可执行文件：`gb_tests`（统一测试）与 `db_server`、`game_server`、
@@ -120,8 +120,9 @@ ASan 等 sanitizer 构建需要关闭覆盖：`conan install ... -o "mimalloc/*:
 - **`CMakePresets.json` 由 Conan 生成**到 `build/<config>/generators/`，`CMakeUserPresets.json` 只是 include 它。
   **不要把生成的 preset 提交进仓库**；没跑 `conan install` 前 preset 不存在。
 - **C++23 必需**，无编译器扩展；MSVC 保持默认 `/EHsc`，全局加 `/utf-8 /bigobj`。
-- **protobuf 为静态链接**（`PROTOBUF_USE_DLLS` 不再定义）；统一 `#include "protobuf/msg.pb.h"`，
-  include 路径由 `gb_proto` 的 PUBLIC include（`cpp_services`）传递。
+- **protobuf 为静态链接**（`PROTOBUF_USE_DLLS` 不再定义）；按域 `#include "auth/auth.pb.h"`、
+  `#include "session/session.pb.h"` 等，include 路径由 `gb_proto` 的 PUBLIC include
+  （`cpp_services/protobuf`；并保留 `cpp_services` 兼容旧路径）传递。
 - 模块文件按源码声明自动归属（见上节）；**改模块名或换前缀需手动重跑一次 configure**，
   新增/删除文件则会自动触发重配。
 - Conan 依赖清单在 `conanfile.py`，profile 在 `profiles/`，见 [Conan profiles](../profiles/README.md)。

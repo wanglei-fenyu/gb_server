@@ -5,7 +5,10 @@ module;
 #include <asio.hpp>
 #include <asio/error.hpp>
 #include <memory>
+#include <functional>
+#include <string>
 #include <utility>
+#include <unordered_map>
 class PlayerLoginResp;
 class ClientMessage;
 class PlayerOfflineNotify;
@@ -79,8 +82,22 @@ private:
     void OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
                          const PlayerDataSetReq& msg);
 
+    /// 玩家业务数据的内存态（按 player_id 固定在该玩家所属 Worker 上访问，无锁）。
+    /// epoch 记录加载时的会话代次：顶号/换 game 后 epoch 变化会自动重新从存档加载。
+    struct PlayerDataEntry
+    {
+        PlayerDataState state;
+        uint64_t        epoch{0};
+        bool            exists{false}; // 存档文档是否存在（决定首次写入是否强制插入）
+    };
+    using PlayerDataReady = std::function<void(PlayerDataEntry* entry, int code, const std::string& message)>;
+    /// 取/加载玩家数据内存态（必须在所属 Worker 线程调用；回调也在该线程同步触发）。
+    void WithPlayerDataEntry(uint64_t player_id, uint64_t epoch, PlayerDataReady ready);
+    void EvictPlayerData(uint64_t player_id);
+
     Deps deps_;
     gb::metrics::GameMetrics metrics_;
+    std::unordered_map<uint64_t, PlayerDataEntry> data_entries_;
 };
 
 } // namespace gb::game

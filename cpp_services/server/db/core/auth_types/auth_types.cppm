@@ -31,6 +31,7 @@ enum class AuthCode
     InternalError     = 4,
     GatewayNotFound   = 5,
     InvalidSession    = 6, ///< 会话 token 无效/过期/已被顶号
+    RouteMismatch     = 7, ///< 会话激活时当前路由不是本次登录的 epoch（或尚未写入）
 };
 
 struct RegisterResult
@@ -56,6 +57,15 @@ struct VerifyResult
     std::string message;
     uint64_t    player_id{0};
     std::string username;
+};
+
+/// 登录链最后一步「激活会话」的结果：0=ok 1=参数/路由不匹配 2=内部错误。
+struct ActivateResult
+{
+    AuthCode    code{AuthCode::InternalError};
+    std::string message;
+    uint64_t    player_id{0};
+    uint64_t    epoch{0};
 };
 
 const char* CodeName(AuthCode code);

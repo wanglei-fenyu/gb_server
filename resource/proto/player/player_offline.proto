@@ -1,0 +1,19 @@
+// ============================================================================
+// resource/proto/player/player_offline.proto — 下线通知
+//
+// 归属：gateway -> 同组 game（TCP 专线）/ scene（NATS 组广播）。
+// epoch 为断线连接绑定时的会话代次：只有当前仍为该 epoch 的在线会话才被移除，
+// 避免旧连接迟到的下线通知误删顶号后的新会话。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message PlayerOfflineNotify {
+    uint64 player_id     = 1;
+    int32  group         = 2;
+    int32  game_instance = 3;
+    int32  gate_instance = 4;
+    uint64 epoch         = 5;
+    string reason        = 6;
+}

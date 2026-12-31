@@ -247,11 +247,14 @@ TEST_CASE("gateway PendingReplyTable add/take/expire", "[unit][gateway]")
     CHECK(t.Add(1002, 1, s2, 12, 1, 1000));
     CHECK(t.Size() == 2);
     CHECK_FALSE(t.Take(1002, 11, out));
-    CHECK(t.Add(1001, 1, s2, 12, 1, 1000));   // 同玩家同 sequence 覆盖，game 也更新
+    // 同连接同 sequence 重发：覆盖旧等待项（game 目标可更新）
+    CHECK(t.Add(1001, 1, s, 12, 1, 1000));
+    // 不同连接不能覆盖同一 (player, sequence) 的等待项：原项仍归原连接
+    CHECK_FALSE(t.Add(1001, 1, s2, 13, 1, 1000));
 
     REQUIRE(t.Take(1001, 1, out));
     CHECK(out.player_id == 1001);
-    CHECK(out.client == s2);
+    CHECK(out.client == s);
     CHECK(out.client_sequence == 12);
     CHECK(out.game_instance == 1);
     CHECK(out.created_ms == 1000);
@@ -266,6 +269,83 @@ TEST_CASE("gateway PendingReplyTable add/take/expire", "[unit][gateway]")
     CHECK(t.Expire(30000, 30000) == 1);       // seq=2 过期，seq=3 还在
     CHECK(t.Size() == 1);
     CHECK(t.Take(1001, 3, out));
+}
+
+TEST_CASE("gateway PendingReplyTable PurgeBySession 清理顶号旧连接等待项", "[unit][gateway]")
+{
+    PendingReplyTable t;
+    auto old_session = FakeSession();
+    auto new_session = FakeSession();
+    PendingReply out;
+
+    REQUIRE(t.Add(1001, 1, old_session, 1, 1, 1000));
+    REQUIRE(t.Add(1001, 2, old_session, 2, 1, 1000));
+    REQUIRE(t.Add(1002, 1, new_session, 1, 1, 1000));
+    CHECK(t.Size() == 3);
+
+    // 顶号时清掉旧连接全部等待项；新连接与其它玩家的不受影响
+    CHECK(t.PurgeBySession(old_session) == 2);
+    CHECK(t.Size() == 1);
+    CHECK_FALSE(t.Take(1001, 1, out));
+    CHECK_FALSE(t.Take(1001, 2, out));
+    REQUIRE(t.Take(1002, 1, out));
+    CHECK(out.client == new_session);
+
+    // 清理后新连接可以重新占用同一 (player, sequence)
+    REQUIRE(t.Add(1001, 1, new_session, 7, 1, 2000));
+    REQUIRE(t.Take(1001, 1, out));
+    CHECK(out.client == new_session);
+    CHECK(out.client_sequence == 7);
+
+    // 空指针 / 不存在的连接是安全的空操作
+    CHECK(t.PurgeBySession(nullptr) == 0);
+    CHECK(t.PurgeBySession(FakeSession()) == 0);
+}
+
+TEST_CASE("gateway SessionTable 周期复核：只收集超时会话，MarkVerified 需匹配当前连接", "[unit][gateway]")
+{
+    SessionTable t;
+    HeartbeatPolicy policy;
+    policy.interval_sec = 10;
+    policy.miss = 3;
+    policy.idle_timeout_sec = 45;
+    policy.verify_interval_sec = 20;
+
+    ClientSession a = MakeSession(1001, 1, 1, 1000);
+    a.token = "token-a";
+    a.last_verified_ms = 1000;
+    ClientSession b = MakeSession(1002, 1, 2, 1000);
+    b.token = "token-b";
+    b.last_verified_ms = 5000;
+    ClientSession no_token = MakeSession(1003, 1, 3, 1000);
+    no_token.token.clear();
+    no_token.last_verified_ms = 0;
+
+    std::string err;
+    REQUIRE(t.Bind(a, err));
+    REQUIRE(t.Bind(b, err));
+    REQUIRE(t.Bind(no_token, err));
+
+    const int64_t interval = static_cast<int64_t>(policy.verify_interval_sec) * 1000;
+    auto stale = t.CollectStaleVerifications(21000, interval);
+    REQUIRE(stale.size() == 1); // 1001 已 20s 未复核；1002 仅 16s；无 token 的会话不复核
+    CHECK(stale[0].player_id == 1001);
+
+    // 只有「当前绑定连接」才能刷新复核时间：旧连接指针不得改到新绑定
+    auto other = FakeSession();
+    CHECK_FALSE(t.MarkVerified(1001, other.get(), 21000));
+    CHECK_FALSE(t.MarkVerified(9999, a.session.get(), 21000));
+    REQUIRE(t.MarkVerified(1001, a.session.get(), 21000));
+    CHECK(t.Find(1001)->last_verified_ms == 21000);
+    CHECK(t.CollectStaleVerifications(21000, interval).empty());
+
+    // 顶号后旧连接指针不能再标记新绑定
+    ClientSession a_new = MakeSession(1001, 1, 1, 21000);
+    a_new.token = "token-a2";
+    a_new.last_verified_ms = 21000;
+    REQUIRE(t.Bind(a_new, err));
+    CHECK_FALSE(t.MarkVerified(1001, a.session.get(), 22000));
+    CHECK(t.MarkVerified(1001, a_new.session.get(), 22000));
 }
 
 // ---------------------------------------------------------------------------

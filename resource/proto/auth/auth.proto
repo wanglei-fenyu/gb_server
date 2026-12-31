@@ -1,0 +1,46 @@
+// ============================================================================
+// resource/proto/auth/auth.proto — 账号域消息
+//
+// 归属：
+//   RegisterReq/Resp, LoginReq/Resp : login(Go) -> db（db.req）
+//   PlayerLoadReq/Resp              : game -> db（db.req，登录时加载玩家基础资料）
+// 注意：密码只在 login 与 db 之间的 TLS/内网 NATS 传输；日志/指标不得记录明文。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message RegisterReq {
+    string username = 1;
+    string password = 2;
+}
+message RegisterResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+}
+
+message LoginReq {
+    string username = 1;
+    string password = 2;
+}
+// 登录验密结果。token 由 db 生成但**不在此时写入会话**：整条登录链
+// （选路 → game 就绪 → route.set）成功后由 session_activate 原子激活。
+message LoginResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    string token     = 4;
+}
+
+message PlayerLoadReq {
+    uint64 player_id = 1;
+    string username  = 2;
+}
+message PlayerLoadResp {
+    int32  code      = 1;
+    uint64 player_id = 2;
+    string username  = 3;
+    int32  level     = 4;
+    int64  exp       = 5;
+}

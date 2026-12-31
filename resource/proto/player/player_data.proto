@@ -1,0 +1,41 @@
+// ============================================================================
+// resource/proto/player/player_data.proto — 玩家业务数据读写（client -> gateway -> game）
+//
+// 玩家业务数据由所在 game 进程加载/持有（存档在 MongoDB）；两个消息都携带 token，
+// game 每条请求校验 token 与当前在线会话一致（顶号后旧 token 立即被拒）。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message PlayerDataGetReq {
+    uint64 player_id = 1;
+    uint64 sequence  = 2;
+    string token     = 3; // 登录签发的会话 token
+}
+message PlayerDataGetResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 sequence  = 4;
+    bool   exists    = 5;
+    int32  level     = 6;
+    int64  exp       = 7;
+}
+
+message PlayerDataSetReq {
+    uint64 player_id = 1;
+    uint64 sequence  = 2;
+    int32  level     = 3;
+    int64  exp       = 4;
+    string token     = 5; // 登录签发的会话 token
+}
+message PlayerDataSetResp {
+    int32  code      = 1;
+    string message   = 2;
+    uint64 player_id = 3;
+    uint64 sequence  = 4;
+    int32  level     = 5;
+    int64  exp       = 6;
+    bool   created   = 7; // true=本次 upsert 新建了文档
+}

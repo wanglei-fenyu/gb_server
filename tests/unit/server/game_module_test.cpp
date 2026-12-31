@@ -36,7 +36,10 @@
 #include <spdlog/spdlog.h>
 #include <source_location>
 #include <catch2/catch_test_macros.hpp>
-#include "protobuf/msg.pb.h"
+#include "auth/auth.pb.h"
+#include "route/route.pb.h"
+#include "player/player_login.pb.h"
+#include "game/game_client.pb.h"
 #include <cstdint>
 #include <memory>
 #include <string>

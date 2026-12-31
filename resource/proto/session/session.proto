@@ -1,0 +1,37 @@
+// ============================================================================
+// resource/proto/session/session.proto — 会话域消息
+//
+// 归属：gateway/scene -> db（会话校验）；login -> db（整链成功后的会话激活）。
+// 语义：
+//   - session_verify ：token 格式合法、session:<hash> 存在、且仍是
+//     session_user:<username> 指向的当前有效哈希（顶号/登出/过期即失效）。
+//   - session_activate：登录链最后一步；要求 player_route 已是本次 epoch 的路由，
+//     然后写 session:<hash> 并把 session_user 指针切到新 token（旧 token 立即失效）。
+//     激活失败时旧会话保持不变（调用方回滚本次登录）。
+// ============================================================================
+syntax = "proto3";
+
+option go_package = "gbserver/go_services/protobuf;msgpb";
+
+message SessionVerifyReq {
+    string token     = 1;
+    uint64 player_id = 2;
+}
+message SessionVerifyResp {
+    int32  code      = 1; // 0=ok 1=invalid session 2=internal error
+    string message   = 2;
+    uint64 player_id = 3;
+    string username  = 4;
+}
+
+message SessionActivateReq {
+    string token     = 1;
+    uint64 player_id = 2;
+    string username  = 3;
+    uint64 epoch     = 4;
+    string gate_addr = 5; // 仅用于日志/对账；会话记录不依赖它
+}
+message SessionActivateResp {
+    int32  code    = 1; // 0=ok 1=路由不匹配/请求非法 2=internal error
+    string message = 2;
+}

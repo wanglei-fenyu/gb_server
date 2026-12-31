@@ -148,3 +148,25 @@ python3 tools/quick_start.py status && python3 tools/quick_start.py check
 # HTTP 严格解析 + 入口限流 E2E
 python3 /tmp/e2e_http_strict.py
 ```
+
+## 6. 后续增量：重新登录（顶号）与会话一致性 + Proto 拆分 + 玩家数据增量存储
+
+该里程碑的设计与验证详见 [`docs/RELOGIN_AND_PLAYER_DATA.md`](RELOGIN_AND_PLAYER_DATA.md) 与
+[`docs/PROTO_GUIDE.md`](PROTO_GUIDE.md)。要点：
+
+- proto 按功能域拆为 `resource/proto/{common,auth,session,route,player,game,scene,sidecar}/*.proto`，
+  旧单文件 `msg.proto` 已移除；生成脚本递归生成，C++ 按域输出 `cpp_services/protobuf/<domain>/`。
+- 重登：`route.pick` 粘性分支也换新 epoch；`AuthLogin` 不再写会话，整链成功后由 `session_activate`
+  原子激活（失败按 epoch 回滚路由，旧会话保留）；网关顶号清旧 pending + 周期复核关闭旧连接。
+- 玩家数据：glaze BSON 编解码 + 字段级 diff 的 `$set` 增量写；game 侧增加按 player_id 的内存态
+  （加载后读直接走内存；无变化不访问 Mongo；有变化只写变化字段；epoch 变化/离线时释放）。
+
+增量验证（186 新二进制，2026-12-31）：
+- 本地/远端 `[unit]`：**All tests passed (75671 assertions in 482 test cases)**。
+- `relogintest`：**RESULT: PASS**（旧 token 业务消息无回包；gateway 周期复核 `session re-verify invalid ... kicking old connection`；
+  game `stale offline ignored`，旧连接关闭后新会话持续可 echo）。
+- `relaytest`：**RESULT: PASS**；robot `@player_test_hot` 15s：**exec=113 ok=113 fail=0**；
+  `quick_start.py check` 全部 OK，10/10 RUNNING。
+- 增量写实测：`player_data_set_total{result="unchanged"}` 增加后 `player_data saved` 日志不增加、无 Mongo 写；
+  把 exp 从 3456 改为 5000 时 `updated` 增加且日志出现 `player_data saved ... level=12 exp=5000`（level 未变，
+  对应 `$set` 只有 exp）；改回 3456 再次 `updated`。
