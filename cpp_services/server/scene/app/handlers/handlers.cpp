@@ -10,6 +10,8 @@ module;
 
 #include <vector>
 #include <memory>
+#include <array>
+#include <unordered_map>
 #include <cstdint>
 #include <cstddef>
 #include <asio.hpp>
@@ -64,14 +66,16 @@ public:
     {
         if (!session)
             return false;
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto it = entries_.find(session.get());
-        if (it == entries_.end())
+        auto& shard = ShardFor(session.get());
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        auto& entries = shard.entries;
+        auto  it      = entries.find(session.get());
+        if (it == entries.end())
             return false;
         auto locked = it->second.session.lock();
         if (!locked || locked != session)
         {
-            entries_.erase(it);
+            entries.erase(it);
             return false;
         }
         if (it->second.pending || it->second.player_id != player_id)
@@ -87,9 +91,10 @@ public:
     {
         if (!session)
             return false;
-        std::lock_guard<std::mutex> lock(mutex_);
+        auto& shard = ShardFor(session.get());
+        std::lock_guard<std::mutex> lock(shard.mutex);
         const int64_t now = NowMs();
-        auto& e = entries_[session.get()];
+        auto& e = shard.entries[session.get()];
         if (e.pending && now - e.pending_ms < kPendingTimeoutMs)
             return false;
         e.session    = session;
@@ -103,49 +108,57 @@ public:
     {
         if (!session)
             return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto& e        = entries_[session.get()];
-        e.session      = session;
-        e.player_id    = player_id;
-        e.token        = token;
-        e.pending      = false;
-        e.pending_ms   = 0;
-        e.verified_ms  = NowMs();
-        e.touched_ms   = e.verified_ms;
+        auto& shard = ShardFor(session.get());
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        auto& e         = shard.entries[session.get()];
+        e.session        = session;
+        e.player_id      = player_id;
+        e.token          = token;
+        e.pending        = false;
+        e.pending_ms     = 0;
+        e.verified_ms    = NowMs();
+        e.touched_ms     = e.verified_ms;
     }
 
     void Fail(const gb::SessionPtr& session)
     {
         if (!session)
             return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        entries_.erase(session.get());
+        auto& shard = ShardFor(session.get());
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        shard.entries.erase(session.get());
     }
 
     void Erase(const gb::Session* session)
     {
         if (!session)
             return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        entries_.erase(session);
+        auto& shard = ShardFor(session);
+        std::lock_guard<std::mutex> lock(shard.mutex);
+        shard.entries.erase(session);
     }
 
     void Prune(int64_t now_ms)
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (auto it = entries_.begin(); it != entries_.end();)
+        for (auto& shard : shards_)
         {
-            const auto& e = it->second;
-            if (e.session.expired() || (e.verified_ms > 0 && now_ms - e.touched_ms > kEntryTtlMs))
-                it = entries_.erase(it);
-            else
-                ++it;
+            std::lock_guard<std::mutex> lock(shard.mutex);
+            for (auto it = shard.entries.begin(); it != shard.entries.end();)
+            {
+                const auto& e = it->second;
+                if (e.session.expired() || (e.verified_ms > 0 && now_ms - e.touched_ms > kEntryTtlMs))
+                    it = shard.entries.erase(it);
+                else
+                    ++it;
+            }
         }
     }
 
 private:
-    static constexpr int64_t kPendingTimeoutMs = 5000;
-    static constexpr int64_t kEntryTtlMs       = 3600 * 1000;
+    static constexpr size_t  kShardCount        = 64;
+    static constexpr int64_t kPendingTimeoutMs  = 5000;
+    static constexpr int64_t kEntryTtlMs        = 3600 * 1000;
+
     struct Entry
     {
         std::weak_ptr<gb::Session> session;
@@ -156,8 +169,20 @@ private:
         int64_t                    verified_ms{0};
         int64_t                    touched_ms{0};
     };
-    std::mutex mutex_;
-    std::unordered_map<const gb::Session*, Entry> entries_;
+
+    struct Shard
+    {
+        std::mutex                                   mutex;
+        std::unordered_map<const gb::Session*, Entry> entries;
+    };
+
+    Shard& ShardFor(const gb::Session* session)
+    {
+        const uintptr_t raw = reinterpret_cast<uintptr_t>(session);
+        return shards_[(raw >> 4) & (kShardCount - 1)];
+    }
+
+    std::array<Shard, kShardCount> shards_;
 };
 
 void SendSceneReply(const gb::SessionPtr& session,
