@@ -9,3 +9,6 @@ patches:
       patch_type: bugfix
       description: Workaround for MSVC 19.50+ (VS2026) C3539 in call_filters.h (grpc/grpc#41970)
       strip: 0
+    - patch_file: patches/clang22-std-function-bind-front.patch
+      patch_type: bugfix
+      description: 'Clang 22 + libstdc++ 14: avoid std::bind_front -> std::function/AnyInvocable conversion failure in TLS/xDS callbacks'
