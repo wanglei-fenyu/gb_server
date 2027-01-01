@@ -2,12 +2,12 @@
 // gb.net.io : timer_worker — TimerWorker 定时回调线程
 // ============================================================================
 module;
+#include <atomic>
 #include <source_location>
 #include <asio.hpp>
 #include <asio/ssl.hpp>
 #include <asio/steady_timer.hpp>
 #include <functional>
-#include <mutex>
 #include <memory>
 
 export module gb.net.io : timer_worker;
@@ -38,15 +38,18 @@ public:
 
 private:
     void on_timeout(const Error_code& ec);
+    /// 所有 _timer 操作只在 _strand 上执行（start/stop 通过 post 串行化）。
+    void ArmOnStrand();
+    void CancelOnStrand();
 
 private:
     IoService& _io_service;
     duration_t  _time_duration;
     WorkRoutine _work_routine;
-    bool        _is_runing;
-    Asio::steady_timer   _timer;
-    std::mutex           _timer_mutex;
-    IoServiceStrand      _strand;
+    /// 期望运行状态；由 strand 上的定时器回调读取，避免 stop 后继续重挂。
+    std::atomic<bool>   _is_runing;
+    Asio::steady_timer  _timer;
+    IoServiceStrand     _strand;
 };
 
 using TimerWorkerPtr = std::shared_ptr<TimerWorker>;

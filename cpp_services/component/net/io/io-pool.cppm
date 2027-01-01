@@ -58,6 +58,7 @@ private:
 	std::atomic<bool> shutting_down_{false};
 	bool              m_exited_{false};
 	std::mutex        m_exit_mutex_;
+	std::mutex        m_stop_mutex_; // 串行化 Stop / GracefulStop，避免并发 join
 	std::condition_variable m_exit_cv_;
     std::optional<Asio::executor_work_guard<IoService::executor_type>> work_guard_;
 };

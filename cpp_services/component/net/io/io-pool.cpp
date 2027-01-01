@@ -86,6 +86,8 @@ void IoWorker::Run()
 
 void IoWorker::Stop()
 {
+    std::lock_guard<std::mutex> stop_lock(m_stop_mutex_);
+    shutting_down_.store(true, std::memory_order_release);
     if (work_guard_)
         work_guard_->reset();
     m_ioContext_.stop();
@@ -95,10 +97,11 @@ void IoWorker::Stop()
 
 void IoWorker::GracefulStop()
 {
+    std::lock_guard<std::mutex> stop_lock(m_stop_mutex_);
     bool expected = false;
     if (!shutting_down_.compare_exchange_strong(expected, true))
     {
-        // 已在关闭流程中（避免并发重复 join）
+        // 已在关闭流程中：等前一个调用完成 join 后直接返回
         return;
     }
     gb::log::Info(std::source_location::current(), "IoWorker {} entering graceful shutdown", GetWorkerId());
@@ -127,12 +130,10 @@ void IoWorker::GracefulStop()
 
 uint32_t IoWorker::GetWorkerId()
 {
-	if (!m_threadPtr_)
-	return 0;
-	auto id = m_threadPtr_->get_id();
-	uint32_t thread_id = *((uint32_t*)&id);
-
-	return thread_id;
+    if (!m_threadPtr_)
+        return 0;
+    // 用 std::hash 而非对 thread::id 做指针强转（后者是未定义行为且依赖实现布局）。
+    return static_cast<uint32_t>(std::hash<std::thread::id>{}(m_threadPtr_->get_id()));
 }
 
 
