@@ -1,0 +1,16 @@
+# clangd 项目配置（Neovim 启动 clangd 时带 --enable-config 才会生效）
+#
+# 该工程使用 C++23 modules：顶层 TU（如 cpp_services/assembly/assembly.cpp）
+# 的编译命令会带 113 个 prebuilt PCM，磁盘约 1.8GB。clangd 默认开启后台索引，
+# 会让每个索引 worker 再加载一遍这些 PCM：实测额外占用 ~5GB 内存和 6 个 CPU 核，
+# 是整个编辑器卡顿的主因。这里关闭后台索引，只保留打开文件 + 模块 PCM 的即时解析。
+# 需要跨未打开文件的定义/引用检索时，把 Skip 改成 Build 并重启 LSP
+#（建议同时给 clangd 加 --background-index-priority=background -j=2）。
+Index:
+  Background: Skip
+
+# clangd 预编译 GMF（PCH）与 gb.base.misc:atomic PCM 中的 GMF 重复定义
+# std::atomic，导致每个 import 该模块的文件都误报 module_odr_violation_record。
+# 实际 clang++ 编译（带 -fskip-odr-check-in-gmf）没有该问题，这里只抑制这条误报。
+Diagnostics:
+  Suppress: [module_odr_violation_record]
