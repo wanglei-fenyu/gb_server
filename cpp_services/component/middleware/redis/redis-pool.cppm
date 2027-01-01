@@ -7,6 +7,7 @@ module;
 #include <vector>
 #include <memory>
 #include <atomic>
+#include <cstddef>
 
 export module gb.middleware.redis : pool;
 import gb.base.define;
@@ -58,16 +59,23 @@ public:
     bool IsHealthy() const;
 
     /// 返回连接总数。
-    int Size() const { return static_cast<int>(connections_.size()); }
+    int Size() const;
 
     /// 返回健康（已连接）的连接数。
     int CountHealthy() const;
 
 private:
-    Asio::io_context&                           io_ctx_;
-    std::vector<std::unique_ptr<RedisConnection>> connections_;
-    mutable std::recursive_mutex                  connections_mutex_;
-    std::atomic<size_t>                           next_index_{0};
-    RedisConfig                                   config_;
+    using ConnectionList = std::vector<std::shared_ptr<RedisConnection>>;
+    using ConnectionSnapshot = std::shared_ptr<const ConnectionList>;
+
+    /// 只读加载当前连接快照；热路径（GetConnection）不加锁。
+    ConnectionSnapshot LoadConnections() const;
+    /// 原子发布新的连接列表（Init / InitAsync / CloseAll 使用）。
+    void StoreConnections(ConnectionList list);
+
+    Asio::io_context&                        io_ctx_;
+    std::atomic<ConnectionSnapshot>          connections_{std::make_shared<const ConnectionList>()};
+    std::atomic<size_t>                      next_index_{0};
+    RedisConfig                              config_;
 };
 } // export

@@ -6,6 +6,7 @@
 // ============================================================================
 module;
 #include <asio.hpp>
+#include <atomic>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -66,10 +67,10 @@ private:
     RedisRuntime(const RedisRuntime&)            = delete;
     RedisRuntime& operator=(const RedisRuntime&) = delete;
 
-    mutable std::mutex                   mutex_;
-    std::unique_ptr<RedisConnectionPool> pool_;
-    RedisConfig                          config_;
-    bool                                 initialized_{false};
+    /// 初始化/关闭互斥；热路径（GetConnection / 查询）只读原子快照，不加锁。
+    mutable std::mutex                                     mutex_;
+    std::atomic<std::shared_ptr<RedisConnectionPool>>      pool_{nullptr};
+    RedisConfig                                            config_;
 };
 
 } // namespace gb

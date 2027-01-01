@@ -41,15 +41,14 @@ bool RedisRuntime::InitFromConfig(std::string& err)
 bool RedisRuntime::Init(const RedisConfig& cfg, Asio::io_context& fallback_io, std::string& err)
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (initialized_ && pool_)
+    if (pool_.load(std::memory_order_acquire))
         return true;
 
     err.clear();
-    auto pool = std::make_unique<RedisConnectionPool>(fallback_io);
+    auto pool = std::make_shared<RedisConnectionPool>(fallback_io);
     pool->InitAsync(cfg); // 立即返回；每条连接后台建连并自动重连
-    pool_        = std::move(pool);
-    config_      = cfg;
-    initialized_ = true;
+    config_ = cfg;
+    pool_.store(std::move(pool), std::memory_order_release);
     gb::log::Info(std::source_location::current(),
                   "RedisRuntime: async pool init started (host={}:{} db={} pool_size={} timeout={}ms)",
                   cfg.host, cfg.port, cfg.db_index, cfg.pool_size, cfg.timeout_ms);
@@ -59,42 +58,40 @@ bool RedisRuntime::Init(const RedisConfig& cfg, Asio::io_context& fallback_io, s
 void RedisRuntime::Close()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!pool_)
+    std::shared_ptr<RedisConnectionPool> pool = pool_.exchange(nullptr, std::memory_order_acq_rel);
+    if (!pool)
         return;
-    pool_->CloseAll();
-    pool_.reset();
-    initialized_ = false;
+    pool->CloseAll();
     gb::log::Info(std::source_location::current(), "RedisRuntime: pool closed");
 }
 
 bool RedisRuntime::IsInitialized() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return initialized_ && pool_ != nullptr;
+    return static_cast<bool>(pool_.load(std::memory_order_acquire));
 }
 
 bool RedisRuntime::IsHealthy() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return pool_ && pool_->IsHealthy();
+    auto pool = pool_.load(std::memory_order_acquire);
+    return pool && pool->IsHealthy();
 }
 
 int RedisRuntime::ConnectionCount() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return pool_ ? pool_->Size() : 0;
+    auto pool = pool_.load(std::memory_order_acquire);
+    return pool ? pool->Size() : 0;
 }
 
 RedisConnection* RedisRuntime::GetConnection()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return pool_ ? pool_->GetConnection() : nullptr;
+    auto pool = pool_.load(std::memory_order_acquire);
+    return pool ? pool->GetConnection() : nullptr;
 }
 
 RedisConnectionPool* RedisRuntime::Pool()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return pool_.get();
+    auto pool = pool_.load(std::memory_order_acquire);
+    return pool.get();
 }
 
 } // namespace gb
