@@ -46,19 +46,45 @@ int GatewayWorkerLogic::OnStartup()
     // 注册监听：在各自 Worker 线程内登记到本 Worker 槽位（NetworkManager::Freeze 之前）。
     shard_->handlers->Register();
     // etcd 发现只由 shard 0 的 Worker 驱动：watch / ls 回调都回投到本线程，
-    // 其他分片只通过加锁后的 GameLinkManager::Send/Has 访问链路表。
-    if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
-    {
-        std::string err;
-        if (!(*deps_.discovery)->Start(err))
-            gb::log::Warn(std::source_location::current(), "GatewayWorkerLogic: game discovery not started: {}", err);
-    }
+    // 其他分片只通过 GameLinkManager::Send/Has 读原子快照访问链路表。
+    // Worker 线程早于 ServerApp::BootstrapServices 启动，etcd 可能还未连接，
+    // 此时先记下并交给 OnUpdate 在连接就绪后重试。
+    EnsureDiscoveryStarted();
     gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;
 }
 
-int GatewayWorkerLogic::OnUpdate(float /*elapsed*/) { return 0; }
+bool GatewayWorkerLogic::EnsureDiscoveryStarted()
+{
+    if (discovery_started_)
+        return true;
+    if (deps_.shard_index != 0 || !deps_.discovery || !*deps_.discovery)
+        return false;
+
+    std::string err;
+    if (!(*deps_.discovery)->Start(err))
+    {
+        ++discovery_retry_attempts_;
+        if (!discovery_wait_logged_ || discovery_retry_attempts_ % 60 == 0)
+        {
+            gb::log::Warn(std::source_location::current(),
+                          "GatewayWorkerLogic: game discovery not ready (attempt {}), will retry after etcd connects: {}",
+                          discovery_retry_attempts_, err);
+            discovery_wait_logged_ = true;
+        }
+        return false;
+    }
+    discovery_started_ = true;
+    gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: game discovery started");
+    return true;
+}
+
+int GatewayWorkerLogic::OnUpdate(float /*elapsed*/)
+{
+    EnsureDiscoveryStarted();
+    return 0;
+}
 
 int GatewayWorkerLogic::OnTick(float elapsed)
 {
@@ -107,12 +133,12 @@ void GatewayWorkerLogic::Maintain(float elapsed)
 
     // etcd 只在注册/负载变化时 PUT，单纯 lease keepalive 不产生 watch 事件；
     // 若 gateway -> game 专线因 IO 错误断开，仅靠 watch 无法及时补连。
-    // 由 shard 0 每 2s 巡检一次链路表，发现断链立即重连，保证每个 game
+    // 由 shard 0 每 1s 巡检一次链路表，发现断链立即重连，保证每个 game
     // 稳定保持来自各 gateway 的专线。
     if (deps_.shard_index == 0 && deps_.discovery && *deps_.discovery)
     {
         since_links_check_ += elapsed;
-        if (since_links_check_ >= 2.0f)
+        if (since_links_check_ >= 1.0f)
         {
             since_links_check_ = 0.0f;
             (*deps_.discovery)->Sync();
