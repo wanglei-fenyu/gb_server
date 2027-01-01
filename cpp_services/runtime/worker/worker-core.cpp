@@ -658,10 +658,12 @@ bool Worker::EnqueueTask(std::function<void(void)>&& handler, bool force)
         return false;
 
     events_.enqueue(std::move(handler));
-    // 先置入队标志（release），再 notify：谓词 wait 消费标志，
-    // 即使 notify_one 丢失（目标 worker 未在等待），帧循环下一轮 wait 前
-    // 也会因谓词为 true 而不睡觉，直接处理队列
-    event_pending_.store(true, std::memory_order_release);
+    // 在 event_mutex_ 内置位，再 notify：与帧循环 wait 的谓词检查互斥，
+    // 消除“谓词检查为 false → 尚未进入 wait”窗口内的通知丢失。
+    {
+        std::lock_guard<std::mutex> lock(event_mutex_);
+        event_pending_.store(true, std::memory_order_release);
+    }
     event_cv_.notify_one();
 
     // 背压 L1：入队后达到高水位，标记过载（投递端据此停投）

@@ -198,10 +198,9 @@ private:
     std::atomic<bool> cleanup_done_{false};
     std::mutex event_mutex_;
     std::condition_variable event_cv_;
-    /// 入队标志：EnqueueTask 在 enqueue 后置位（release），
+    /// 入队标志：EnqueueTask 在 event_mutex_ 内置位（release），
     /// 帧循环 wait 谓词消费（exchange + acquire）。
-    /// 作用：消除 notify 丢失——即使 notify_one 落在目标 worker 未等待的窗口，
-    /// 谓词也能在下一轮 wait 前发现队列非空，避免睡满一帧。
+    /// 与 wait 持同一把互斥锁，保证“检查谓词 → 进入等待”之间不会丢 notify。
     std::atomic<bool> event_pending_{false};
 
     std::shared_ptr<IWorkerLogic> worker_logic_;

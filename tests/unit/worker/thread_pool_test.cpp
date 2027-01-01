@@ -183,6 +183,11 @@ TEST_CASE("threadpool: 按配置线程数上报投递/执行/耗时/积压指标
     for (int i = 0; i < kTasks; ++i)
         pool.Execute([&]() { done.fetch_add(1, std::memory_order_release); });
     REQUIRE(WaitUntil([&]() { return done.load(std::memory_order_acquire) == kTasks; }, 5000));
+    // 任务体返回后 RunTask 才更新指标（含 pending gauge），等指标落定再断言，避免竞态。
+    REQUIRE(WaitUntil([&]() {
+        return reg.CounterValue("gb_thread_pool_tasks_executed_total") == kTasks &&
+               reg.GaugeValue("gb_thread_pool_pending_tasks") == 0.0;
+    }, 5000));
 
     REQUIRE(reg.CounterValue("gb_thread_pool_tasks_submitted_total") == Catch::Approx(kTasks));
     REQUIRE(reg.CounterValue("gb_thread_pool_tasks_executed_total") == Catch::Approx(kTasks));
