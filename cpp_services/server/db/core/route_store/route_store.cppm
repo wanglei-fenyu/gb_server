@@ -67,8 +67,8 @@ public:
     bool        Del(uint64_t player_id, uint64_t epoch = 0);
     /// 返回内部指针（有效期至下一次增删改）；单测/诊断使用。
     const PlayerRoute* Get(uint64_t player_id) const;
-    /// 签发新 epoch：毫秒时间戳起步、进程内严格递增（删除路由 / 进程重启都不回落），
-    /// 避免重新登录拿到与旧会话相同的 epoch 使下线条件删除失效。
+    /// 签发新 epoch：毫秒时间戳起步、进程内严格递增（删除路由不回退；重启后按当前时间戳起步），
+    /// 避免重新登录拿到与旧会话相同的 epoch 使下线条件删除失效。只维护全局计数，不保存每玩家状态。
     uint64_t    NextEpoch(uint64_t player_id) const;
     std::size_t Size() const;
     void        Clear();
@@ -76,9 +76,6 @@ public:
 private:
     mutable std::mutex              mutex_;
     std::map<uint64_t, PlayerRoute> routes_;
-    /// 每玩家已签发过的最大 epoch（进程生命周期内保留），
-    /// 保证同一玩家并发/交错登录时返回值严格递增，不依赖路由是否已写入。
-    mutable std::map<uint64_t, uint64_t> last_epochs_;
 };
 
 /// Redis 读写（回调式；失败通过 code 返回，不抛异常、不打日志到业务层）。

@@ -98,8 +98,9 @@ const PlayerRoute* RouteTable::Get(uint64_t player_id) const
 
 uint64_t RouteTable::NextEpoch(uint64_t player_id) const
 {
-    // 纪元/时钟回拨安全：全局 max(当前毫秒, 上次签发+1) + 每玩家已签发下限，
-    // 保证任意两次签发严格递增；路由被删或进程重启后也不会回到 1。
+    // 纪元/时钟回拨安全：候选值必须大于现存路由 epoch 和进程内全局最后签发值。
+    // 全局计数已覆盖同一玩家的单调性，不再保存每玩家状态；路由被删不会回落，
+    // 进程重启后从当前毫秒时间戳重新起步。
     const uint64_t now_ms = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch())
@@ -109,26 +110,17 @@ uint64_t RouteTable::NextEpoch(uint64_t player_id) const
     std::lock_guard<std::mutex> lock(mutex_);
 
     uint64_t candidate = now_ms;
-    uint64_t prev      = last_issued.load(std::memory_order_relaxed);
+    if (const auto it = routes_.find(player_id); it != routes_.end() && candidate <= it->second.epoch)
+        candidate = it->second.epoch + 1;
+
+    // 抬高全局计数后才返回：路由随后被删除，下一次签发也不会重用这个值。
+    uint64_t prev = last_issued.load(std::memory_order_relaxed);
     for (;;)
     {
         if (candidate <= prev)
             candidate = prev + 1;
         if (last_issued.compare_exchange_weak(prev, candidate, std::memory_order_relaxed))
             break;
-    }
-
-    if (const auto it = routes_.find(player_id); it != routes_.end() && candidate <= it->second.epoch)
-        candidate = it->second.epoch + 1;
-    uint64_t& floor_epoch = last_epochs_[player_id];
-    if (candidate <= floor_epoch)
-        candidate = floor_epoch + 1;
-    floor_epoch = candidate;
-
-    uint64_t cur = last_issued.load(std::memory_order_relaxed);
-    while (candidate > cur &&
-           !last_issued.compare_exchange_weak(cur, candidate, std::memory_order_relaxed))
-    {
     }
     return candidate;
 }

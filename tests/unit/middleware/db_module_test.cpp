@@ -190,6 +190,13 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
         CHECK(next > old_epoch); // 删除后重新登录拿到的新 epoch 仍大于旧会话
         CHECK(table.NextEpoch(1001) > next);
     }
+    SECTION("Clear 后签发仍严格递增，不依赖每玩家残留状态")
+    {
+        const uint64_t before = table.NextEpoch(1001);
+        table.Clear();
+        CHECK(table.Size() == 0);
+        CHECK(table.NextEpoch(1001) > before);
+    }
 }
 
 TEST_CASE("route_store 键构造与选项", "[unit]")
