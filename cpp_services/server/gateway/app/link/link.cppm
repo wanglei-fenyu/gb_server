@@ -2,6 +2,7 @@
 // gb.server.gateway.app : link — GameLinkManager 到 game 的连接管理
 // ============================================================================
 module;
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -71,10 +72,18 @@ public:
     static uint64_t KeyOf(int group, int instance);
 
 private:
+    using LinkList = std::vector<GameLink>;
+    using LinkSnapshot = std::shared_ptr<const LinkList>;
+
+    /// 读路径无锁：load 快照后在本次调用内保活，写端（Sync/Start/Stop）串行替换快照。
+    LinkSnapshot LoadLinks() const;
+    std::shared_ptr<gb::Client> LoadClient() const;
+
     int                         group_{0};
+    /// 仅保护 Start / Stop / Sync 的写操作（连接增删改流程），读路径不取此锁。
     mutable std::mutex          mutex_;
-    std::vector<GameLink>       links_;
-    std::unique_ptr<gb::Client> client_;
+    std::atomic<LinkSnapshot>   links_{std::make_shared<const LinkList>()};
+    std::atomic<std::shared_ptr<gb::Client>> client_{nullptr};
 };
 
 } // namespace gb::gateway
