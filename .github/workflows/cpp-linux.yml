@@ -41,7 +41,7 @@ jobs:
           conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk
 
       - name: Conan 安装依赖
-        run: conan install . -pr=profiles/clang_debug_pr --build=missing
+        run: conan install . -pr=profiles/clang_debug_pr -pr:b=profiles/clang_debug_pr --build=missing
 
       - name: CMake 配置
         run: cmake --preset conan-debug --fresh

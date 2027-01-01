@@ -28,7 +28,7 @@
 3. 用独立 venv 安装 CMake 4.2.3 和 Conan 2.28.1；
 4. 缓存 `~/.conan2/p`，键包含 `conanfile.py`、`profiles/clang_release_pr` 和 `tools/conan/**` 的哈希；
 5. 导出仓库自带的两个补丁配方：`conan export --name grpc --version 1.82.0 tools/conan/grpc`、`conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk`；
-6. `conan install . -pr=profiles/clang_release_pr --build=missing -c tools.build:jobs=4`；
+6. `conan install . -pr=profiles/clang_release_pr -pr:b=profiles/clang_release_pr --build=missing -c tools.build:jobs=4`（同时指定 build profile，不依赖 runner 的默认 profile）；
 7. `cmake --preset conan-release --fresh` → `cmake --build --preset conan-release --parallel 4`；
 8. `python3 tests/scripts/run_tests.py unit lua-unit --bin build/Release/Release/bin/gb_tests`。
 
