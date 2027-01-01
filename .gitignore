@@ -91,3 +91,6 @@ venv/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# CMake generated compile database (machine specific)
+compile_commands.json

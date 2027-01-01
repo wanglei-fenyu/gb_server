@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gb_server 代码结构与架构图</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f2f5f9;
+    --card: #ffffff;
+    --card-border: #e2e8f0;
+    --foreground: #0f172a;
+    --muted-foreground: #64748b;
+    --muted: #f1f5f9;
+    --secondary: #f1f5f9;
+    --secondary-border: #cbd5e1;
+    --border: #cbd5e1;
+    --link: #1d4ed8;
+    --blue-bg: #eef4ff;
+    --blue-border: #bfd4ff;
+    --blue-text: #163b72;
+    --blue-sub: #3c5f97;
+    --teal-bg: #e9f8f5;
+    --teal-border: #a9ded4;
+    --teal-text: #104c44;
+    --teal-sub: #2c6f66;
+    --shadow: 0 12px 34px rgba(15, 23, 42, .07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0c1118;
+      --card: #141b25;
+      --card-border: #263243;
+      --foreground: #e7eef7;
+      --muted-foreground: #91a2b6;
+      --muted: #1a2432;
+      --secondary: #1b2635;
+      --secondary-border: #33445a;
+      --border: #33445a;
+      --link: #8ab4ff;
+      --blue-bg: #14253d;
+      --blue-border: #2d4a75;
+      --blue-text: #c7dcff;
+      --blue-sub: #8fb0dd;
+      --teal-bg: #102b28;
+      --teal-border: #245c54;
+      --teal-text: #bdeee5;
+      --teal-sub: #7fc1b6;
+      --shadow: 0 16px 40px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--foreground);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 36px 20px 56px; }
+  header.hero { padding: 8px 4px 26px; }
+  .eyebrow {
+    display: inline-block;
+    font-size: 12px;
+    letter-spacing: .08em;
+    color: var(--muted-foreground);
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 600; letter-spacing: -.01em; }
+  .lead { margin: 0 0 18px; color: var(--muted-foreground); font-size: 14px; max-width: 760px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; padding: 0; list-style: none; }
+  .pills li {
+    font-size: 12px; color: var(--foreground);
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 999px; padding: 4px 12px;
+  }
+  .toc { display: flex; flex-wrap: wrap; gap: 10px; }
+  .toc a {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 13px; text-decoration: none; color: var(--foreground);
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: 10px; padding: 7px 13px;
+    transition: border-color .15s ease, transform .15s ease;
+  }
+  .toc a:hover { border-color: var(--link); transform: translateY(-1px); }
+  .toc b { color: var(--link); font-weight: 500; }
+  main { display: grid; gap: 22px; }
+  section.card {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 18px;
+    padding: 26px 26px 22px;
+    box-shadow: var(--shadow);
+  }
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+  .num {
+    flex: none; width: 26px; height: 26px; border-radius: 8px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 600; color: var(--blue-text);
+    background: var(--blue-bg); border: 1px solid var(--blue-border);
+    transform: translateY(2px);
+  }
+  h2 { font-size: 18px; margin: 0; font-weight: 600; }
+  .card p { margin: 0 0 14px; font-size: 13.5px; color: var(--muted-foreground); }
+  .card p strong { color: var(--foreground); font-weight: 500; }
+  .diagram {
+    margin: 16px 0 6px;
+    padding: 14px 14px 8px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--muted) 55%, transparent);
+    border: 1px solid var(--card-border);
+    overflow-x: auto;
+  }
+  .diagram svg { display: block; width: 100%; height: auto; min-width: 640px; font-family: inherit; }
+  .notes {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px; margin: 14px 0 0; padding: 0; list-style: none;
+  }
+  .notes li {
+    font-size: 12.5px; color: var(--muted-foreground);
+    background: var(--muted);
+    border: 1px solid var(--card-border);
+    border-radius: 10px; padding: 10px 12px;
+  }
+  .notes b { display: block; color: var(--foreground); font-weight: 500; margin-bottom: 2px; }
+  table.deps {
+    width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px;
+  }
+  table.deps th, table.deps td {
+    text-align: left; padding: 8px 10px;
+    border-top: 1px solid var(--card-border);
+    vertical-align: top;
+  }
+  table.deps th { color: var(--muted-foreground); font-weight: 500; white-space: nowrap; }
+  table.deps td:first-child { white-space: nowrap; color: var(--foreground); }
+  table.deps tr:last-child td { border-bottom: 1px solid var(--card-border); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: var(--muted);
+    border: 1px solid var(--card-border);
+    border-radius: 5px; padding: 1px 5px;
+  }
+  footer { margin-top: 26px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
+  footer a { color: var(--link); text-decoration: none; }
+
+  .th { font-size: 14px; font-weight: 500; }
+  .ts { font-size: 12px; font-weight: 400; }
+  .c-blue {
+    --node-bg: var(--blue-bg);
+    --node-border: var(--blue-border);
+    --node-text: var(--blue-text);
+    --node-text-sub: var(--blue-sub);
+  }
+  .c-teal {
+    --node-bg: var(--teal-bg);
+    --node-border: var(--teal-border);
+    --node-text: var(--teal-text);
+    --node-text-sub: var(--teal-sub);
+  }
+  svg .arr { stroke: var(--muted-foreground); stroke-width: 1.5; fill: none; }
+  #d1 .arr { marker-end: url(#arrowhead1); }
+  #d2 .arr { marker-end: url(#arrowhead2); }
+  #d3 .arr { marker-end: url(#arrowhead3); }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 22px 12px 40px; }
+    section.card { padding: 20px 16px 18px; border-radius: 14px; }
+    h1 { font-size: 23px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 0; }
+    section.card { box-shadow: none; break-inside: avoid; }
+    .toc { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <span class="eyebrow">gb_server · architecture diagrams</span>
+    <h1>代码结构与架构总览</h1>
+    <p class="lead">
+      一页看清三件事：C++ 代码如何分层与依赖、各进程如何通过 NATS 和专线协作、单个 C++ 进程内部如何用 Router 与 Worker 承载业务。
+    </p>
+    <ul class="pills">
+      <li>C++23 Modules</li>
+      <li>L0–L5 单向分层</li>
+      <li>4 个 C++ 服务 + 3 个 Go 服务 + 自测机器人</li>
+      <li>NATS 消息总线 · etcd 服务发现 · PostgreSQL · Redis</li>
+    </ul>
+    <nav class="toc">
+      <a href="#s1"><b>01</b> 代码分层与依赖</a>
+      <a href="#s2"><b>02</b> 服务进程与数据流</a>
+      <a href="#s3"><b>03</b> 单进程运行时</a>
+      <a href="#s4"><b>04</b> 依赖速查表</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card" id="s1">
+      <div class="card-head"><span class="num">01</span><h2>C++ 代码分层与依赖方向</h2></div>
+      <p>
+        物理目录即依赖层次：<strong>上层可以 import 同层或更低层，低层不得 import 高层</strong>。
+        该约束由 <code>tools/check_deps.py --strict</code> 守卫。L5 业务服务统一按
+        <code>server/&lt;svc&gt;/{core,app}</code> 收口：<code>core</code> 是纯逻辑、可单测，
+        <code>app</code> 做运行时装配，服务根只放 <code>main.cpp</code> 与 <code>CMakeLists.txt</code>。
+      </p>
+      <div class="diagram">
+        <svg id="d1" viewBox="0 0 680 608" width="100%" role="img" xmlns="http://www.w3.org/2000/svg">
+          <title>gb_server C++ 模块分层依赖图</title>
+          <desc>从 L0 基础层到 L5 业务层的依赖层次，上层可向下 import，低层不得依赖高层。</desc>
+          <defs>
+            <marker id="arrowhead1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <text x="40" y="52" class="th" fill="var(--foreground)">C++ 分层：物理目录即依赖层次（上层 → 下层 import）</text>
+
+          <g class="c-teal">
+            <rect x="40" y="70" width="600" height="72" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="94" class="th" fill="var(--node-text)" dominant-baseline="central">L5 业务层 · gb.server.&lt;svc&gt;.{core,app}</text>
+            <text x="60" y="118" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">db · game · scene · gateway ｜ core 纯逻辑 · app 装配 · main.cpp</text>
+          </g>
+          <line class="arr" x1="340" y1="142" x2="340" y2="158"/>
+
+          <g class="c-blue">
+            <rect x="40" y="160" width="600" height="62" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="182" class="th" fill="var(--node-text)" dominant-baseline="central">L4 装配层 · gb.assembly*</text>
+            <text x="60" y="204" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">默认装配 · Lua 绑定 · 中间件运行时钩子（assembly / middleware / script）</text>
+          </g>
+          <line class="arr" x1="340" y1="222" x2="340" y2="238"/>
+
+          <g class="c-blue">
+            <rect x="40" y="240" width="600" height="62" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="262" class="th" fill="var(--node-text)" dominant-baseline="central">L3 运行时 · gb.runtime.*</text>
+            <text x="60" y="284" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">app · worker · router · network · http · admin ｜ 生命周期 / 帧循环 / 路由 / RPC</text>
+          </g>
+          <line class="arr" x1="340" y1="302" x2="340" y2="318"/>
+
+          <g class="c-blue">
+            <rect x="40" y="320" width="600" height="66" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="343" class="th" fill="var(--node-text)" dominant-baseline="central">L2 中层组件 · component/{net, script, middleware}</text>
+            <text x="60" y="366" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">net: io/stream/http · script: Lua · middleware: nats/redis/pg/etcd/mongo</text>
+          </g>
+          <line class="arr" x1="340" y1="386" x2="340" y2="402"/>
+
+          <g class="c-blue">
+            <rect x="40" y="404" width="600" height="58" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="426" class="th" fill="var(--node-text)" dominant-baseline="central">L1 契约 · gb.contracts</text>
+            <text x="60" y="447" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">app_types · message_catalog · nats_subject · runtime_config</text>
+          </g>
+          <line class="arr" x1="340" y1="462" x2="340" y2="478"/>
+
+          <g class="c-blue">
+            <rect x="40" y="480" width="600" height="68" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="60" y="503" class="th" fill="var(--node-text)" dominant-baseline="central">L0 基础层 · gb.base.*</text>
+            <text x="60" y="526" class="ts" fill="var(--node-text-sub)" dominant-baseline="central">log · metrics · trace · config · buffer · timer · ctrl · security · msgpack · handoff · misc</text>
+          </g>
+
+          <text x="40" y="570" class="ts" fill="var(--muted-foreground)">约束：低层不得 import 高层；L0 不依赖第一方模块，tools/check_deps.py --strict 校验</text>
+        </svg>
+      </div>
+      <ul class="notes">
+        <li><b>L0 base / L1 contracts</b>不依赖任何业务模块，被所有上层复用；协议以 <code>resource/proto/msg.proto</code> 与 <code>resource/config/message_ids.yml</code> 为唯一事实源。</li>
+        <li><b>L1–L4 跨层引用</b>允许“向下跳层”，例如 server 可直接 import contracts/base；只禁止反向依赖。</li>
+        <li><b>生成物</b><code>cpp_services/protobuf/</code> 与 <code>go_services/protobuf/</code> 不参与分层检查，分别供 C++ <code>gb_proto</code> 与 Go 服务使用。</li>
+      </ul>
+    </section>
+
+    <section class="card" id="s2">
+      <div class="card-head"><span class="num">02</span><h2>服务进程与数据流架构</h2></div>
+      <p>
+        客户端登录由 Go 的 <strong>login-server</strong> 负责；进入游戏后通过 <strong>gateway</strong> 长连接收发消息；
+        逻辑分在 C++ 的 <strong>game / scene</strong>，账号、会话与共享花名册在 <strong>db</strong>；
+        邮件与聊天是独立 Go 服务。所有跨进程异步消息走 <strong>NATS</strong>，服务上下线通过 <strong>etcd</strong> 发现，
+        存储按职责拆到 PostgreSQL / Redis（MongoDB 可选）。
+      </p>
+      <div class="diagram">
+        <svg id="d2" viewBox="0 0 680 560" width="100%" role="img" xmlns="http://www.w3.org/2000/svg">
+          <title>gb_server 服务架构示意图</title>
+          <desc>C++ 的 db/game/scene/gateway 与 Go 的 login/mail/chat 经 NATS 通信，客户端经 HTTP 登录、TCP 连 gateway、KCP 直连 scene，底部共享中间件与存储。</desc>
+          <defs>
+            <marker id="arrowhead2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <rect x="190" y="40" width="300" height="60" rx="12" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="340" y="62" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">客户端 / 压测机器人</text>
+          <text x="340" y="82" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">HTTP 登录 · TCP 长连接 · KCP 直连</text>
+
+          <path d="M 235 100 L 132 134" class="arr" fill="none"/>
+          <text x="92" y="114" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">HTTP 登录</text>
+          <line class="arr" x1="340" y1="100" x2="340" y2="134"/>
+          <text x="348" y="116" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">TCP 长连接</text>
+          <path d="M 445 100 L 548 134" class="arr" fill="none"/>
+          <text x="520" y="114" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">KCP 直连</text>
+
+          <g class="c-teal">
+            <rect x="40" y="136" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="132" y="158" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">login-server · Go</text>
+            <text x="132" y="180" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">HTTP :18500 · 登录/注册</text>
+          </g>
+          <g class="c-blue">
+            <rect x="248" y="136" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="340" y="158" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">gateway_server · C++</text>
+            <text x="340" y="180" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">TCP :11400 · 长连接/转发</text>
+          </g>
+          <g class="c-blue">
+            <rect x="456" y="136" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="548" y="158" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">scene_server · C++</text>
+            <text x="548" y="180" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">KCP :11300 · 场景/实体</text>
+          </g>
+
+          <line class="arr" x1="132" y1="200" x2="132" y2="268"/>
+          <text x="124" y="232" class="ts" fill="var(--muted-foreground)" text-anchor="end" dominant-baseline="central">NATS 认证</text>
+          <path d="M 186 200 L 296 268" class="arr" fill="none"/>
+          <text x="236" y="222" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">NATS 登录</text>
+          <line class="arr" x1="340" y1="200" x2="340" y2="268"/>
+          <text x="348" y="232" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">TCP 专线（同组）</text>
+          <path d="M 414 200 L 516 268" class="arr" fill="none"/>
+          <text x="462" y="214" class="ts" fill="var(--muted-foreground)" text-anchor="start" dominant-baseline="central">NATS 邮件/聊天</text>
+
+          <g class="c-blue">
+            <rect x="40" y="270" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="132" y="292" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">db_server · C++</text>
+            <text x="132" y="314" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">TCP :11100 · 认证/花名册</text>
+          </g>
+          <g class="c-blue">
+            <rect x="248" y="270" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="340" y="292" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">game_server · C++</text>
+            <text x="340" y="314" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">TCP :11200 · 玩家/逻辑</text>
+          </g>
+          <g class="c-teal">
+            <rect x="456" y="270" width="184" height="64" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="548" y="292" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">mail / chat · Go</text>
+            <text x="548" y="314" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">HTTP :18600 · 邮件/聊天</text>
+          </g>
+
+          <line class="arr" x1="132" y1="334" x2="132" y2="362"/>
+          <line class="arr" x1="340" y1="334" x2="340" y2="362"/>
+          <line class="arr" x1="548" y1="334" x2="548" y2="362"/>
+
+          <rect x="40" y="366" width="600" height="116" rx="16" fill="var(--card)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="58" y="390" class="th" fill="var(--foreground)" dominant-baseline="central">基础设施与消息总线（C++ / Go 共用）</text>
+
+          <rect x="54" y="404" width="108" height="56" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="108" y="426" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">NATS</text>
+          <text x="108" y="446" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">消息总线</text>
+
+          <rect x="170" y="404" width="108" height="56" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="224" y="426" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">etcd</text>
+          <text x="224" y="446" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">服务发现</text>
+
+          <rect x="286" y="404" width="108" height="56" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="340" y="426" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">PostgreSQL</text>
+          <text x="340" y="446" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">账号/玩家数据</text>
+
+          <rect x="402" y="404" width="108" height="56" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="456" y="426" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">Redis</text>
+          <text x="456" y="446" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">会话·路由·场景</text>
+
+          <rect x="518" y="404" width="108" height="56" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="572" y="426" class="th" fill="var(--foreground)" text-anchor="middle" dominant-baseline="central">MongoDB</text>
+          <text x="572" y="446" class="ts" fill="var(--muted-foreground)" text-anchor="middle" dominant-baseline="central">可选存储</text>
+
+          <text x="40" y="504" class="ts" fill="var(--muted-foreground)">运维面：每个进程提供 /healthz /readyz /metrics；C++ 走独立 admin 端口 :30100+</text>
+          <text x="40" y="522" class="ts" fill="var(--muted-foreground)">安全：Go 的 /metrics 与 /admin/log/level 必须带 Authorization: Bearer &lt;GB_ADMIN_TOKEN&gt;</text>
+        </svg>
+      </div>
+      <ul class="notes">
+        <li><b>登录链路</b>客户端 HTTP → login → NATS 调 db 校验账号、选组与 gateway 地址、签发 token，并调 game 登记玩家，回包附带 gateway 地址与 token。</li>
+        <li><b>长连接链路</b>gateway 首包先向 db 校验 token 再绑定会话（同账号重登踢旧连接）；在线消息走同组 TCP 专线到 game，离线通知同步下发 game / scene / db。</li>
+        <li><b>场景链路</b>game 返回 <code>kcp_addr</code>，客户端 KCP 直连 scene；场景归属与玩家位置由 db 代理读写 Redis，跨实例切图走定向 NATS <code>scene.switch.&lt;实例号&gt;</code>。</li>
+        <li><b>Go 侧代码</b><code>cmd/&lt;服务&gt;</code> 是薄入口，业务在 <code>internal/modules/&lt;服务&gt;</code>，公共能力在 <code>internal/common</code>（配置 / 协议 / tcpframe / NATS / HTTP 管理面 / 指标 / etcd / 生命周期）。</li>
+      </ul>
+    </section>
+
+    <section class="card" id="s3">
+      <div class="card-head"><span class="num">03</span><h2>C++ 单进程运行时结构</h2></div>
+      <p>
+        每个 C++ 进程启动时由 <code>ServerApp</code> 创建 IO 线程池与 N 个 Normal Worker，并注册 Router。
+        业务消息按 <strong>player_id</strong> 固定落到同一个 Worker，因此业务逻辑不需要到处加锁；
+        主线程只负责管理帧、路由冻结和 <code>main_worker</code> 上 <code>uid==0</code> 的系统消息。
+        Worker 线程内部各自跑帧循环、定时器与独立 Lua 状态，重计算可交给 <code>ThreadPoolScheduler</code> 执行后回投。
+      </p>
+      <div class="diagram">
+        <svg id="d3" viewBox="0 0 680 486" width="100%" role="img" xmlns="http://www.w3.org/2000/svg">
+          <title>gb_server C++ 单进程运行时结构图</title>
+          <desc>消息从网络接入经 IoWorker 收包拆帧，由 Router 分发到主线程或 Normal Worker，Worker 执行业务与 Lua 并异步访问中间件。</desc>
+          <defs>
+            <marker id="arrowhead3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </marker>
+          </defs>
+
+          <text x="40" y="52" class="th" fill="var(--foreground)">C++ 单进程运行时（db / game / scene / gateway 共用）</text>
+
+          <rect x="40" y="66" width="600" height="48" rx="10" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="58" y="90" class="ts" fill="var(--foreground)" dominant-baseline="central">接入层：TCP / HTTP / KCP 连接 · NATS 订阅（按消息编号分发）</text>
+          <line class="arr" x1="340" y1="114" x2="340" y2="130"/>
+
+          <rect x="40" y="132" width="600" height="50" rx="10" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="58" y="157" class="ts" fill="var(--foreground)" dominant-baseline="central">IoWorker 线程池：收包 · 拆帧（MessageStream）· 交给 Router</text>
+          <line class="arr" x1="340" y1="182" x2="340" y2="198"/>
+
+          <rect x="40" y="200" width="600" height="52" rx="10" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="58" y="226" class="ts" fill="var(--foreground)" dominant-baseline="central">Router：uid==0 → 主线程 ｜ 有状态 → 玩家绑定 Worker ｜ 无状态 → hash</text>
+
+          <path d="M 320 252 V 268 H 135 V 284" class="arr" fill="none"/>
+          <path d="M 360 252 V 268 H 445 V 284" class="arr" fill="none"/>
+
+          <g class="c-blue">
+            <rect x="40" y="286" width="190" height="84" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="135" y="308" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">Main Thread</text>
+            <text x="135" y="332" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">管理帧 · 路由冻结</text>
+            <text x="135" y="350" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">main_worker（uid==0）</text>
+          </g>
+          <g class="c-blue">
+            <rect x="250" y="286" width="390" height="84" rx="12" fill="var(--node-bg)" stroke="var(--node-border)" stroke-width="0.5"/>
+            <text x="445" y="308" class="th" fill="var(--node-text)" text-anchor="middle" dominant-baseline="central">Normal Worker × N（每线程独立）</text>
+            <text x="445" y="332" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">帧循环 · 定时器 · Lua 状态 · 业务 core / Lua 脚本</text>
+            <text x="445" y="352" class="ts" fill="var(--node-text-sub)" text-anchor="middle" dominant-baseline="central">玩家固定同一 Worker；重计算交 ThreadPool 后回投</text>
+          </g>
+
+          <line class="arr" x1="445" y1="370" x2="445" y2="396"/>
+
+          <rect x="40" y="398" width="600" height="48" rx="10" fill="var(--secondary)" stroke="var(--border)" stroke-width="0.5"/>
+          <text x="58" y="422" class="ts" fill="var(--foreground)" dominant-baseline="central">中间件与存储：NATS · Redis · PostgreSQL · etcd · MongoDB（异步回调回投原 Worker）</text>
+        </svg>
+      </div>
+      <ul class="notes">
+        <li><b>Lua 脚本</b>业务入口在 <code>script/server/&lt;服务&gt;/main.lua</code>，主线程入口在 <code>script/common/main_worker.lua</code>，支持热重载。</li>
+        <li><b>路由与分片</b>有状态消息按 <code>player_id</code> 绑定 Worker 并沿用同一线程，避免跨线程共享状态。</li>
+        <li><b>运维面</b><code>runtime/admin</code> 在每个 C++ 进程提供独立 admin HTTP 端口（<code>:30100+</code>）：探针、指标与运行时日志级别调整。</li>
+      </ul>
+    </section>
+
+    <section class="card" id="s4">
+      <div class="card-head"><span class="num">04</span><h2>依赖速查表</h2></div>
+      <p>按目录看“谁依赖谁”，与 <code>tools/check_deps.py</code> 的约束一致；箭头方向为 <strong>使用方 → 被依赖方</strong>。</p>
+      <table class="deps">
+        <thead>
+          <tr><th>代码目录</th><th>模块前缀</th><th>允许依赖的第一方层</th><th>职责</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>cpp_services/base/</td><td><code>gb.base.*</code></td><td>无（L0）</td><td>日志、配置、缓冲/压缩、定时器、安全、指标与跟踪、msgpack 等基础能力</td></tr>
+          <tr><td>cpp_services/contracts/</td><td><code>gb.contracts</code></td><td>base</td><td>应用类型、消息编号、NATS subject 规范、运行期配置结构</td></tr>
+          <tr><td>cpp_services/component/net/</td><td><code>gb.net.*</code></td><td>base</td><td>TCP / HTTP / KCP 传输、MessageStream 帧协议、IO 线程池</td></tr>
+          <tr><td>cpp_services/component/script/</td><td><code>gb.script.*</code></td><td>base</td><td>Lua 沙箱、绑定注册与热重载</td></tr>
+          <tr><td>cpp_services/component/middleware/</td><td><code>gb.middleware.*</code></td><td>base、net</td><td>NATS / Redis / PostgreSQL / etcd / MongoDB 客户端封装</td></tr>
+          <tr><td>cpp_services/runtime/</td><td><code>gb.runtime.*</code></td><td>base、contracts、net、script</td><td>应用生命周期、Worker 线程模型、Router、RPC、HTTP 服务、admin</td></tr>
+          <tr><td>cpp_services/assembly/</td><td><code>gb.assembly.*</code></td><td>base、runtime、net、script、middleware</td><td>默认装配、Lua 绑定装配、中间件运行时钩子</td></tr>
+          <tr><td>cpp_services/server/&lt;svc&gt;/</td><td><code>gb.server.&lt;svc&gt;.*</code></td><td>base、contracts、component、runtime、assembly</td><td>db / game / scene / gateway 业务逻辑与进程入口</td></tr>
+          <tr><td>go_services/cmd/ + internal/</td><td>Go module</td><td>common → protobuf；modules → common + protobuf</td><td>login / mail / chat / robot；公共层与 C++ 语义对齐</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer>
+    gb_server · 由 <code>docs/code-structure.html</code> 生成，修改代码结构后请同步更新。
+  </footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gb_server 代码阅读路线图</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f2f5f9;
+    --card: #ffffff;
+    --card-border: #e2e8f0;
+    --foreground: #0f172a;
+    --muted-foreground: #64748b;
+    --muted: #f1f5f9;
+    --secondary: #f1f5f9;
+    --border: #cbd5e1;
+    --link: #1d4ed8;
+    --blue-bg: #eef4ff;
+    --blue-border: #bfd4ff;
+    --blue-text: #163b72;
+    --blue-sub: #3c5f97;
+    --teal-bg: #e9f8f5;
+    --teal-border: #a9ded4;
+    --teal-text: #104c44;
+    --teal-sub: #2c6f66;
+    --amber-bg: #fff7e8;
+    --amber-border: #f0d39a;
+    --amber-text: #6b4708;
+    --amber-sub: #8a6220;
+    --shadow: 0 12px 34px rgba(15, 23, 42, .07);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #0c1118;
+      --card: #141b25;
+      --card-border: #263243;
+      --foreground: #e7eef7;
+      --muted-foreground: #91a2b6;
+      --muted: #1a2432;
+      --secondary: #1b2635;
+      --border: #33445a;
+      --link: #8ab4ff;
+      --blue-bg: #14253d;
+      --blue-border: #2d4a75;
+      --blue-text: #c7dcff;
+      --blue-sub: #8fb0dd;
+      --teal-bg: #102b28;
+      --teal-border: #245c54;
+      --teal-text: #bdeee5;
+      --teal-sub: #7fc1b6;
+      --amber-bg: #2e2410;
+      --amber-border: #5c4a22;
+      --amber-text: #f4dfae;
+      --amber-sub: #c9ad76;
+      --shadow: 0 16px 40px rgba(0, 0, 0, .35);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--foreground);
+    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 36px 20px 56px; }
+  header.hero { padding: 8px 4px 26px; }
+  .eyebrow { display: inline-block; font-size: 12px; letter-spacing: .08em; color: var(--muted-foreground); text-transform: uppercase; margin-bottom: 10px; }
+  h1 { font-size: 28px; line-height: 1.3; margin: 0 0 10px; font-weight: 600; letter-spacing: -.01em; }
+  .lead { margin: 0 0 18px; color: var(--muted-foreground); font-size: 14px; max-width: 780px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; padding: 0; list-style: none; }
+  .pills li { font-size: 12px; color: var(--foreground); background: var(--card); border: 1px solid var(--card-border); border-radius: 999px; padding: 4px 12px; }
+  .toc { display: flex; flex-wrap: wrap; gap: 10px; }
+  .toc a { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; text-decoration: none; color: var(--foreground); background: var(--card); border: 1px solid var(--card-border); border-radius: 10px; padding: 7px 13px; transition: border-color .15s ease, transform .15s ease; }
+  .toc a:hover { border-color: var(--link); transform: translateY(-1px); }
+  .toc b { color: var(--link); font-weight: 500; }
+  main { display: grid; gap: 22px; }
+  section.card { background: var(--card); border: 1px solid var(--card-border); border-radius: 18px; padding: 26px 26px 22px; box-shadow: var(--shadow); }
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+  .num { flex: none; width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--blue-text); background: var(--blue-bg); border: 1px solid var(--blue-border); transform: translateY(2px); }
+  h2 { font-size: 18px; margin: 0; font-weight: 600; }
+  .card > p { margin: 0 0 14px; font-size: 13.5px; color: var(--muted-foreground); }
+  .card > p strong { color: var(--foreground); font-weight: 500; }
+  .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+  .notes li { font-size: 12.5px; color: var(--muted-foreground); background: var(--muted); border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px; min-width: 0; overflow-wrap: anywhere; }
+  .notes b { display: block; color: var(--foreground); font-weight: 500; margin-bottom: 2px; overflow-wrap: anywhere; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--muted); border: 1px solid var(--card-border); border-radius: 5px; padding: 1px 5px; word-break: break-all; }
+  .tag { display: inline-block; font-size: 11px; line-height: 1.5; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--card-border); background: var(--muted); color: var(--muted-foreground); white-space: nowrap; }
+  .tag.l0 { color: var(--blue-text); background: var(--blue-bg); border-color: var(--blue-border); }
+  .tag.l1 { color: var(--teal-text); background: var(--teal-bg); border-color: var(--teal-border); }
+  .tag.go { color: var(--amber-text); background: var(--amber-bg); border-color: var(--amber-border); }
+
+  .stations { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 12px; }
+  .station { position: relative; display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 14px 16px 14px 12px; border: 1px solid var(--card-border); border-radius: 14px; background: color-mix(in srgb, var(--muted) 45%, transparent); }
+  .station .dot { width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--blue-text); background: var(--blue-bg); border: 1px solid var(--blue-border); }
+  .station h3 { margin: 2px 0 4px; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .station p { margin: 0 0 6px; font-size: 12.5px; color: var(--muted-foreground); }
+  .files { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 6px; }
+  .qa { margin: 6px 0 0; padding: 0 0 0 16px; font-size: 12.5px; color: var(--muted-foreground); }
+  .qa li { margin: 2px 0; }
+
+  .lanes { display: grid; gap: 14px; margin-top: 16px; }
+  .lane { border: 1px solid var(--card-border); border-radius: 14px; padding: 14px 16px; background: color-mix(in srgb, var(--muted) 40%, transparent); }
+  .lane h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+  .lane > p { margin: 0 0 10px; font-size: 12.5px; color: var(--muted-foreground); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+  .steps li { flex: 1 1 150px; min-width: 140px; padding: 8px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--card-border); font-size: 12px; color: var(--muted-foreground); }
+  .steps li b { display: block; color: var(--foreground); font-weight: 500; margin-bottom: 2px; }
+  .steps li b span { color: var(--link); margin-right: 4px; }
+  .steps code { font-size: 11px; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--card-border); vertical-align: top; }
+  th { color: var(--muted-foreground); font-weight: 500; white-space: nowrap; }
+  td:first-child { color: var(--foreground); white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 1px solid var(--card-border); }
+  .tbl-wrap { overflow-x: auto; }
+
+  .callout { margin-top: 14px; padding: 10px 14px; border-radius: 10px; background: var(--blue-bg); border: 1px solid var(--blue-border); color: var(--blue-text); font-size: 12.5px; }
+  .callout b { font-weight: 500; }
+  footer { margin-top: 26px; text-align: center; font-size: 12px; color: var(--muted-foreground); }
+  footer a { color: var(--link); text-decoration: none; }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 22px 12px 40px; }
+    section.card { padding: 20px 16px 18px; border-radius: 14px; }
+    h1 { font-size: 23px; }
+    .station { grid-template-columns: 30px 1fr; padding: 12px; }
+  }
+  @media print {
+    body { background: #fff; }
+    .wrap { max-width: none; padding: 0; }
+    section.card { box-shadow: none; break-inside: avoid; }
+    .toc { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <span class="eyebrow">gb_server · code reading guide</span>
+    <h1>代码阅读路线图</h1>
+    <p class="lead">
+      给第一次系统读这个仓库的人：先用 10 分钟了解怎么读，再按 10 个站点从契约→运行时→四个 C++ 服务→Go 与测试逐步推进，
+      最后用三条端到端链路把整条消息路径串起来。读的顺序不是目录顺序，而是<strong>从骨架到业务、从主干到分支</strong>。
+    </p>
+    <ul class="pills">
+      <li>先跑通再读</li>
+      <li>先 .cppm 后 .cpp</li>
+      <li>10 个站点 · 约 7 天</li>
+      <li>3 条链路串读</li>
+    </ul>
+    <nav class="toc">
+      <a href="#s1"><b>01</b> 读前准备与原则</a>
+      <a href="#s2"><b>02</b> 十站阅读路线</a>
+      <a href="#s3"><b>03</b> 三条端到端链路</a>
+      <a href="#s4"><b>04</b> 七天计划</a>
+      <a href="#s5"><b>05</b> 坑位与术语</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="card" id="s1">
+      <div class="card-head"><span class="num">01</span><h2>读前准备与原则</h2></div>
+      <p>
+        不要从 <code>cpp_services/base</code> 第一行开始顺序读。这个项目有明确的分层和跨进程边界，
+        正确的进入方式是<strong>先建立全局图，再沿一条真实消息往下钻</strong>。下面四个文档按顺序花 15 分钟翻完，再动手。
+      </p>
+      <ul class="notes">
+        <li><b>① README.md + AGENTS.md</b>构建命令、产物位置、编码约定（C++23 Modules、生成物、测试入口）。先知道怎么编译怎么跑单测。</li>
+        <li><b>② docs/code-structure.html</b>一张图看清 L0–L5 分层、进程拓扑、单进程运行时结构。先记住“上层能 import 下层、低层不能反向”。</li>
+        <li><b>③ docs/ARCHITECTURE.md</b>线程模型、Meta 帧格式、Router/Worker、RPC、登录鉴权与心跳语义的深入说明，读代码时当字典查。</li>
+        <li><b>④ NATS 路由 + 加消息/加服务 HOWTO</b>谁发什么 subject、消息编号怎么定；后面加消息/加服务时按后者照做。</li>
+      </ul>
+      <p style="margin-top:16px">
+        <strong>先跑起来：</strong>本地构建并起一套 Debug 进程（<code>python tools/quick_start.py start -t Debug -b</code>），
+        让 robot 全链路跑一遍。日志和指标是读代码时最好的“事实校对”：读完猜一条路径，马上去 <code>logs/</code> 里找对应日志字符串验证。
+      </p>
+      <div class="callout">
+        <b>三条阅读原则：</b>① 先读模块接口（<code>*.cppm</code>）和目录 <code>README.md</code>，再按需下钻 <code>*.cpp</code> 实现；
+        ② 先读正常主干（成功路径），错误分支和边界留给第二次；
+        ③ 单测是“可执行的行为说明书”，<code>tests/unit/server/</code> 里的用例往往比注释更准。
+      </div>
+    </section>
+
+    <section class="card" id="s2">
+      <div class="card-head"><span class="num">02</span><h2>十站阅读路线</h2></div>
+      <p>
+        每个站点给出核心文件与“读完必须能回答的问题”。如果暂时答不上来，回到该站对应文档或单测核对，再继续往下。
+        标注 <span class="tag">L0–L2</span> 的站点可按需略读，<span class="tag l1">业务</span> 站点是重点。
+      </p>
+      <ol class="stations">
+        <li class="station">
+          <span class="dot">1</span>
+          <div>
+            <h3>协议与契约：消息的唯一事实源 <span class="tag l0">L0/L1</span></h3>
+            <p>先搞清楚“一条消息长什么样、编号怎么来、发到哪”。这是全仓库的坐标系。</p>
+            <div class="files">
+              <code>resource/config/message_ids.yml</code>
+              <code>resource/proto/msg.proto</code>
+              <code>contracts/contracts-app_types.cppm</code>
+              <code>contracts/contracts-message_catalog.cppm</code>
+              <code>contracts/contracts-nats_subject.cppm</code>
+              <code>contracts/contracts-runtime_config.cppm</code>
+            </div>
+            <ul class="qa">
+              <li>消息 type = <code>segment * message_stride + index</code>；<code>transport</code>（internal/tcp/nats/direct）与 <code>app/subject</code> 各管什么。</li>
+              <li>为什么改协议要同时重新生成 <code>cpp_services/protobuf/</code> 和 <code>go_services/protobuf/</code>（在 <code>resource/proto</code> 下跑 <code>proto.sh</code>）。</li>
+              <li><code>Meta</code> 只有 6 个字段、固定 <code>kMetaWireSize = 30</code>：mode / user_unique_id / type / compress_type / method / sequence。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">2</span>
+          <div>
+            <h3>运行时骨架：线程、帧循环、路由 <span class="tag l0">L3</span></h3>
+            <p>整个框架的心脏。读透这一站，后面所有服务代码都只是“在 Worker 里填逻辑”。</p>
+            <div class="files">
+              <code>runtime/worker/worker-core.cpp</code>
+              <code>runtime/worker/worker-core-manager.cpp</code>
+              <code>runtime/worker/worker-sharding.cppm</code>
+              <code>runtime/router/router.cpp</code>
+              <code>runtime/router/router-facade.cppm</code>
+              <code>runtime/network/network-manager.cpp</code>
+              <code>runtime/app/runtime_app-application.cpp</code>
+              <code>runtime/app/runtime_app-server_app.cpp</code>
+            </div>
+            <ul class="qa">
+              <li><code>Worker::Run</code> / <code>ProcessFrame</code> / <code>OnTick</code> 的关系：33ms 帧时长、accumulator 补 tick、<code>EnqueueTask</code> 可提前唤醒。</li>
+              <li>一条入站帧如何从 IoWorker 拆帧、校验压缩类型，经 <code>Router::Decide</code> 投到某个 Worker 的任务队列。</li>
+              <li>Stateful 与 Stateless 路由的区别；未绑定玩家为什么只有 <code>AllowUnboundTypes</code> 列出的入口消息能 hash 兜底。</li>
+              <li><code>ServerApp</code> 如何解析 <code>-t/-i/-r/-g/-w</code> 并按 <code>worker.&lt;svc&gt;</code> 创建 Worker、监听和 Lua 状态。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">3</span>
+          <div>
+            <h3>组件层：网络、存储、安全、脚本 <span class="tag l0">L0/L2</span></h3>
+            <p>按需下钻，不要通读。原则：先看 <code>.cppm</code> 接口和 <code>README.md</code>，遇到调用点再翻实现。</p>
+            <div class="files">
+              <code>base/buffer/*</code>
+              <code>base/security/*</code>
+              <code>base/timer/*</code>
+              <code>base/observability/*</code>
+              <code>component/net/io/io-listener-kcp.cpp</code>
+              <code>component/net/stream/stream-transport-kcp.cpp</code>
+              <code>component/middleware/{nats,redis,postgres,etcd,mongodb}/*</code>
+              <code>component/script/script.cpp</code>
+            </div>
+            <ul class="qa">
+              <li>KCP 参数在哪（<code>ikcp_nodelay(1, 10, 2, 1)</code>、窗口 128、10ms 定时器）；scene 直连如何把 UDP 会话挂到 Session。</li>
+              <li>NATS 的 <code>AsyncRequest</code> 回调如何回到原 Worker 线程（不要在回调里直接碰 Worker 状态）。</li>
+              <li>会话 token 的生成、SHA-256 存储与常量时间比较分别在 <code>base/security</code> 哪几个函数。</li>
+              <li>压缩类型校验与 16MiB 解压上限在 <code>base/buffer</code> 与 <code>network-manager</code> 的哪一层。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">4</span>
+          <div>
+            <h3>gateway：鉴权、绑定、转发、回包 <span class="tag l1">业务 · 建议第一个精读</span></h3>
+            <p>客户端唯一的长连接入口，也是最能体现“网关只做转发与鉴权”的服务。先读它，后面 game/scene 都会变简单。</p>
+            <div class="files">
+              <code>server/gateway/main.cpp</code>
+              <code>server/gateway/app/application/application.cpp</code>
+              <code>server/gateway/app/handlers/handlers.cpp</code>
+              <code>server/gateway/core/session/session.cpp</code>
+              <code>server/gateway/app/link/link.cpp</code>
+              <code>server/gateway/app/discovery/discovery.cpp</code>
+              <code>server/gateway/core/forward/forward.cpp</code>
+            </div>
+            <ul class="qa">
+              <li><code>Register()</code> 注册的监听里，哪些是客户端上行、哪些是 game 回包、哪些是网关本地处理（Ping）。</li>
+              <li>首包绑定为什么是两段异步：<code>SessionVerify</code> → <code>Route_Get</code> → <code>Bind</code>；失败为什么直接 <code>CloseSessionAsync</code>。</li>
+              <li>已绑定连接的每条消息如何用 <code>ConstantTimeEquals(bound.token, token)</code> 校验；<code>pending</code> 表如何按 <code>sequence</code> 把游戏回包送回正确客户端。</li>
+              <li>同账号重登如何在绑定新会话后踢掉旧连接（<code>relogin</code>）；心跳 miss 为什么是 <code>elapsed / interval</code> 而不是每秒 +1。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">5</span>
+          <div>
+            <h3>game：玩家会话、进场景入口、玩家数据 <span class="tag l1">业务</span></h3>
+            <p>gateway 后面第一站：接收转发过来的请求、维护玩家在线态、分配场景并返回 KCP 地址。</p>
+            <div class="files">
+              <code>server/game/main.cpp</code>
+              <code>server/game/app/application/application.cpp</code>
+              <code>server/game/app/tcp_handlers/tcp_handlers.cpp</code>
+              <code>server/game/app/adapters/adapters-client.cpp</code>
+              <code>server/game/app/nats_handlers/nats_handlers.cpp</code>
+              <code>server/game/core/login/login.cpp</code>
+              <code>server/game/core/state/state.cppm</code>
+              <code>server/game/core/data/data.cpp</code>
+              <code>server/game/core/protocol/protocol.cpp</code>
+            </div>
+            <ul class="qa">
+              <li><code>OnClientMessage</code> / <code>OnEnterScene</code> / <code>OnPlayerDataGet</code> / <code>OnPlayerDataSet</code> 四个入口如何统一做 <code>GamePlayer.token</code> 校验，失败走哪个错误码。</li>
+              <li>玩家进场景时如何选 scene 实例、生成/返回 <code>kcp_addr</code> 与 session token；<code>EnterSceneResp.token</code> 语义是什么。</li>
+              <li><code>GamePlayer</code> 状态存在哪、为什么按 player 分片后不需要加锁；离线通知（<code>OnPlayerOffline</code>）如何清理。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">6</span>
+          <div>
+            <h3>scene：KCP 直连、场景分片、片内广播 <span class="tag l1">业务</span></h3>
+            <p>唯一直接和客户端建立 KCP 连接的服务。重点看“首包认证 + 归属 + 广播 + 回收”四件事。</p>
+            <div class="files">
+              <code>server/scene/main.cpp</code>
+              <code>server/scene/app/application/application-worker_logic.cpp</code>
+              <code>server/scene/app/handlers/handlers.cpp</code>
+              <code>server/scene/core/scene/scene.cpp</code>
+              <code>server/scene/core/slice_worker/slice_worker.cpp</code>
+            </div>
+            <ul class="qa">
+              <li><code>SceneAuthCache</code> 为什么需要（KCP 首包与后续消息分离），认证在途去重、Token 比对、失效清理分别在哪。</li>
+              <li><code>Enter</code> 如何由 <code>SliceWorkerTable</code> 决定片归属并提交实体路由绑定；<code>PerformAction</code> 的广播范围和 <code>TouchPlayer</code> 校验。</li>
+              <li>玩家离开/离线/KCP 会话断开三条回收路径（<code>Leave</code>、<code>PlayerOfflineNotify</code>、<code>OnSceneSessionClosed</code>）如何汇合到“退片 + 解绑 + 删场景位置”。</li>
+              <li>跨实例切图为何走 NATS 定向 subject <code>scene.switch.&lt;实例号&gt;</code>，以及 <code>Maintain</code> 心跳超时的判定。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">7</span>
+          <div>
+            <h3>db：登录签发、会话校验、路由选址、场景位置 <span class="tag l1">业务 · 数据面</span></h3>
+            <p>所有服务共享状态的落点。读它时抓住两条主线：认证与会话（token/Redis）和选址（consistent hash/花名册）。</p>
+            <div class="files">
+              <code>server/db/main.cpp</code>
+              <code>server/db/app/nats_handlers/nats_handlers.cpp</code>
+              <code>server/db/core/auth_service/auth_service.cpp</code>
+              <code>server/db/core/auth_types/auth_types.cppm</code>
+              <code>server/db/core/player_picker/player_picker.cpp</code>
+              <code>server/db/core/group_ring/group_ring.cpp</code>
+              <code>server/db/core/route_store/route_store.cpp</code>
+              <code>server/db/core/scene_store/scene_store.cpp</code>
+              <code>server/db/core/gateway_directory/gateway_directory.cpp</code>
+              <code>server/db/core/pg_catalog/pg_catalog.cpp</code>
+            </div>
+            <ul class="qa">
+              <li><code>Login</code> → <code>IssueSession</code>：token 怎么生成、Redis 里 <code>session:&lt;hash&gt;</code> 与 <code>session_user:&lt;username&gt;</code> 各存什么，顶号如何覆盖。</li>
+              <li><code>VerifySession</code> 三步校验（格式 → Redis 归属 + 常量时间比较 → PG 核对 player_id），失败错误码如何映射给 gateway。</li>
+              <li><code>PlayerPicker</code> + <code>GroupRing</code> 如何用一致 hash 和权重把玩家选到组/实例；扩容时为什么会漂移。</li>
+              <li><code>SceneStore</code> 的绑定/条件删除 Lua 脚本为什么带 scene 实例与 slice 条件；<code>nats_handlers.cpp</code> 的 <code>handlers[]</code> 表如何新增处理器。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">8</span>
+          <div>
+            <h3>Go 服务与机器人：登录、聊天、邮件、压测客户端 <span class="tag go">Go</span></h3>
+            <p>Go 侧是“薄入口 + internal 模块”，和 C++ 共用 msg.proto 与消息编号。robot 是理解客户端协议最快的参考。</p>
+            <div class="files">
+              <code>go_services/cmd/{login,mail,chat,robot,scene_switch}/main.go</code>
+              <code>go_services/internal/common/{config,httpapi,protocol,tcpframe,natsclient,etcdclient,msgids,metrics}</code>
+              <code>go_services/internal/modules/login/login.go</code>
+              <code>go_services/internal/modules/chat/chat.go</code>
+              <code>go_services/internal/modules/mail/mail.go</code>
+              <code>go_services/internal/modules/robot/{robot.go,session.go,scene.go,player_data.go,kcp.go}</code>
+            </div>
+            <ul class="qa">
+              <li>登录 HTTP 请求的参数、返回字段（gate 地址、player_id、token）以及 login 如何通过 NATS 调 db 完成账号校验与会话签发。</li>
+              <li><code>internal/common/tcpframe</code> 如何按 Meta 拆帧；Go 侧 <code>msgids.go</code> 与 <code>message_ids.yml</code> 如何保持一致。</li>
+              <li>robot 的 <code>session.go</code> 如何连接 gate、发 <code>ClientMessage</code>、校验 echo；<code>scene.go</code> 如何 KCP 进场景、发动作并校验回包。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">9</span>
+          <div>
+            <h3>脚本、配置与工具：进程如何被装配起来 <span class="tag l0">配置/脚本</span></h3>
+            <p>把“代码”放回“运行环境”里看：端口怎么算、实例开几个、Worker 几个、Lua 入口在哪、服务怎么起停。</p>
+            <div class="files">
+              <code>resource/config/config.yml</code>
+              <code>resource/config/.env</code>
+              <code>script/common/bootstrap.lua</code>
+              <code>script/common/main_worker.lua</code>
+              <code>script/server/game/main.lua</code>
+              <code>tools/quick_start.py</code>
+              <code>tools/check_deps.py</code>
+              <code>resource/proto/proto.sh</code>
+            </div>
+            <ul class="qa">
+              <li>端口公式 <code>port_bases[kind] + app_type * port_stride + (instance_id - 1)</code> 怎么用一张表算出全部端口。</li>
+              <li><code>instances</code>、<code>worker.&lt;svc&gt;</code>、<code>heartbeat.client</code>、<code>player_route</code> 分别影响哪段代码。</li>
+              <li><code>script/server/game/main.lua</code> 为什么只有几行；业务 Lua 的加载与热重载入口在哪。</li>
+            </ul>
+          </div>
+        </li>
+
+        <li class="station">
+          <span class="dot">10</span>
+          <div>
+            <h3>测试与实操：用测试当说明书 <span class="tag l1">验证</span></h3>
+            <p>最后用单测把前面的理解“对答案”，并做一个加消息的小练习把整条链路走通。</p>
+            <div class="files">
+              <code>tests/README.md</code>
+              <code>tests/common/test_main.cpp</code>
+              <code>tests/unit/server/gateway_module_test.cpp</code>
+              <code>tests/unit/server/scene_shard_test.cpp</code>
+              <code>tests/unit/server/game_module_test.cpp</code>
+              <code>tests/unit/server/player_picker_test.cpp</code>
+              <code>tests/unit/server/slice_worker_table_test.cpp</code>
+              <code>go_services/internal/modules/robot/*_test.go</code>
+            </div>
+            <ul class="qa">
+              <li>gateway 单测里的心跳、鉴权、顶号用例与代码实现是否一一对得上；<code>player_picker</code> 一致性 hash 的期望值。</li>
+              <li>跑全量：<code>gb_tests.exe "[unit]"</code> 与 <code>go test ./...</code>；如何只跑一个测试标签或用例过滤。</li>
+              <li>练习：按 <code>docs/HOWTO_ADD_MESSAGE_AND_SERVICE.md</code> 新增一条消息，走完 proto → 生成 → 编号 → 处理器 → 测试。</li>
+            </ul>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="card" id="s3">
+      <div class="card-head"><span class="num">03</span><h2>三条端到端链路串读</h2></div>
+      <p>
+        十站读完容易“各层都懂、合起来断片”。选一条链路，按步骤打开对应文件，一路跟到底（正常路径即可，失败分支先跳过）。
+        建议每条链路都在日志里找 1~2 个关键字确认路径真的走过。
+      </p>
+
+      <div class="lanes">
+        <div class="lane">
+          <h3>A · 登录链路：HTTP → Go login → db → 返回 token 与网关</h3>
+          <p>验证“玩家身份如何变成 token，客户端如何知道该连哪台网关”。</p>
+          <ol class="steps">
+            <li><b><span>1</span>客户端 HTTP</b><code>POST /login</code>（用户名/密码）到 Go login 的 <code>go_http</code> 端口。</li>
+            <li><b><span>2</span>Go login 入口</b><code>cmd/login/main.go</code> → <code>modules/login/login.go</code>：解析请求、校验参数、调 NATS。</li>
+            <li><b><span>3</span>db 登录</b><code>server/db/app/nats_handlers/nats_handlers.cpp</code> → <code>auth_service.cpp::Login</code>：查 PG 账号、<code>IssueSession</code> 签发 token 并写 Redis 会话。</li>
+            <li><b><span>4</span>选址</b><code>player_picker.cpp</code> + <code>group_ring.cpp</code>：按一致 hash 选 group 与 gateway 地址（<code>gateway_directory.cpp</code>）。</li>
+            <li><b><span>5</span>回包</b>login 把 <code>player_id / token / 网关地址</code> 返回客户端；客户端拿 token 去连 gateway TCP。</li>
+          </ol>
+        </div>
+
+        <div class="lane">
+          <h3>B · 首包鉴权与转发：gateway → db 校验 → game → 回包</h3>
+          <p>最核心的一条链路，覆盖了全链路鉴权、会话绑定、同组专线转发和 pending 回包。</p>
+          <ol class="steps">
+            <li><b><span>1</span>拆帧</b>客户端发 <code>ClientMessage</code>（带 token）→ <code>network-manager.cpp</code> 拆 Meta/校验压缩 → <code>Router</code> 投到 gateway Worker。</li>
+            <li><b><span>2</span>gateway 未绑定</b><code>handlers.cpp::OnClientMessage</code> → <code>QueryRouteAndBind</code>：先发 <code>session_verify</code> 到 <code>db.req</code>。</li>
+            <li><b><span>3</span>db 校验</b><code>nats_handlers.cpp::OnSessionVerify</code> → <code>auth_service.cpp::VerifySession</code>：格式 + Redis 归属 + PG player_id。</li>
+            <li><b><span>4</span>查花名册并绑定</b>通过后发 <code>route_get</code> → 校验同组 → <code>SessionTable::Bind</code>（保存 token、踢旧连接）→ <code>Forward</code>。</li>
+            <li><b><span>5</span>game 处理</b><code>game/app/tcp_handlers/tcp_handlers.cpp::OnClientMessage</code> 再校验 <code>GamePlayer.token</code> → 业务逻辑 → 回包。</li>
+            <li><b><span>6</span>回包给客户端</b>gateway <code>OnGameEcho</code>/<code>OnGame*Resp</code> 用回包 <code>sequence</code> 查 <code>pending</code> 找到客户端会话 → 发回。</li>
+          </ol>
+        </div>
+
+        <div class="lane">
+          <h3>C · 进场景与回收：game → KCP 直连 scene → 片内广播 → 离线清理</h3>
+          <p>把“场景直连、首包认证缓存、片归属、心跳与离线回收”串成一条线。</p>
+          <ol class="steps">
+            <li><b><span>1</span>请求进场景</b>gateway <code>OnEnterScene</code> → game <code>OnEnterScene</code>：分配 scene 实例，回 <code>kcp_addr</code> 与 token。</li>
+            <li><b><span>2</span>KCP 首包</b>客户端 KCP 连 scene 发 <code>SceneClientMessage(op=enter, token)</code> → <code>SceneHandlers::OnClientMessage</code>。</li>
+            <li><b><span>3</span>首包认证</b><code>SceneAuthCache</code> 未命中 → NATS <code>session_verify</code> → 成功 <code>Commit</code> 缓存会话与 token。</li>
+            <li><b><span>4</span>入片与落位</b><code>DispatchClientMessage</code> → <code>SceneShard</code> 入片、<code>SliceWorkerTable</code> 定归属、提交实体路由绑定，并向 db 写 <code>player_scene</code> 位置。</li>
+            <li><b><span>5</span>片内动作与心跳</b><code>PerformAction</code> 只广播同片玩家；客户端定时 Ping，Worker <code>Maintain</code> 按 <code>interval*miss</code> 判定超时。</li>
+            <li><b><span>6</span>回收</b>断线/离线/超时 → 退片、解绑实体路由、条件删场景位置、关闭 KCP 会话。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="s4">
+      <div class="card-head"><span class="num">04</span><h2>七天阅读计划（可按节奏伸缩）</h2></div>
+      <p>按“每天 1~2 小时”估算。可以直接跳到第 4 站开始精读 gateway，再回看第 2、3 站；遇到不懂的机制再回查对应文档。</p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>读什么</th><th>完成标志</th></tr></thead>
+          <tbody>
+            <tr><td>Day 1</td><td>四份文档 + 本地起服务 + robot 冒烟</td><td>能说出项目有哪 4 个 C++ 服务、3 个 Go 服务，以及客户端走 HTTP/TCP/KCP 的分工。</td></tr>
+            <tr><td>Day 2</td><td>第 1 站契约 + 第 2 站运行时骨架（Worker/Router/NetworkManager）</td><td>能画出“一帧从 io 线程到 Worker 队列”的路径，能解释 Stateful/Stateless 与 33ms tick。</td></tr>
+            <tr><td>Day 3</td><td>第 3 站组件层（只看接口与 KCP/NATS/security）+ 第 4 站 gateway</td><td>能口述首包两段式绑定、每条消息 token 校验、pending 回包和顶号踢旧连接。</td></tr>
+            <tr><td>Day 4</td><td>第 5 站 game</td><td>能说清四个入口的 token 校验、进场景返回 kcp_addr 的流程、离线通知清理。</td></tr>
+            <tr><td>Day 5</td><td>第 6 站 scene</td><td>能说清 SceneAuthCache、片归属、片内广播、跨实例切图、三条回收路径。</td></tr>
+            <tr><td>Day 6</td><td>第 7 站 db + 第 8 站 Go 与 robot</td><td>能说清 token 的签发/校验/Redis key、一致 hash 选址、Go login 如何调 db、robot 协议如何对齐。</td></tr>
+            <tr><td>Day 7</td><td>第 9、10 站 + 跑三条链路 + 加消息练习</td><td>按 HOWTO 新增一条消息并跑通；能在日志里定位一条完整请求链路。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="s5">
+      <div class="card-head"><span class="num">05</span><h2>常见坑位与术语速查</h2></div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>项</th><th>说明 / 怎么避免踩坑</th></tr></thead>
+          <tbody>
+            <tr><td>消息编号</td><td>唯一事实源是 <code>resource/config/message_ids.yml</code>，C++ 枚举与 Go <code>msgids.go</code> 都要同步；<code>type = segment * stride + index</code>，段位决定传输方式，选错段位消息发不出去。</td></tr>
+            <tr><td>生成物</td><td><code>cpp_services/protobuf/msg.pb.*</code> 与 <code>go_services/protobuf/msg.pb.go</code> 由 <code>resource/proto/proto.sh</code> 生成，不要手改；在 <code>resource/proto</code> 目录下执行（脚本依赖相对路径）。</td></tr>
+            <tr><td>线程边界</td><td>IoWorker 线程、Main 线程、Normal Worker 线程是分开的。NATS/Redis/PG 的回调可能不在 Worker 线程，一律投递回 Worker 执行，别直接改分片状态。</td></tr>
+            <tr><td>Worker 分片</td><td>同玩家固定落同一 Worker 才能免锁；这意味着<strong>内存状态不跨 Worker 共享</strong>，每个 Worker 有独立 Lua 状态。跨 Worker 交互靠 Redis/PG/Mongo 或 NATS。</td></tr>
+            <tr><td>Meta 帧</td><td>固定 30 字节、6 个字段，网关按 <code>Meta.type/sequence/user_unique_id</code> 路由；业务字段在 protobuf body 里。想透传必须先解决 token 放哪的问题（现在 token 在 body，见第 4/6 站）。</td></tr>
+            <tr><td>心跳语义</td><td><code>interval_sec=10, miss=3</code> 时约 30s 踢线，<code>miss_count = elapsed / interval</code>，与 tick 频率无关；<code>idle_timeout_sec</code> 是另一个上限。</td></tr>
+            <tr><td>实例与端口</td><td>同一类服务多实例端口依次 +1；<code>instances</code> 和 <code>port_bases</code> 改完先看 <code>resource/config/README.md</code> 的端口总表，避免端口冲突启动失败。</td></tr>
+            <tr><td>Go 鉴权</td><td>Go 服务 <code>GB_ADMIN_TOKEN</code> 必填且 ≥16 字符，空 token 不再免鉴权；<code>/metrics</code> 要带 Bearer。</td></tr>
+            <tr><td>一致 hash</td><td>加组/改权重会让部分玩家路由漂移，进而触发重新绑定；扩缩容要灰度加实例并观察重绑与踢线日志。</td></tr>
+            <tr><td>术语：Meta</td><td>30 字节固定帧头（mode / user_unique_id / type / compress_type / method / sequence）。</td></tr>
+            <tr><td>术语：段位 / segment</td><td>消息编号空间的一段：0 进程内、4 game、5 scene、6 mail、7 chat、8+ 预留。</td></tr>
+            <tr><td>术语：Stateful / Stateless</td><td>按实体绑定路由 / 按 hash 直接落 Worker；未绑定的入口消息由 <code>AllowUnboundTypes</code> 决定能否 hash 兜底。</td></tr>
+            <tr><td>术语：slice / 片</td><td>scene 内的逻辑场景单元，玩家进入后固定归属某个 Worker 的片，片内动作只在本 Worker 广播。</td></tr>
+            <tr><td>术语：group / 组</td><td>game 与 gateway 的扩展单位：gateway 只服务本组玩家，同组 gateway↔game 有 TCP 专线，跨组走 NATS/Redis。</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    gb_server 代码阅读路线图 · 配套文档：
+    <a href="code-structure.html">代码结构与架构图</a> ·
+    <a href="ARCHITECTURE.md">架构深入篇</a> ·
+    <a href="NATS_ROUTING.md">NATS 路由规范</a> ·
+    <a href="HOWTO_ADD_MESSAGE_AND_SERVICE.md">加消息/加服务</a>
+  </footer>
+</div>
+</body>
+</html>

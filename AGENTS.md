@@ -146,7 +146,7 @@ APP_TYPE is a contiguous integer and directly indexes the port block (`app_type`
 Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.lua`), game=2 (`server/game/main.lua`), scene=3 (`server/scene/main.lua`), gateway=4 (`server/gateway/main.lua`), login=5 (`go_services/bin/login-server`), mail=6 (`go_services/bin/mail-server`), chat=7 (`go_services/bin/chat-server`).
 
 **Key architectural facts:**
-- All C++ binaries include **every source file** from `cpp_services/` via glob — no per-file selection.
+- C++ 源码按模块分层，由 `cmake/gb_targets.cmake` 按 `MODULE_PREFIX` 自动归拢，不手写源文件列表。
 - There are **5 C++ executable targets**: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gateway_server`; plus **3 Go services**: `login-server`, `mail-server`, `chat-server`.
 - Each worker has its own Lua state (sol::state). Main worker (index 0, main thread) runs the frame loop and handles `uid == 0` system messages; Normal Workers (indexes 1..N) each run their own thread/frame loop/Lua state.
 - **Multi-worker sharding**: `config.yml` `worker: {db: 2, game: 4, scene: 2, gateway: 4}` sets Normal Worker count per service (1..64, default 1, restart to apply). `ShardSet<T>` in `cpp_services/runtime/worker/sharding.h` holds one state object per shard; shard = `key % N`, worker index = shard + 1. Same rule on both paths: Router Stateless `ResolveWorkerIndex(type, uid)` / `GetExecutor` and NATS `ShardIndexOf(key, N)`. `NetworkManager` keeps `ListenMap`/`RpcInterfaceMap` per worker slot (registered by current thread's worker slot; lookup falls back to slot 0, frozen per slot). NATS sharded subscription `NatsManager::RegisterShardSlot(subject, queue, worker_index, key_of, handler)` creates one NATS subscription per `(queue, subject)` per process; `ActivateSharded()` is called at the end of `ServerApp::OnStartup`; Lua uses `nats.SubscribeSharded(subject, queue, handler[, mode])`. Services split per-shard state in `server/*/ *_shard.h` (`gateway`: SessionTable/PendingReplyTable/GatewayHandlers; `game`: PlayerTable/GateSelector/GameLoginService/handlers, load report only from shard 0 aggregating atomic `PlayerTable::Size()`; `db`: RouteTable with mutex, 11 message types on `db.req` queue `db-svc` (client layer prepends `<cluster>.`), key from body player_id or username hash (`PlayerPicker::Hash`) for username-only register/login; db also proxies redis `<cluster>:slices` (slice resolve, Lua first-write without pub/sub) and `<cluster>:player_scene:<id>` (player scene presence, overwritten on enter/switch, conditionally removed on leave/offline by scene_instance+slice_id, 7d TTL backstop) via `SceneStore`; `scene`: `SceneShard` per worker, router policy `Stateful`, slice owner resolved from `SliceWorkerTable` (`slice_id -> worker_index`, first entry registered by `Pick`, then looked up; no `scene_id % N`, and `SceneShard` holds no placement formula), player bound via `Router::SubmitBindSingle(player_id, owner_worker, on_applied)` after enter and unbound via `SubmitUnbind` after leave; unbound `MT_Scene_ClientMsg` falls back to uid hash via `AllowUnboundTypes`, then forwarded to the slice owner worker; in-scene action broadcasts locally). TCP/NATS handlers validate `meta.user_unique_id == msg.player_id()` (TCP via 3-arg `MakeNetHandler(meta, session, proto)`). Router runtime binding APIs: `SubmitBindSingle/SubmitUnbind` (thread-safe queue drained in main-thread `FreezeEntityRoutes`, `on_applied` after snapshot publish), `AllowUnboundTypes` (Stateful unbound fallback to Stateless hash for entry message types).
@@ -178,9 +178,6 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 
 | Library | Version | Purpose |
 |---|---|---|
-| Dependency | Version | Purpose |
-|---|---|---|
-| asio | 1.38.2 | Standalone networking (replaced Boost.Asio + gbnet) |
 | asio | 1.38.2 | Standalone networking (replaced Boost.Asio + gbnet) |
 | OpenSSL | 3.0.13 | SSL/TLS for HTTPS |
 | ZLIB | 1.3.1 | Compression |
@@ -196,164 +193,42 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 | cxxopts | 3.3.1 | CLI option parsing |
 | libpq | 17.7 | PostgreSQL client library (Lua binding) |
 
-**gbnet** was a custom dependency hosted at `https://github.com/wanglei-fenyu/gbnet_conan.git`. It provided `MessageStream`, `Buffer`, `CompressedStream`, and IO primitives. It has been removed; the project now uses a custom `kcp_listener` + `message_stream` built on standalone Asio. Also managed via `3rd/packages.json`.
-
-### 3rd-party bootstrap (`3rd/`)
-
-Contains `packages.json` (currently empty), `setup.py`/`setup.bat`/`setup.sh` for non-Conan package management.
+原 `gbnet` 自定义依赖已移除：项目现在使用基于 standalone Asio 的 `kcp_listener` + `message_stream`。
 
 ## Source file organisation
 
+C++ 代码按 L0~L5 分层放在 `cpp_services/`（由 `.agents/skills/gb-layered-coding/SKILL.md` 与
+`python tools/check_deps.py --strict` 守卫；模块文件按模块前缀由 CMake 自动归拢，不手写源文件列表）：
+
 ```
-common/
-  app/               — App base class (frame loop, lifecycle, shutdown)
-    app.h/.cpp       — App: Init/Run/Stop, 4-phase shutdown hooks
-    server_app.h/.cpp— ServerApp: CLI parsing, worker/router bootstrap, TCP Server start
-    types.h/.cpp     — APP_TYPE enum, AppTypeMgr (config lookup), UIR_TYPE
-  ctrl/              — New dir: shutdown + signal handlers
-    shutdown.h/.cpp  — ShutdownManager (4-phase graceful shutdown)
-    signal_handler.h/.cpp — SignalHandler (Ctrl+C, SIGTERM via console handler or POSIX signal)
-  misc/              — New dir: shared utilities (was common/common/items)
-    singleton.h      — generic Singleton<T> (inline static C++17)
-    res_path.h/.cpp  — resource path resolution
-    md5.hpp          — constexpr MD5 (Hash32/Hash64) for RPC method routing
-    timer_help.h     — CHRONO_SECOND/MICROSECOND macros (Asio compat)
-    util_string.h    — string format, trim, replace, split
-    atomic.h         — atomic utilities
-  middleware/        — New dir: middleware modules
-    redis/           — Redis connection pool + Lua binding (hiredis)
-    postgres/        — PostgreSQL connection + Lua binding (libpq)
-    nats/            — NATS client (nats_manager, register_nats)
-    etcd/            — ETCD service discovery (etcd_manager, register_etcd)
-  log/
-    log.h/.cpp       — GbLog (spdlog wrapper), LOG_* macros, CHECK macros
-  network/
-    message_stream/    — Connection-level message stream
-      message_stream.h/.cpp  — MessageStream (read/write orchestration, pending queue, message splitting)
-      message_header.h       — MessageHeader (magic/meta_size/data_size/message_size)
-      flow_controller.h/.cpp — FlowController (read/write quota flow control)
-      byte_stream.h/.cpp     — ByteStream (transport abstraction)
-      transport/             — ITransport implementations
-        tcp_transport.h/.cpp     — TCP transport
-        ssl_transport.h/.cpp     — SSL/TLS transport
-        kcp_transport.h/.cpp     — KCP (reliable UDP) transport
-        itransport.h             — ITransport interface
-    http/            — HTTP client/server
-      http_common.h         — HttpRequest, HttpResponse, HttpRequestHandler
-      http_server.h/.cpp    — HttpServer (standalone Asio, route registration, SSL)
-      http_server_internal.h— Dispatch logic, route matching
-      http_session.h/.cpp   — HttpSession (plain HTTP session)
-      https_session.h/.cpp  — HttpsSession (SSL/TLS session)
-      http_client.h/.cpp    — HttpClient (callback + sync + coroutine API)
-      http_coro.h            — Coroutine support (HttpAwaitState, HttpCallAwaiter)
-      client_https.hpp       — HttpsClient (same coroutine API)
-    io/              — New dir: network IO layer (was net/ + session/ + io_service_pool/ + timer_worker/)
-      server.h/.cpp         — Server, ServerImpl (TCP server wrapper)
-      client.h/.cpp         — Client, ClientImpl (TCP client wrapper)
-      listener.h/.cpp       — Listener (accept loop)
-      session.h/.cpp        — Session (MessageStream wrapper, heartbeat, send/receive)
-      io_service_pool.h/.cpp— IoServicePool, IoWorker (asio io_context pool)
-      timer_worker.h/.cpp   — TimerWorker (asio-based periodic timer)
-      message_meta.h        — Meta (message header), MsgMode, ReadMeta
-      handle_interface.h    — HandleInterface (callback setup interface)
-      buffer_pack.hpp       — PackBuffer template (protobuf/msgpack serialization)
-    manager/          — New dir
-      network_manager.h/.cpp— NetworkManager (singleton): Init, Send, Listen, Register, Dispatch, Freeze
-    msgpack/          — MsgPack serialization
-      msgpack.hpp           — Complete msgpack packer/unpacker (custom, ~1730 lines)
-      msgpack.cpp           — sol::variadic_args pack/unpack specializations
-    router/           — Message routing
-      message_type.h        — MessageType enum (MT_Login, MT_Auth_Login, etc.)
-      route_table.h         — RouteTable, ServiceWorkerType (Normal=0, AI=1, Nav=2)
-      router.h/.cpp         — Router: RegisterWorker, GetServiceExecutor, PickWorker
-    rpc/              — RPC system
-      executor.h            — WorkerExecutor, GbAsyncExecutor (async_simple adapter)
-      function.hpp          — net_listen_fun, MakeNetHandler, NetFunctionaTraits (Lua)
-      rpc_function.hpp      — rpc_listen_fun, MakeRpcHandler, RpcFunctionaTraits (Lua)
-      rpc_function_help.h   — function_traits, tuple_tail_t, GetMsgData
-      rpc_call.h/.cpp       — RpcCall, SequenceId, RpcErrorCode, RpcState
-      rpc_reply.h/.cpp      — RpcReply (Invoke with msgpack pack)
-      rpc_coro.h            — CoRpc<T...> + RpcCallAwaiter (async_simple coroutine support)
-      rpc_threadlocal.h/.cpp— ThreadLocalRpcContext (per-thread RPC registry + pending map)
-  script/             — Lua state wrapper, protobuf-lua bridge
-    script.h/.cpp           — Script (extends sol::state), ProtoEncode/ProtoDecode
-    register_script.h/.cpp  — _lua_() entry: register_log, register_msgpack, register_proto_msg, register_net
-    register_proto_msg.cpp  — TestMsg sol2 binding (generated by resource/proto/proto_to_lua.py)
-    lua_pb_parse.h/.cpp     — Protobuf ↔ Lua table conversion
-  timer/              — New dir (was src/common/timer/)
-    timer.h/.cpp            — Timer base, SteadyTimer, SystemTimer
-    timer_manager.h/.cpp    — TimerManager (dual priority queues, shutdown support)
-  worker/             — New dir (was src/common/worker/)
-    worker.h/.cpp           — Worker: ProcessFrame, Post, Lua init, RPC seq alloc, shutdown
-    worker_manager.h/.cpp   — WorkerManager (singleton): CreateWorker, GetWorker, PostToWorker
-    worker_logic_interface.h— IWorkerLogic (OnStartup/OnUpdate/OnTick/OnCleanup)
-    thread_pool.h           — ThreadPool (preemptive thread pool; thread_pool.<service> per-service, absent/0 disables it, ThreadPoolMetrics instrumentation)
-    thread_pool_scheduler.h — ThreadPoolScheduler (heavy-compute thread pool, async_simple::Executor)
+cpp_services/
+  base/              L0 基础能力 gb.base.*
+    buffer/ config/ ctrl/ define/ handoff/ log/ log_net/ misc/ msgpack/
+    observability/ proto_fwd/ security/ timer/ trace/
+  contracts/         L1 跨层契约 gb.contracts
+  component/         L2 通用组件（不得依赖 runtime/assembly/server）
+    net/{io,stream,http}、script/、middleware/{redis,postgres,nats,etcd,mongodb}/
+  runtime/           L3 进程级运行时 gb.runtime.*
+    admin/ app/ http/ network/ redis/ router/ worker/
+  assembly/          L4 启动装配 gb.assembly.*（middleware/、script/）
+  server/            L5 业务服务（每个服务 main.cpp + CMakeLists.txt + core/ + app/）
+    db/ game/ gateway/ scene/
+  protobuf/          生成代码（.pb.h/.pb.cc + register_lua/）
 
-tests/                — unified test suite (single gb_tests binary, Catch2 v3)
-  common/, unit/, microbench/, macrobench/, lua/
-
-server/               — dedicated C++ game server processes（每个服务一个目录：main.cpp + CMakeLists.txt + core/ + app/，分片各自子目录）
-  db/       — DbServer extends ServerApp, includes HttpServer (auth API)
-  game/     — GameApp extends ServerApp
-  gateway/  — GatewayApp extends ServerApp
-  scene/    — SceneApp extends ServerApp
-
-tools/
-  luasocket/          — vendored LuaSocket (separate CMake project)
-  protoc.exe          — protobuf compiler
-  utf8.py             — utf8 utility
-
-resource/
-  config/             — .env.example / .env (secrets, gitignored), config.yml (structure + port table)
-  proto/              — 线协议定义（按功能域分目录，见 resource/proto/README.md）
-    common/ auth/ session/ route/ player/ game/ scene/ sidecar/
-                      — 每个域一个或多个 .proto；消息编号见 resource/config/message_ids.yml
-    proto.sh/.bat     — 递归生成 C++（cpp_services/protobuf/<domain>/）与 Go（go_services/protobuf/*.pb.go）
-    proto_to_lua.py   — Lua/sol2 绑定生成器（输出 cpp_services/protobuf/register_lua/assembly_script-proto_msg.cpp）
-  ssl/                — self-signed CA, server, client certs
-  logs/               — runtime logs, logs/<service>/<service><instance>_<stamp>.log
-
-script/               — Lua business scripts (top level, moved from resource/script/)
-  common/bootstrap.lua  — shared bootstrap example: timer/msgpack self-tests, RPC, net.Listen
-  server/db/main.lua — db_server entry
-  server/game/main.lua — game_server entry
-  server/scene/main.lua — scene_server entry
-  server/gateway/main.lua — gateway_server entry
-  debug/start_debug.lua   — LuaPanda debugger starter (127.0.0.1:8828, debug mode only)
-  debug/LuaPanda.lua      — LuaPanda debugger
-
-cpp_services/protobuf/ — generated .pb.h/.pb.cc output (mirrors go_services/protobuf/) + register_lua/ (generated Lua registration cpp)
-build/                — Build output (gitignored)
-3rd/                  — 3rd-party bootstrap (packages.json, setup scripts)
+go_services/         Go 服务：internal/{common,modules/<name>} + cmd/<name> + protobuf/(msgpb)
+tests/               统一测试工程（单个 gb_tests，Catch2 v3）：common/ unit/ microbench/ macrobench/ lua/
+script/              Lua 业务脚本：server/<service>/main.lua、common/、debug/
+resource/            配置（config/）、proto（proto/）、证书（ssl/）
+tools/               脚本与工具（quick_start.py、gen_deploy.py、server_panel.py、check_deps.py 等）
+deploy/              监控栈配置（prometheus/grafana）
+docs/                架构/流程/运维文档；历史迁移记录见 docs/modules/MIGRATION_PLAN.md
 ```
-
-## Source file migration history
-
-> 历史迁移记录：下表路径均为目录更名前的写法；公共层目录 `src/` 现已更名为 `cpp_services/`；原 `server/` 并入 `cpp_services/server/`。
-
-The current `src/` layout has been restructured from an older layout:
-
-| Old Path | New Path |
-|---|---|
-| `src/common/singleton.h` | `src/misc/singleton.h` |
-| `src/common/res_path.h` | `src/misc/res_path.h` |
-| `src/common/util_string.h` | `src/misc/util_string.h` |
-| `src/common/shutdown/` | `src/ctrl/shutdown.h` |
-| `src/common/signal/` | `src/ctrl/signal_handler.h` |
-| `src/cpp_services/base/timer/` | `src/timer/` |
-| `src/cpp_services/runtime/worker/` | `src/worker/` |
-| `src/network/net/` | `src/network/io/` |
-| `src/network/session/` | `src/network/io/session.h` |
-| `src/network/io_service_pool/` | `src/network/io/io_service_pool.h` |
-| `src/network/timer_worker/` | `src/network/io/timer_worker.h` |
-| `resource/script/` | `script/` (top level) |
 
 ## Testing
 
 - **5 C++ executable targets**: `gb_tests`, `db_server`, `game_server`, `scene_server`, `gateway_server` (+ 3 Go services: `login-server`, `mail-server`, `chat-server`).
-- All C++ targets include **every source file** from `cpp_services/` via glob — no per-file selection.
-- To add a new server binary, copy the `server/*/CMakeLists.txt` pattern and add it to root `CMakeLists.txt`.
+- C++ 模块文件按 `export module` 前缀由 `cmake/gb_targets.cmake` 自动归拢；新增/移动文件不用改 CMake 源文件列表。
+- 新增服务二进制：按 `cpp_services/server/<svc>/CMakeLists.txt` 模式添加并在根 `CMakeLists.txt` 注册。
 - Run: after building, `start_process.bat -s <preset> -t Debug` (presets: db, game, scene, gateway, login, mail, chat).
 - Tests: `python tests/scripts/run_tests.py all` (five suites, each in its own process).
 - RPC registration happens inside `Worker::Post()` callbacks — **must be on the correct worker thread**.
@@ -663,10 +538,9 @@ Each Worker has its own `TimerManager` with **dual priority queues** (min-heaps)
 ## Common gotchas
 
 1. **protobuf DLL on Windows**: `PROTOBUF_USE_DLLS` macro required per-target. DLL copy logic in `cmake/base.cmake`.
-2. **protobuf DLL on Windows**: `PROTOBUF_USE_DLLS` macro required per-target. DLL copy logic in `cmake/base.cmake`.
-3. **VS2026 environment**: Visual Studio 2026 is not in PATH by default. Run from "Command Prompt for VS".
-4. **CMake presets are Conan-generated**: presets won't exist until after `conan install`.
-5. **Lua state per worker**: Each worker has its own Script (sol::state). Registration isolated.
-6. **App entrypoint**: Multiple entrypoints exist: `test/*/main.cpp` and `server/*/main.cpp`.
-7. **ServerApp** handles CLI parsing, worker creation, and TCP server start automatically.
-8. **ResPath**: Resource root set via `-r <path>` CLI argument, defaults to `./resource`.
+2. **VS2026 environment**: Visual Studio 2026 is not in PATH by default. Run from "Command Prompt for VS".
+3. **CMake presets are Conan-generated**: presets won't exist until after `conan install`.
+4. **Lua state per worker**: Each worker has its own Script (sol::state). Registration isolated.
+5. **App entrypoint**: Multiple entrypoints exist: `tests/common/test_main.cpp` and `cpp_services/server/*/main.cpp`.
+6. **ServerApp** handles CLI parsing, worker creation, and TCP server start automatically.
+7. **ResPath**: Resource root set via `-r <path>` CLI argument, defaults to `./resource`.
