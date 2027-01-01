@@ -51,41 +51,52 @@ uint64_t Snowflake::Next()
 
 uint64_t Snowflake::NextAt(uint64_t now_ms)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return NextLocked(now_ms);
-}
-
-uint64_t Snowflake::NextLocked(uint64_t now_ms)
-{
     if (!err_.empty())
         return 0;
     if (now_ms < kEpochMs)
         now_ms = kEpochMs;
 
-    // 时钟回拨：沿用逻辑时钟 last_ms_（不倒退），只递增序列。
-    uint64_t ts = has_last_ && now_ms < last_ms_ ? last_ms_ : now_ms;
-
-    if (has_last_ && ts == last_ms_)
+    // 无锁 CAS：状态打包为 [有效位 | 时间偏移(41) | 序列(10)]。
+    // 同毫秒或时钟回拨时整体 +1（序列溢出自动进位到时间偏移，等价于顺延 1ms）；
+    // 真实时间前进到更大毫秒时直接重置为新毫秒 + 序列 0。
+    for (;;)
     {
-        seq_ = (seq_ + 1) & kSequenceMask;
-        if (seq_ == 0)
-            ts = last_ms_ + 1; // 同毫秒 1024 个用尽 → 顺延 1ms
-    }
-    else
-    {
-        seq_ = 0;
-    }
+        uint64_t old = state_.load(std::memory_order_relaxed);
+        uint64_t desired;
 
-    const uint64_t offset = ts - kEpochMs;
-    if (offset > kMaxTimeOffset)
-        return 0; // 时间位耗尽（约 2095 年），调用方按生成失败处理
+        if (old == 0)
+        {
+            // 首次生成：时间取 max(now, epoch)，序列固定为 0。
+            desired = kValidBit | ((now_ms - kEpochMs) << kSequenceBits);
+        }
+        else
+        {
+            const uint64_t old_offset = (old & ~kValidBit) >> kSequenceBits;
+            const uint64_t old_ms     = kEpochMs + old_offset;
+            if (now_ms > old_ms)
+            {
+                desired = kValidBit | ((now_ms - kEpochMs) << kSequenceBits);
+            }
+            else
+            {
+                // 同毫秒或时钟回拨：沿用逻辑时钟，只递增序列。
+                desired = old + 1;
+            }
+        }
 
-    last_ms_  = ts;
-    has_last_ = true;
-    return (offset << kTimeShift) |
-           (static_cast<uint64_t>(app_type_) << kTypeShift) |
-           (static_cast<uint64_t>(instance_) << kInstanceShift) |
-           static_cast<uint64_t>(seq_);
+        const uint64_t offset = (desired & ~kValidBit) >> kSequenceBits;
+        if (offset > kMaxTimeOffset)
+            return 0; // 时间位耗尽（约 2095 年），调用方按生成失败处理
+
+        if (state_.compare_exchange_weak(old, desired, std::memory_order_relaxed))
+        {
+            const uint64_t seq = desired & kSequenceMask;
+            return (offset << kTimeShift) |
+                   (static_cast<uint64_t>(app_type_) << kTypeShift) |
+                   (static_cast<uint64_t>(instance_) << kInstanceShift) |
+                   seq;
+        }
+    }
 }
 
 uint64_t Snowflake::Compose(uint64_t time_ms, int app_type, int instance_id, uint32_t sequence)

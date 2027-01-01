@@ -3,8 +3,8 @@
 //   实现单元：snowflake.cpp（module gb.base.misc;）
 // ============================================================================
 module;
+#include <atomic>
 #include <cstdint>
-#include <mutex>
 #include <string>
 
 export module gb.base.misc : snowflake;
@@ -54,15 +54,14 @@ public:
     static SnowflakeFields Decompose(uint64_t id);
 
 private:
-    uint64_t NextLocked(uint64_t now_ms);
+    /// 单个原子状态：bit63 有效位，低 10 位序列，其余 41 位为相对纪元的毫秒偏移。
+    /// 同毫秒递增与序列溢出进位直接通过 +1 完成，无需锁住多个字段。
+    static constexpr uint64_t kValidBit = 1ULL << 63;
 
-    int         app_type_{0};
-    int         instance_{0};
-    std::string err_;
-    std::mutex  mutex_;
-    bool        has_last_{false};
-    uint64_t    last_ms_{0};
-    uint32_t    seq_{0};
+    int                app_type_{0};
+    int                instance_{0};
+    std::string        err_;
+    std::atomic<uint64_t> state_{0};
 };
 
 } // namespace gb
