@@ -161,6 +161,8 @@ Server presets in `start_process.bat/.sh` (`-s <name>`): db=1 (`server/db/main.l
 
 ## Code conventions
 
+- Project skill gb-layered-coding (.dsh/skills/gb-layered-coding/SKILL.md): layered directory rules, dependency direction, and comment style for this repo. Update it together with MIGRATION_PLAN.md/AGENTS.md when architecture rules change.
+
 - **C++23**, `#pragma once` headers, `Microsoft`-style brace wrapping (custom clang-format)
 - **Pointer alignment**: `int* a` (left)
 - **Indent**: 4 spaces, no tabs
