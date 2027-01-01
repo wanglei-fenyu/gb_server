@@ -1,0 +1,32 @@
+---
+# gb_server 项目级 clang-tidy 配置（clang-tidy-22，配合 build/Debug 编译数据库使用）
+#
+# 用法：
+#   clang-tidy-22 -p build/Debug cpp_services/.../xxx.cpp
+# 需要临时跑更多检查时可用 --checks=... 覆盖本配置。
+#
+# 定位：只关注容易出真 bug / 性能问题的检查。modernize-*、readability-* 风格大扫除
+# 和 misc-include-cleaner 在本工程（C++23 modules）噪音太大，默认不启用。
+# 关闭的高噪音项说明：
+# - performance-enum-size：枚举底层类型涉及 ABI / 协议约定，不应由 lint 决定。
+# - performance-unnecessary-value-param：异步回调签名常按值传递后 move，改引用会牵动类型。
+# - bugprone-easily-swappable-parameters：本工程大量 (id, epoch) 等同类型参数，噪音高。
+# - bugprone-crtp-constructor-accessibility：Singleton<T> 的 protected 构造是有意设计。
+# - bugprone-signed-char-misuse / implicit-widening-of-multiplication-result / narrowing-conversions：
+#   共享基础模块里已有存量问题，且每个导入该模块的 TU 都会重复报，留专项清理时临时开启。
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-crtp-constructor-accessibility,
+  -bugprone-signed-char-misuse,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-narrowing-conversions,
+  performance-*,
+  -performance-enum-size,
+  -performance-unnecessary-value-param,
+  portability-*,
+  clang-analyzer-*
+
+WarningsAsErrors: ''
+FormatStyle: file
