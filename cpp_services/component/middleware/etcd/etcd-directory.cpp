@@ -36,18 +36,85 @@ import gb.net.base;
 namespace gb
 {
 
-ServiceDirectory::ServiceDirectory(std::string prefix) : prefix_(std::move(prefix)) {}
+// 目录共享状态：异步回调持有 shared_ptr<Core>，晚到回调不会访问已析构的 ServiceDirectory。
+struct ServiceDirectory::Core
+{
+    explicit Core(std::string p)
+        : prefix(std::move(p))
+        , snapshot(std::make_shared<const std::vector<ServiceInstance>>())
+    {
+    }
+
+    void RebuildLocked()
+    {
+        auto next = std::make_shared<std::vector<ServiceInstance>>(cache.All());
+        std::sort(next->begin(), next->end(),
+                  [](const ServiceInstance& a, const ServiceInstance& b) {
+                      if (a.group != b.group)
+                          return a.group < b.group;
+                      if (a.service != b.service)
+                          return a.service < b.service;
+                      return a.instance < b.instance;
+                  });
+        snapshot.store(std::move(next), std::memory_order_release);
+    }
+
+    void ApplyPut(const std::string& key, const std::string& value)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cache.ApplyPut(key, value);
+        RebuildLocked();
+    }
+
+    void ApplyDelete(const std::string& key)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cache.ApplyDelete(key);
+        RebuildLocked();
+    }
+
+    void Clear()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        cache.Clear();
+        snapshot.store(std::make_shared<const std::vector<ServiceInstance>>(),
+                       std::memory_order_release);
+    }
+
+    std::string           prefix;
+    RegistryCache         cache;
+    mutable std::mutex    mutex;
+    std::atomic<std::shared_ptr<const std::vector<ServiceInstance>>> snapshot;
+    std::atomic<bool>     started{false};
+    std::atomic<bool>     stopped{false};
+    std::atomic<int64_t>  watch_id{-1};
+};
+
+ServiceDirectory::ServiceDirectory(std::string prefix)
+    : core_(std::make_shared<Core>(std::move(prefix)))
+{
+}
 
 ServiceDirectory::~ServiceDirectory()
 {
     Stop();
 }
 
+const std::string& ServiceDirectory::Prefix() const
+{
+    return core_->prefix;
+}
+
+bool ServiceDirectory::Started() const
+{
+    return core_->started.load(std::memory_order_acquire);
+}
+
 bool ServiceDirectory::Start(std::string& err)
 {
-    if (started_)
+    if (core_->started.load(std::memory_order_acquire))
         return true;
-    if (prefix_.empty())
+    if (core_->prefix.empty())
     {
         err = "service_directory: 前缀为空";
         return false;
@@ -55,59 +122,61 @@ bool ServiceDirectory::Start(std::string& err)
     auto* etcd = EtcdManager::Instance();
     if (!etcd->IsConnected())
     {
-        err = "etcd 未连接，无法发现服务 " + prefix_;
+        err = "etcd 未连接，无法发现服务 " + core_->prefix;
         return false;
     }
 
-    watch_id_ = etcd->WatchPrefix(
-        prefix_,
-        [this](int64_t id, int ec, const std::vector<EtcdWatchEvent>& events) {
-            OnWatch(id, ec, events);
+    core_->stopped.store(false, std::memory_order_release);
+
+    const std::string prefix = core_->prefix;
+    const int64_t watch_id = etcd->WatchPrefix(
+        prefix,
+        [core = core_](int64_t id, int ec, const std::vector<EtcdWatchEvent>& events) {
+            OnWatch(core, id, ec, events);
         });
-    if (watch_id_ <= 0)
+    if (watch_id <= 0)
     {
-        err = "watch " + prefix_ + " 失败";
+        err = "watch " + prefix + " 失败";
         return false;
     }
-    started_ = true;
+    core_->watch_id.store(watch_id, std::memory_order_release);
+    core_->started.store(true, std::memory_order_release);
 
     // 先 watch 再拉全量：两者之间新注册的实例由 watch 事件补上，
     // 存量实例用 ls + get 补齐；重复 put 由 RegistryCache 幂等覆盖。
-    etcd->AsyncLs(prefix_, [this](int ec, std::vector<std::string> keys) {
-        OnListed(ec, std::move(keys));
+    etcd->AsyncLs(prefix, [core = core_](int ec, std::vector<std::string> keys) {
+        OnListed(core, ec, std::move(keys));
     });
-    gb::log::Info(std::source_location::current(), "ServiceDirectory: watching {}", prefix_);
+    gb::log::Info(std::source_location::current(), "ServiceDirectory: watching {}", prefix);
     return true;
 }
 
 void ServiceDirectory::Stop()
 {
-    started_ = false;
-    if (watch_id_ > 0)
-    {
-        EtcdManager::Instance()->CancelWatch(watch_id_);
-        watch_id_ = -1;
-    }
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        cache_.Clear();
-        snapshot_.clear();
-    }
+    core_->started.store(false, std::memory_order_release);
+    core_->stopped.store(true, std::memory_order_release);
+    const int64_t watch_id = core_->watch_id.exchange(-1, std::memory_order_acq_rel);
+    if (watch_id > 0)
+        EtcdManager::Instance()->CancelWatch(watch_id);
+    core_->Clear();
 }
 
 std::vector<ServiceInstance> ServiceDirectory::Instances() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return snapshot_;
+    if (auto snapshot = core_->snapshot.load(std::memory_order_acquire))
+        return *snapshot;
+    return {};
 }
 
 std::vector<ServiceInstance> ServiceDirectory::Instances(const std::string& service,
                                                          int                group) const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
     std::vector<ServiceInstance> out;
-    out.reserve(snapshot_.size());
-    for (const auto& inst : snapshot_)
+    auto snapshot = core_->snapshot.load(std::memory_order_acquire);
+    if (!snapshot)
+        return out;
+    out.reserve(snapshot->size());
+    for (const auto& inst : *snapshot)
     {
         if (!service.empty() && inst.service != service)
             continue;
@@ -120,51 +189,56 @@ std::vector<ServiceInstance> ServiceDirectory::Instances(const std::string& serv
 
 void ServiceDirectory::ApplyPut(const std::string& key, const std::string& value)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cache_.ApplyPut(key, value);
-    RebuildLocked();
+    core_->ApplyPut(key, value);
 }
 
 void ServiceDirectory::ApplyDelete(const std::string& key)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-    cache_.ApplyDelete(key);
-    RebuildLocked();
+    core_->ApplyDelete(key);
 }
 
-void ServiceDirectory::OnListed(int ec, std::vector<std::string> keys)
+// ── 回调处理（静态函数，只依赖 Core 共享状态） ─────────────────────
+
+void ServiceDirectory::OnListed(const std::shared_ptr<Core>& core, int ec,
+                                std::vector<std::string> keys)
 {
-    if (!started_)
+    if (!core->started.load(std::memory_order_acquire) ||
+        core->stopped.load(std::memory_order_acquire))
         return;
     if (ec != 0)
     {
         gb::log::Warn(std::source_location::current(), "ServiceDirectory: ls {} failed code={}（后续仅依赖 watch 事件）",
-                 prefix_, ec);
+                 core->prefix, ec);
         return;
     }
     auto* etcd = EtcdManager::Instance();
     for (const auto& key : keys)
     {
-        etcd->AsyncGet(key, [this, key](int code, std::string value) {
-            OnValue(key, code, std::move(value));
+        etcd->AsyncGet(key, [core, key](int code, std::string value) {
+            OnValue(core, key, code, std::move(value));
         });
     }
 }
 
-void ServiceDirectory::OnValue(const std::string& key, int ec, std::string value)
+void ServiceDirectory::OnValue(const std::shared_ptr<Core>& core, const std::string& key,
+                               int ec, std::string value)
 {
-    if (!started_)
+    if (!core->started.load(std::memory_order_acquire) ||
+        core->stopped.load(std::memory_order_acquire))
         return;
     if (ec == 0)
-        ApplyPut(key, value);
+        core->ApplyPut(key, value);
     else
-        ApplyDelete(key);
+        core->ApplyDelete(key);
 }
 
-void ServiceDirectory::OnWatch(int64_t watch_id, int ec,
+void ServiceDirectory::OnWatch(const std::shared_ptr<Core>& core, int64_t watch_id, int ec,
                                const std::vector<EtcdWatchEvent>& events)
 {
-    if (!started_ || watch_id != watch_id_)
+    if (!core->started.load(std::memory_order_acquire) ||
+        core->stopped.load(std::memory_order_acquire))
+        return;
+    if (watch_id != core->watch_id.load(std::memory_order_acquire))
         return;
     if (ec != 0)
     {
@@ -174,30 +248,16 @@ void ServiceDirectory::OnWatch(int64_t watch_id, int ec,
     }
     if (events.empty())
         return;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        for (const auto& ev : events)
-        {
-            if (ev.type == EtcdEventType::Put)
-                cache_.ApplyPut(ev.key, ev.value);
-            else if (ev.type == EtcdEventType::Delete)
-                cache_.ApplyDelete(ev.key);
-        }
-        RebuildLocked();
-    }
-}
 
-void ServiceDirectory::RebuildLocked()
-{
-    snapshot_ = cache_.All();
-    std::sort(snapshot_.begin(), snapshot_.end(),
-              [](const ServiceInstance& a, const ServiceInstance& b) {
-                  if (a.group != b.group)
-                      return a.group < b.group;
-                  if (a.service != b.service)
-                      return a.service < b.service;
-                  return a.instance < b.instance;
-              });
+    std::lock_guard<std::mutex> lock(core->mutex);
+    for (const auto& ev : events)
+    {
+        if (ev.type == EtcdEventType::Put)
+            core->cache.ApplyPut(ev.key, ev.value);
+        else if (ev.type == EtcdEventType::Delete)
+            core->cache.ApplyDelete(ev.key);
+    }
+    core->RebuildLocked();
 }
 
 } // namespace gb

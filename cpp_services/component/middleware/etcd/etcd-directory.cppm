@@ -4,6 +4,7 @@
 module;
 #include <source_location>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -24,12 +25,12 @@ export {
 // 与 gateway 的 GameDiscovery 同一套拉取流程：先 WatchPrefix，再 AsyncLs
 // 补齐存量（每个 key 再 AsyncGet），之后 PUT / DELETE 事件增量合入。
 // 区别在于本类是通用的：消费方（game 选同组 gate、db 选最闲 game）分布在
-// 多个逻辑 Worker 线程，因此快照读写加锁，任意 Worker 可并发读 Instances()。
+// 多个逻辑 Worker 线程，因此快照读写无锁（原子只读快照），任意 Worker 可并发读。
 //
 // 线程模型：
 //   - Start / Stop / watch 回调：必须在同一个 Worker 线程（由 shard 0 驱动）
-//   - Instances()：任意线程可调用（持锁拷贝快照）
-//   - Stop 需在所有 Worker 线程退出后（OnCleanup）调用，与 gateway 一致
+//   - 异步回调可能晚于 Stop / 析构到达：回调持有 Core 共享状态并按停止位直接忽略
+//   - Instances()：任意线程可调用，读取原子快照（不持锁、不拷贝整表）
 // ============================================================================
 
 
@@ -47,8 +48,8 @@ public:
     /// 取消 watch 并清空快照；幂等。
     void Stop();
 
-    const std::string& Prefix() const { return prefix_; }
-    bool               Started() const { return started_; }
+    const std::string& Prefix() const;
+    bool               Started() const;
 
     /// 当前存活实例快照（按 group / service / instance 排序）。
     std::vector<ServiceInstance> Instances() const;
@@ -60,18 +61,15 @@ public:
     void ApplyDelete(const std::string& key);
 
 private:
-    void OnListed(int ec, std::vector<std::string> keys);
-    void OnValue(const std::string& key, int ec, std::string value);
-    void OnWatch(int64_t watch_id, int ec, const std::vector<EtcdWatchEvent>& events);
-    /// 调用方已持有 mutex_：把 cache_ 重建为排好序的 snapshot_。
-    void RebuildLocked();
+    struct Core;
+    static void OnListed(const std::shared_ptr<Core>& core, int ec,
+                         std::vector<std::string> keys);
+    static void OnValue(const std::shared_ptr<Core>& core, const std::string& key,
+                        int ec, std::string value);
+    static void OnWatch(const std::shared_ptr<Core>& core, int64_t watch_id, int ec,
+                        const std::vector<EtcdWatchEvent>& events);
 
-    std::string                   prefix_;
-    RegistryCache                 cache_;
-    mutable std::mutex            mutex_;
-    std::vector<ServiceInstance>  snapshot_;
-    int64_t                       watch_id_{-1};
-    bool                          started_{false};
+    std::shared_ptr<Core> core_;
 };
 
 } // namespace gb
