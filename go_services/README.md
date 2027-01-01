@@ -22,7 +22,7 @@
 | `cmd/<名字>/main.go` | 薄入口，一行调用 `lifecycle.Run(appconst.AppXxx, xxx.New)` |
 | `internal/modules/<名字>/` | 业务：`Name()`、NATS 处理器、HTTP 路由、业务逻辑 |
 | `internal/common/` | 公共层，不写业务：配置、协议、NATS 客户端、日志、指标、HTTP 中间件、etcd 注册、生命周期 |
-| `protobuf/` | 由 `resource/proto/*.proto` 生成的 `msg.pb.go`（勿手改，生成命令见 [protobuf/README.md](protobuf/README.md)） |
+| `protobuf/` | 由 `resource/proto/<domain>/*.proto` 生成的 `*.pb.go`（单一 `msgpb` 包，勿手改，生成命令见 [protobuf/README.md](protobuf/README.md)） |
 | `bin/` | 编译产物：`login-server`、`mail-server`、`chat-server`、`robot`（Windows 带 `.exe`） |
 
 `internal/common/` 里几个关键包：`config`（读 `.env` + `config.yml`，按 app_type 查端口）、`protocol`（30 字节 `Meta` + protobuf）、
@@ -103,9 +103,9 @@ C++ 做游戏玩法与转发，Go 做外部业务与渠道集成；两边只通�
 1. 登记类型：`cpp_services/runtime/app/types.h` 加 `APP_PAY = 8`（同步 `AppTypeMgr::_names` 和 `APP_MAX`），
    `internal/common/appconst/app_type.go` 加 `AppPay = 8`；
    `resource/config/config.yml` 的 `service_types` / `instances` 增加 `8: { name: pay, kind: go, kinds: [go_http] }` 与 `pay: [1]`；
-   部署生成器 `tools/gen_deploy.py` 的 `SERVICES` / `ORDER` / `START_ORDER` 加 `pay`（端口 18000+8*100=18800）。
+   部署目录 `tools/services.json` 增加 `pay` 条目（`tools/gen_deploy.py` 从中加载 `SERVICES` / `ORDER` / `START_ORDER`，端口 18000+8*100=18800）。
 2. 写业务：复制 `internal/modules/mail` 为 `internal/modules/pay`，改 subject、`Name()`、NATS 处理器、HTTP 路由；
-   protobuf 契约放 `resource/proto/pay.proto`（记得 `go_package`）。
+   protobuf 契约放 `resource/proto/pay/pay.proto`（记得 `go_package` 与 `resource/config/message_ids.yml` 同步）。
 3. 加薄入口：`cmd/pay/main.go` 调 `lifecycle.Run(appconst.AppPay, pay.New)`；
    `Makefile` 的 `SERVICES` 和 `Dockerfile` 的 `ARG SERVICE` 支持新名字。
 4. 构建与监控：`go build -trimpath -o bin/pay-server ./cmd/pay`；

@@ -89,11 +89,11 @@ bool RouteTable::Del(uint64_t player_id, uint64_t epoch)
     return true;
 }
 
-const PlayerRoute* RouteTable::Get(uint64_t player_id) const
+std::optional<PlayerRoute> RouteTable::Get(uint64_t player_id) const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto it = routes_.find(player_id);
-    return it == routes_.end() ? nullptr : &it->second;
+    return it == routes_.end() ? std::nullopt : std::optional<PlayerRoute>(it->second);
 }
 
 uint64_t RouteTable::NextEpoch(uint64_t player_id) const

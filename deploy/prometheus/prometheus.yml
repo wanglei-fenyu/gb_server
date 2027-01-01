@@ -9,12 +9,12 @@
 #     下面通过 bearer_token_file 读取，不要把 token 直接写进本文件。
 #   - Go 服务（login/mail/chat）没有 admin 端口，直接在 go_http 端口暴露
 #     /metrics（job gb_go）：instance_id=1 时 login:18500 / mail:18600 / chat:18700，
-#     指标名统一 gb_go_* 前缀，与 C++ 侧 gb_* 区分。同样用 admin.token 做 Bearer 鉴权，
-#     token 为空时免鉴权（进程仍会忽略抓请求附带的 Authorization 头）。
+#     指标名统一 gb_go_* 前缀，与 C++ 侧 gb_* 区分。同样用 admin.token 做 Bearer 鉴权
+#     （Go 侧要求 token 至少 16 字符，未设置时 metrics 端点 fail-closed）。
 #   - 多实例：admin 端口 = 端口基准 + 类型偏移 + (instance_id - 1)，例如 game1=30200、
 #     game2=30201、scene1=30300、scene2=30301、gateway1/2=30400/30401。下面的
 #     static_configs 与 tools/quick_start.py 的 LAYOUT 一致（db1、game1/2、scene1/2、
-#     gateway1/2 + Go login1/mail1/chat1，共 10 个：7 个 C++ + 3 个 Go）；
+#     gateway1/2 + Go login1/mail1/chat1，共 10 个：7 个 C++ 实例 + 3 个 Go 实例）；
 #     改动 LAYOUT 的实例数必须同步改这里，只跑单实例时多出来的 2 号实例会 down
 #     （可删掉对应 target，或保留仅作为占位告警）。
 #   - 免鉴权探针 /healthz、/livez、/readyz 不属于 Prometheus 文本格式，
@@ -73,7 +73,7 @@ scrape_configs:
   - job_name: gb_go
     metrics_path: /metrics
     scheme: http
-    # 与 C++ 共用同一个 GB_ADMIN_TOKEN；Go 服务 token 为空时会忽略该头。
+    # 与 C++ 共用同一个 GB_ADMIN_TOKEN；Go 服务要求 token 非空（>=16 字符）。
     bearer_token_file: /etc/prometheus/secrets/admin_token
     static_configs:
       - targets: ['127.0.0.1:18500']

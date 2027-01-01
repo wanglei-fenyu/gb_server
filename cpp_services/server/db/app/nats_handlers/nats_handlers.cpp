@@ -199,7 +199,7 @@ void FillRouteReply(RouteReply& r, const PlayerRoute& route)
 void DbNatsHandlers::Register()
 {
     // db 的账号/花名册都在外部 PG/Redis：全部请求统一走 db.req + 队列组 db-svc
-    // （一条请求只被其中一个 db 进程处理）；按 meta.type 分发到 7 个业务回调，
+    // （一条请求只被其中一个 db 进程处理）；按 meta.type 分发到 13 个业务回调，
     // 由 Router 按 body/meta 里的 player_id 选中逻辑 Worker，同一玩家的
     // register/login/load/route.* 始终落在同一片。
     // 另有一条定向通道 db.req.<本实例号>：不带队列组，只有本进程收到，
@@ -344,8 +344,8 @@ void DbNatsHandlers::OnSessionActivate(const gb::Meta& meta, const std::vector<u
         Reply(reply_to, meta, resp);
         return;
     }
-    // 先校验当前路由属于本次登录的 epoch：路由未写入、被更新的登录覆盖或
-    // 已回滚删除时都拒绝激活，避免把旧/错路由的 token 变成当前会话。
+    // 先快速拒绝明显不匹配的路由（未写入 / 被更新的登录覆盖 / 已回滚删除）；
+    // 真正的并发安全由 ActivateSession 内的 Lua 原子校验 + 写会话保证。
     deps_.routes->AsyncGet(req.player_id(),
         [this, reply_to, req_meta = meta, req](int code, const PlayerRoute& route) {
             SessionActivateResp resp;
@@ -375,7 +375,7 @@ void DbNatsHandlers::OnSessionActivate(const gb::Meta& meta, const std::vector<u
                     out.set_code(out_code);
                     out.set_message(r.message);
                     Reply(reply_to, req_meta, out);
-                });
+                }, deps_.routes->Key(req.player_id()));
         });
 }
 

@@ -243,14 +243,16 @@ void AuthService::Login(const std::string& username, const std::string& password
 }
 
 void AuthService::ActivateSession(const std::string& username, uint64_t player_id, uint64_t epoch,
-                                  const std::string& token, ActivateCb cb)
+                                  const std::string& token, ActivateCb cb,
+                                  const std::string& route_key)
 {
     auto fail = [cb](AuthCode code) {
         if (cb) cb(ActivateResult{code, CodeName(code), 0, 0});
     };
-    // epoch=0 仅用于兼容不经过选路的直连 HTTP 登录入口；选路登录由 NATS 适配层校验 epoch。
+    // epoch=0 仅用于兼容不经过选路的直连 HTTP 登录入口；选路登录必须带路由键做原子校验。
     if (username.empty() || player_id == 0 ||
-        !gb::security::IsWellFormedSessionToken(token))
+        !gb::security::IsWellFormedSessionToken(token) ||
+        (epoch != 0 && route_key.empty()))
     {
         fail(AuthCode::InvalidInput);
         return;
@@ -270,18 +272,33 @@ void AuthService::ActivateSession(const std::string& username, uint64_t player_i
 
     // 一次 EVAL 原子写两把 key：任一步失败都不会把 session_user
     // 指向一个不存在的 session；旧 token 因指针被切换而立即失效。
+    // epoch!=0 时先校验路由 JSON 的归属与 epoch，避免「先 AsyncGet 校验、后 EVAL 写入」
+    // 之间发生并发顶号，把旧 token 写成当前会话。
+    // 边界：Redis Lua/cjson 用 double 比较数值，毫秒 epoch 与 Snowflake 玩家 ID 均 < 2^53。
     static const std::string kScript =
+        "if ARGV[4] ~= '0' then "
+        "  local v = redis.call('GET', KEYS[3]) "
+        "  if not v then return 0 end "
+        "  local ok, obj = pcall(cjson.decode, v) "
+        "  if not ok or type(obj) ~= 'table' then return 0 end "
+        "  if tonumber(obj['epoch']) ~= tonumber(ARGV[4]) "
+        "     or tonumber(obj['player_id']) ~= tonumber(ARGV[5]) "
+        "     or obj['username'] ~= ARGV[1] then return 0 end "
+        "end "
         "redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[3]) "
         "redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3]) "
         "return 1";
     const std::vector<std::string> keys{
         gb::config::ClusterScoped("session:" + token_hash),
         gb::config::ClusterScoped("session_user:" + username),
+        gb::config::ClusterScoped("player_route:" + std::to_string(player_id)),
     };
     const std::vector<std::string> args{
         username,
         token_hash,
         std::to_string(session_ttl_sec_),
+        std::to_string(epoch),
+        std::to_string(player_id),
     };
     conn->AsyncEval(kScript, keys, args,
         [this, cb, username, player_id, epoch](RedisError err, RedisValue v) {
@@ -292,6 +309,11 @@ void AuthService::ActivateSession(const std::string& username, uint64_t player_i
                                username, player_id, epoch,
                                err ? err.message : std::string("redis error reply"));
                 if (cb) cb(ActivateResult{AuthCode::InternalError, CodeName(AuthCode::InternalError), 0, 0});
+                return;
+            }
+            if (v.as_int() == 0)
+            {
+                if (cb) cb(ActivateResult{AuthCode::RouteMismatch, CodeName(AuthCode::RouteMismatch), 0, 0});
                 return;
             }
             metrics_.OnSessionIssued();

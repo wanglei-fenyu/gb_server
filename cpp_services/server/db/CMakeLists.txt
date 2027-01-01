@@ -7,7 +7,7 @@
 #   player_picker           首次登录选址（一致性 hash 组环 + 组内负载/权重，纯逻辑）
 #   route_store                玩家路由花名册（Redis <cluster>:player_route:<id>，下线按 epoch 条件删除）
 #   scene_store                片归属表 <cluster>:slices（Lua 首次登记无 PUBLISH）+ 玩家场景位置 <cluster>:player_scene:<id>
-#   db_nats_handlers           db.req 薄适配层（11 个消息编号，队列组 db-svc）
+#   db_nats_handlers           db.req 薄适配层（13 个消息编号，队列组 db-svc）
 #   DbWorkerLogic             逻辑 Worker（OnStartup 注册订阅）
 #
 # 对外契约：

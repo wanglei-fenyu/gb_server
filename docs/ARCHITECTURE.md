@@ -59,7 +59,7 @@
 | `scene_server` | `cpp_services/server/scene/main.cpp` | `ServerApp` | 场景服务器（`APP_SCENE=3`） |
 | `gateway_server` | `cpp_services/server/gateway/main.cpp` | `ServerApp` | 网关服务器（`APP_GATEWAY=4`） |
 
-所有 C++ 二进制都通过 glob 包含 `cpp_services/` 下**所有源文件**，不存在按需选择。登录服务已迁移到 Go（`go_services/cmd/login`）。
+C++ 库与服务 target 由 `cmake/gb_targets.cmake` 按源码里的 `export module` / `module` 前缀自动收拢到对应 target（configure 收尾校验每个模块恰好归属 1 个 target）；服务可执行文件只保留 `main.cpp`，链接各自的 `<svc>_app` 库。登录服务已迁移到 Go（`go_services/cmd/login`）。
 
 ## App 类型体系
 

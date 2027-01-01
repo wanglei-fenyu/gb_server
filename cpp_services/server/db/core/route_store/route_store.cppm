@@ -8,6 +8,7 @@ module;
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 export module gb.server.db.core : route_store;
@@ -65,8 +66,8 @@ public:
     /// 删除：epoch==0 无条件删（兼容旧调用）；epoch!=0 仅当现存路由 epoch 一致才删，
     /// 旧会话延迟到达的下线通知不会误删玩家重新登录后写入的新路由。
     bool        Del(uint64_t player_id, uint64_t epoch = 0);
-    /// 返回内部指针（有效期至下一次增删改）；单测/诊断使用。
-    const PlayerRoute* Get(uint64_t player_id) const;
+    /// 返回路由副本；未命中返回 nullopt（避免解锁后返回内部元素指针）。
+    std::optional<PlayerRoute> Get(uint64_t player_id) const;
     /// 签发新 epoch：毫秒时间戳起步、进程内严格递增（删除路由不回退；重启后按当前时间戳起步），
     /// 避免重新登录拿到与旧会话相同的 epoch 使下线条件删除失效。只维护全局计数，不保存每玩家状态。
     uint64_t    NextEpoch(uint64_t player_id) const;

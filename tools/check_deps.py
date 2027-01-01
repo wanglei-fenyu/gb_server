@@ -16,11 +16,14 @@
                           模块根只放主接口 <svc>_<kind>.cppm，分片各自放进 <分片>/ 子目录）
   （protobuf/ 为生成代码，不参与检查）
 
-本脚本检查两件事：
+本脚本检查三件事：
   1. 落层：每个 .cppm/.cpp 声明的模块前缀必须与所在目录层一致
      （例如 base/ 下只能出现 gb.base.*，runtime/ 下只能出现 gb.runtime.*）；
   2. 方向：import/export import 的目标层不得高于源文件所在层
-     （例如 base/ 不得 import gb.runtime.* / gb.assembly.*）。
+     （例如 base/ 不得 import gb.runtime.* / gb.assembly.*）；
+  3. CMake 链接方向：target_link_libraries 不得由低层指向高层，且服务 core 库
+     不得链接 L4 装配库 gb_assembly（import 扫描看不到 GMF #include 与链接传递，
+     这条用于补上 CMake 链接图的盲区）。
 
 用法：
   python tools/check_deps.py                # 报告（退出码 0）
@@ -147,12 +150,86 @@ def scan() -> tuple[int, list[str], list[str]]:
     return file_count, mislayered, upward
 
 
+TARGET_LAYERS: dict[str, int] = {
+    "gb_base": 0,
+    "gb_contracts": 1,
+    "gb_net": 2,
+    "gb_script": 2,
+    "gb_mw_redis": 2,
+    "gb_mw_postgres": 2,
+    "gb_mw_nats": 2,
+    "gb_mw_etcd": 2,
+    "gb_mw_mongodb": 2,
+    "gb_runtime": 3,
+    "gb_assembly": 4,
+    "gb_proto": 0,  # 生成代码，不计入分层
+}
+
+LINK_RE = re.compile(r"target_link_libraries\s*\(\s*([^\s\)]+)([^)]*)\)", re.S)
+KEYWORDS = {"PUBLIC", "PRIVATE", "INTERFACE"}
+
+
+def _resolve_target(name: str) -> tuple[str, int] | None:
+    """返回 (展示名, 层号)；无法映射的 CMake 变量/外部库跳过。"""
+    if name.startswith("${"):
+        inner = name[2:-1]
+        if inner == "_core":
+            return "gb_server_*_core", 5
+        if inner == "_app":
+            return "gb_server_*_app", 5
+        return None
+    if name.startswith("gb_server_") and name.endswith("_core"):
+        return name, 5
+    if name.startswith("gb_server_") and name.endswith("_app"):
+        return name, 5
+    layer = TARGET_LAYERS.get(name)
+    if layer is None:
+        return None
+    return name, layer
+
+
+def scan_cmake_links(paths: list[Path] | None = None) -> list[str]:
+    """检查 CMake 链接方向；服务 core 最高只可依赖 L3（不得链接 L4 装配层）。"""
+    if paths is None:
+        paths = [ROOT / "cpp_services" / "CMakeLists.txt", ROOT / "cmake" / "gb_targets.cmake"]
+    violations: list[str] = []
+    for path in paths:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for m in LINK_RE.finditer(text):
+            src = _resolve_target(m.group(1))
+            if src is None:
+                continue
+            src_name, src_layer = src
+            max_dep_layer = 3 if src_name.endswith("_core") else src_layer
+            for dep in m.group(2).split():
+                if dep in KEYWORDS or dep.startswith("$<"):
+                    continue
+                dst = _resolve_target(dep)
+                if dst is None:
+                    continue
+                dst_name, dst_layer = dst
+                if dst_layer > max_dep_layer:
+                    line = text.count("\n", 0, m.start()) + 1
+                    limit = "L3（core 不得依赖 L4 装配层）" if max_dep_layer == 3 else f"L{src_layer}"
+                    try:
+                        where = path.relative_to(ROOT).as_posix()
+                    except ValueError:
+                        where = path.as_posix()
+                    violations.append(
+                        f"{where}:{line}: "
+                        f"CMake 链接 {src_name} -> {dst_name} 越界（上限 {limit}）")
+    return violations
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="gb_server 分层依赖检查")
     ap.add_argument("--strict", action="store_true", help="出现违规时返回退出码 1")
     args = ap.parse_args()
 
     count, mislayered, upward = scan()
+    cmake_violations = scan_cmake_links()
     print(f"扫描 cpp_services/：{count} 个模块文件")
     print("分层目录：base(L0) < contracts(L1) < component/{net,script,middleware}(L2) "
           "< runtime(L3) < assembly(L4) < server(L5)")
@@ -165,7 +242,11 @@ def main() -> int:
     for line in upward:
         print("  VIOLATION " + line)
 
-    violations = len(mislayered) + len(upward)
+    print(f"\n[链接] CMake 越层 target_link_libraries {len(cmake_violations)} 条（应为 0）")
+    for line in cmake_violations:
+        print("  VIOLATION " + line)
+
+    violations = len(mislayered) + len(upward) + len(cmake_violations)
     print(f"\n结论：{'有违规' if violations else '无违规'}（violations={violations}）")
     return 1 if (args.strict and violations) else 0
 

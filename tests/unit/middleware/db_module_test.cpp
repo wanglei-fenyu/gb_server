@@ -140,9 +140,9 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
 
     REQUIRE(table.Set(r, err));
     CHECK(table.Size() == 1);
-    REQUIRE(table.Get(1001) != nullptr);
+    REQUIRE(table.Get(1001).has_value());
     CHECK(table.Get(1001)->epoch == 1);
-    CHECK(table.Get(9999) == nullptr);
+    CHECK_FALSE(table.Get(9999).has_value());
     const uint64_t e1 = table.NextEpoch(1001);
     CHECK(e1 > 1); // 毫秒时间戳起步（不再从 1 重新数）
     CHECK(table.NextEpoch(1001) > e1);
@@ -177,9 +177,9 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
     SECTION("epoch 条件删除：旧会话延迟下线不误删新路由")
     {
         CHECK_FALSE(table.Del(1001, 99)); // epoch 不一致拒绝删除
-        REQUIRE(table.Get(1001) != nullptr);
+        REQUIRE(table.Get(1001).has_value());
         CHECK(table.Del(1001, 1)); // 一致才删
-        CHECK(table.Get(1001) == nullptr);
+        CHECK_FALSE(table.Get(1001).has_value());
         CHECK_FALSE(table.Del(1001, 1)); // 已不存在，幂等
     }
     SECTION("重新签发的 epoch 严格递增，不因删除/重复调用回落")

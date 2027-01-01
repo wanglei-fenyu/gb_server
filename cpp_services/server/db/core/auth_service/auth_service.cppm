@@ -58,10 +58,15 @@ public:
     /// 登录验密（不写会话）：校验密码 → 查 players 拿 player_id → 生成 token。
     /// 整条登录链成功后由 ActivateSession 激活会话；中途失败时旧会话保持有效。
     void Login(const std::string& username, const std::string& password, LoginCb cb);
-    /// 激活会话（登录链最后一步）：路由已是本次 epoch 时（由 NATS 适配层先校验），
-    /// 用一次 Redis Lua 原子写 session:<hash> 与 session_user:<username>（旧 token 立即失效）。
+    /// 激活会话（登录链最后一步）：用一次 Redis Lua 原子写 session:<hash> 与
+    /// session_user:<username>（旧 token 立即失效）。
+    /// epoch!=0 时必须传 route_key（<cluster>:player_route:<player_id>），Lua 在同一原子
+    /// 操作内校验路由 JSON 的 player_id/username/epoch 与本次请求一致，防止先查后写期间
+    /// 被并发顶号覆盖；不一致返回 AuthCode::RouteMismatch。epoch==0 仅用于兼容旧的
+    /// 直连 HTTP 登录入口（无选路、无路由键）。
     void ActivateSession(const std::string& username, uint64_t player_id, uint64_t epoch,
-                         const std::string& token, ActivateCb cb);
+                         const std::string& token, ActivateCb cb,
+                         const std::string& route_key = {});
     /// 加载玩家数据（players 表；无记录时返回初始数据，本次只跑通流程）。
     void LoadPlayer(uint64_t player_id, const std::string& username, LoadCb cb);
 

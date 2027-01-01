@@ -114,10 +114,19 @@ function(gb_add_server svc)
     set(_app  gb_server_${svc}_app)
 
     gb_add_library(${_core} MODULE_PREFIX "gb.server.${svc}.core")
-    target_link_libraries(${_core} PUBLIC gb_assembly gb_proto)
+    # core 只依赖 L0~L3 与生成 proto；L4 装配由 app 层引入（见 gb-layered-coding §4）。
+    target_link_libraries(${_core} PUBLIC
+        gb_runtime
+        gb_mw_redis
+        gb_mw_postgres
+        gb_mw_nats
+        gb_mw_etcd
+        gb_mw_mongodb
+        gb_proto
+    )
 
     gb_add_library(${_app} MODULE_PREFIX "gb.server.${svc}.app")
-    target_link_libraries(${_app} PUBLIC ${_core})
+    target_link_libraries(${_app} PUBLIC ${_core} gb_assembly)
 
     add_executable(${svc}_server)
     target_sources(${svc}_server PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp")

@@ -51,7 +51,7 @@ from service_catalog import CatalogError, load_catalog  # noqa: E402
 from env_source import EnvSourceError, parse_remote_spec, read_env_text  # noqa: E402
 
 MAX_APP_TYPE = 64
-KNOWN_KINDS = ("tcp", "http", "admin", "go_http")
+KNOWN_KINDS = ("tcp", "kcp", "http", "admin", "go_http")
 
 # 服务目录（tools/services.json）：名字、app_type、exe、cpp/go、监听端点类别、是否参与分组。
 # 数组顺序即启动顺序；app_type 与 kinds 必须与 resource/config/config.yml 的 service_types 一致。

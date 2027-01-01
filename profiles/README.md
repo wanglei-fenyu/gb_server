@@ -15,7 +15,7 @@ Linux 下尤其不能省（用来绕开 Conan 的一些已知问题）。
 | `gcc_release_pr` | GCC | Linux Release |
 | `clang_debug_full_pr` | Clang 22 | Linux Debug 全量变体 |
 
-共同设置：`protobuf/*:shared=False`。
+按编译器区分 Clang/GCC 与 Debug/Release，另含 `clang_debug_full_pr` 全量变体；依赖安装步骤见 `build.bat` 与 `docs/DEPLOY_GUIDE.md`。
 
 ## 怎么用
 
