@@ -219,7 +219,9 @@ void GatewayHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr
         return;
     }
     // 首包/重登：先向 db 校验 token，再查共享花名册，确认落点在本组后才绑定会话。
-    QueryRouteAndBind(pid, session, msg.token(), std::move(msg));
+    // 注意：先把字段取出来再 move msg，避免同一实参列表中“读 msg 字段 + move(msg)”的求值顺序未定义。
+    const std::string token = msg.token();
+    QueryRouteAndBind(pid, session, token, std::move(msg));
 }
 
 void GatewayHandlers::QueryRouteAndBind(uint64_t player_id,
@@ -658,7 +660,9 @@ void GatewayHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
         return;
     }
     // 与客户端消息共用首包/重登绑定流程：token 校验 + 确认落点在本组后才转发给同组 game。
-    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
+    const std::string token = msg.token();
+    const uint64_t    seq   = msg.sequence();
+    QueryRouteAndBindFor(pid, session, token, seq,
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardEnterScene(session, msg, cs);
         });
@@ -753,7 +757,9 @@ void GatewayHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
         ForwardToGame(gb::MT_Game_PlayerDataGet, session, std::move(msg), *bound);
         return;
     }
-    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
+    const std::string token = msg.token();
+    const uint64_t    seq   = msg.sequence();
+    QueryRouteAndBindFor(pid, session, token, seq,
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardToGame(gb::MT_Game_PlayerDataGet, session, msg, cs);
         });
@@ -781,7 +787,9 @@ void GatewayHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
         ForwardToGame(gb::MT_Game_PlayerDataSet, session, std::move(msg), *bound);
         return;
     }
-    QueryRouteAndBindFor(pid, session, msg.token(), msg.sequence(),
+    const std::string token = msg.token();
+    const uint64_t    seq   = msg.sequence();
+    QueryRouteAndBindFor(pid, session, token, seq,
         [this, session, msg = std::move(msg)](const ClientSession& cs) {
             ForwardToGame(gb::MT_Game_PlayerDataSet, session, msg, cs);
         });
