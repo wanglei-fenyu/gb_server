@@ -15,16 +15,16 @@ import (
 
 // Config 是 resource/config/robot.yml 的完整结构。
 type Config struct {
-	Target      TargetConfig                  `yaml:"target"`
-	Run         RunConfig                     `yaml:"run"`
-	Accounts    AccountConfig                 `yaml:"accounts"`
-	Load        LoadConfig                    `yaml:"load"`
-	KeepAlive   KeepAliveConfig               `yaml:"keep_alive"`
-	Timeouts    TimeoutConfig                 `yaml:"timeouts"`
-	OnError     ErrorPolicy                   `yaml:"on_error"`
-	Report      ReportConfig                  `yaml:"report"`
-	Scenarios   map[string][]CaseRef          `yaml:"scenarios"`
-	CasesParams map[int]map[string]any        `yaml:"cases_params"`
+	Target      TargetConfig           `yaml:"target"`
+	Run         RunConfig              `yaml:"run"`
+	Accounts    AccountConfig          `yaml:"accounts"`
+	Load        LoadConfig             `yaml:"load"`
+	KeepAlive   KeepAliveConfig        `yaml:"keep_alive"`
+	Timeouts    TimeoutConfig          `yaml:"timeouts"`
+	OnError     ErrorPolicy            `yaml:"on_error"`
+	Report      ReportConfig           `yaml:"report"`
+	Scenarios   map[string][]CaseRef   `yaml:"scenarios"`
+	CasesParams map[int]map[string]any `yaml:"cases_params"`
 }
 
 type TargetConfig struct {
@@ -157,10 +157,10 @@ type TimeoutConfig struct {
 }
 
 type ErrorPolicy struct {
-	Policy         string  `yaml:"policy"`           // abort_vu | continue | fail_fast
-	ErrorRateStop  float64 `yaml:"error_rate_stop"`   // 0 表示不熔断，否则 0..1
-	Retries        int     `yaml:"retries"`           // 用例失败重试次数
-	RetryInterval  time.Duration `yaml:"retry_interval"`
+	Policy        string        `yaml:"policy"`          // abort_vu | continue | fail_fast
+	ErrorRateStop float64       `yaml:"error_rate_stop"` // 0 表示不熔断，否则 0..1
+	Retries       int           `yaml:"retries"`         // 用例失败重试次数
+	RetryInterval time.Duration `yaml:"retry_interval"`
 }
 
 type ReportConfig struct {
@@ -185,7 +185,7 @@ func DefaultConfig() Config {
 		},
 		KeepAlive: KeepAliveConfig{
 			PingInterval: 5 * time.Second,
-			Reconnect: true, ReconnectDelay: 3 * time.Second,
+			Reconnect:    true, ReconnectDelay: 3 * time.Second,
 		},
 		Timeouts: TimeoutConfig{Step: 5 * time.Second},
 		OnError:  ErrorPolicy{Policy: "abort_vu", RetryInterval: 200 * time.Millisecond},
@@ -499,7 +499,7 @@ func expandCases(refs []CaseRef, scenarios map[string][]CaseRef, reg *Registry) 
 
 // 常驻保活模式复用的内置用例编号。
 const (
-	caseIDHeartbeat = 4
+	caseIDHeartbeat  = 4
 	caseIDClientEcho = 5
 	caseIDDisconnect = 6
 )

@@ -64,7 +64,9 @@ func TestAdminLogLevel(t *testing.T) {
 		t.Fatalf("GET = %d, want 200", rec.Code)
 	}
 	var resp struct {
-		Data struct{ Level string `json:"level"` } `json:"data"`
+		Data struct {
+			Level string `json:"level"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Data.Level != "info" {
 		t.Fatalf("GET 响应异常: %s (%v)", rec.Body.String(), err)
@@ -140,8 +142,8 @@ func TestHTTPRecorderMiddleware(t *testing.T) {
 func TestRouteOfNormalizesHighCardinality(t *testing.T) {
 	cases := map[string]string{
 		"/api/v1/webhook/abcdefghijklmnopqrstuvwxyz123456": "/api/v1/webhook/{id}",
-		"/api/v1/user/123456789":                          "/api/v1/user/{id}",
-		"/healthz":                                        "/healthz",
+		"/api/v1/user/123456789":                           "/api/v1/user/{id}",
+		"/healthz":                                         "/healthz",
 	}
 	for path, want := range cases {
 		req := httptest.NewRequest(http.MethodGet, path, nil)

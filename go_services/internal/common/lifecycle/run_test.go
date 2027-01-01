@@ -34,5 +34,5 @@ var errFakeInit = errors.New("fake init")
 
 type fakeModule struct{}
 
-func (*fakeModule) Name() string              { return "fake" }
-func (*fakeModule) Init(module.Deps) error    { return errFakeInit }
+func (*fakeModule) Name() string           { return "fake" }
+func (*fakeModule) Init(module.Deps) error { return errFakeInit }

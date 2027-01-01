@@ -20,6 +20,7 @@
 | 用脚本启停 / 开多实例 / 切布局 | [启动与部署脚本手册](SCRIPTS.md) |
 | 用面板看状态、翻日志、巡检、改分组 | [启服面板手册](PANEL.md) |
 | 起 Prometheus + Grafana、配告警 | [监控栈上线操作清单](../deploy/MONITORING_CHECKLIST.md)、[Prometheus 说明](../deploy/prometheus/README.md) |
+| 看 GitHub Actions 代码检查项（含 C++ 托管编译）、可选的 186 自托管 runner | [CI 与代码检查说明](CI_CD.md) |
 | 改配置、端口、`.env` | [配置说明](../resource/config/README.md)、[运维手册](operations/README.md) |
 | 改 Lua 业务脚本 / 热更新 | [脚本说明](../script/README.md)、[Lua 实现手册](../cpp_services/component/script/README.md) |
 | 加一条消息、加一个新服务类型（C++ / Go，大白话步骤） | [怎么加消息、怎么加服务](HOWTO_ADD_MESSAGE_AND_SERVICE.md) |

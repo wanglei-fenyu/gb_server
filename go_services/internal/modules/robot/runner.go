@@ -58,27 +58,27 @@ type CaseStat struct {
 
 // Report 是一次压测的汇总报告。
 type Report struct {
-	RunID          string     `json:"run_id"`
-	Name           string     `json:"name"`
-	StartedAt      time.Time  `json:"started_at"`
-	FinishedAt     time.Time  `json:"finished_at"`
-	Duration       DurationMS `json:"duration_ms"`
-	VUs            int        `json:"vus"`
-	TotalExecutions int64     `json:"total_executions"`
-	TotalSuccess   int64      `json:"total_success"`
-	TotalFail      int64      `json:"total_fail"`
-	StoppedBy      string     `json:"stopped_by,omitempty"`
-	Cases          []CaseStat `json:"cases"`
+	RunID           string     `json:"run_id"`
+	Name            string     `json:"name"`
+	StartedAt       time.Time  `json:"started_at"`
+	FinishedAt      time.Time  `json:"finished_at"`
+	Duration        DurationMS `json:"duration_ms"`
+	VUs             int        `json:"vus"`
+	TotalExecutions int64      `json:"total_executions"`
+	TotalSuccess    int64      `json:"total_success"`
+	TotalFail       int64      `json:"total_fail"`
+	StoppedBy       string     `json:"stopped_by,omitempty"`
+	Cases           []CaseStat `json:"cases"`
 }
 
 type stats struct {
-	mu          sync.Mutex
-	byID        map[int]*CaseStat
-	order       []int
-	startedAt   time.Time
-	totalExec   int64
-	totalSucc   int64
-	totalFail   int64
+	mu        sync.Mutex
+	byID      map[int]*CaseStat
+	order     []int
+	startedAt time.Time
+	totalExec int64
+	totalSucc int64
+	totalFail int64
 }
 
 func newStats(cases []Case) *stats {
@@ -295,7 +295,7 @@ func RunSuite(ctx context.Context, cfg Config, reg *Registry, opts RunOptions) (
 	// 爬坡以循环起点为基准计算每个 VU 的绝对启动时刻，按「距当前时刻还差多久」等待；
 	// 不能每个 i 都直接 sleep(ramp*i/VUs)，否则等待时间会累加（100 VU/10s 实际要 495s）。
 	rampStart := time.Now()
-	launchLoop:
+launchLoop:
 	for i := 0; i < plan.VUs; i++ {
 		if cfg.Load.RampUp > 0 && i > 0 {
 			target := time.Duration(int64(cfg.Load.RampUp) * int64(i) / int64(plan.VUs))
@@ -345,7 +345,7 @@ func newSession(cfg Config, opts RunOptions, runID string, vu int, acc Account) 
 		VU: vu + 1, RunID: runID, Account: acc, LoginBaseURL: opts.LoginBaseURL,
 		// 每个 VU 独占一段 sequence 空间（vu+1 << 32），避免多虚拟用户并发时
 		// sequence 撞号导致服务端 pending 表互相覆盖、echo 回包串给别的客户端。
-		Seq: uint64(vu+1) << 32,
+		Seq:     uint64(vu+1) << 32,
 		Timeout: cfg.Timeouts.Step, HTTPDo: opts.HTTPDo, Dial: opts.Dial,
 		DialKCP: opts.DialKCP, Log: opts.Log,
 	}

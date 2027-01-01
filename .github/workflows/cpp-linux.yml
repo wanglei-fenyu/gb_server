@@ -1,0 +1,53 @@
+name: C++ Linux (self-hosted)
+
+# 可选的 186 加速任务，只在手动触发时运行；日常编译检查走 cpp-github.yml 的
+# GitHub 托管 runner。这是公开仓库，不要把本 workflow 改成监听 PR：
+# fork PR 可以改写 workflow 文件，绝不能让它调度到 186 这类内网机器上。
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: cpp-linux-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  cpp-linux:
+    name: 构建与测试 C++ (Clang 22 Debug)
+    # 仓库变量 CPP_CI_ENABLED=true 前保持 skipped，避免未注册 runner 时任务排队。
+    if: vars.CPP_CI_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, X64, gb-cpp]
+    timeout-minutes: 180
+    env:
+      CC: clang-22
+      CXX: clang++-22
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 检查工具链
+        run: |
+          clang++-22 --version | head -n 1
+          cmake --version | head -n 1
+          conan --version
+          ninja --version
+          python3 --version
+
+      - name: 导出仓库补丁 Conan 配方
+        run: |
+          conan export --name grpc --version 1.82.0 tools/conan/grpc
+          conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk
+
+      - name: Conan 安装依赖
+        run: conan install . -pr=profiles/clang_debug_pr --build=missing
+
+      - name: CMake 配置
+        run: cmake --preset conan-debug --fresh
+
+      - name: 构建 C++ 目标
+        run: cmake --build --preset conan-debug --parallel
+
+      - name: 运行 C++ 单测与 Lua 单测
+        run: python3 tests/scripts/run_tests.py unit lua-unit

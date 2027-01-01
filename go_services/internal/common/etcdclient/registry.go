@@ -40,7 +40,7 @@ type ServiceInstance struct {
 	Load      int    `json:"load"`
 	Capacity  int    `json:"capacity"`
 	// Weight 机器性能权重：仅 C++ game 用 -w 填写（默认 1），Go 服务固定 0。
-	Weight    int    `json:"weight"`
+	Weight int `json:"weight"`
 }
 
 // ServiceKey 生成集群内服务注册键：/<cluster>/services/<service>/<instance>。

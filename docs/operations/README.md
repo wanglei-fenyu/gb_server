@@ -70,6 +70,8 @@ lua:
    - `GET .../metrics`（带 token）：指标正常输出
 4. 有问题就换回旧二进制/旧配置重启。
 
+当前的 GitHub Actions 代码检查项（含 GitHub 托管 C++ 编译）见 [CI 与代码检查说明](../CI_CD.md)（本期不做自动部署）。
+
 ### 3.2 改 Lua 不用重启（热更新）
 
 脚本唯一来源就是 `script/` 目录，没有版本目录。`common/` 放公共代码，`server/<服务>/main.lua`

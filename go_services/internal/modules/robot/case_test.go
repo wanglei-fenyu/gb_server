@@ -10,11 +10,14 @@ import (
 	"testing"
 )
 
-type stubCase struct{ id int; name string }
+type stubCase struct {
+	id   int
+	name string
+}
 
-func (c stubCase) ID() int         { return c.id }
-func (c stubCase) Name() string    { return c.name }
-func (c stubCase) Requires() []int { return nil }
+func (c stubCase) ID() int                                             { return c.id }
+func (c stubCase) Name() string                                        { return c.name }
+func (c stubCase) Requires() []int                                     { return nil }
 func (c stubCase) Run(context.Context, *Session, map[string]any) error { return nil }
 
 func TestRegistryRegisterGetSorted(t *testing.T) {
@@ -96,7 +99,10 @@ func TestStepErrorAndClassifyError(t *testing.T) {
 	if ClassifyError(nil) != "" {
 		t.Error("nil 错误分类应为空")
 	}
-	cases := []struct{ err error; want string }{
+	cases := []struct {
+		err  error
+		want string
+	}{
 		{se, ErrKindServer},
 		{context.DeadlineExceeded, ErrKindTimeout},
 		{context.Canceled, ErrKindTimeout},

@@ -322,10 +322,10 @@ func TestDoLoginFailureBranches(t *testing.T) {
 func TestHTTPRegisterAndLogin(t *testing.T) {
 	loginSubject := msgids.PlayerLoginSubject(2, 3)
 	f := &fakeCaller{replies: map[string][]byte{
-		callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister): mustMarshal(t, &msgpb.RegisterResp{Code: 0, PlayerId: 1001}),
-		callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin):    mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
-		callKey(msgids.SubjectDbReq, msgids.TypeRoutePick):    mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
-		callKey(loginSubject, msgids.TypePlayerLogin):         mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthRegister):    mustMarshal(t, &msgpb.RegisterResp{Code: 0, PlayerId: 1001}),
+		callKey(msgids.SubjectDbReq, msgids.TypeAuthLogin):       mustMarshal(t, &msgpb.LoginResp{Code: 0, PlayerId: 1001, Token: "tk"}),
+		callKey(msgids.SubjectDbReq, msgids.TypeRoutePick):       mustMarshal(t, &msgpb.RouteReply{Code: 0, Group: 2, GameInstance: 3, Epoch: 9}),
+		callKey(loginSubject, msgids.TypePlayerLogin):            mustMarshal(t, &msgpb.PlayerLoginResp{Code: 0, GateAddr: "10.0.0.1:11403", Group: 2, GameInstance: 3, Epoch: 9}),
 		callKey(msgids.SubjectDbReq, msgids.TypeSessionActivate): mustMarshal(t, &msgpb.SessionActivateResp{Code: 0, Message: "ok"}),
 	}}
 	handler := newTestHandler(f)

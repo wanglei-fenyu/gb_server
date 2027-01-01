@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    name: 静态检查与工具测试
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 分层依赖检查
+        run: python tools/check_deps.py --strict
+
+      - name: Python 语法检查
+        run: python -m py_compile tools/*.py tests/tools/*.py tests/scripts/*.py
+
+      - name: Python 工具单测
+        run: python -m unittest discover -s tests/tools -v
+
+  go:
+    name: Go 构建与单测
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: go_services
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go_services/go.mod
+          cache-dependency-path: go_services/go.sum
+
+      - name: 检查 gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "以下 Go 文件未格式化，请运行 gofmt -w："
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: 构建 Go 包
+        run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Go 单测（未设置 SVC_TEST_* 时集成用例自动跳过）
+        run: go test -count=1 -timeout 5m ./...

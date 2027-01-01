@@ -1,7 +1,7 @@
 # 部署配置（deploy）
 
 一句话：**放运维侧配置的地方**：Prometheus 的抓取与告警规则，以及 Grafana 的预置数据源 / 看板。
-项目本身没有业务服务的 Docker 编排或 CI 流水线（之前明确"先不做"）；`grafana/docker-compose.yml` 只用于拉起监控栈。
+项目本身没有业务服务的 Docker 编排；CI 代码检查（含 GitHub 托管 C++ 编译）见 [CI 与代码检查说明](../docs/CI_CD.md)（本期不做自动部署）；`grafana/docker-compose.yml` 只用于拉起监控栈。
 
 > 🚀 想从零把服务跑起来：看 [从 0 到部署启动 · 全流程教程](../docs/DEPLOY_GUIDE.md)，
 > 其中「模块七：运维检测怎么配置」逐步讲本目录的 Prometheus 配置、token 文件、告警规则与 Grafana 看板。

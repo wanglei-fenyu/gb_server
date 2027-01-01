@@ -165,9 +165,9 @@ type fakeCase struct {
 	id, req int
 }
 
-func (f fakeCase) ID() int         { return f.id }
-func (f fakeCase) Name() string    { return "fake" }
-func (f fakeCase) Requires() []int { return []int{f.req} }
+func (f fakeCase) ID() int                                                 { return f.id }
+func (f fakeCase) Name() string                                            { return "fake" }
+func (f fakeCase) Requires() []int                                         { return []int{f.req} }
 func (fakeCase) Run(context.Context, *robot.Session, map[string]any) error { return nil }
 
 func TestBuildPlanValidation(t *testing.T) {

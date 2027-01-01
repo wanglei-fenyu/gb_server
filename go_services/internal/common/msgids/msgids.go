@@ -41,37 +41,37 @@ const (
 // 消息编号常量（与 resource/config/message_ids.yml、C++ message_type.h 一致；
 // msgids_test.go 会校验真实清单与这些常量逐项相符）。
 const (
-	TypeHeartbeatPing      = 10
-	TypeHeartbeatPong      = 11
-	TypeAuthRegister       = 20
-	TypeAuthLogin          = 21
-	TypePlayerLoad         = 22
-	TypeRoutePick          = 23
-	TypeRouteGet           = 24
-	TypeRouteSet           = 25
-	TypeRouteDel           = 26
-	TypePlayerLogin        = 27
-	TypeGamePlayerOffline  = 29
-	TypeScenePlayerOffline = 30
-	TypeSceneSwitch        = 31
-	TypeSliceResolve       = 32
-	TypeScenePresenceGet   = 33
-	TypeScenePresenceBind  = 34
-	TypeScenePresenceUnbind = 35
-	TypeSessionVerify      = 36
-	TypeSessionActivate    = 37
-	TypeGameClientMsg      = 40001
-	TypeGameClientEcho     = 40002
-	TypeGameEnterScene     = 40003
-	TypeGameEnterSceneResp = 40004
+	TypeHeartbeatPing         = 10
+	TypeHeartbeatPong         = 11
+	TypeAuthRegister          = 20
+	TypeAuthLogin             = 21
+	TypePlayerLoad            = 22
+	TypeRoutePick             = 23
+	TypeRouteGet              = 24
+	TypeRouteSet              = 25
+	TypeRouteDel              = 26
+	TypePlayerLogin           = 27
+	TypeGamePlayerOffline     = 29
+	TypeScenePlayerOffline    = 30
+	TypeSceneSwitch           = 31
+	TypeSliceResolve          = 32
+	TypeScenePresenceGet      = 33
+	TypeScenePresenceBind     = 34
+	TypeScenePresenceUnbind   = 35
+	TypeSessionVerify         = 36
+	TypeSessionActivate       = 37
+	TypeGameClientMsg         = 40001
+	TypeGameClientEcho        = 40002
+	TypeGameEnterScene        = 40003
+	TypeGameEnterSceneResp    = 40004
 	TypeGamePlayerDataGet     = 40005
 	TypeGamePlayerDataGetResp = 40006
 	TypeGamePlayerDataSet     = 40007
 	TypeGamePlayerDataSetResp = 40008
-	TypeSceneClientMsg     = 50001
-	TypeSceneReply         = 50002
-	TypeMailSend           = 60001
-	TypeChatMessage        = 70001
+	TypeSceneClientMsg        = 50001
+	TypeSceneReply            = 50002
+	TypeMailSend              = 60001
+	TypeChatMessage           = 70001
 )
 
 // Entry 是清单中的一条消息编号。

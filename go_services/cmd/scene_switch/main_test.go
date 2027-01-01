@@ -45,10 +45,10 @@ func TestBuildRequest(t *testing.T) {
 
 func TestBuildRequestRejectsBadInput(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		instance             int
-		player, slice        uint64
-		op                   string
+		name          string
+		instance      int
+		player, slice uint64
+		op            string
 	}{
 		{"实例号0", 0, 1, 2, "enter"},
 		{"实例号101", 101, 1, 2, "enter"},

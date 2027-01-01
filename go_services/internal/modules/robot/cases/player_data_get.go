@@ -7,9 +7,9 @@ import (
 )
 
 type PlayerDataGetParams struct {
-	ExpectExists *bool `yaml:"expect_exists"` // 可选：校验是否存在
-	ExpectLevel  int32 `yaml:"expect_level"`  // >0 时校验等级
-	ExpectExp    *int64 `yaml:"expect_exp"`   // 可选：校验经验值
+	ExpectExists *bool  `yaml:"expect_exists"` // 可选：校验是否存在
+	ExpectLevel  int32  `yaml:"expect_level"`  // >0 时校验等级
+	ExpectExp    *int64 `yaml:"expect_exp"`    // 可选：校验经验值
 }
 
 type playerDataGetCase struct{}

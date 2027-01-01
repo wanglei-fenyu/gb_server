@@ -12,9 +12,9 @@ type RegisterParams struct {
 
 type registerCase struct{}
 
-func (registerCase) ID() int          { return IDRegister }
-func (registerCase) Name() string     { return "register" }
-func (registerCase) Requires() []int  { return nil }
+func (registerCase) ID() int         { return IDRegister }
+func (registerCase) Name() string    { return "register" }
+func (registerCase) Requires() []int { return nil }
 
 func (registerCase) Run(ctx context.Context, s *robot.Session, params map[string]any) error {
 	var p RegisterParams
