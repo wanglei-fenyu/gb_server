@@ -76,6 +76,9 @@ public:
 private:
     mutable std::mutex              mutex_;
     std::map<uint64_t, PlayerRoute> routes_;
+    /// 每玩家已签发过的最大 epoch（进程生命周期内保留），
+    /// 保证同一玩家并发/交错登录时返回值严格递增，不依赖路由是否已写入。
+    mutable std::map<uint64_t, uint64_t> last_epochs_;
 };
 
 /// Redis 读写（回调式；失败通过 code 返回，不抛异常、不打日志到业务层）。
