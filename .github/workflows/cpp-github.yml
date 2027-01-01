@@ -91,11 +91,13 @@ jobs:
           conan --version
 
       - name: 缓存 Conan 依赖
+        id: conan-cache
         uses: actions/cache@v4
         with:
           path: ~/.conan2/p
           key: conan-${{ runner.os }}-clang22-release-cmake4.2.3-conan2.28.1-${{ hashFiles('conanfile.py', 'profiles/clang_release_pr', 'tools/conan/**') }}
           restore-keys: |
+            conan-${{ runner.os }}-clang22-release-cmake4.2.3-conan2.28.1-${{ hashFiles('conanfile.py', 'profiles/clang_release_pr', 'tools/conan/**') }}-
             conan-${{ runner.os }}-clang22-release-cmake4.2.3-conan2.28.1-
 
       - name: 导出仓库补丁 Conan 配方
@@ -114,3 +116,10 @@ jobs:
 
       - name: 运行 C++ 单测与 Lua 单测
         run: python3 tests/scripts/run_tests.py unit lua-unit --bin build/Release/Release/bin/gb_tests
+
+      - name: 失败时保存已构建的 Conan 依赖
+        if: failure() && steps.conan-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.conan2/p
+          key: conan-${{ runner.os }}-clang22-release-cmake4.2.3-conan2.28.1-${{ hashFiles('conanfile.py', 'profiles/clang_release_pr', 'tools/conan/**') }}-${{ github.run_id }}

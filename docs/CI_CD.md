@@ -26,7 +26,7 @@
 1. 清理托管 runner 里用不到的大目录（dotnet / Android / Boost / CodeQL 等），腾出磁盘；
 2. 安装 Clang 22（apt.llvm.org 的 noble 仓库）和 `ninja-build`、`python3-venv`；
 3. 用独立 venv 安装 CMake 4.2.3 和 Conan 2.28.1；
-4. 缓存 `~/.conan2/p`，键包含 `conanfile.py`、`profiles/clang_release_pr` 和 `tools/conan/**` 的哈希；
+4. 缓存 `~/.conan2/p`，键包含 `conanfile.py`、`profiles/clang_release_pr` 和 `tools/conan/**` 的哈希；失败时也会把已构建的依赖保存为带运行 ID 的缓存，下次优先复用；
 5. 导出仓库自带的两个补丁配方：`conan export --name grpc --version 1.82.0 tools/conan/grpc`、`conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk`；
 6. `conan install . -pr=profiles/clang_release_pr -pr:b=profiles/clang_release_pr --build=missing -c tools.build:jobs=4`（同时指定 build profile，不依赖 runner 的默认 profile）；
 7. `cmake --preset conan-release --fresh` → `cmake --build --preset conan-release --parallel 4`；
