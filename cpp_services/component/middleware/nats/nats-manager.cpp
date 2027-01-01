@@ -17,6 +17,7 @@ module;
 #include <async_simple/coro/Lazy.h>
 #include <chrono>
 #include <functional>
+#include <random>
 #include <tuple>
 #include <type_traits>
 #include <vector>
@@ -71,22 +72,35 @@ bool NatsManager::IsNatsInbox(const std::string& subject)
 
 uint32_t NatsManager::ParseInboxWorkerIndex(const std::string& inbox)
 {
-    // 格式：_INBOX.W{idx}.N{seq}
-    auto wpos = inbox.find(".W");
-    if (wpos == std::string::npos) return 0;
-    wpos += 2; // 跳过 ".W"
-    auto npos = inbox.find(".N", wpos);
-    if (npos == std::string::npos) return 0;
-    return static_cast<uint32_t>(
-        std::stoul(inbox.substr(wpos, npos - wpos)));
+    // 格式：_INBOX.W{idx}.{proc_token}.N{seq}；只解析 W 后紧跟的十进制数字。
+    const auto wpos = inbox.find(".W");
+    if (wpos == std::string::npos)
+        return 0;
+    size_t pos = wpos + 2;
+    if (pos >= inbox.size() || inbox[pos] < '0' || inbox[pos] > '9')
+        return 0;
+    uint32_t idx = 0;
+    while (pos < inbox.size() && inbox[pos] >= '0' && inbox[pos] <= '9')
+        idx = idx * 10u + static_cast<uint32_t>(inbox[pos++] - '0');
+    return idx;
 }
 
 std::string NatsManager::GenInbox()
 {
-    auto& tls = tlsNats();
-    uint32_t wi = static_cast<uint32_t>(detail::CurrentWorkerIndex());
-    uint64_t seq = tls.inbox_seq++;
-    return "_INBOX.W" + std::to_string(wi) + ".N" + std::to_string(seq);
+    // 进程级随机令牌：NATS inbox 是全局主题，必须跨进程/跨主机唯一，
+    // 否则不同进程会撞出同一个 _INBOX.W<x>.N<y>，请求回复互相串线。
+    static const std::string kProcessToken = []() {
+        std::random_device rd;
+        const uint64_t     r1 = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+        const uint64_t     r2 = static_cast<uint64_t>(
+            std::chrono::steady_clock::now().time_since_epoch().count());
+        return std::to_string(r1 ^ (r2 * 0x9e3779b97f4a7c15ULL));
+    }();
+
+    auto&   tls = tlsNats();
+    const uint32_t wi  = static_cast<uint32_t>(detail::CurrentWorkerIndex());
+    const uint64_t seq = tls.inbox_seq++;
+    return "_INBOX.W" + std::to_string(wi) + "." + kProcessToken + ".N" + std::to_string(seq);
 }
 
 NatsManager::NatsManager() = default;
