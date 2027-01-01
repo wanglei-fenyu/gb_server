@@ -1,0 +1,54 @@
+diff --git a/Release/include/cpprest/json.h b/Release/include/cpprest/json.h
+index 0b49a7e..ed5c24b 100644
+--- a/Release/include/cpprest/json.h
++++ b/Release/include/cpprest/json.h
+@@ -193,6 +193,11 @@
+     _ASYNCRTIMP explicit value(const utility::char_t* value, bool has_escape_chars);
+ 
+     /// <summary>
++    /// Destructor (defined out-of-line so web::json::details::_Value can be complete)
++    /// </summary>
++    _ASYNCRTIMP ~value();
++
++    /// <summary>
+     /// Copy constructor
+     /// </summary>
+     _ASYNCRTIMP value(const value&);
+@@ -737,12 +742,10 @@
+     _ASYNCRTIMP void format(std::basic_string<char>& string) const;
+ 
+ #ifdef ENABLE_JSON_VALUE_VISUALIZER
+-    explicit value(std::unique_ptr<details::_Value> v, value_type kind) : m_value(std::move(v)), m_kind(kind)
++    explicit value(std::unique_ptr<details::_Value> v, value_type kind);
+ #else
+-    explicit value(std::unique_ptr<details::_Value> v) : m_value(std::move(v))
++    explicit value(std::unique_ptr<details::_Value> v);
+ #endif
+-    {
+-    }
+ 
+     std::unique_ptr<details::_Value> m_value;
+ #ifdef ENABLE_JSON_VALUE_VISUALIZER
+diff --git a/Release/src/json/json.cpp b/Release/src/json/json.cpp
+index 0b49a7e..ed5c24b 100644
+--- a/Release/src/json/json.cpp
++++ b/Release/src/json/json.cpp
+@@ -30,6 +30,18 @@
+     return is;
+ }
+ 
++#ifdef ENABLE_JSON_VALUE_VISUALIZER
++web::json::value::value(std::unique_ptr<details::_Value> v, value_type kind) : m_value(std::move(v)), m_kind(kind)
++#else
++web::json::value::value(std::unique_ptr<details::_Value> v) : m_value(std::move(v))
++#endif
++{
++}
++
++web::json::value::~value()
++{
++}
++
+ web::json::value::value()
+     : m_value(utility::details::make_unique<web::json::details::_Null>())
+ #ifdef ENABLE_JSON_VALUE_VISUALIZER

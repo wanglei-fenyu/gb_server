@@ -24,7 +24,7 @@
 `cpp-github.yml` 不改仓库里的工具链，只是把 CI 环境搭成和 186 同版本：
 
 1. 清理托管 runner 里用不到的大目录（dotnet / Android / Boost / CodeQL 等），腾出磁盘；
-2. 安装 Clang 22（apt.llvm.org 的 noble 仓库）和 `ninja-build`、`python3-venv`；
+2. 安装 Clang 22（apt.llvm.org 的 noble 仓库）、GCC 16 的 libstdc++（`ppa:ubuntu-toolchain-r/test` 的 `g++-16`、`libstdc++-16-dev`）和 `ninja-build`、`python3-venv`；Clang 22 会自动选中 GCC 16 的 libstdc++，与 186 一致；
 3. 用独立 venv 安装 CMake 4.2.3 和 Conan 2.28.1；
 4. 缓存 `~/.conan2/p`，键包含 `conanfile.py`、`profiles/clang_release_pr` 和 `tools/conan/**` 的哈希；失败时也会把已构建的依赖保存为带运行 ID 的缓存，下次优先复用；
 5. 导出仓库自带的两个补丁配方：`conan export --name grpc --version 1.82.0 tools/conan/grpc`、`conan export --name cpprestsdk --version 2.10.19 tools/conan/cpprestsdk`；
@@ -34,6 +34,7 @@
 
 取舍和限制：
 
+- **工具链与 186 对齐**：Clang 只是编译器，Linux 上 C++ 标准库由 GCC 的 libstdc++ 提供。186 的 Clang 22 实际选中 GCC 16 的 libstdc++；GitHub runner 默认只有 libstdc++ 14，会触发 gRPC 的 `std::bind_front`、cpprestsdk 的 C++23 不完整类型等兼容错误。因此 workflow 显式安装 GCC 16 的 libstdc++，仍然用 Clang 22 编译。
 - **用 Release 而不是 Debug**：Debug 产物和依赖都太大，GitHub 标准托管 runner 的磁盘扛不住；Release 仍带 `-g`，但体积和耗时都可控一些。测试按 Release 跑。
 - **第一次会慢**：Conan 依赖（protobuf/gRPC/OpenSSL/etcd-cpp-apiv3/mongo 等）需要从源码构建，之后命中 Conan 缓存会快不少。任务超时设为 240 分钟。
 - **只对相关路径触发**：`cpp_services/**`、`tests/**`、`script/**`、`cmake/**`、`profiles/clang_release_pr`、`CMakeLists.txt`、`conanfile.py`、`tools/conan/**`、`tools/luasocket/**`、`resource/config/**`、`resource/proto/**` 以及 workflow 自身；纯文档改动不会跑 C++ 编译。

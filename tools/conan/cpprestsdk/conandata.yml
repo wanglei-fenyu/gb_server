@@ -10,9 +10,9 @@ patches:
     patch_file: patches/msvc14.51-stdext.patch
     patch_type: bugfix
     strip: 0
-  - patch_description: 'Clang 22 + libstdc++ 14: define json::value destructor and private constructors after details::_Value is complete'
-    patch_file: patches/0004-json-value-incomplete-type.patch
-    patch_type: bugfix
+  - patch_description: 'C++23: out-of-line value dtor/ctor (pimpl fix for incomplete _Value)'
+    patch_file: patches/0004-cxx23-json-pimpl.patch
+    patch_type: conan
 sources:
   2.10.19:
     sha256: 4b0d14e5bfe77ce419affd253366e861968ae6ef2c35ae293727c1415bd145c8
