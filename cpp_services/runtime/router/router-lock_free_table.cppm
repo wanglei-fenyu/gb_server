@@ -165,19 +165,13 @@ public:
             [](const Entry& a, const Entry& b) { return a.begin < b.begin; });
 
         auto snapshot = std::make_shared<Table>();
+        snapshot->reserve(pending_->size());
         for (auto& e : *pending_)
         {
-            if (!snapshot->empty() && snapshot->back().end > e.begin)
-            {
-                // 合并重叠：后插入的条目覆盖先前的 worker_index
-                snapshot->back().worker_index = e.worker_index;
-                if (snapshot->back().end < e.end)
-                    snapshot->back().end = e.end;
-            }
-            else
-            {
-                snapshot->push_back(e);
-            }
+            // Bind/Unbind 已保证 pending_ 内区间互不重叠；这里排序后直接发布。
+            // 不再做“整段覆盖”式合并（那会把前一条目的未重叠部分也改掉）。
+            assert(snapshot->empty() || snapshot->back().end <= e.begin);
+            snapshot->push_back(e);
         }
 
         // 原子发布新快照：仍在读旧快照的线程持有 shared_ptr 局部副本，旧表自动延迟回收，
