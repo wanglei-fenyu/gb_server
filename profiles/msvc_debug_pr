@@ -9,6 +9,9 @@ os=Windows
 
 [conf]
 tools.microsoft.msbuild:installation_path=C:/Program Files/Microsoft Visual Studio/18/Community
+# 依赖源码含 UTF-8 字符（如 mongo-c-driver），避免中文代码页 936 下 MSVC C2001
+tools.build:cflags+=["/utf-8"]
+tools.build:cxxflags+=["/utf-8"]
 tools.build:skip_test=True
 tools.build:jobs=8
 tools.cmake.cmaketoolchain:generator=Ninja

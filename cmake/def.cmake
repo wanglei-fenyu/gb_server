@@ -81,6 +81,7 @@ message("CMAKE_CONFIGURATION_TYPES: ${CMAKE_CONFIGURATION_TYPES}")
 if(MSVC)
     # 异常处理保持 MSVC 默认 /EHsc（不再做 /EHa 替换）
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /bigobj")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /utf-8")
     # 第三方头文件（#include <>）的警告全部静音
     add_compile_options(/external:anglebrackets /external:W0)
     add_compile_definitions(_WIN32_WINNT=0x0601)
