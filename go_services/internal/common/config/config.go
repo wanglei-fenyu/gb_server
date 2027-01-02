@@ -16,6 +16,30 @@ import (
 	"time"
 )
 
+// LoginRateLimitConfig 是 Go login 入口的进程内固定窗口限流配置。
+// max 为 0 表示关闭对应限流；window 必须大于 0。
+type LoginRateLimitConfig struct {
+	LoginIPMax       int
+	LoginIPWindow    time.Duration
+	LoginUserMax     int
+	LoginUserWindow  time.Duration
+	RegisterIPMax    int
+	RegisterIPWindow time.Duration
+}
+
+// DefaultLoginRateLimitConfig 返回与历史硬编码一致的默认限流值：
+// 登录 30 次/分钟/IP、10 次/分钟/用户名，注册 10 次/分钟/IP。
+func DefaultLoginRateLimitConfig() LoginRateLimitConfig {
+	return LoginRateLimitConfig{
+		LoginIPMax:       30,
+		LoginIPWindow:    time.Minute,
+		LoginUserMax:     10,
+		LoginUserWindow:  time.Minute,
+		RegisterIPMax:    10,
+		RegisterIPWindow: time.Minute,
+	}
+}
+
 // Config 是服务运行所需的全部配置。
 type Config struct {
 	// AppType 服务类型（对应 C++ APP_TYPE 连续枚举），直接作为端口分块槽位。
@@ -67,6 +91,8 @@ type Config struct {
 	// DBHTTPAddr 旧版 login 通过 HTTP 调 db_server 用的上游地址（如 "http://127.0.0.1:20100"）。
 	// login 已改成走 NATS，这个字段只为兼容旧配置保留，新代码不要再依赖它。
 	DBHTTPAddr string
+	// LoginRateLimit 是 Go login 的按 IP/用户名的进程内限流配置。
+	LoginRateLimit LoginRateLimitConfig
 	// ConfigPath / EnvPath 实际使用的配置文件路径（便于日志与排障）。
 	ConfigPath string
 	EnvPath    string
@@ -137,9 +163,35 @@ func (c Config) Validate() error {
 			return fmt.Errorf("GB_LOGIN_DB_HTTP_ADDR 非法 %q（期望 http://host:port）", c.DBHTTPAddr)
 		}
 	}
+	if err := validateLoginRateLimit(c.LoginRateLimit); err != nil {
+		return err
+	}
 	if token := strings.TrimSpace(c.AdminToken); len(token) < minAdminTokenLen {
 		return fmt.Errorf("admin.token（GB_ADMIN_TOKEN）不能为空且至少 %d 个字符，当前长度 %d",
 			minAdminTokenLen, len(token))
+	}
+	return nil
+}
+
+func validateLoginRateLimit(c LoginRateLimitConfig) error {
+	limits := []struct {
+		name   string
+		max    int
+		window time.Duration
+	}{
+		{"login_ip", c.LoginIPMax, c.LoginIPWindow},
+		{"login_user", c.LoginUserMax, c.LoginUserWindow},
+		{"register_ip", c.RegisterIPMax, c.RegisterIPWindow},
+	}
+	for _, item := range limits {
+		if item.max < 0 {
+			return fmt.Errorf("login.rate_limit.%s.max 不能为负数（当前 %d；0 表示关闭该限流）",
+				item.name, item.max)
+		}
+		if item.window <= 0 {
+			return fmt.Errorf("login.rate_limit.%s.window 必须大于 0（当前 %s；可用 1m、30s 等）",
+				item.name, item.window)
+		}
 	}
 	return nil
 }

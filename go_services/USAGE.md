@@ -78,6 +78,20 @@ curl -s http://127.0.0.1:18600/metrics | grep '^gb_go_'     # 指标
 game(`game.<g>.<i>.player.login`) → 返回该 game 同组的 gate 地址；
 `/api/register` 走 db(`auth.register`)。
 
+### 登录/注册限流
+
+Go login 在进程内按固定窗口限流，阈值在 [resource/config/config.yml](../resource/config/config.yml) 的
+`login.rate_limit` 配置，默认与历史行为一致：
+
+| 配置 | 默认 | 含义 | 环境变量覆盖 |
+|---|---|---|---|
+| `login_ip.max` / `window` | 30 / 1m | 同 IP 登录尝试 | `SVC_LOGIN_IP_LIMIT` / `SVC_LOGIN_IP_WINDOW` |
+| `login_user.max` / `window` | 10 / 1m | 同用户名登录尝试 | `SVC_LOGIN_USER_LIMIT` / `SVC_LOGIN_USER_WINDOW` |
+| `register_ip.max` / `window` | 10 / 1m | 同 IP 注册尝试 | `SVC_REGISTER_IP_LIMIT` / `SVC_REGISTER_IP_WINDOW` |
+
+`max: 0` 表示关闭对应维度限流；`window` 必须大于 0。限流计数是**每个 login 进程独立**的，
+N 个 login 实例时同 IP 的总名额约为 N × 配置值；需要严格全局额度时应在统一入口做集中限流。
+
 ---
 
 ## 3. 三种启动方式（按场景选）

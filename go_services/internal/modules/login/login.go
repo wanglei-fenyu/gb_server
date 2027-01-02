@@ -53,6 +53,7 @@ type Module struct {
 	loginIPLimiter    *fixedWindowLimiter
 	loginUserLimiter  *fixedWindowLimiter
 	registerIPLimiter *fixedWindowLimiter
+	rateLimits        rateLimits
 }
 
 // New 返回模块工厂，供 cmd/login 的 lifecycle.Run 使用。
@@ -71,6 +72,7 @@ func (m *Module) Init(deps module.Deps) error {
 	if m.timeout <= 0 {
 		m.timeout = 2 * time.Second
 	}
+	m.rateLimits = rateLimitsFromConfig(deps.Config.LoginRateLimit)
 	mux := deps.HTTP.Mux()
 	mux.HandleFunc("POST /api/register", m.handleRegister)
 	mux.HandleFunc("POST /api/login", m.handleLogin)
@@ -80,6 +82,9 @@ func (m *Module) Init(deps module.Deps) error {
 
 // ensureLimiters 懒初始化限流器：测试可直接构造 &Module{} 而不走 Init。
 func (m *Module) ensureLimiters() {
+	if m.rateLimits == (rateLimits{}) {
+		m.rateLimits = defaultRateLimits()
+	}
 	if m.loginIPLimiter == nil {
 		m.loginIPLimiter = newFixedWindowLimiter(loginLimiterMaxKeys)
 	}
@@ -176,12 +181,16 @@ func (m *Module) allowRate(w http.ResponseWriter, r *http.Request, action string
 	var ok bool
 	switch action {
 	case "login":
-		ok = m.loginIPLimiter.allow("login:ip:"+ip, defaultLoginLimits.max, defaultLoginLimits.window)
-		if ok && username != "" {
-			ok = m.loginUserLimiter.allow("login:user:"+username, loginUserLimits.max, loginUserLimits.window)
+		limits := m.rateLimits
+		ok = limits.loginIP.max <= 0 ||
+			m.loginIPLimiter.allow("login:ip:"+ip, limits.loginIP.max, limits.loginIP.window)
+		if ok && username != "" && limits.loginUser.max > 0 {
+			ok = m.loginUserLimiter.allow("login:user:"+username, limits.loginUser.max, limits.loginUser.window)
 		}
 	case "register":
-		ok = m.registerIPLimiter.allow("register:ip:"+ip, defaultRegisterLimits.max, defaultRegisterLimits.window)
+		limits := m.rateLimits
+		ok = limits.registerIP.max <= 0 ||
+			m.registerIPLimiter.allow("register:ip:"+ip, limits.registerIP.max, limits.registerIP.window)
 	default:
 		ok = true
 	}

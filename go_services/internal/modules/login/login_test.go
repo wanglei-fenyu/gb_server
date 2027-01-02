@@ -82,8 +82,13 @@ func newTestModule(caller Caller) *Module {
 
 // newTestHandler 手动挂路由，避免测试依赖真实 NATS 客户端。
 func newTestHandler(caller Caller) http.Handler {
+	return newTestHandlerWithLimits(caller, rateLimits{})
+}
+
+func newTestHandlerWithLimits(caller Caller, limits rateLimits) http.Handler {
 	api := httpapi.New(testLogger(), "login", nil)
 	m := newTestModule(caller)
+	m.rateLimits = limits
 	mux := api.Mux()
 	mux.HandleFunc("POST /api/register", m.handleRegister)
 	mux.HandleFunc("POST /api/login", m.handleLogin)

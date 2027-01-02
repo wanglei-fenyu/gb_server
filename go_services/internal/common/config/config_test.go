@@ -68,6 +68,9 @@ func clearEnv(t *testing.T) {
 		"SVC_NAME", "SVC_HTTP_ADDR", "SVC_NATS_URL", "SVC_NATS_QUEUE",
 		"SVC_REQUEST_TIMEOUT", "SVC_SHUTDOWN_TIMEOUT", "SVC_LOG_LEVEL",
 		"SVC_LOG_DIR", "GB_LOG_ROOT",
+		"SVC_LOGIN_IP_LIMIT", "SVC_LOGIN_IP_WINDOW",
+		"SVC_LOGIN_USER_LIMIT", "SVC_LOGIN_USER_WINDOW",
+		"SVC_REGISTER_IP_LIMIT", "SVC_REGISTER_IP_WINDOW",
 		"GB_INSTANCE_ID", "GB_NATS_URL", "GB_BIND_IP", "GB_ADVERTISE_IP", "GB_LOGIN_DB_HTTP_ADDR",
 		"GB_CLUSTER", "GB_ADMIN_TOKEN",
 	} {
@@ -480,5 +483,97 @@ func TestConfigOptionalMongoKeys(t *testing.T) {
 	ymlPath, envPath := writeFiles(t, yml, minimalEnv)
 	if _, err := LoadFrom(ymlPath, envPath, appLogin, "login"); err != nil {
 		t.Fatalf("未定义的 GB_MONGO_* 应按空串处理: %v", err)
+	}
+}
+
+func TestLoginRateLimitConfigurable(t *testing.T) {
+	clearEnv(t)
+	ymlPath, envPath := writeFiles(t, minimalYml, minimalEnv)
+	cfg, err := LoadFrom(ymlPath, envPath, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom defaults: %v", err)
+	}
+	if want := DefaultLoginRateLimitConfig(); cfg.LoginRateLimit != want {
+		t.Fatalf("defaults = %+v, want %+v", cfg.LoginRateLimit, want)
+	}
+
+	ymlWithLimits := minimalYml + `login:
+  rate_limit:
+    login_ip: { max: 5, window: 30s }
+    login_user: { max: 0, window: 1m }
+    register_ip: { max: 12, window: 2m }
+`
+	ymlPath, envPath = writeFiles(t, ymlWithLimits, minimalEnv)
+	cfg, err = LoadFrom(ymlPath, envPath, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom with login.rate_limit: %v", err)
+	}
+	want := LoginRateLimitConfig{
+		LoginIPMax:       5,
+		LoginIPWindow:    30 * time.Second,
+		LoginUserMax:     0,
+		LoginUserWindow:  time.Minute,
+		RegisterIPMax:    12,
+		RegisterIPWindow: 2 * time.Minute,
+	}
+	if cfg.LoginRateLimit != want {
+		t.Fatalf("configured = %+v, want %+v", cfg.LoginRateLimit, want)
+	}
+
+	// 环境变量优先于 config.yml；max=0 表示关闭该维度限流。
+	t.Setenv("SVC_LOGIN_IP_LIMIT", "7")
+	t.Setenv("SVC_LOGIN_IP_WINDOW", "2m")
+	t.Setenv("SVC_LOGIN_USER_LIMIT", "3")
+	t.Setenv("SVC_REGISTER_IP_LIMIT", "0")
+	cfg, err = LoadFrom(ymlPath, envPath, appLogin, "login")
+	if err != nil {
+		t.Fatalf("LoadFrom with env overrides: %v", err)
+	}
+	want = LoginRateLimitConfig{
+		LoginIPMax:       7,
+		LoginIPWindow:    2 * time.Minute,
+		LoginUserMax:     3,
+		LoginUserWindow:  time.Minute,
+		RegisterIPMax:    0,
+		RegisterIPWindow: 2 * time.Minute,
+	}
+	if cfg.LoginRateLimit != want {
+		t.Fatalf("env overrides = %+v, want %+v", cfg.LoginRateLimit, want)
+	}
+}
+
+func TestLoginRateLimitValidation(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("GB_ADMIN_TOKEN", "0123456789abcdef")
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"negative max", func(c *Config) { c.LoginRateLimit.LoginIPMax = -1 }, "login.rate_limit.login_ip.max"},
+		{"zero window", func(c *Config) { c.LoginRateLimit.LoginUserWindow = 0 }, "login.rate_limit.login_user.window"},
+		{"negative window", func(c *Config) { c.LoginRateLimit.RegisterIPWindow = -time.Second }, "login.rate_limit.register_ip.window"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := loadFromEnvOnly(appLogin, "login")
+			if err != nil {
+				t.Fatalf("baseline: %v", err)
+			}
+			tc.mutate(&cfg)
+			err = cfg.Validate()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate err = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsBadLoginRateLimitEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("SVC_LOGIN_IP_WINDOW", "not-a-duration")
+	if _, err := loadFromEnvOnly(appLogin, "login"); err == nil ||
+		!strings.Contains(err.Error(), "login.rate_limit.login_ip.window") {
+		t.Fatalf("err = %v, want login_ip.window error", err)
 	}
 }

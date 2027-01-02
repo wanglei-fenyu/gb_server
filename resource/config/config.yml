@@ -152,6 +152,17 @@ etcd:
 session:
   ttl_sec: 86400                    # 秒，60..2592000（30 天）
 
+# ---- 登录入口限流（Go login；进程内有界固定窗口）----
+# 每个 login 实例独立计数：N 个 login 实例时，单 IP 总名额约为 N × 这里的值。
+# max 为 0 表示关闭该维度限流（用于压测/内网可信入口）；window 必须大于 0。
+# 也可用 SVC_LOGIN_IP_LIMIT / WINDOW、SVC_LOGIN_USER_LIMIT / WINDOW、
+# SVC_REGISTER_IP_LIMIT / WINDOW 环境变量覆盖。
+login:
+  rate_limit:
+    login_ip:    { max: 30, window: 1m }   # 同 IP 登录尝试
+    login_user:  { max: 10, window: 1m }   # 同用户名登录尝试
+    register_ip: { max: 10, window: 1m }   # 同 IP 注册尝试
+
 # ---- 日志（C++ / Go 共用）----
 # level 可选：trace / debug / info / warn(warning) / error(err) / critical(crit) / off，默认 info
 #   注：Go 服务只接受 debug / info / warn / error

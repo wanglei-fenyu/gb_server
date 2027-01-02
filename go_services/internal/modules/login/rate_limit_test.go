@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gbserver/go_services/internal/common/config"
 )
 
 func TestFixedWindowLimiterAllowsUpToLimitThenRejects(t *testing.T) {
@@ -102,6 +104,101 @@ func TestHTTPRegisterRateLimited(t *testing.T) {
 	}
 	if !limited {
 		t.Fatal("repeated register attempts from one IP should be rate limited with 429")
+	}
+}
+
+func TestRateLimitsFromConfig(t *testing.T) {
+	def := rateLimitsFromConfig(config.LoginRateLimitConfig{})
+	wantDef := rateLimits{
+		loginIP:    rateWindow{max: 30, window: time.Minute},
+		loginUser:  rateWindow{max: 10, window: time.Minute},
+		registerIP: rateWindow{max: 10, window: time.Minute},
+	}
+	if def != wantDef {
+		t.Fatalf("defaults = %+v, want %+v", def, wantDef)
+	}
+
+	custom := rateLimitsFromConfig(config.LoginRateLimitConfig{
+		LoginIPMax:       2,
+		LoginIPWindow:    5 * time.Second,
+		LoginUserMax:     0, // 显式关闭
+		LoginUserWindow:  time.Minute,
+		RegisterIPMax:    11,
+		RegisterIPWindow: 2 * time.Minute,
+	})
+	wantCustom := rateLimits{
+		loginIP:    rateWindow{max: 2, window: 5 * time.Second},
+		loginUser:  rateWindow{max: 0, window: time.Minute},
+		registerIP: rateWindow{max: 11, window: 2 * time.Minute},
+	}
+	if custom != wantCustom {
+		t.Fatalf("custom = %+v, want %+v", custom, wantCustom)
+	}
+}
+
+func TestHTTPLoginRateLimitUsesConfiguredValues(t *testing.T) {
+	handler := newTestHandlerWithLimits(&fakeCaller{}, rateLimits{
+		loginIP:    rateWindow{max: 2, window: time.Minute},
+		loginUser:  rateWindow{max: 100, window: time.Minute},
+		registerIP: rateWindow{max: 1, window: time.Minute},
+	})
+	for i, user := range []string{"alice", "bob", "carol"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/login",
+			strings.NewReader(`{"username":"`+user+`","password":"secret123"}`))
+		req.RemoteAddr = "203.0.113.77:12345"
+		handler.ServeHTTP(rec, req)
+		want := http.StatusTooManyRequests
+		if i < 2 {
+			want = 0 // 前两次只要求不是 429；NATS 未接时具体错误码不在这里断言
+		}
+		if want == 0 && rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("attempt %d/2 unexpectedly rate limited", i+1)
+		}
+		if want != 0 && rec.Code != want {
+			t.Fatalf("attempt 3 = %d, want 429", rec.Code)
+		}
+	}
+
+	for i := 0; i < 2; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/register",
+			strings.NewReader(`{"username":"dave","password":"secret123"}`))
+		req.RemoteAddr = "198.51.100.88:12345"
+		handler.ServeHTTP(rec, req)
+		if i == 0 && rec.Code == http.StatusTooManyRequests {
+			t.Fatal("first register attempt unexpectedly rate limited")
+		}
+		if i == 1 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second register attempt = %d, want 429", rec.Code)
+		}
+	}
+}
+
+func TestHTTPRateLimitCanBeDisabled(t *testing.T) {
+	off := rateWindow{max: 0, window: time.Minute}
+	handler := newTestHandlerWithLimits(&fakeCaller{}, rateLimits{
+		loginIP: off, loginUser: off, registerIP: off,
+	})
+	for i := 0; i < 45; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/login",
+			strings.NewReader(`{"username":"alice","password":"secret123"}`))
+		req.RemoteAddr = "203.0.113.99:12345"
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("login attempt %d unexpectedly rate limited while disabled", i+1)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/register",
+			strings.NewReader(`{"username":"alice","password":"secret123"}`))
+		req.RemoteAddr = "198.51.100.99:12345"
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("register attempt %d unexpectedly rate limited while disabled", i+1)
+		}
 	}
 }
 

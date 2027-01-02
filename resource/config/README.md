@@ -82,6 +82,7 @@ mongodb:  { host: "${GB_MONGO_HOST}", password: "${GB_MONGO_PASSWORD}", ... }  #
 nats:     { url: "${GB_NATS_URL}", ... }
 etcd:     { url: "${GB_ETCD_URL}" }
 session:  { ttl_sec: 86400 }
+login:    { rate_limit: { login_ip: { max: 30, window: 1m }, login_user: { max: 10, window: 1m }, register_ip: { max: 10, window: 1m } } }
 log:      { level: info, dir: logs, ... }   # 落盘 logs/<服务名>/<服务名><实例号>_<时间戳>.log
 lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "" }
 ```
@@ -100,6 +101,7 @@ lua:      { watch: false, debug: false, dir: ../script, entry: "", main_entry: "
 | `admin:` / `port_bases.admin` | [可观测模块 admin 管理面](../../cpp_services/base/observability/README.md) |
 | `pgsql:` / `redis:` / `mongodb:` / `nats:` / `etcd:` | [中间件模块](../../cpp_services/component/middleware/README.md) |
 | `session:`、token 规则 | [安全模块](../../cpp_services/base/security/README.md) |
+| `login.rate_limit:` | [Go 服务使用手册](../../go_services/USAGE.md)（`max: 0` 关闭对应限流） |
 | `message_ids.yml`（编号 + 段位路由） | [NATS 消息路由](../../docs/NATS_ROUTING.md#8-新增服务--新增事件怎么加) |
 | 端口总表、发布与排障 | [运维手册](../../docs/operations/README.md) |
 | 分层与依赖守卫 | [工具手册](../../tools/README.md) |

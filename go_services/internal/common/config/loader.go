@@ -146,6 +146,7 @@ func LoadFrom(ymlPath, envPath string, appType int, defaultName string) (Config,
 	cfg.EtcdURL = es.Get("GB_ETCD_URL", flat["etcd.url"])
 	cfg.RequestTimeout = durationFrom(es, "SVC_REQUEST_TIMEOUT", 2*time.Second)
 	cfg.ShutdownTimeout = durationFrom(es, "SVC_SHUTDOWN_TIMEOUT", 10*time.Second)
+	cfg.LoginRateLimit = loginRateLimitFrom(es, flat)
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -188,6 +189,7 @@ func loadFromEnvOnly(appType int, defaultName string) (Config, error) {
 		AdvertiseIP:     advertiseIP(nil, es, es.Get("GB_BIND_IP", "127.0.0.1")),
 		Group:           -1, // Go 服务不参与分组
 		EtcdURL:         es.Get("GB_ETCD_URL", ""),
+		LoginRateLimit:  loginRateLimitFrom(es, nil),
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -225,6 +227,35 @@ func intFrom(es envSource, key, raw string, def int) int {
 		return -1
 	}
 	return n
+}
+
+// loginRateLimitFrom 读取 login.rate_limit.*；SVC_* 环境变量优先于 config.yml，缺省使用历史默认值。
+func loginRateLimitFrom(es envSource, flat map[string]string) LoginRateLimitConfig {
+	d := DefaultLoginRateLimitConfig()
+	return LoginRateLimitConfig{
+		LoginIPMax:       intFrom(es, "SVC_LOGIN_IP_LIMIT", flat["login.rate_limit.login_ip.max"], d.LoginIPMax),
+		LoginIPWindow:    durationFromValue(es, "SVC_LOGIN_IP_WINDOW", flat["login.rate_limit.login_ip.window"], d.LoginIPWindow),
+		LoginUserMax:     intFrom(es, "SVC_LOGIN_USER_LIMIT", flat["login.rate_limit.login_user.max"], d.LoginUserMax),
+		LoginUserWindow:  durationFromValue(es, "SVC_LOGIN_USER_WINDOW", flat["login.rate_limit.login_user.window"], d.LoginUserWindow),
+		RegisterIPMax:    intFrom(es, "SVC_REGISTER_IP_LIMIT", flat["login.rate_limit.register_ip.max"], d.RegisterIPMax),
+		RegisterIPWindow: durationFromValue(es, "SVC_REGISTER_IP_WINDOW", flat["login.rate_limit.register_ip.window"], d.RegisterIPWindow),
+	}
+}
+
+// durationFromValue 读取进程环境变量 > config.yml 展开值 > 默认值；非法值返回 -1 交给 Validate 报错。
+func durationFromValue(es envSource, key, raw string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(es.Get(key, ""))
+	if v == "" {
+		v = strings.TrimSpace(raw)
+	}
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return time.Duration(-1)
+	}
+	return d
 }
 
 func instanceID(es envSource) (int, error) {
