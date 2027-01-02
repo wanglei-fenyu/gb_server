@@ -425,11 +425,37 @@ void RedisConnection::OnConnectStatus(const redisAsyncContext* ac, int status)
     if (status != REDIS_OK)
     {
         gb::log::Error(std::source_location::current(), "Redis connect failed: {}", ac->errstr);
-        if (connect_state_)
+
+        // 首次建连失败时 hiredis 不会触发 onDisconnect：它在 onConnect 回调返回后由
+        // __redisAsyncDisconnect 直接释放 ac。这里仍在 onConnect 回调内，不能调用
+        // redisAsyncFree；也不能保留 async_ctx_ 悬空，否则下一次重连 TryReconnectOnIo
+        // 会对已释放上下文再次 redisAsyncFree（Linux 实测 SIGSEGV）。先接管 fd 并在
+        // 回调内清理本地状态，重连由 MaybeScheduleReconnectOnIo 统一调度。
+        auto chain = connect_state_;
+        connect_state_.reset();
+        async_ctx_ = nullptr;
+        ctx_alive_.store(false);
+        ++io_epoch_;
+        if (descriptor_.is_open())
+            const_cast<redisAsyncContext*>(ac)->c.fd = REDIS_INVALID_FD;
+        if (chain)
+            CompleteConnectChain(chain, false, false);
+
+        read_requested_  = false;
+        write_requested_ = false;
+        read_in_progress_  = false;
+        write_in_progress_ = false;
+        Asio::error_code ec;
+        descriptor_.close(ec);
+
+        auto cbs = std::move(pending_cbs_);
+        pending_cbs_.clear();
+        for (auto& kv : cbs)
         {
-            auto chain = connect_state_;
-            CompleteConnectChain(chain, false);
+            if (kv.second)
+                kv.second(RedisValue::MakeError("connection failed"));
         }
+        MaybeScheduleReconnectOnIo();
         return;
     }
 
