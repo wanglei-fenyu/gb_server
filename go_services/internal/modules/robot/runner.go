@@ -481,10 +481,13 @@ func runVUKeepAlive(
 			params[k] = v
 		}
 		params["messages"] = cfg.KeepAlive.EchoMessages
-		if echoCfg.CasesParams == nil {
-			echoCfg.CasesParams = make(map[int]map[string]any)
+		// cfg 由所有 VU 共享；只复制外层 map 后替换本 VU 的 echo 参数，避免并发写共享 map。
+		casesParams := make(map[int]map[string]any, len(cfg.CasesParams)+1)
+		for id, p := range cfg.CasesParams {
+			casesParams[id] = p
 		}
-		echoCfg.CasesParams[caseIDClientEcho] = params
+		casesParams[caseIDClientEcho] = params
+		echoCfg.CasesParams = casesParams
 	}
 
 	s := newSession(cfg, opts, runID, vu, acc)

@@ -496,6 +496,34 @@ func TestRunSuiteKeepAliveDistinctSequences(t *testing.T) {
 	}
 }
 
+func TestRunSuiteKeepAliveEchoMessagesConcurrent(t *testing.T) {
+	cfg := robot.DefaultConfig()
+	cfg.Run.Cases = []robot.CaseRef{{ID: 1, Raw: "1"}, {ID: 2, Raw: "2"}, {ID: 3, Raw: "3"}}
+	cfg.Accounts = robot.AccountConfig{
+		Mode: "fixed", List: []string{"a", "b", "c", "d", "e", "f", "g", "h"}, Password: "secret",
+	}
+	cfg.Load.Concurrency = 8
+	cfg.CasesParams = map[int]map[string]any{5: {"messages": 2, "trace": true}}
+	cfg.KeepAlive = robot.KeepAliveConfig{
+		Enabled: true, PingInterval: 20 * time.Millisecond, EchoInterval: 20 * time.Millisecond,
+		EchoMessages: 2, Reconnect: true, ReconnectDelay: 10 * time.Millisecond,
+	}
+	cfg.Load.Duration = 200 * time.Millisecond
+	cfg.Report.Interval = 0
+
+	backend := newFakeBackend()
+	dialer := &keepAliveDialer{}
+	rep, err := robot.RunSuite(context.Background(), cfg, robot.DefaultRegistry, robot.RunOptions{
+		LoginBaseURL: "http://login", HTTPDo: backend.Do, Dial: dialer.Dial, Log: testLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.TotalFail != 0 {
+		t.Fatalf("并发保活 echo 不应失败: %+v", rep)
+	}
+}
+
 func TestRunSuiteKeepAliveReconnect(t *testing.T) {
 	cfg := robot.DefaultConfig()
 	cfg.Run.Cases = []robot.CaseRef{{ID: 1, Raw: "1"}, {ID: 2, Raw: "2"}, {ID: 3, Raw: "3"}}
