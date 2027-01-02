@@ -967,6 +967,62 @@ exec "$DIR/login-server" -t 5 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/reso
 - `python tools/check_health.py --ports 30100,30200,30300,30400` 覆盖全部 C++ 实例；
   Go 实例的 `/healthz`、`/metrics` 由 `gb_go` job 直接抓取。
 
+### 8.6 容量与水平扩容搭配
+
+先看 186 的 Release 实测（2026-01-02）：
+
+- **2000 在线基线**（`42ec0d1` 分片修复前）：`db×1 + login×1 + scene×2 + 1 组(game×2 + gateway×2)`，
+  2000 个常驻 echo VU（每个 VU 每轮 2 条业务消息 + 每 5s 一次心跳）跑完 403,919 次请求、0 失败；
+  gateway 合计约 1.36 核（峰值 143%）、game 约 0.61 核、整机约 14.6%，echo 稳态入站约 4401 msg/s、
+  出站约 8402 msg/s，p95/p99 = 2.0/3.5 ms。该轮每个 C++ 进程的玩家消息集中在 worker 1，
+  这是 Snowflake ID 低 10 位为 0 时直接取模导致的，已在 `42ec0d1` 修复。
+- **worker 分片修复后**：200 VU / 45s 共 10,380 次全部成功、0 失败；gateway1/2 与 game1/2 的
+  worker 1..4 每秒都分到任务（各 worker 约占四分之一），不再只有 worker 1 工作。
+- **fd 才是单机连接上限**：1 号 gateway 在 `nofile=1024` 时约 985 个连接就超时；把 C++ 服务
+  `nofile` 提到 65535 后 2000 在线稳定。必须持久化，例如 systemd `LimitNOFILE=65535`，
+  或在 `quick_start` 前 `ulimit -n 65535`（`ulimit -Sn` 只改当前 shell 软限制）。
+- **冷启动认证是另一个瓶颈**：300 VU / 10s 同时注册+登录会把单 db 的 Argon2 核打满；
+  登录限流配置又会在 HTTP 层提前 429。压测应使用已注册账号并缓慢爬坡，生产要承接登录洪峰
+  则增加 db 实例/worker，而不是只加 gateway。
+- **限流可配置**：`login.rate_limit.login_ip/login_user/register_ip` 的 `max/window` 见
+  `resource/config/config.yml`，默认仍为 30/10/10 每分钟；`max: 0` 关闭对应维度，
+  `SVC_LOGIN_*` / `SVC_REGISTER_*` 环境变量可覆盖。限流按 login 进程独立计数。
+
+**推荐搭配（约 4000 在线，2 个组）**
+
+| 服务 | 实例 × worker | 说明 |
+|---|---|---|
+| game | 4 × 4（2 组 × 2 台，weight=1） | 每台有效容量 = `capacity_per_game`(1000) × weight；每组 2000 在线 |
+| gateway | 6 × 4（2 组 × 3 台） | 与 game 同组；每组 2000 时约 667 连接/台，并留一台滚动重启余量；按 ≤1000 连接/台规划 |
+| db | 2 × 2 | 共享 PG/Redis，同属 `db-svc` 队列组；冷启动登录洪峰可再加实例/worker，多实例上线前先在测试环境验证 |
+| login | 2–4，前置 LB | 无状态；N 个实例的总 IP 名额约为 N × 单实例配置，严格全局额度应在 LB/统一入口做集中限流 |
+| scene | 3 × 2 | 片按 `slice_id` 首写登记到 `<cluster>:slices`；加 scene 只影响新片，旧片不自动迁移 |
+| mail / chat | 各 1–2 | 可选高可用，至少各 1 台 |
+
+对应生成命令：
+
+```bash
+python tools/gen_deploy.py --db 2 --game 4 --scene 3 --gateway 6 --login 4 --mail 2 --chat 2 \
+  --group-plan game:1,1,2,2 --group-plan gateway:1,1,1,2,2,2 \
+  --platform linux --bin-dir build/Release/Release/bin --go-bin-dir go_services/bin \
+  --out deploy_scale --force
+```
+
+上线时注意：
+
+- **别把 2 组方案全堆在 186 单机上**：上表约 50 个 C++ worker 线程（再算 IO/主线程），超过
+  186 的 16 个逻辑核预算。按组分摊到独立 app 机，db/login/scene 放共享机或独立机，并按每机
+  核数降低 `worker.*`。单机只承接 2000 在线时，现有 `db×1 / login×1 / scene×2 / 1 组(game×2+gateway×2)`
+  就够；继续扩优先加第二组 `game×2 + gateway×3`，不要只加 worker。
+- **扩容顺序与粘性**：`每组容量 = Σ game(capacity_per_game × weight)`，
+  `组数 = ceil(峰值在线 / 每组容量)`，`每组 gateway 数 ≥ ceil(每组容量 / 1000)` 且至少 2（生产 3）。
+  已有玩家路由粘在旧 game，加实例/改权重只平滑接新登录；旧玩家迁移要等重登或维护窗口。
+- **scene 不是无脑加实例**：片归属由 Redis 首次写入固定，新增 scene 只分配尚未登记的片；
+  需要重平衡时在维护窗口清理 `<cluster>:slices` 后重新进入。
+- **硬上限**：单集群每类服务最多 100 个实例（`instance_id` 1..100）、单进程 worker 1..64、
+  `virtual_nodes` 1..4096；超过要拆 `GB_CLUSTER`。所有应用实例仍共享同一套 PG/Redis/Mongo/NATS/etcd，
+  这些中间件必须同步做容量与高可用，否则应用进程先到瓶颈。
+
 ---
 
 ## 9. 模块九：脚本启动（最后一步）
