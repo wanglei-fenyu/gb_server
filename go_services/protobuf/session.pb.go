@@ -91,6 +91,7 @@ type SessionVerifyResp struct {
 	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	PlayerId      uint64                 `protobuf:"varint,3,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
 	Username      string                 `protobuf:"bytes,4,opt,name=username,proto3" json:"username,omitempty"`
+	Epoch         uint64                 `protobuf:"varint,5,opt,name=epoch,proto3" json:"epoch,omitempty"` // 当前登录路由代次（scene 用于校验离线通知/会话新旧）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -151,6 +152,13 @@ func (x *SessionVerifyResp) GetUsername() string {
 		return x.Username
 	}
 	return ""
+}
+
+func (x *SessionVerifyResp) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
 }
 
 type SessionActivateReq struct {
@@ -288,12 +296,13 @@ const file_session_session_proto_rawDesc = "" +
 	"\x15session/session.proto\"E\n" +
 	"\x10SessionVerifyReq\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1b\n" +
-	"\tplayer_id\x18\x02 \x01(\x04R\bplayerId\"z\n" +
+	"\tplayer_id\x18\x02 \x01(\x04R\bplayerId\"\x90\x01\n" +
 	"\x11SessionVerifyResp\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1b\n" +
 	"\tplayer_id\x18\x03 \x01(\x04R\bplayerId\x12\x1a\n" +
-	"\busername\x18\x04 \x01(\tR\busername\"\x96\x01\n" +
+	"\busername\x18\x04 \x01(\tR\busername\x12\x14\n" +
+	"\x05epoch\x18\x05 \x01(\x04R\x05epoch\"\x96\x01\n" +
 	"\x12SessionActivateReq\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1b\n" +
 	"\tplayer_id\x18\x02 \x01(\x04R\bplayerId\x12\x1a\n" +

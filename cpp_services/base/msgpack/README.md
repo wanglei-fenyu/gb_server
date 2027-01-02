@@ -30,6 +30,7 @@ Lua 侧通过 `cpp_services/assembly/script/assembly_script.cpp` 暴露的 `msgp
 | 文件 | 覆盖 |
 |---|---|
 | `tests/unit/msgpack/msgpack_test.cpp` | 标量/容器/多参数往返、截断数据返回错误码不崩溃、200 轮随机字节不崩溃 |
+| `tests/unit/msgpack/msgpack_lua_unpack_test.cpp` | Lua 栈解包：非法/截断容器报错并回滚栈、部分成功只统计已解出的值、嵌套与 16/32 位容器正常解码 |
 | `tests/microbench/route_hash_msgpack_bench.cpp` | msgpack pack/unpack map 与 4KB 字符串吞吐 |
 | `tests/lua/integration/nats_test.lua` | NATS msgpack 模式 Pub/Sub |
 

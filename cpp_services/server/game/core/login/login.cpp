@@ -118,13 +118,22 @@ void GameLoginService::Login(const LoginRequest& req, Done done)
             }
 
             // ⑤ 写共享花名册；失败回滚玩家表，避免出现「玩家在 game 里但路由不到」。
+            // 回滚按 epoch 精确匹配：等待上报结果期间可能已有更新的登录 epoch 覆盖该玩家，
+            // 旧登录的回滚不得删掉新会话，此时按 stale 失败返回。
             deps_.reporter->Report(p,
                 [this, p, done](int route_code) {
                     if (route_code != 0)
                     {
+                        if (!deps_.players->RemoveIfEpoch(p.player_id, p.epoch))
+                        {
+                            gb::log::Warn(std::source_location::current(),
+                                     "GameLoginService: route report failed player={} epoch={} code={}; rollback skipped (newer epoch or removed)",
+                                     p.player_id, p.epoch, route_code);
+                            done(Fail(kLoginStaleEpoch));
+                            return;
+                        }
                         gb::log::Warn(std::source_location::current(), "GameLoginService: route report failed player={} code={}",
                                  p.player_id, route_code);
-                        deps_.players->Remove(p.player_id);
                         done(Fail(kLoginRouteFailed));
                         return;
                     }

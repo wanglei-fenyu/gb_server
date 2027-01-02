@@ -66,6 +66,10 @@ public:
     /// 断开连接。
     void Disconnect();
 
+    /// 停服阶段 4 专用：标记所属 IO 线程已停止（调用方保证该 io_context 已无运行线程）。
+    /// 析构时跳过 IO 线程屏障并直接释放 hiredis 上下文/socket，避免无 IO 线程时白等超时。
+    void ReleaseOnStoppedIo();
+
     /// 是否已连接。
     bool IsConnected() const { return connected_; }
 
@@ -350,6 +354,8 @@ private:
     std::atomic<bool>                                                 ctx_alive_{false};
     std::atomic<bool>                                                 auto_reconnect_{false};
     std::atomic<bool>                                                 manual_close_{false}; // Disconnect() 主动断开，禁止重连
+    /// ReleaseOnStoppedIo() 置位：析构线程即唯一访问者，无需再向 io_context 投递屏障。
+    std::atomic<bool>                                                 io_stopped_for_release_{false};
     bool                                                              reconnect_pending_{false}; // 仅 IO 线程
     uint32_t                                                          reconnect_attempt_{0};     // 仅 IO 线程
     /// 连接纪元：每次建连/断连自增。异步等待回调捕获旧纪元，避免上一连接的

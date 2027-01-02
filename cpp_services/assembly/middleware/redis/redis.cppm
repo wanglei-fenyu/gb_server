@@ -47,8 +47,8 @@ export {
 /// 未建连 / 参数非法时也会回调错误，避免协程 Await 永久挂起。
 void register_redis(std::shared_ptr<Script>& scriptPtr);
 
-/// 在受控关闭阶段关闭 Redis 连接池（释放 IO 线程等资源）。
-/// 应在 Worker 任务排空后、Worker 线程 join 前调用。
+/// 在受控关闭阶段静默 Redis 连接池（断开连接、取消重连/定时器，保留连接对象）。
+/// 应在共享 IO 线程停止前调用；连接对象随进程退出回收。
 void CloseRedisPool();
 
 // Redis Lua API 注册内部共享声明（仅 register_redis*.cpp 使用，不对外暴露）。

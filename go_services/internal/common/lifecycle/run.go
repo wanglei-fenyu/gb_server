@@ -206,6 +206,9 @@ func Run(appType int, factory module.Factory) error {
 		log.Warn("HTTP 优雅关闭超时，强制关闭", "err", err)
 		_ = httpSrv.Close()
 	}
+	if s, ok := mod.(module.Shutdowner); ok {
+		s.Shutdown()
+	}
 	if unregister != nil {
 		unregister()
 	}

@@ -263,6 +263,17 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
         Drop("missing token", player_id);
         return;
     }
+    if (!deps_.sessions || !deps_.links)
+    {
+        Drop("handlers not ready", player_id);
+        return;
+    }
+    if (!session || session->is_closed())
+    {
+        // 连接在校验前已关闭，不必再发起 db 请求。
+        Drop("session closed", player_id);
+        return;
+    }
     // ① 先向 db 校验 token：格式、Redis 会话、顶号/登出/过期 + token 归属 player_id。
     SessionVerifyReq vreq;
     vreq.set_token(token);
@@ -279,6 +290,13 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
     NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), vmeta, vdata,
         [this, player_id, session, token = std::move(token), sequence,
          on_bound = std::move(on_bound)](int err, std::vector<uint8_t> vreply) mutable {
+            // 等待 db 回包期间连接可能已在 IO 线程关闭（关闭回调早于绑定完成、目录尚无记录），
+            // 此时不能再继续绑定，否则会留下死绑定并可能踢掉已重登的新连接。
+            if (!session || session->is_closed())
+            {
+                Drop("session closed", player_id);
+                return;
+            }
             SessionVerifyResp vr;
             if (err != NatsError::OK ||
                 !vr.ParseFromArray(vreply.data(), static_cast<int>(vreply.size())) ||
@@ -306,6 +324,11 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
             NatsManager::Instance()->AsyncRequest(nats::Any("db", "req"), rmeta, data,
                 [this, player_id, session, token = std::move(token),
                  on_bound = std::move(on_bound)](int rerr, std::vector<uint8_t> reply) mutable {
+                    if (!session || session->is_closed())
+                    {
+                        Drop("session closed", player_id);
+                        return;
+                    }
                     if (rerr != NatsError::OK)
                     {
                         Drop("route lookup failed", player_id);
@@ -323,12 +346,6 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
                         return;
                     }
 
-                    // 顶号：已有同分片旧连接绑定时，绑定新会话并踢掉旧连接。
-                    gb::SessionPtr old_session;
-                    if (const ClientSession* old = deps_.sessions->Find(player_id);
-                        old && old->session && old->session != session)
-                        old_session = old->session;
-
                     ClientSession cs;
                     cs.player_id      = player_id;
                     cs.group          = r.group();
@@ -339,28 +356,62 @@ void GatewayHandlers::QueryRouteAndBindFor(uint64_t player_id,
                     cs.last_active_ms = NowMs();
                     cs.last_verified_ms = cs.last_active_ms;
                     std::string bind_err;
-                    if (!deps_.sessions->Bind(cs, bind_err))
+                    // 原子提交：比较 epoch（新顶旧；过期回包忽略）、绑定前/后关闭检查与回滚，
+                    // 并同步 SessionDirectory。成功时 replaced 为被顶替的旧连接。
+                    const RouteBindOutcome bind = CommitRouteBind(
+                        cs, *deps_.sessions, deps_.directory.get(), deps_.shard_index + 1, bind_err);
+                    if (bind.status != RouteBindStatus::Bound)
                     {
-                        Drop(bind_err, player_id);
+                        const std::string reason = !bind_err.empty()
+                            ? bind_err
+                            : (bind.status == RouteBindStatus::StaleEpoch
+                                   ? "stale route epoch"
+                                   : (bind.status == RouteBindStatus::SessionClosed
+                                          ? "session closed"
+                                          : "route bind failed"));
+                        Drop(reason, player_id);
                         return;
                     }
-                    if (deps_.directory)
-                        deps_.directory->Bind(player_id, session.get(), deps_.shard_index + 1);
-                    if (old_session)
+                    // CommitRouteBind 返回后、真正踢旧连接前连接仍可能关闭：再查一次，
+                    // 已关闭则只撤销本会话的绑定并恢复旧连接，避免误踢仍在线的旧连接。
+                    if (session->is_closed())
+                    {
+                        ClientSession restored;
+                        const bool restored_old = deps_.sessions->RollbackRouteBind(
+                            player_id, session.get(), bind.replaced ? &*bind.replaced : nullptr,
+                            restored);
+                        if (deps_.directory)
+                        {
+                            if (restored_old)
+                                deps_.directory->Bind(player_id, restored.session.get(),
+                                                      deps_.shard_index + 1);
+                            else
+                                deps_.directory->UnbindBySession(session.get());
+                        }
+                        Drop("session closed", player_id);
+                        return;
+                    }
+                    // 顶号：已有同分片旧连接绑定仍在线时，绑定新会话并踢掉旧连接。
+                    if (bind.replaced && bind.replaced->session && bind.replaced->session != session)
                     {
                         // 顶号：先清掉旧连接尚未回包的等待项，避免旧回包/旧序号与新连接串线。
                         if (deps_.pending)
-                            deps_.pending->PurgeBySession(old_session);
+                            deps_.pending->PurgeBySession(bind.replaced->session);
                         gb::log::Info(std::source_location::current(),
                                       "GatewayHandlers: kick old session player={} reason=relogin",
                                       player_id);
-                        CloseSessionAsync(old_session);
+                        CloseSessionAsync(bind.replaced->session);
                     }
                     gb::log::Info(std::source_location::current(),
                                   "GatewayHandlers: bound player={} group={} game={} epoch={}",
                                   player_id, r.group(), r.game_instance(), r.epoch());
-                    const ClientSession& bound = *deps_.sessions->Find(player_id);
-                    on_bound(bound);
+                    const ClientSession* bound = deps_.sessions->Find(player_id);
+                    if (!bound || bound->session != session)
+                    {
+                        Drop("bind lost", player_id);
+                        return;
+                    }
+                    on_bound(*bound);
                 });
         });
 }
@@ -474,6 +525,8 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
 
     // ③ db：删除玩家花名册路由（<cluster>:player_route:<player_id>）。带本次会话 epoch，
     // db 侧只在库里仍是同一 epoch 时才删，避免延迟/重复的下线通知误删重登后的新路由。
+    // 只对 route_del 定向：按 player_id 用 db 目录快照选 owner，发 db.req.<instance>；
+    // 目录未就绪/为空时回退任意层 db.req（db-svc 队列组按 player_id 处理）并告警。
     // 用发布（不等回包）：清理是异步尽力而为，丢了还有长 TTL 兜底，不能拖慢下线路径。
     bool route_published = false;
     if (auto* nats = NatsManager::Instance(); nats && nats->IsConnected())
@@ -485,8 +538,21 @@ void GatewayHandlers::NotifyOffline(const ClientSession& cs, const std::string& 
         rmeta.mode           = gb::MsgMode::Msg;
         rmeta.user_unique_id = cs.player_id;
         rmeta.type           = static_cast<uint32_t>(gb::MT_Route_Del);
-        nats->Publish(nats::Any("db", "req"), rmeta, rreq);
-        route_published = true;
+        std::vector<int> db_instances;
+        if (deps_.db_discovery)
+            db_instances = deps_.db_discovery->InstanceIds();
+        const DbRouteDelTarget target = SelectDbRouteDelTarget(cs.player_id, db_instances);
+        if (target.owner_instance == 0)
+        {
+            gb::log::Warn(std::source_location::current(),
+                          "GatewayHandlers: db directory empty/unavailable for route.del player={}, fallback to {}",
+                          cs.player_id, target.subject);
+        }
+        if (!target.subject.empty())
+        {
+            nats->Publish(target.subject, rmeta, rreq);
+            route_published = true;
+        }
     }
     metrics_.OnOfflineNotify("db", route_published ? "published" : "skipped");
 
@@ -568,18 +634,22 @@ void GatewayHandlers::ForwardGameReplyRaw(uint32_t type, const gb::Meta& meta,
         return;
     }
     PendingReply pr;
-    if (!deps_.pending->Take(meta.user_unique_id, meta.sequence, pr))
+    // 先校验来源 game 再消费等待项：来源不符时不取出/删除等待项，
+    // 让正确 game 实例的迟到回包仍能匹配；否则错误来源会连带吃掉合法回包。
+    const PendingTakeResult take =
+        deps_.pending->TakeFromGame(meta.user_unique_id, meta.sequence, from_instance, pr);
+    if (take.status == PendingTakeStatus::NotFound)
     {
         IncDropped(metrics_, "no pending client");
         return;
     }
     // 回包必须来自该玩家绑定的那条 game 专线：地址横跳/旧连接迟到回包一律丢弃，
     // 不把别的 game 的响应错投给客户端。
-    if (from_instance != pr.game_instance)
+    if (take.status == PendingTakeStatus::GameMismatch)
     {
         gb::log::Warn(std::source_location::current(),
                       "GatewayHandlers: relay game mismatch player={} expect_game={} from_game={} type={}",
-                      meta.user_unique_id, pr.game_instance, from_instance, type);
+                      meta.user_unique_id, take.expected_game_instance, from_instance, type);
         IncDropped(metrics_, "game instance mismatch");
         return;
     }

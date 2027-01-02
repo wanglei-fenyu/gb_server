@@ -288,6 +288,20 @@ namespace gb
         pending_entity_ops_.push_back(std::move(op));
     }
 
+    void Router::SubmitUnbindIf(uint64_t entity_id, uint32_t expected_worker_index,
+                                std::function<void()> on_applied,
+                                std::function<void()> on_skipped)
+    {
+        std::lock_guard<std::mutex> lock(entity_ops_mutex_);
+        EntityOp op;
+        op.kind                  = EntityOp::Kind::UnbindIf;
+        op.entity_id             = entity_id;
+        op.expected_worker_index = expected_worker_index;
+        op.on_applied            = std::move(on_applied);
+        op.on_skipped            = std::move(on_skipped);
+        pending_entity_ops_.push_back(std::move(op));
+    }
+
     void Router::FreezeEntityRoutes()
     {
         std::vector<EntityOp> ops;
@@ -295,12 +309,20 @@ namespace gb
             std::lock_guard<std::mutex> lock(entity_ops_mutex_);
             ops.swap(pending_entity_ops_);
         }
-        for (const auto& op : ops)
+        for (auto& op : ops)
         {
-            if (op.kind == EntityOp::Kind::BindSingle)
-                entity_route_table_.BindSingle(op.entity_id, op.worker_index);
-            else
-                entity_route_table_.Unbind(op.entity_id);
+            switch (op.kind)
+            {
+                case EntityOp::Kind::BindSingle:
+                    entity_route_table_.BindSingle(op.entity_id, op.worker_index);
+                    break;
+                case EntityOp::Kind::Unbind:
+                    entity_route_table_.Unbind(op.entity_id);
+                    break;
+                case EntityOp::Kind::UnbindIf:
+                    op.applied = entity_route_table_.UnbindIf(op.entity_id, op.expected_worker_index);
+                    break;
+            }
         }
         // 无变更时跳过快照发布（每帧调用，避免空转排序/分配）
         if (!ops.empty() || entity_routes_dirty_)
@@ -311,11 +333,12 @@ namespace gb
         // 快照发布后再回调：回调里读路由一定能看到新绑定
         for (const auto& op : ops)
         {
-            if (!op.on_applied)
+            const auto& callback = op.applied ? op.on_applied : op.on_skipped;
+            if (!callback)
                 continue;
             try
             {
-                op.on_applied();
+                callback();
             }
             catch (const std::exception& e)
             {

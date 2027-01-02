@@ -4,6 +4,7 @@ module;
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 module gb.server.gateway.app;
 import gb.base.config;
 import gb.base.log;
@@ -51,6 +52,56 @@ void GameDiscovery::Sync()
     if (!links_ || !directory_)
         return;
     links_->Sync(directory_->Instances("game", group_));
+}
+
+DbDiscovery::DbDiscovery()
+    : directory_(std::make_shared<gb::ServiceDirectory>(
+          gb::ServicePrefix(gb::config::ClusterName(), "db")))
+{
+}
+
+DbDiscovery::~DbDiscovery()
+{
+    Stop();
+}
+
+std::string DbDiscovery::Prefix() const
+{
+    return gb::ServicePrefix(gb::config::ClusterName(), "db");
+}
+
+bool DbDiscovery::Start(std::string& err)
+{
+    if (!directory_)
+    {
+        err = "db discovery: directory not initialized";
+        return false;
+    }
+    const bool ok = directory_->Start(err);
+    if (ok)
+        gb::log::Info(std::source_location::current(), "DbDiscovery: watching {}", Prefix());
+    return ok;
+}
+
+void DbDiscovery::Stop()
+{
+    if (directory_)
+        directory_->Stop();
+}
+
+std::vector<int> DbDiscovery::InstanceIds() const
+{
+    std::vector<int> ids;
+    if (!directory_)
+        return ids;
+    const auto instances = directory_->Instances("db");
+    ids.reserve(instances.size());
+    for (const auto& inst : instances)
+    {
+        if (inst.instance > 0)
+            ids.push_back(inst.instance);
+    }
+    return ids;
 }
 
 } // namespace gb::gateway

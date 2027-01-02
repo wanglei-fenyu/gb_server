@@ -1,10 +1,12 @@
 // ============================================================================
 // gb.server.gateway.core : session — ClientSession/HeartbeatPolicy/SessionTable/SessionDirectory/PendingReplyTable
+//                           以及首包路由绑定（epoch/关闭检查）与回包来源校验
 // ============================================================================
 module;
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #include <mutex>
@@ -25,6 +27,7 @@ export {
 //   SessionDirectory  会话 -> 所属逻辑 Worker 的跨线程索引（IO 线程断线回调按它派发）
 //
 // 均无时钟/网络依赖：时间由调用方以毫秒传入，便于单测覆盖超时分支。
+// 会话关闭状态直接读取 gb::Session::is_closed()（原子状态，可在任意线程安全检查）。
 // ============================================================================
 
 
@@ -63,12 +66,39 @@ struct HeartbeatPolicy
     int64_t IntervalMs() const { return static_cast<int64_t>(interval_sec) * 1000; }
 };
 
+/// 首包/重登路由绑定结果。
+enum class RouteBindStatus
+{
+    Bound,         // 绑定成功；RouteBindOutcome::replaced 可能携带被顶替的旧绑定
+    StaleEpoch,    // 回包 epoch 比当前绑定旧：过期回调，忽略（不覆盖当前绑定、不踢当前连接）
+    SessionClosed, // 新会话在绑定前/绑定后已关闭：没有留下新绑定（原绑定尽量恢复）
+    Invalid,       // 入参非法（player_id=0 或 session 为空）
+};
+
+struct RouteBindOutcome
+{
+    RouteBindStatus status{RouteBindStatus::Invalid};
+    /// 仅 Bound 时可能非空：被新连接顶替的旧绑定，调用方负责清其等待项并关闭旧连接。
+    std::optional<ClientSession> replaced;
+};
+
 class SessionTable
 {
 public:
     /// 绑定会话；player_id 为 0 或 session 为空时拒绝。已有绑定会被覆盖（顶号），
     /// 调用方应在绑定后关闭旧会话（旧连接不再持有该玩家的绑定）。
     bool Bind(const ClientSession& s, std::string& err);
+    /// 首包/重登路由绑定（分片 Worker 线程调用）：
+    ///   - 先比较 epoch：新 epoch 胜出，旧 epoch 的迟到回包返回 StaleEpoch（不覆盖、不踢当前连接）；
+    ///     相等 epoch 视为同一次登录的重连，允许新连接顶替旧连接；
+    ///   - 写入前后检查 session->is_closed()：已关闭的新会话不产生绑定；写入后才发现关闭时
+    ///     回滚本次绑定并恢复仍存活的旧绑定（旧连接不会被踢）；
+    ///   - 成功且确实顶替了另一个连接时，outcome.replaced 返回旧绑定；同一连接重绑不返回 replaced。
+    RouteBindOutcome BindRoute(const ClientSession& s, std::string& err);
+    /// 提交绑定后才发现新会话关闭时的回滚：仅当当前绑定仍是 expected_session 才处理；
+    /// 有仍存活的旧绑定则恢复（写入 out 并返回 true），否则删除绑定并返回 false。
+    bool RollbackRouteBind(uint64_t player_id, const gb::Session* expected_session,
+                           const ClientSession* previous, ClientSession& out);
     bool Unbind(uint64_t player_id);
     bool UnbindBySession(const gb::SessionPtr& session);
 
@@ -132,6 +162,15 @@ private:
     std::unordered_map<uint64_t, const gb::Session*>    by_player_;
 };
 
+/// 提交一次通过校验的首包路由绑定（分片 Worker 线程调用）：同步更新 SessionTable 与
+/// SessionDirectory；若新会话在提交期间关闭，只回滚本次会话的绑定并恢复原绑定（不踢旧连接）。
+/// 返回 Bound 时 outcome.replaced 为被顶替的旧绑定，调用方负责清其等待项并关闭旧连接。
+RouteBindOutcome CommitRouteBind(const ClientSession& cs,
+                                 SessionTable& sessions,
+                                 SessionDirectory* directory,
+                                 size_t worker_index,
+                                 std::string& err);
+
 struct PendingReply
 {
     uint64_t       player_id{0};
@@ -140,6 +179,20 @@ struct PendingReply
     /// 转发目标 game 实例：回包必须来自同一条 game 专线，防止地址横跳/串线时错投。
     int            game_instance{0};
     int64_t        created_ms{0};
+};
+
+enum class PendingTakeStatus
+{
+    Taken,        // 来源匹配，已消费等待项
+    NotFound,     // 没有该 (player_id, sequence) 的等待项
+    GameMismatch, // 来源 game 与等待项记录不一致：不消费，等待正确来源回包
+};
+
+struct PendingTakeResult
+{
+    PendingTakeStatus status{PendingTakeStatus::NotFound};
+    /// GameMismatch 时为目标等待项记录的 game 实例；其他状态为 0。
+    int expected_game_instance{0};
 };
 
 /// 等待表按 (player_id, sequence) 复合键索引：不同客户端的 sequence 空间相互独立，
@@ -152,6 +205,10 @@ public:
              uint64_t client_sequence, int game_instance, int64_t now_ms);
     /// 取出并移除；不存在返回 false。
     bool Take(uint64_t player_id, uint64_t sequence, PendingReply& out);
+    /// 仅当来源 game 实例与等待项记录一致时才取出；不一致时保留等待项并返回 GameMismatch，
+    /// 让正确 game 实例的回包仍能匹配。校验在取出前完成，不会因来源错误丢掉等待项。
+    PendingTakeResult TakeFromGame(uint64_t player_id, uint64_t sequence, int from_game_instance,
+                                   PendingReply& out);
     std::size_t Size() const { return pending_.size(); }
     /// 删除属于指定连接的全部等待项（顶号/断线时清理，避免旧回包或新序号与旧等待项串线）。
     std::size_t PurgeBySession(const gb::SessionPtr& client);

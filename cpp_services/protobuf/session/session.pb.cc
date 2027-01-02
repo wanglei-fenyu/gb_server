@@ -35,6 +35,7 @@ inline constexpr SessionVerifyResp::Impl_::Impl_(
             &::google::protobuf::internal::fixed_address_empty_string,
             ::_pbi::ConstantInitialized()),
         player_id_{::uint64_t{0u}},
+        epoch_{::uint64_t{0u}},
         code_{0} {}
 
 template <typename>
@@ -163,15 +164,17 @@ const ::uint32_t
         1,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_._has_bits_),
-        7, // hasbit index offset
+        8, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_.code_),
         PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_.message_),
         PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_.player_id_),
         PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_.username_),
-        3,
+        PROTOBUF_FIELD_OFFSET(::SessionVerifyResp, _impl_.epoch_),
+        4,
         0,
         2,
         1,
+        3,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::SessionActivateReq, _impl_._has_bits_),
         8, // hasbit index offset
@@ -198,8 +201,8 @@ static const ::_pbi::MigrationSchema
     schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
         {0, sizeof(::SessionVerifyReq)},
         {7, sizeof(::SessionVerifyResp)},
-        {18, sizeof(::SessionActivateReq)},
-        {31, sizeof(::SessionActivateResp)},
+        {20, sizeof(::SessionActivateReq)},
+        {33, sizeof(::SessionActivateResp)},
 };
 static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
     &::_SessionVerifyReq_default_instance_._instance,
@@ -210,21 +213,21 @@ static const ::_pb::Message* PROTOBUF_NONNULL const file_default_instances[] = {
 const char descriptor_table_protodef_session_2fsession_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
     "\n\025session/session.proto\"4\n\020SessionVerify"
-    "Req\022\r\n\005token\030\001 \001(\t\022\021\n\tplayer_id\030\002 \001(\004\"W\n"
+    "Req\022\r\n\005token\030\001 \001(\t\022\021\n\tplayer_id\030\002 \001(\004\"f\n"
     "\021SessionVerifyResp\022\014\n\004code\030\001 \001(\005\022\017\n\007mess"
     "age\030\002 \001(\t\022\021\n\tplayer_id\030\003 \001(\004\022\020\n\010username"
-    "\030\004 \001(\t\"j\n\022SessionActivateReq\022\r\n\005token\030\001 "
-    "\001(\t\022\021\n\tplayer_id\030\002 \001(\004\022\020\n\010username\030\003 \001(\t"
-    "\022\r\n\005epoch\030\004 \001(\004\022\021\n\tgate_addr\030\005 \001(\t\"4\n\023Se"
-    "ssionActivateResp\022\014\n\004code\030\001 \001(\005\022\017\n\007messa"
-    "ge\030\002 \001(\tB%Z#gbserver/go_services/protobu"
-    "f;msgpbb\006proto3"
+    "\030\004 \001(\t\022\r\n\005epoch\030\005 \001(\004\"j\n\022SessionActivate"
+    "Req\022\r\n\005token\030\001 \001(\t\022\021\n\tplayer_id\030\002 \001(\004\022\020\n"
+    "\010username\030\003 \001(\t\022\r\n\005epoch\030\004 \001(\004\022\021\n\tgate_a"
+    "ddr\030\005 \001(\t\"4\n\023SessionActivateResp\022\014\n\004code"
+    "\030\001 \001(\005\022\017\n\007message\030\002 \001(\tB%Z#gbserver/go_s"
+    "ervices/protobuf;msgpbb\006proto3"
 };
 static ::absl::once_flag descriptor_table_session_2fsession_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_session_2fsession_2eproto = {
     false,
     false,
-    375,
+    390,
     descriptor_table_protodef_session_2fsession_2eproto,
     "session/session.proto",
     &descriptor_table_session_2fsession_2eproto_once,
@@ -672,16 +675,16 @@ SessionVerifyResp::GetClassData() const {
   return SessionVerifyResp_class_data_.base();
 }
 PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1
-const ::_pbi::TcParseTable<2, 4, 0, 41, 2>
+const ::_pbi::TcParseTable<3, 5, 0, 41, 2>
 SessionVerifyResp::_table_ = {
   {
     PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_._has_bits_),
     0, // no _extensions_
-    4, 24,  // max_field_number, fast_idx_mask
+    5, 56,  // max_field_number, fast_idx_mask
     offsetof(decltype(_table_), field_lookup_table),
-    4294967280,  // skipmap
+    4294967264,  // skipmap
     offsetof(decltype(_table_), field_entries),
-    4,  // num_field_entries
+    5,  // num_field_entries
     0,  // num_aux_entries
     offsetof(decltype(_table_), field_names),  // no aux_entries
     SessionVerifyResp_class_data_.base(),
@@ -691,13 +694,10 @@ SessionVerifyResp::_table_ = {
     ::_pbi::TcParser::GetTable<::SessionVerifyResp>(),  // to_prefetch
     #endif  // PROTOBUF_PREFETCH_PARSE_TABLE
   }, {{
-    // string username = 4;
-    {::_pbi::TcParser::FastUS1,
-     {34, 1, 0,
-      PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.username_)}},
+    {::_pbi::TcParser::MiniParse, {}},
     // int32 code = 1;
-    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(SessionVerifyResp, _impl_.code_), 3>(),
-     {8, 3, 0,
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint32_t, offsetof(SessionVerifyResp, _impl_.code_), 4>(),
+     {8, 4, 0,
       PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.code_)}},
     // string message = 2;
     {::_pbi::TcParser::FastUS1,
@@ -707,17 +707,29 @@ SessionVerifyResp::_table_ = {
     {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(SessionVerifyResp, _impl_.player_id_), 2>(),
      {24, 2, 0,
       PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.player_id_)}},
+    // string username = 4;
+    {::_pbi::TcParser::FastUS1,
+     {34, 1, 0,
+      PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.username_)}},
+    // uint64 epoch = 5;
+    {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(SessionVerifyResp, _impl_.epoch_), 3>(),
+     {40, 3, 0,
+      PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.epoch_)}},
+    {::_pbi::TcParser::MiniParse, {}},
+    {::_pbi::TcParser::MiniParse, {}},
   }}, {{
     65535, 65535
   }}, {{
     // int32 code = 1;
-    {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.code_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
+    {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.code_), _Internal::kHasBitsOffset + 4, 0, (0 | ::_fl::kFcOptional | ::_fl::kInt32)},
     // string message = 2;
     {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.message_), _Internal::kHasBitsOffset + 0, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
     // uint64 player_id = 3;
     {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.player_id_), _Internal::kHasBitsOffset + 2, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
     // string username = 4;
     {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.username_), _Internal::kHasBitsOffset + 1, 0, (0 | ::_fl::kFcOptional | ::_fl::kUtf8String | ::_fl::kRepAString)},
+    // uint64 epoch = 5;
+    {PROTOBUF_FIELD_OFFSET(SessionVerifyResp, _impl_.epoch_), _Internal::kHasBitsOffset + 3, 0, (0 | ::_fl::kFcOptional | ::_fl::kUInt64)},
   }},
   // no aux_entries
   {{
@@ -743,7 +755,7 @@ PROTOBUF_NOINLINE void SessionVerifyResp::Clear() {
       _impl_.username_.ClearNonDefaultToEmpty();
     }
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000cU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001cU)) {
     ::memset(&_impl_.player_id_, 0, static_cast<::size_t>(
         reinterpret_cast<char*>(&_impl_.code_) -
         reinterpret_cast<char*>(&_impl_.player_id_)) + sizeof(_impl_.code_));
@@ -772,7 +784,7 @@ PROTOBUF_NOINLINE void SessionVerifyResp::Clear() {
 
   cached_has_bits = this_._impl_._has_bits_[0];
   // int32 code = 1;
-  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+  if (CheckHasBit(cached_has_bits, 0x00000010U)) {
     if (this_._internal_code() != 0) {
       target =
           ::google::protobuf::internal::WireFormatLite::WriteInt32ToArrayWithField<1>(
@@ -809,6 +821,15 @@ PROTOBUF_NOINLINE void SessionVerifyResp::Clear() {
     }
   }
 
+  // uint64 epoch = 5;
+  if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+    if (this_._internal_epoch() != 0) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteUInt64ToArray(
+          5, this_._internal_epoch(), target);
+    }
+  }
+
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
     target =
         ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
@@ -834,7 +855,7 @@ PROTOBUF_NOINLINE void SessionVerifyResp::Clear() {
 
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
     // string message = 2;
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       if (!this_._internal_message().empty()) {
@@ -856,8 +877,15 @@ PROTOBUF_NOINLINE void SessionVerifyResp::Clear() {
             this_._internal_player_id());
       }
     }
-    // int32 code = 1;
+    // uint64 epoch = 5;
     if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (this_._internal_epoch() != 0) {
+        total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(
+            this_._internal_epoch());
+      }
+    }
+    // int32 code = 1;
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (this_._internal_code() != 0) {
         total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(
             this_._internal_code());
@@ -882,7 +910,7 @@ void SessionVerifyResp::MergeImpl(::google::protobuf::MessageLite& to_msg,
   (void)cached_has_bits;
 
   cached_has_bits = from._impl_._has_bits_[0];
-  if (BatchCheckHasBit(cached_has_bits, 0x0000000fU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x0000001fU)) {
     if (CheckHasBit(cached_has_bits, 0x00000001U)) {
       if (!from._internal_message().empty()) {
         _this->_internal_set_message(from._internal_message());
@@ -907,6 +935,11 @@ void SessionVerifyResp::MergeImpl(::google::protobuf::MessageLite& to_msg,
       }
     }
     if (CheckHasBit(cached_has_bits, 0x00000008U)) {
+      if (from._internal_epoch() != 0) {
+        _this->_impl_.epoch_ = from._impl_.epoch_;
+      }
+    }
+    if (CheckHasBit(cached_has_bits, 0x00000010U)) {
       if (from._internal_code() != 0) {
         _this->_impl_.code_ = from._impl_.code_;
       }

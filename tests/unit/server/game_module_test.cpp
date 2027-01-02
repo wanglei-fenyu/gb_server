@@ -113,6 +113,32 @@ public:
     }
 };
 
+/// 手动控制上报完成时机的 fake：模拟旧登录的回滚回调晚于新 epoch 登录到达。
+class ManualReporter : public IRouteReporter
+{
+public:
+    struct Pending
+    {
+        GamePlayer player;
+        IRouteReporter::Done done;
+    };
+    std::vector<Pending> pending;
+
+    void Report(const GamePlayer& p, Done done) override
+    {
+        pending.push_back(Pending{p, std::move(done)});
+    }
+
+    void Complete(std::size_t index, int code)
+    {
+        REQUIRE(index < pending.size());
+        auto done           = std::move(pending[index].done);
+        pending[index].done = nullptr;
+        REQUIRE(done);
+        done(code);
+    }
+};
+
 /// 可变的 gate 目录：模拟 etcd 发现结果在运行期增删 gate。
 class FakeGatewayDirectory : public IGatewayDirectory
 {
@@ -120,6 +146,32 @@ public:
     std::vector<std::string> addrs;
 
     std::vector<std::string> GatewayAddrs() const override { return addrs; }
+};
+
+/// 记录每次 route.set 尝试的 fake sender：按测试安排返回传输失败/业务拒绝。
+class FakeRouteSetSender : public IRouteSetSender
+{
+public:
+    struct Call
+    {
+        std::string               subject;
+        uint64_t                  player_id{0};
+        std::vector<uint8_t>      payload;
+        std::chrono::milliseconds timeout{0};
+    };
+
+    std::vector<Call> calls;
+    std::function<void(std::size_t, const Call&, IRouteSetSender::Done&)> on_send;
+
+    void Send(const std::string& subject, uint64_t player_id, const std::vector<uint8_t>& payload,
+              std::chrono::milliseconds timeout, IRouteSetSender::Done done) override
+    {
+        calls.push_back(Call{subject, player_id, payload, timeout});
+        if (on_send)
+            on_send(calls.size() - 1, calls.back(), done);
+        else
+            done(0, 0, "ok");
+    }
 };
 
 struct Fixture
@@ -222,6 +274,35 @@ TEST_CASE("game PlayerTable epoch guard", "[unit][game]")
     CHECK(t.Find(1001)->level == 99);
     CHECK(t.Add(MakePlayer(1001, 11), err));
     CHECK(t.Find(1001)->epoch == 11);
+}
+
+TEST_CASE("game PlayerTable RemoveIfEpoch only removes matching epoch", "[unit][game]")
+{
+    PlayerTable t;
+    std::string err;
+    REQUIRE(t.Add(MakePlayer(1001, 10), err));
+
+    // epoch 不匹配（旧登录回滚遇到新 epoch 顶号）不得删除当前玩家
+    CHECK_FALSE(t.RemoveIfEpoch(1001, 9));
+    REQUIRE(t.Find(1001) != nullptr);
+    CHECK(t.Find(1001)->epoch == 10);
+    CHECK(t.Size() == 1);
+    CHECK_FALSE(t.RemoveIfEpoch(9999, 10));
+
+    // 精确匹配才移除
+    CHECK(t.RemoveIfEpoch(1001, 10));
+    CHECK(t.Find(1001) == nullptr);
+    CHECK(t.Size() == 0);
+    CHECK_FALSE(t.RemoveIfEpoch(1001, 10));
+
+    // 同 epoch 覆盖后再被新 epoch 顶号：旧 epoch 回滚仍然无效
+    REQUIRE(t.Add(MakePlayer(1001, 11), err));
+    REQUIRE(t.Add(MakePlayer(1001, 12), err));
+    CHECK_FALSE(t.RemoveIfEpoch(1001, 11));
+    REQUIRE(t.Find(1001) != nullptr);
+    CHECK(t.Find(1001)->epoch == 12);
+    CHECK(t.RemoveIfEpoch(1001, 12));
+    CHECK(t.Size() == 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +608,75 @@ TEST_CASE("game login service route failure rolls back player table", "[unit][ga
     CHECK_FALSE(f.players->IsBound(1001));
 }
 
+TEST_CASE("game login rollback after newer epoch keeps new session and reports stale", "[unit][game]")
+{
+    auto players  = std::make_shared<PlayerTable>();
+    auto selector = std::make_shared<GateSelector>();
+    auto loader   = std::make_shared<FakeLoader>();
+    auto reporter = std::make_shared<ManualReporter>();
+    auto gates    = std::make_shared<FakeGatewayDirectory>();
+    gates->addrs  = {"gate-a"};
+
+    LoginServiceDeps deps;
+    deps.players       = players;
+    deps.selector      = selector;
+    deps.loader        = loader;
+    deps.reporter      = reporter;
+    deps.gates         = gates;
+    deps.group         = 1;
+    deps.game_instance = 1;
+    GameLoginService svc(deps);
+
+    LoginRequest req;
+    req.player_id = 1001;
+    req.username  = "alice";
+    req.token     = "tk";
+    req.epoch     = 7;
+
+    // 旧登录完成加载/入表，正在等花名册上报结果。
+    LoginReply old_out;
+    int       old_calls = 0;
+    svc.Login(req, [&](const LoginReply& r) { old_out = r; ++old_calls; });
+    REQUIRE(reporter->pending.size() == 1);
+    REQUIRE(players->Find(1001) != nullptr);
+    CHECK(players->Find(1001)->epoch == 7);
+
+    // 新 epoch 登录成功覆盖玩家表；旧登录的上报回调尚未到达。
+    LoginRequest newer = req;
+    newer.epoch        = 8;
+    LoginReply new_out;
+    int       new_calls = 0;
+    svc.Login(newer, [&](const LoginReply& r) { new_out = r; ++new_calls; });
+    REQUIRE(reporter->pending.size() == 2);
+    reporter->Complete(1, 0);
+    CHECK(new_calls == 1);
+    CHECK(new_out.code == kLoginOk);
+    CHECK(new_out.epoch == 8);
+    REQUIRE(players->Find(1001) != nullptr);
+    CHECK(players->Find(1001)->epoch == 8);
+
+    // 旧 epoch 上报失败：回滚必须跳过（不能删掉 epoch=8），旧登录按 stale 返回。
+    reporter->Complete(0, 1);
+    CHECK(old_calls == 1);
+    CHECK(old_out.code == kLoginStaleEpoch);
+    REQUIRE(players->Find(1001) != nullptr);
+    CHECK(players->Find(1001)->epoch == 8);
+    CHECK(players->Size() == 1);
+
+    // 当前 epoch 的上报失败仍正常回滚。
+    LoginRequest third = req;
+    third.epoch        = 9;
+    LoginReply third_out;
+    int       third_calls = 0;
+    svc.Login(third, [&](const LoginReply& r) { third_out = r; ++third_calls; });
+    REQUIRE(reporter->pending.size() == 3);
+    reporter->Complete(2, 1);
+    CHECK(third_calls == 1);
+    CHECK(third_out.code == kLoginRouteFailed);
+    CHECK(players->Find(1001) == nullptr);
+    CHECK(players->Size() == 0);
+}
+
 TEST_CASE("game login code names", "[unit][game]")
 {
     CHECK(std::string(LoginCodeName(kLoginOk)) == "ok");
@@ -581,4 +731,193 @@ TEST_CASE("game player data: level/exp 校验", "[unit][game]")
     CHECK_FALSE(ValidatePlayerData(10001, 0, err));
     CHECK_FALSE(ValidatePlayerData(1, -1, err));
     CHECK(err.find("exp") != std::string::npos);
+}
+
+// ---------------------------------------------------------------------------
+// route.set：按 db 所有权定向发送 / 目录为空回退 / 失败按排名重试
+// ---------------------------------------------------------------------------
+TEST_CASE("game route.set targets follow db ownership and fallback to db.req", "[unit][game]")
+{
+    const std::vector<int> db_instances{1, 2, 3, 4, 5};
+    const auto owners = gb::contracts::RankDbOwners(1, db_instances);
+    REQUIRE(owners.size() == 5);
+
+    const RouteTargets targets = BuildRouteSetTargets(1, db_instances);
+    CHECK_FALSE(targets.fallback);
+    REQUIRE(targets.subjects.size() == owners.size());
+    for (std::size_t i = 0; i < owners.size(); ++i)
+        CHECK(targets.subjects[i] == "db.req." + std::to_string(owners[i]));
+    CHECK(targets.subjects[0] == "db.req.2");
+
+    // db 目录为空：回退任意实例 db.req，并标记 fallback 供调用方告警。
+    const RouteTargets empty = BuildRouteSetTargets(1, {});
+    CHECK(empty.fallback);
+    REQUIRE(empty.subjects.size() == 1);
+    CHECK(empty.subjects[0] == "db.req");
+    CHECK(empty.subjects[0] == gb::nats::Any("db", "req"));
+
+    // 只有非法实例号（<=0 或超出 1..100）：同样回退。
+    const RouteTargets invalid = BuildRouteSetTargets(1, {0, -1, 101});
+    CHECK(invalid.fallback);
+    REQUIRE(invalid.subjects.size() == 1);
+    CHECK(invalid.subjects[0] == "db.req");
+
+    // 混有超范围实例号：只保留能生成定向 subject 的实例，不触发回退。
+    const RouteTargets mixed = BuildRouteSetTargets(1, {1, 101});
+    CHECK_FALSE(mixed.fallback);
+    REQUIRE(mixed.subjects.size() == 1);
+    CHECK(mixed.subjects[0] == "db.req.1");
+}
+
+TEST_CASE("game route.set retries ranked owners with identical payload", "[unit][game]")
+{
+    auto sender = std::make_shared<FakeRouteSetSender>();
+    const RouteTargets targets = BuildRouteSetTargets(1, {1, 2, 3, 4, 5});
+    REQUIRE(targets.subjects.size() == 5);
+    const std::vector<uint8_t> payload{10, 20, 30, 40};
+    int result = 123;
+    int done_calls = 0;
+
+    // 第一个候选传输失败，第二个成功。
+    sender->on_send = [](std::size_t index, const FakeRouteSetSender::Call&,
+                         IRouteSetSender::Done& done) {
+        if (index == 0)
+            done(-5, 0, "timeout");
+        else
+            done(0, 0, "ok");
+    };
+    SendRouteSet(sender, 1, payload, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+
+    REQUIRE(sender->calls.size() == 2);
+    CHECK(sender->calls[0].subject == targets.subjects[0]);
+    CHECK(sender->calls[1].subject == targets.subjects[1]);
+    CHECK(sender->calls[0].payload == payload);
+    CHECK(sender->calls[1].payload == payload); // 重试不改变消息内容
+    CHECK(sender->calls[0].player_id == 1);
+    CHECK(sender->calls[0].timeout.count() > 0);
+    CHECK(sender->calls[1].timeout.count() > 0);
+    CHECK(done_calls == 1);
+    CHECK(result == 0);
+}
+
+TEST_CASE("game route.set does not retry db business rejection", "[unit][game]")
+{
+    auto sender = std::make_shared<FakeRouteSetSender>();
+    const RouteTargets targets = BuildRouteSetTargets(1, {1, 2, 3});
+    REQUIRE(targets.subjects.size() == 3);
+    const std::vector<uint8_t> payload{1, 2, 3};
+    int result = 0;
+    int done_calls = 0;
+
+    // db 返回业务拒绝（error==0, route_code!=0）：原样返回，不换候选绕过校验。
+    sender->on_send = [](std::size_t, const FakeRouteSetSender::Call&,
+                         IRouteSetSender::Done& done) { done(0, 1, "stale epoch"); };
+    SendRouteSet(sender, 1, payload, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+
+    CHECK(sender->calls.size() == 1);
+    CHECK(sender->calls[0].subject == targets.subjects[0]);
+    CHECK(result == 1);
+    CHECK(done_calls == 1);
+}
+
+TEST_CASE("game route.set exhausts candidates on transport failures", "[unit][game]")
+{
+    auto sender = std::make_shared<FakeRouteSetSender>();
+    const RouteTargets targets = BuildRouteSetTargets(1, {1, 2, 3});
+    REQUIRE(targets.subjects.size() == 3);
+    int result = 0;
+    int done_calls = 0;
+
+    sender->on_send = [](std::size_t, const FakeRouteSetSender::Call&,
+                         IRouteSetSender::Done& done) { done(-5, 0, "fail"); };
+    SendRouteSet(sender, 1, {9}, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+
+    REQUIRE(sender->calls.size() == targets.subjects.size());
+    for (std::size_t i = 0; i < targets.subjects.size(); ++i)
+        CHECK(sender->calls[i].subject == targets.subjects[i]);
+    CHECK(result == -5); // 返回最后一个传输错误码
+    CHECK(done_calls == 1);
+}
+
+TEST_CASE("game route.set fallback sends to db.req", "[unit][game]")
+{
+    auto sender = std::make_shared<FakeRouteSetSender>();
+    const RouteTargets targets = BuildRouteSetTargets(1, {});
+    REQUIRE(targets.fallback);
+    int result = 123;
+    int done_calls = 0;
+
+    SendRouteSet(sender, 1, {7, 8}, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+
+    REQUIRE(sender->calls.size() == 1);
+    CHECK(sender->calls[0].subject == "db.req");
+    const std::vector<uint8_t> expected{7, 8};
+    CHECK(sender->calls[0].payload == expected);
+    CHECK(result == 0);
+    CHECK(done_calls == 1);
+}
+
+TEST_CASE("game route.set handles zero budget, empty targets and duplicate callbacks", "[unit][game]")
+{
+    auto sender = std::make_shared<FakeRouteSetSender>();
+    const RouteTargets targets = BuildRouteSetTargets(1, {1, 2});
+
+    // 总预算为 0：不发起任何尝试，done 仍恰好一次。
+    int result = 0;
+    int done_calls = 0;
+    SendRouteSet(sender, 1, {1}, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    }, std::chrono::milliseconds{0});
+    CHECK(sender->calls.empty());
+    CHECK(result == kRouteSetNotAttempted);
+    CHECK(done_calls == 1);
+
+    // 空目标 / 空 sender：同样立即失败。
+    result = 0;
+    done_calls = 0;
+    SendRouteSet(sender, 1, {1}, RouteTargets{}, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+    CHECK(sender->calls.empty());
+    CHECK(result == kRouteSetNotAttempted);
+    CHECK(done_calls == 1);
+
+    result = 0;
+    done_calls = 0;
+    SendRouteSet(nullptr, 1, {1}, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+    CHECK(result == kRouteSetNotAttempted);
+    CHECK(done_calls == 1);
+
+    // sender 重复回调：最终 done 仍只调用一次。
+    sender->on_send = [](std::size_t, const FakeRouteSetSender::Call&,
+                         IRouteSetSender::Done& done) {
+        done(0, 0, "ok");
+        done(0, 0, "ok");
+    };
+    result = 123;
+    done_calls = 0;
+    SendRouteSet(sender, 1, {1}, targets, [&](int code) {
+        result = code;
+        ++done_calls;
+    });
+    CHECK(sender->calls.size() == 1);
+    CHECK(result == 0);
+    CHECK(done_calls == 1);
 }

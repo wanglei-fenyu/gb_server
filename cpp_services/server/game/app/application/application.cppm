@@ -44,7 +44,7 @@ export {
 //         -> NatsPlayerLoader   (db.req / MT_Player_Load)
 //         -> PlayerTable         (本分片玩家)
 //         -> GateSelector        (同组 gate)
-//         -> NatsRouteReporter   (db.req / MT_Route_Set，db 写花名册)
+//         -> NatsRouteReporter   (按 db 所有权定向 db.req.<owner> / MT_Route_Set，db 写花名册)
 //   gate --TCP 专线--> 分片 GameTcpHandlers -> EchoMessage 原路回包
 //   shard 0 GameWorkerLogic.OnTick -> EtcdLoadReporter (汇总全部分片负载给 route.pick)
 // ============================================================================
@@ -73,6 +73,8 @@ private:
     std::shared_ptr<gb::ServiceDirectory>      gate_directory_;
     /// 在线 scene 实例目录 /<cluster>/services/scene/（读 kcp_addr 选片候选）
     std::shared_ptr<gb::ServiceDirectory>      scene_directory_;
+    /// 在线 db 实例目录 /<cluster>/services/db/（route.set 按 RankDbOwners 定向到 owner）
+    std::shared_ptr<gb::ServiceDirectory>      db_directory_;
     /// 片归属解析（经 db 查 Redis <cluster>:slices，不做本地快照 / 不订 pub/sub）
     std::shared_ptr<gb::game::ISliceResolver>  slice_resolver_;
 };

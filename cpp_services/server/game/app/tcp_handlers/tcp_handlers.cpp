@@ -29,6 +29,22 @@ import gb.server.game.core;
 namespace gb::game
 {
 
+GameTcpHandlers::GameTcpHandlers(Deps deps) : deps_(std::move(deps))
+{
+    // PostProvider 在请求所在 Worker 线程上解析当前 Worker，并把存储回调投回同一线程；
+    // Get/Set 回调因此总在拥有该玩家的分片线程执行（数据状态无需加锁）。
+    data_ = std::make_shared<PlayerDataSessions>(deps_.player_data, []() -> PlayerDataSessions::Post {
+        auto worker = gb::WorkerManager::Instance()->GetCurWorker();
+        if (!worker)
+        {
+            // 理论上不会发生（消息总在分片 Worker 上处理）；没有 Worker 上下文时宁可丢弃回调，
+            // 也不能让存储回调在 IO 线程直接改分片状态。
+            return [](std::function<void()>) {};
+        }
+        return [worker = std::move(worker)](std::function<void()> fn) { worker->Post(std::move(fn)); };
+    });
+}
+
 void GameTcpHandlers::Register()
 {
     // MakeNetHandler 要求 protobuf 参数为值类型，SessionPtr 为 shared_ptr 值类型。
@@ -147,9 +163,12 @@ void GameTcpHandlers::OnPlayerOffline(const gb::Meta& meta,
     if (!deps_.players)
         return;
 
+    // 记录被移除的玩家 epoch；旧 epoch 的离线通知（StaleEpoch）不得清掉新会话的数据缓存。
+    const GamePlayer* current = deps_.players->Find(pid);
+    const uint64_t    removed_epoch = current ? current->epoch : 0;
     const OfflineOutcome outcome = RemovePlayerOnOffline(*deps_.players, pid, msg.epoch());
-    if (outcome == OfflineOutcome::Removed || outcome == OfflineOutcome::StaleEpoch)
-        EvictPlayerData(pid); // 下线/旧代次通知：释放内存态，下次登录重新从存档加载
+    if (outcome == OfflineOutcome::Removed)
+        EvictPlayerData(pid, removed_epoch); // 下线：只释放被移除会话的缓存，下次登录重新加载
     switch (outcome)
     {
         case OfflineOutcome::Removed:
@@ -287,53 +306,10 @@ void GameTcpHandlers::OnEnterScene(const gb::Meta& meta, const gb::SessionPtr& s
         });
 }
 
-void GameTcpHandlers::EvictPlayerData(uint64_t player_id)
+void GameTcpHandlers::EvictPlayerData(uint64_t player_id, uint64_t epoch)
 {
-    data_entries_.erase(player_id);
-}
-
-void GameTcpHandlers::WithPlayerDataEntry(uint64_t player_id, uint64_t epoch, PlayerDataReady ready)
-{
-    auto it = data_entries_.find(player_id);
-    if (it != data_entries_.end())
-    {
-        if (it->second.epoch == epoch)
-        {
-            ready(&it->second, 0, "");
-            return;
-        }
-        // 会话代次变化（顶号，或玩家换了 game 又回来）：旧内存态可能已落后于存档，必须重读。
-        data_entries_.erase(it);
-    }
-    if (!deps_.player_data)
-    {
-        ready(nullptr, 4, "player_data store unavailable");
-        return;
-    }
-    auto worker = gb::WorkerManager::Instance()->GetCurWorker();
-    if (!worker)
-        return;
-
-    deps_.player_data->Load(player_id,
-        [this, worker, player_id, epoch, ready = std::move(ready)](const PlayerDataResult& r) mutable {
-            worker->Post([this, player_id, epoch, ready = std::move(ready), r]() mutable {
-                if (r.code != 0)
-                {
-                    ready(nullptr, 6, r.message.empty() ? "mongodb error" : r.message);
-                    return;
-                }
-                PlayerDataEntry entry;
-                entry.epoch  = epoch;
-                entry.exists = r.exists;
-                if (r.exists)
-                    entry.state.LoadPersisted(PlayerData{r.level, r.exp});
-                else
-                    entry.state.CreateDefault();
-                auto [inserted, inserted_ok] = data_entries_.emplace(player_id, std::move(entry));
-                (void)inserted_ok;
-                ready(&inserted->second, 0, "");
-            });
-        });
+    if (data_)
+        data_->Evict(player_id, epoch);
 }
 
 void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr& session,
@@ -387,11 +363,14 @@ void GameTcpHandlers::OnPlayerDataGet(const gb::Meta& meta, const gb::SessionPtr
     const uint64_t epoch = get_player->epoch;
 
     // 读：首次访问从 Mongo 载入内存态，之后直接读内存（不再每次打 Mongo）。
-    WithPlayerDataEntry(pid, epoch,
+    // 加载/保存完成时若条目已属于新 epoch 或已被淘汰，PlayerDataSessions 返回 Stale，绝不串用新条目。
+    data_->Get(pid, epoch,
         [this, send = std::move(send)](PlayerDataEntry* entry, int code, const std::string& message) mutable {
             if (!entry)
             {
-                metrics_.OnPlayerDataGet(code == 4 ? "store_unavailable" : "error");
+                metrics_.OnPlayerDataGet(code == kPlayerDataStoreUnavailable
+                                             ? "store_unavailable"
+                                             : (code == kPlayerDataStale ? "stale" : "error"));
                 send(code, message, false, 0, 0);
                 return;
             }
@@ -461,61 +440,32 @@ void GameTcpHandlers::OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr
     const uint64_t epoch = set_player->epoch;
     const int      level = msg.level();
     const int64_t  exp   = msg.exp();
-    auto worker = gb::WorkerManager::Instance()->GetCurWorker();
-    if (!worker)
-        return;
-
-    WithPlayerDataEntry(pid, epoch,
-        [this, worker, send = std::move(send), pid, level, exp](PlayerDataEntry* entry, int code,
-                                                                const std::string& message) mutable {
-            if (!entry)
+    // 写：PlayerDataSessions 负责按 epoch/generation 校验、单写者在途与合并最新期望值，
+    // 并保证每个请求按客户端顺序恰好回包一次；回调在所属 Worker 线程执行。
+    data_->Set(pid, epoch, level, exp,
+        [this, send = std::move(send), pid](int code, const std::string& message, int out_level,
+                                            int64_t out_exp, bool created, bool changed) mutable {
+            if (code != 0)
             {
-                metrics_.OnPlayerDataSet(code == 4 ? "store_unavailable" : "error");
-                send(code, message, 0, 0, false);
+                metrics_.OnPlayerDataSet(code == kPlayerDataStoreUnavailable
+                                             ? "store_unavailable"
+                                             : (code == kPlayerDataStale ? "stale" : "error"));
+                send(code, message.empty() ? "player data write failed" : message, 0, 0, false);
                 return;
             }
-            PlayerData next = entry->state.Current();
-            next.level = level;
-            next.exp   = exp;
-            // 基线是“上次成功落库的值”；与 next 做 diff：
-            //   无变化 → SavePatch 不访问 Mongo；有变化 → 只 $set 变化字段。
-            const PlayerData baseline = entry->state.Baseline();
-            const bool       force    = !entry->exists; // 存档不存在时首次写入即使等于默认值也落库
-            const uint64_t   pid_copy = pid;
-            deps_.player_data->SavePatch(
-                pid, next, baseline, force,
-                [this, worker, send = std::move(send), pid_copy, level, exp, next](
-                    const PlayerDataResult& r) mutable {
-                    worker->Post([this, send = std::move(send), r, pid_copy, level, exp, next]() mutable {
-                        if (r.code != 0)
-                        {
-                            metrics_.OnPlayerDataSet("error");
-                            send(6, r.message.empty() ? "mongodb error" : r.message, 0, 0, false);
-                            return;
-                        }
-                        // 成功后才推进内存态与基线；期间若离线被清缓存则只回包不改内存。
-                        auto cit = data_entries_.find(pid_copy);
-                        if (cit != data_entries_.end())
-                        {
-                            cit->second.state.Mutable() = next;
-                            cit->second.state.Commit();
-                            cit->second.exists = true;
-                        }
-                        if (r.changed)
-                        {
-                            metrics_.OnPlayerDataSet(r.created ? "created" : "updated");
-                            gb::log::Info(std::source_location::current(),
-                                          "GameTcpHandlers: player_data saved player={} level={} exp={} created={}",
-                                          pid_copy, level, exp, r.created);
-                        }
-                        else
-                        {
-                            // 与基线一致：未访问 Mongo（“没变化就不存”）。
-                            metrics_.OnPlayerDataSet("unchanged");
-                        }
-                        send(0, "", r.level, r.exp, r.created);
-                    });
-                });
+            if (changed)
+            {
+                metrics_.OnPlayerDataSet(created ? "created" : "updated");
+                gb::log::Info(std::source_location::current(),
+                              "GameTcpHandlers: player_data saved player={} level={} exp={} created={}",
+                              pid, out_level, out_exp, created);
+            }
+            else
+            {
+                // 与基线一致：未访问 Mongo（“没变化就不存”）。
+                metrics_.OnPlayerDataSet("unchanged");
+            }
+            send(0, "", out_level, out_exp, created);
         });
 }
 

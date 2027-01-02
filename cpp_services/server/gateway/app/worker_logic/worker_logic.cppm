@@ -53,6 +53,8 @@ public:
         /// App 成员 discovery_ 的地址：CreateWorkerLogic() 早于 OnServerInit()，
         /// 发现器在 OnStartup() 时（仅 shard 0）启动。
         const std::shared_ptr<gb::gateway::GameDiscovery>* discovery{nullptr};
+        /// App 成员 db_discovery_ 的地址；同样在 OnStartup() 时（仅 shard 0）启动与重试。
+        const std::shared_ptr<gb::gateway::DbDiscovery>* db_discovery{nullptr};
     };
 
     explicit GatewayWorkerLogic(Deps deps) : deps_(std::move(deps)) {}
@@ -68,6 +70,8 @@ private:
     void Maintain(float elapsed);
     /// shard 0 启动 game 发现；启动早期 etcd 可能尚未连接，失败时在 OnUpdate 重试。
     bool EnsureDiscoveryStarted();
+    /// shard 0 启动 db 发现（route.del 定向 owner 用）；同样在 OnUpdate 重试直到 etcd 就绪。
+    bool EnsureDbDiscoveryStarted();
 
     Deps                                      deps_;
     std::shared_ptr<gb::gateway::GatewayShard> shard_;
@@ -76,5 +80,8 @@ private:
     bool                                      discovery_started_{false};
     bool                                      discovery_wait_logged_{false};
     int                                       discovery_retry_attempts_{0};
+    bool                                      db_discovery_started_{false};
+    bool                                      db_discovery_wait_logged_{false};
+    int                                       db_discovery_retry_attempts_{0};
 };
 } // export

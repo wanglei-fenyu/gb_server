@@ -42,6 +42,7 @@ std::shared_ptr<gb::IWorkerLogic> GameApp::CreateWorkerLogic(size_t shard_index,
     deps.load                  = &load_reporter_;
     deps.discovery             = &gate_directory_;
     deps.scenes                = &scene_directory_;
+    deps.db_directory          = &db_directory_;
     deps.resolver              = &slice_resolver_;
     deps.report_interval_sec   = Runtime().player_route.load_report_interval_sec;
     return std::make_shared<GameWorkerLogic>(std::move(deps));
@@ -61,6 +62,8 @@ int GameApp::OnServerInit()
     // 在线 scene 实例（含 kcp_addr）走 etcd 服务发现；片归属每次进场景经 db 查 Redis
     // <cluster>:slices（无本地快照、无 pub/sub），拿到权威归属后把 KCP 直连地址回给客户端。
     scene_directory_ = std::make_shared<gb::ServiceDirectory>(gb::ServicePrefix(cluster, "scene"));
+    // 在线 db 实例目录：route.set 按玩家所属 owner 定向发给单个 db 实例（shard 0 驱动 watch）。
+    db_directory_    = std::make_shared<gb::ServiceDirectory>(gb::ServicePrefix(cluster, "db"));
     slice_resolver_  = std::make_shared<gb::game::NatsSliceResolver>();
     auto gate_directory = std::make_shared<gb::game::EtcdGatewayDirectory>(group, gate_directory_);
     const size_t shard_count = WorkerShardCount();
@@ -76,7 +79,7 @@ int GameApp::OnServerInit()
         deps.players       = state->players;
         deps.selector      = state->selector;
         deps.loader        = std::make_shared<gb::game::NatsPlayerLoader>();
-        deps.reporter      = std::make_shared<gb::game::NatsRouteReporter>(game_subject);
+        deps.reporter      = std::make_shared<gb::game::NatsRouteReporter>(game_subject, db_directory_);
         deps.gates         = gate_directory;
         deps.group         = group;
         deps.game_instance = instance;
@@ -131,8 +134,9 @@ int GameApp::OnServerInit()
         },
         Runtime().player_route.capacity_per_game);
 
-    gb::log::Info(std::source_location::current(), "GameApp: group={} weight={} instance={} shards={} subject={} gate_dir={} capacity={}",
+    gb::log::Info(std::source_location::current(), "GameApp: group={} weight={} instance={} shards={} subject={} gate_dir={} db_dir={} capacity={}",
              group, weight, instance, shard_count, game_subject, gate_directory_->Prefix(),
+             db_directory_->Prefix(),
              Runtime().player_route.capacity_per_game);
     return 0;
 }
@@ -144,5 +148,7 @@ int GameApp::OnCleanup()
         gate_directory_->Stop();
     if (scene_directory_)
         scene_directory_->Stop();
+    if (db_directory_)
+        db_directory_->Stop();
     return ServerApp::OnCleanup();
 }

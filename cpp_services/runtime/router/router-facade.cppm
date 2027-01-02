@@ -86,9 +86,18 @@ namespace gb
 		void SubmitBindSingle(uint64_t entity_id, uint32_t worker_index,
 		                      std::function<void()> on_applied = {});
 		void SubmitUnbind(uint64_t entity_id, std::function<void()> on_applied = {});
+		/// 条件解绑：Freeze 时仅当实体当前（待发布表）绑定到 expected_worker_index 才解绑，
+		/// 否则跳过。on_applied 只在确实解绑后执行，on_skipped 只在跳过时执行。
+		/// 场景离开/离线/超时用它避免旧 Worker 解绑已归新 Worker 的实体。
+		void SubmitUnbindIf(uint64_t entity_id, uint32_t expected_worker_index,
+		                    std::function<void()> on_applied = {},
+		                    std::function<void()> on_skipped = {});
 
 		/// 冻结实体路由表（主线程每帧调用）：排干提交队列 → 应用 → 发布快照 → 回调。
 		void FreezeEntityRoutes();
+
+		/// 实体当前绑定的 Worker 下标；未绑定返回 LockFreeRouteTable::kInvalidWorker。
+		uint32_t LookupEntityWorker(uint64_t entity_id) const { return entity_route_table_.Lookup(entity_id); }
 
 		/// 获取实体路由表引用（供外部调试/监控）。
 		const LockFreeRouteTable& GetEntityRouteTable() const { return entity_route_table_; }
@@ -99,11 +108,14 @@ namespace gb
 		WorkerWeakPtr PickStatelessWorker(uint32_t message_type, uint64_t route_id) const;
 
 		struct EntityOp {
-			enum class Kind : uint8_t { BindSingle, Unbind };
+			enum class Kind : uint8_t { BindSingle, Unbind, UnbindIf };
 			Kind                 kind{Kind::BindSingle};
 			uint64_t             entity_id{0};
 			uint32_t             worker_index{0};
+			uint32_t             expected_worker_index{0};
 			std::function<void()> on_applied;
+			std::function<void()> on_skipped;
+			bool                 applied{true};
 		};
 
 		struct FrozenStrategy {

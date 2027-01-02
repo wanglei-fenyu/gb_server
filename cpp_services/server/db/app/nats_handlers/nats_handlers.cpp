@@ -306,19 +306,64 @@ void DbNatsHandlers::OnSessionVerify(const gb::Meta& meta, const std::vector<uin
     SessionVerifyReq req;
     if (!Parse(data, req))
         return;
+    if (!deps_.auth)
+    {
+        SessionVerifyResp resp;
+        resp.set_code(2);
+        resp.set_message("auth service unavailable");
+        Reply(reply_to, meta, resp);
+        return;
+    }
     deps_.auth->VerifySession(req.token(), req.player_id(),
         [this, reply_to, req_meta = meta](const VerifyResult& r) {
-            SessionVerifyResp resp;
-            int32_t code = 0;
-            if (r.code == AuthCode::InvalidSession)
-                code = 1;
-            else if (r.code != AuthCode::Ok)
-                code = 2;
-            resp.set_code(code);
-            resp.set_message(r.message);
-            resp.set_player_id(r.player_id);
-            resp.set_username(r.username);
-            Reply(reply_to, req_meta, resp);
+            // 所有路径都只回一次包；成功路径还要读权威路由，因此回包动作收在一个
+            // 捕获副本的 lambda 里，供同步失败分支和异步路由回调共用。
+            auto reply_with = [this, reply_to, req_meta](int32_t code, const std::string& message,
+                                                         uint64_t player_id,
+                                                         const std::string& username,
+                                                         uint64_t epoch) {
+                SessionVerifyResp resp;
+                resp.set_code(code);
+                resp.set_message(message);
+                resp.set_player_id(player_id);
+                resp.set_username(username);
+                resp.set_epoch(epoch);
+                Reply(reply_to, req_meta, resp);
+            };
+            if (r.code != AuthCode::Ok)
+            {
+                reply_with(r.code == AuthCode::InvalidSession ? 1 : 2, r.message,
+                           r.player_id, r.username, 0);
+                return;
+            }
+            if (!deps_.routes)
+            {
+                reply_with(2, "route store unavailable", r.player_id, r.username, 0);
+                return;
+            }
+            // token 有效不代表当前路由仍在（可能已被下线/回滚删除，或正在被新登录替换）：
+            // scene 必须拿到玩家当前权威路由的 epoch 才能判断会话新旧；缺失/无 epoch
+            // 一律拒绝，不能返回 code=0 但 epoch=0。
+            const VerifyResult verified = r;
+            deps_.routes->AsyncGet(verified.player_id,
+                [reply_with = std::move(reply_with), verified](int code, const PlayerRoute& route) {
+                    uint64_t epoch = 0;
+                    const int route_result =
+                        ResolveSessionEpoch(code, route, verified.player_id, epoch);
+                    if (route_result == 0)
+                    {
+                        reply_with(0, verified.message, verified.player_id, verified.username,
+                                   epoch);
+                        return;
+                    }
+                    if (route_result == 1)
+                    {
+                        reply_with(1, code == -3 ? "route not found" : "route epoch unavailable",
+                                   verified.player_id, verified.username, 0);
+                        return;
+                    }
+                    reply_with(2, "route lookup failed", verified.player_id, verified.username, 0);
+                });
         });
 }
 
@@ -480,12 +525,15 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
     // 但若调用方明确排除了某个刚失败的实例，旧记录不能再粘住。
     deps_.routes->AsyncGet(player_id,
         [this, reply_to, req_meta = meta, req, player_id](int code, const PlayerRoute& existing) {
+            // 新 epoch 必须大于 Redis 里现存路由的 epoch：owner 切换或进程刚重启时
+            // 本片 RouteTable 可能为空，不传这个下限会签发回退/重复的代次。
+            const uint64_t existing_epoch = code == 0 ? existing.epoch : 0;
             if (code == 0 && existing.epoch > 0 && !existing.subject.empty() &&
                 existing.game_instance != req.exclude_game_instance())
             {
                 // 落点粘性（尽量回到原 game），但**每次登录都分配新的会话代次**：
                 // 旧连接迟到的下线通知 / route_del 携带旧 epoch，不能误删顶号后的新会话。
-                const uint64_t new_epoch = deps_.table->NextEpoch(player_id);
+                const uint64_t new_epoch = deps_.table->NextEpoch(player_id, existing_epoch);
                 auto resp = MakeRouteReply(0, "sticky");
                 FillRouteReply(resp, existing);
                 resp.set_epoch(new_epoch);
@@ -517,7 +565,7 @@ void DbNatsHandlers::OnRoutePick(const gb::Meta& meta, const std::vector<uint8_t
             resp.set_group(chosen.group);
             resp.set_game_instance(chosen.instance);
             resp.set_subject(chosen.subject);
-            resp.set_epoch(deps_.table->NextEpoch(req.player_id()));
+            resp.set_epoch(deps_.table->NextEpoch(req.player_id(), existing_epoch));
             Reply(reply_to, req_meta, resp);
         });
 }

@@ -274,7 +274,8 @@ void AuthService::ActivateSession(const std::string& username, uint64_t player_i
     // 指向一个不存在的 session；旧 token 因指针被切换而立即失效。
     // epoch!=0 时先校验路由 JSON 的归属与 epoch，避免「先 AsyncGet 校验、后 EVAL 写入」
     // 之间发生并发顶号，把旧 token 写成当前会话。
-    // 边界：Redis Lua/cjson 用 double 比较数值，毫秒 epoch 与 Snowflake 玩家 ID 均 < 2^53。
+    // 边界：Redis Lua/cjson 用 double 比较数值；epoch=(毫秒<<8)|db 实例号，当前约 4.5e14，
+    // 约公元 3085 年前仍 < 2^53，能精确比较。
     static const std::string kScript =
         "if ARGV[4] ~= '0' then "
         "  local v = redis.call('GET', KEYS[3]) "

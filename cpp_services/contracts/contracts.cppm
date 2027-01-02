@@ -7,6 +7,7 @@ export import gb.base.config;
 export import gb.base.misc;
 
 export import :app_types;
+export import :db_owner;
 export import :message_catalog;
 export import :nats_subject;
 export import :runtime_config;

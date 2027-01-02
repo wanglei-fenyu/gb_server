@@ -5,6 +5,8 @@ module;
 #include <memory>
 #include <chrono>
 #include <cstdint>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 
 #include <string>
@@ -66,7 +68,6 @@ namespace
 
 using gb::http::ApiResponse;
 using gb::http::DataResponse;
-using gb::http::SendJson;
 
 /// 认证接口限流参数（固定 1 分钟窗口，按 IP / 用户名维度）。
 constexpr int     kLoginPerIpPerMin      = 30;
@@ -233,8 +234,11 @@ int DbServer::OnServerInit()
         return -1;
     }
 
-    // ---- 共享 IO 池固定 worker：HTTP/PG/Redis 同线程，res->send() 无 strand 保护 ----
+    // ---- HTTP 固定使用共享 IO 池的第二个 worker ----
+    // 注意：Redis/PG 连接池按轮询分散到共享 IO 池的多个 worker，其回调不一定落在
+    // 这个线程上；响应的 write/send 统一由 DbServer::SendJson 投递回本 io_context。
     gb::IoService& io_service = server_->GetIoServicePool()->GetIoService().second;
+    http_io_ = &io_service;
     http_server_.external_io_context = &io_service;
     http_server_.io_context_selector = [&io_service]() -> gb::IoService& {
         return io_service;
@@ -313,7 +317,7 @@ int DbServer::OnServerInit()
     const size_t shard_count = WorkerShardCount();
     shards_.Build(shard_count, [&](size_t /*shard*/, size_t /*count*/) {
         auto state   = std::make_shared<gb::db::DbShard>();
-        state->table = std::make_shared<gb::db::RouteTable>();
+        state->table = std::make_shared<gb::db::RouteTable>(gb::config::ConfigLoader::Instance()->InstanceId());
         gb::db::DbNatsHandlers::Deps deps;
         deps.auth    = auth_service_;
         deps.routes  = route_store_;
@@ -492,14 +496,43 @@ int DbServer::OnCleanup()
     // 所有 Worker 线程已退出后再取消发现 watch。
     if (service_directory_)
         service_directory_->Stop();
-    return ServerApp::OnCleanup();
+    const int rc = ServerApp::OnCleanup();
+    // ServerApp::OnCleanup 会触发 OnRelease：Redis 连接对象在此时销毁并可能同步回调
+    // 挂起的命令，进而在 HTTP io_context 已停后登记新的待发响应。此时 IO 线程已 join
+    // 且 http_server_ 仍存活，就地写回剩余响应。
+    FlushPendingJson();
+    return rc;
+}
+
+void DbServer::FlushPendingJson()
+{
+    std::unordered_map<uint64_t, std::shared_ptr<PendingJsonResponse>> pending;
+    {
+        std::lock_guard<std::mutex> lock(pending_json_mutex_);
+        pending.swap(pending_json_);
+    }
+    if (pending.empty())
+        return;
+    // 调用时机：Phase 4 OnCleanup / ~DbServer（HTTP IO 线程已 join、http_server_ 仍存活）。
+    // 没有并发 IO 线程，直接 write+send 是安全的；send() 置位 sent_，保证 Response
+    // 之后在 HTTP Server 销毁后才析构时不会走未发送自动发送路径。
+    gb::log::Warn(std::source_location::current(), "DbServer: flushing {} unsent HTTP JSON response(s) at shutdown",
+                  pending.size());
+    for (auto& kv : pending)
+    {
+        auto& p = kv.second;
+        if (!p || !p->res)
+            continue;
+        p->res->write(p->status, p->body, {{"Content-Type", "application/json"}});
+        p->res->send();
+    }
 }
 
 void DbServer::HandleRegister(const std::shared_ptr<HttpServer::Response>& res,
                               std::string username, std::string password)
 {
     auth_service_->Register(username, password,
-        [res](const gb::db::RegisterResult& r) {
+        [this, res](const gb::db::RegisterResult& r) {
             gb::http::StatusCode status = gb::http::StatusCode::success_ok;
             switch (r.code)
             {
@@ -530,7 +563,7 @@ void DbServer::HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
             // 兼容旧的直连 HTTP 登录：该入口不经过 login 选路/game 登录链，
             // 验密成功后立即激活会话（新客户端统一走 Go login 的 NATS 登录链）。
             auth_service_->ActivateSession(username, r.player_id, 0, r.token,
-                [res, r](const gb::db::ActivateResult& a) {
+                [this, res, r](const gb::db::ActivateResult& a) {
                     if (a.code != gb::db::AuthCode::Ok)
                     {
                         SendJson(res, gb::http::StatusCode::server_error_internal_server_error,
@@ -742,7 +775,7 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                                 return;
                             }
                             conn->AsyncDel(gb::config::ClusterScoped("session_user:" + username),
-                                [res](RedisError err, int64_t) {
+                                [this, res](RedisError err, int64_t) {
                                     if (err)
                                     {
                                         gb::log::Error(std::source_location::current(), "DbServer: logout delete active session failed: {}",
@@ -758,4 +791,11 @@ void DbServer::HandleLogout(const std::shared_ptr<HttpServer::Response>& res, st
                         });
                 });
         });
+}
+
+DbServer::~DbServer()
+{
+    // 兜底：OnCleanup 之后仍可能有延迟登记的响应（例如析构期释放的对象回调）；
+    // 在 http_server_ 成员析构前写回，此时 IO 线程已停止。
+    FlushPendingJson();
 }

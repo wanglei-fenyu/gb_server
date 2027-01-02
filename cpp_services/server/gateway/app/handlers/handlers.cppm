@@ -31,6 +31,7 @@ import gb.runtime.worker;
 import gb.server.gateway.core;
 import gb.base.proto_fwd;
 import :link;
+import :discovery;
 export {
 // ============================================================================
 // server/gateway/app/handlers/handlers.cppm — gate 消息适配层（薄）
@@ -64,6 +65,9 @@ public:
         size_t                            shard_index{0};
         /// 会话 -> 逻辑 Worker 索引（与本服务的 SessionTable 同步维护；IO 线程断线回调按它派发）。
         std::shared_ptr<SessionDirectory> directory;
+        /// 在线 db 目录：NotifyOffline 发布 route.del 时按 player_id 选 owner 定向到 db.req.<instance>；
+        /// 目录未就绪/为空时回退 db.req。只在 Worker 线程调用，内部读原子快照。
+        std::shared_ptr<DbDiscovery> db_discovery;
     };
 
     explicit GatewayHandlers(Deps deps) : deps_(std::move(deps)) {}
@@ -110,6 +114,8 @@ private:
     void QueryRouteAndBind(uint64_t player_id, const gb::SessionPtr& session,
                            std::string token, ClientMessage msg);
     /// 与 QueryRouteAndBind 同一套首包绑定流程（含 token 校验），绑定成功后回调交给具体消息的转发逻辑。
+    /// 等待 db 回包期间会话可能已关闭或已被更新 epoch 的登录顶替：回调入口先查会话状态，
+    /// 提交绑定前/后再次校验并比较 epoch，过期/已关闭的回调不绑定、不踢当前连接。
     void QueryRouteAndBindFor(uint64_t player_id, const gb::SessionPtr& session,
                               std::string token, uint64_t sequence,
                               std::function<void(const ClientSession&)> on_bound);

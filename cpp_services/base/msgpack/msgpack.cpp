@@ -68,79 +68,55 @@ std::vector<uint8_t> pack(sol::protected_function_result&& args)
 
 
 
-sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, const std::size_t size, std::error_code& ec)
+namespace
+{
+// 把 data 中每个完整的顶层值压入 Lua 栈，返回只覆盖本次压栈值的 variadic_args。
+// 解包失败时 Unpacker 已回滚失败值自身的部分压栈，这里按实际栈增量统计；
+// 调用方原有的栈内容（base 以下）不会被算作结果。
+sol::variadic_args unpack_stack(sol::state_view& state, const uint8_t* dataStart, const std::size_t size, std::error_code& ec)
 {
 	auto unpacker = Unpacker(dataStart, size);
-	int i = 0;
+	lua_State* L = state.lua_state();
+	const int base = lua_gettop(L);
 	while (!unpacker.empty())
 	{
-		lua_checkstack(state.lua_state(), 8);
+		if (!lua_checkstack(L, 8))
+		{
+			unpacker.ec = make_error_code(UnPackErrorType::eOutRange);
+			break;
+		}
 		unpacker(state);
-		i++;
 		if (unpacker.ec)
 			break;
 	}
 	ec = unpacker.ec;
-	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
-	lua_checkstack(state.lua_state(), i + 8);
-	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
-	return ret;
+	const int count = lua_gettop(L) - base;
+	// 返回值会把已压栈的 count 个结果再复制成返回值，需再确保 count 个槽位
+	lua_checkstack(L, count + 8);
+	return sol::variadic_args(L, base + 1, base + count);
+}
+} // namespace
+
+sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, const std::size_t size, std::error_code& ec)
+{
+	return unpack_stack(state, dataStart, size, ec);
 }
 
 sol::variadic_args unpack(sol::state_view& state, const uint8_t* dataStart, const std::size_t size)
 {
-	auto unpacker = Unpacker(dataStart, size);
-	int i = 0;
-	while (!unpacker.empty())
-	{
-		lua_checkstack(state.lua_state(), 8);
-		unpacker(state);
-		i++;
-		if (unpacker.ec)
-			break;
-	}
-	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
-	lua_checkstack(state.lua_state(), i + 8);
-	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
-	return ret;
+	std::error_code ec;
+	return unpack_stack(state, dataStart, size, ec);
 }
 
 sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& data, std::error_code& ec)
 {
-	auto unpacker = Unpacker(data.data(), data.size());
-	int i = 0;
-	while (!unpacker.empty())
-	{
-		lua_checkstack(state.lua_state(), 8);
-		unpacker(state);
-		i++;
-		if (unpacker.ec)
-			break;
-	}
-	ec = unpacker.ec;
-	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
-	lua_checkstack(state.lua_state(), i + 8);
-	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
-	return ret;
-
+	return unpack_stack(state, data.data(), data.size(), ec);
 }
 
 sol::variadic_args unpack(sol::state_view& state, const std::vector<uint8_t>& data)
 {
-	auto unpacker = Unpacker(data.data(), data.size());
-	int i = 0;
-	while (!unpacker.empty())
-	{
-		lua_checkstack(state.lua_state(), 8);
-		unpacker(state);
-		i++;
-		if (unpacker.ec)
-			break;
-	}
-	// 返回值会把已压栈的 i 个结果再复制成返回值，需再确保 i 个槽位
-	lua_checkstack(state.lua_state(), i + 8);
-	sol::variadic_args ret(state.lua_state(), lua_gettop(state.lua_state()) - i + 1, lua_gettop(state.lua_state()));
-	return ret;
+	std::error_code ec;
+	return unpack_stack(state, data.data(), data.size(), ec);
 }
 
 }

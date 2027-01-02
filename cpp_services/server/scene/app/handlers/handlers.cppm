@@ -24,13 +24,21 @@ export {
 //     兜底落到任意 Worker；处理器用 SliceWorkerTable 查「片 ID → Worker」全局映射表
 //     （首次由 SliceWorkerTable::Pick 确定性登记，之后一律查表），不是自己的就转到
 //     Owner Worker 执行。
+//   - 登录代次（epoch）由 db 的 SessionVerifyResp 下发：首包 token 校验通过后写入
+//     SceneAuthCache，enter 把它记到 ScenePlayer；离线通知只有 epoch 完全一致才退片，
+//     心跳/动作等后续消息在 switch-enter（epoch 未知）时用首包认证的 epoch 补全。
+//     每次校验尝试有独立 generation，关闭/重试后的迟到回调不能提交或分发消息。
+//   - 每次 enter/switch-enter 先在 SceneEnterTable 登记代次与目标 Owner Worker；
+//     目标 Worker 只在票据仍是最新代次时才写入分片并提交实体路由绑定，
+//     旧分片的残留副本由新 Owner 按代次清理，避免同一玩家同时挂在两个分片。
 //   - Owner Worker 把玩家加入本地片（搬家）后，向主线程提交
 //       SubmitBindSingle(player_id, owner_worker, on_applied)
 //     注册到实体路由表；绑定生效（快照发布）后再回 enter ack，避免 ack 先于绑定
 //     导致后续消息被丢。
 //   - 之后该玩家的所有消息都由 Router 的实体路由表直接打到片的 Owner Worker；
 //     片内动作只在本 Worker 内广播给同片玩家，无锁、无跨进程。
-//   - 离开场景 / 玩家离线时提交 SubmitUnbind，删除实体路由表项后回 ack / 结束。
+//   - 离开场景 / 玩家离线时提交 SubmitUnbindIf(player_id, 本 Worker)，仅当实体路由
+//     仍归本 Worker 时才删除，避免旧分片的离开/超时解绑新 Owner 的路由；随后回 ack / 结束。
 //     同时销毁该玩家的 KCP 直连会话：离开（含跨实例切图离开旧实例）在回包发出后
 //     异步关闭；玩家离线（gate 的离线通知）在退片时关闭。KCP 是 UDP，没有握手/关闭
 //     包语义，不主动关会话会一直占着连接数（gb_connections_current）和会话对象。
@@ -39,11 +47,14 @@ export {
 //   - gate 检测到玩家断线后通过 NATS 组广播（scene.<group>.broadcast.player.offline；
 //     scene 未分组时订阅通配 scene.*.broadcast.player.offline）发来 PlayerOfflineNotify：
 //     分片订阅按 player_id 投到某个 Worker，再按实体路由表转发到玩家绑定的场景 Owner
-//     Worker；只有实际托管该玩家的分片会移出玩家并解绑，不在任何场景的分片直接忽略。
+//     Worker；只有实际托管该玩家且通知 epoch 与 ScenePlayer 登录 epoch 完全一致的分片
+//     才会移出玩家并解绑，不在场景或 epoch 不匹配的直接忽略。
 //   - 跨实例切图走 NATS 定向通道 scene.switch.<实例号>（不带队列组）：
 //     发布方点名哪台 scene 实例就只有哪台收到，帧格式复用 SceneClientMessage，
 //     op=enter 迁入指定片 / op=leave 移出当前片并解绑，回包统一 SceneReply。
 //     一次跨实例切图 = 给旧实例发 leave + 给新实例发 enter 两条定向消息。
+//     定向 enter 没有客户端 token，epoch 记 0（未知）并沿用本进程已记录的 epoch；
+//     客户端首包认证后（enter/ping/action）再补上权威 epoch，之前离线通知不按 epoch 驱逐。
 //   - 玩家场景位置：进入/切图成功后经 db（db.req scene.presence.bind）覆盖写
 //     <cluster>:player_scene:<player_id>；离开/离线发 scene.presence.unbind（按 scene_instance +
 //     slice_id 条件删，旧场景延迟到达的清理不会误删新位置）。
@@ -88,13 +99,13 @@ private:
                          const SceneClientMessage& msg);
     /// token 认证通过后按 op 分发（enter/leave/action）。
     void DispatchClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
-                               const SceneClientMessage& msg);
+                               const SceneClientMessage& msg, uint64_t epoch);
     void OnEnter(const gb::Meta& meta, const gb::SessionPtr& session,
-                 const SceneClientMessage& msg);
+                 const SceneClientMessage& msg, uint64_t epoch);
     void OnLeave(const gb::Meta& meta, const gb::SessionPtr& session,
-                 const SceneClientMessage& msg);
+                 const SceneClientMessage& msg, uint64_t epoch);
     void OnAction(const gb::Meta& meta, const gb::SessionPtr& session,
-                  const SceneClientMessage& msg);
+                  const SceneClientMessage& msg, uint64_t epoch);
     void OnPlayerOffline(const gb::Meta& meta, const std::vector<uint8_t>& data);
     void OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_t>& data,
                        const std::string& reply_to);

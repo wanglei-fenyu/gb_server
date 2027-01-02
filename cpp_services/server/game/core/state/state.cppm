@@ -49,6 +49,9 @@ public:
     /// 加入/覆盖玩家；拒绝旧 epoch，避免顶号后旧消息复活玩家。
     bool        Add(const GamePlayer& p, std::string& err);
     bool        Remove(uint64_t player_id);
+    /// 仅当当前记录的 epoch 与参数完全相等时移除并返回 true；记录不存在或 epoch 已变返回 false。
+    /// 用于登录失败回滚：旧 epoch 的失败不得误删已被新 epoch 顶号覆盖的玩家。
+    bool        RemoveIfEpoch(uint64_t player_id, uint64_t epoch);
     const GamePlayer* Find(uint64_t player_id) const;
     /// 消息是否来自本实例已加载的玩家（TCP 专线入口守卫）。
     bool        IsBound(uint64_t player_id) const { return Find(player_id) != nullptr; }

@@ -11,6 +11,7 @@ module;
 #include <asio/error.hpp>
 #include <map>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 module gb.server.gateway.core;
 import gb.contracts;
@@ -33,6 +34,60 @@ bool SessionTable::Bind(const ClientSession& s, std::string& err)
     }
     sessions_[s.player_id] = s;
     return true;
+}
+
+RouteBindOutcome SessionTable::BindRoute(const ClientSession& s, std::string& err)
+{
+    RouteBindOutcome out;
+    if (s.player_id == 0 || !s.session)
+    {
+        err = "session_table: 会话字段非法";
+        return out;
+    }
+    if (s.session->is_closed())
+    {
+        out.status = RouteBindStatus::SessionClosed;
+        return out;
+    }
+    const auto existing = sessions_.find(s.player_id);
+    if (existing != sessions_.end() && s.epoch < existing->second.epoch)
+    {
+        out.status = RouteBindStatus::StaleEpoch;
+        return out;
+    }
+    std::optional<ClientSession> previous;
+    if (existing != sessions_.end())
+        previous = existing->second;
+    sessions_[s.player_id] = s;
+    if (s.session->is_closed())
+    {
+        // 写入后才发现连接已关闭：回滚本次绑定并尽量恢复原绑定，避免留下死会话。
+        ClientSession restored;
+        RollbackRouteBind(s.player_id, s.session.get(), previous ? &*previous : nullptr, restored);
+        out.status = RouteBindStatus::SessionClosed;
+        return out;
+    }
+    out.status = RouteBindStatus::Bound;
+    if (previous && previous->session && previous->session != s.session)
+        out.replaced = std::move(*previous);
+    return out;
+}
+
+bool SessionTable::RollbackRouteBind(uint64_t player_id, const gb::Session* expected_session,
+                                     const ClientSession* previous, ClientSession& out)
+{
+    const auto it = sessions_.find(player_id);
+    if (it == sessions_.end() || !expected_session || it->second.session.get() != expected_session)
+        return false;
+    if (previous && previous->player_id == player_id && previous->session &&
+        !previous->session->is_closed())
+    {
+        it->second = *previous;
+        out = *previous;
+        return true;
+    }
+    sessions_.erase(it);
+    return false;
 }
 
 bool SessionTable::Unbind(uint64_t player_id)
@@ -241,6 +296,37 @@ void SessionDirectory::UnbindBySession(const gb::Session* session)
         by_player_.erase(pit);
 }
 
+RouteBindOutcome CommitRouteBind(const ClientSession& cs,
+                                 SessionTable& sessions,
+                                 SessionDirectory* directory,
+                                 size_t worker_index,
+                                 std::string& err)
+{
+    RouteBindOutcome out = sessions.BindRoute(cs, err);
+    if (out.status != RouteBindStatus::Bound)
+        return out;
+    if (directory)
+        directory->Bind(cs.player_id, cs.session.get(), worker_index);
+    // BindRoute 已检查过一次；目录登记期间连接仍可能关闭（IO 线程异步关闭），再查一次并回滚，
+    // 避免把已关闭会话留在会话表/目录中直到心跳超时。回滚只撤销本次会话并恢复仍存活的旧绑定。
+    if (cs.session && cs.session->is_closed())
+    {
+        ClientSession restored;
+        const bool restored_old = sessions.RollbackRouteBind(
+            cs.player_id, cs.session.get(), out.replaced ? &*out.replaced : nullptr, restored);
+        if (directory)
+        {
+            if (restored_old)
+                directory->Bind(cs.player_id, restored.session.get(), worker_index);
+            else
+                directory->UnbindBySession(cs.session.get());
+        }
+        out.status = RouteBindStatus::SessionClosed;
+        out.replaced.reset();
+    }
+    return out;
+}
+
 bool SessionDirectory::TakeBySession(const gb::Session* session, uint64_t& player_id,
                                      size_t& worker_index)
 {
@@ -294,6 +380,25 @@ bool PendingReplyTable::Take(uint64_t player_id, uint64_t sequence, PendingReply
     out = it->second;
     pending_.erase(it);
     return true;
+}
+
+PendingTakeResult PendingReplyTable::TakeFromGame(uint64_t player_id, uint64_t sequence,
+                                                  int from_game_instance, PendingReply& out)
+{
+    PendingTakeResult result;
+    const auto it = pending_.find(Key{player_id, sequence});
+    if (it == pending_.end())
+        return result;
+    if (it->second.game_instance != from_game_instance)
+    {
+        result.status = PendingTakeStatus::GameMismatch;
+        result.expected_game_instance = it->second.game_instance;
+        return result;
+    }
+    out = it->second;
+    pending_.erase(it);
+    result.status = PendingTakeStatus::Taken;
+    return result;
 }
 
 std::size_t PendingReplyTable::PurgeBySession(const gb::SessionPtr& client)

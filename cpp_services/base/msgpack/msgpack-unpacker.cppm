@@ -6,6 +6,7 @@ module;
 #include <sol/sol.hpp>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -175,6 +176,8 @@ private:
             {
                 ValueType val{};
                 unpack_type(val);
+                if (ec)
+                    return;
                 array.emplace_back(val);
             }
         }
@@ -275,7 +278,11 @@ private:
                 KeyType key{};
                 MappedType val{};
                 unpack_type(key);
+                if (ec)
+                    return;
                 unpack_type(val);
+                if (ec)
+                    return;
                 map.insert_or_assign(key, val);
             }
         }
@@ -337,7 +344,11 @@ private:
             ec = make_error_code(UnPackErrorType::eOutRange);
             return;
         }
+        // 成功时恰好压入一个值；失败时不留下任何值，调用方按 ec 决定是否继续。
+        const int stack_top = lua_gettop(state.lua_state());
         uint8_t byte = safe_data();
+        if (ec)
+            return;
         switch (byte)
         {
         case (uint8_t)format_t::nil:
@@ -364,6 +375,8 @@ private:
         {
             std::vector<uint8_t> value;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushlstring(state.lua_state(), (char *)(value.data()), value.size());
             break;
         }
@@ -371,6 +384,8 @@ private:
         {
             float value = 0.f;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushnumber(state.lua_state(), value);
             break;
         }
@@ -378,6 +393,8 @@ private:
         {
             double value = 0.f;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushnumber(state.lua_state(), value);
             break;
         }
@@ -388,6 +405,8 @@ private:
         {
             uint64_t value = 0;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushinteger(state.lua_state(), value);
             break;
         }
@@ -398,6 +417,8 @@ private:
         {
             int64_t value = 0;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushinteger(state.lua_state(), value);
             break;
         }
@@ -407,6 +428,8 @@ private:
         {
             std::string value;
             unpack_type(value);
+            if (ec)
+                break;
             lua_pushlstring(state.lua_state(), value.c_str(), value.size());
             break;
         }
@@ -462,26 +485,49 @@ private:
             }
             else
             {
-                // 未知类型
+                // 未知/保留类型（0xc1、ext 等）
                 ec = make_error_code(UnPackErrorType::eOutRange);
             }
             break;
         }
         }
+        if (ec)
+            lua_settop(state.lua_state(), stack_top);
+    }
+
+    // Lua 表键不能是 nil 或 NaN，lua_rawset 遇到这类 key 会抛 Lua 错误（长跳转）。
+    // 在 rawset 前拦截，按解包失败处理，避免错误越过 Unpacker 的清理路径。
+    static bool valid_lua_table_key(lua_State *L, int index)
+    {
+        if (lua_isnil(L, index))
+            return false;
+        if (lua_type(L, index) == LUA_TNUMBER)
+        {
+            if (lua_isinteger(L, index))
+                return true;
+            return !std::isnan(lua_tonumber(L, index));
+        }
+        return true;
     }
 
     template <typename T>
     void unpack_table(T &state)
     {
-        if (!lua_checkstack(state.lua_state(), 4))
+        lua_State *L = state.lua_state();
+        if (!lua_checkstack(L, 4))
         {
             ec = make_error_code(UnPackErrorType::eOutRange);
             return;
         }
+        // 成功时恰好压入一个 table；失败时回滚到进入前的栈深度并置 ec，
+        // 调用方据此判断是否继续，避免在栈操作数不足时调用 lua_rawset/lua_rawseti。
+        const int stack_top = lua_gettop(L);
         uint8_t byte = safe_data();
+        if (ec)
+            return;
         if (byte == (uint8_t)format_t::array32)
         {
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             safe_incremen();
             std::size_t array_size = 0;
             for (auto i = sizeof(uint32_t); i > 0; --i)
@@ -492,19 +538,23 @@ private:
             if (ec || array_size > static_cast<std::size_t>(dataEnd_ - dataPointer_))
             {
                 ec = make_error_code(UnPackErrorType::eOutRange);
+                lua_settop(L, stack_top);
                 return;
             }
             for (std::size_t i = 0; i < array_size; ++i)
             {
                 unpack_stack_proxy(state);
                 if (ec)
+                {
+                    lua_settop(L, stack_top);
                     return;
-                lua_rawseti(state.lua_state(), -2, i + 1);
+                }
+                lua_rawseti(L, -2, i + 1);
             }
         }
         else if (byte == (uint8_t)format_t::array16)
         {
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             safe_incremen();
             std::size_t array_size = 0;
             for (auto i = sizeof(uint16_t); i > 0; --i)
@@ -515,19 +565,23 @@ private:
             if (ec || array_size > static_cast<std::size_t>(dataEnd_ - dataPointer_))
             {
                 ec = make_error_code(UnPackErrorType::eOutRange);
+                lua_settop(L, stack_top);
                 return;
             }
             for (std::size_t i = 0; i < array_size; ++i)
             {
                 unpack_stack_proxy(state);
                 if (ec)
+                {
+                    lua_settop(L, stack_top);
                     return;
-                lua_rawseti(state.lua_state(), -2, i + 1);
+                }
+                lua_rawseti(L, -2, i + 1);
             }
         }
         else if (byte == (uint8_t)format_t::map32 || byte == (uint8_t)format_t::table)
         {
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             safe_incremen();
             std::size_t map_size = 0;
             for (auto i = sizeof(uint32_t); i > 0; --i)
@@ -539,25 +593,35 @@ private:
             if (ec || map_size > static_cast<std::size_t>(dataEnd_ - dataPointer_) / 2)
             {
                 ec = make_error_code(UnPackErrorType::eOutRange);
+                lua_settop(L, stack_top);
                 return;
             }
             for (std::size_t i = 0; i < map_size; ++i)
             {
                 unpack_stack_proxy(state);
                 if (ec)
+                {
+                    lua_settop(L, stack_top);
                     return;
+                }
                 unpack_stack_proxy(state);
                 if (ec)
                 {
-                    lua_pop(state.lua_state(), 1);
+                    lua_settop(L, stack_top);
                     return;
                 }
-                lua_rawset(state.lua_state(), -3);
+                if (!valid_lua_table_key(L, -2))
+                {
+                    ec = make_error_code(UnPackErrorType::eOutRange);
+                    lua_settop(L, stack_top);
+                    return;
+                }
+                lua_rawset(L, -3);
             }
         }
         else if (byte == (uint8_t)format_t::map16)
         {
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             safe_incremen();
             std::size_t map_size = 0;
             for (auto i = sizeof(uint16_t); i > 0; --i)
@@ -568,50 +632,81 @@ private:
             if (ec || map_size > static_cast<std::size_t>(dataEnd_ - dataPointer_) / 2)
             {
                 ec = make_error_code(UnPackErrorType::eOutRange);
+                lua_settop(L, stack_top);
                 return;
             }
             for (std::size_t i = 0; i < map_size; ++i)
             {
                 unpack_stack_proxy(state);
                 if (ec)
+                {
+                    lua_settop(L, stack_top);
                     return;
+                }
                 unpack_stack_proxy(state);
                 if (ec)
                 {
-                    lua_pop(state.lua_state(), 1);
+                    lua_settop(L, stack_top);
                     return;
                 }
-                lua_rawset(state.lua_state(), -3);
+                if (!valid_lua_table_key(L, -2))
+                {
+                    ec = make_error_code(UnPackErrorType::eOutRange);
+                    lua_settop(L, stack_top);
+                    return;
+                }
+                lua_rawset(L, -3);
             }
         }
         else if (byte >= 0x90 && byte <= 0x9f)
         {
             // fixarray
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             std::size_t array_size = byte & 0x0f;
             safe_incremen();
             for (std::size_t i = 0; i < array_size; ++i)
             {
                 unpack_stack_proxy(state);
-                lua_rawseti(state.lua_state(), -2, i + 1);
+                if (ec)
+                {
+                    lua_settop(L, stack_top);
+                    return;
+                }
+                lua_rawseti(L, -2, i + 1);
             }
         }
         else if (byte >= 0x80 && byte <= 0x8f)
         {
             // fixmap
-            lua_newtable(state.lua_state());
+            lua_newtable(L);
             std::size_t map_size = byte & 0x0f;
             safe_incremen();
             for (std::size_t i = 0; i < map_size; ++i)
             {
                 unpack_stack_proxy(state);
+                if (ec)
+                {
+                    lua_settop(L, stack_top);
+                    return;
+                }
                 unpack_stack_proxy(state);
-                lua_rawset(state.lua_state(), -3);
+                if (ec)
+                {
+                    lua_settop(L, stack_top);
+                    return;
+                }
+                if (!valid_lua_table_key(L, -2))
+                {
+                    ec = make_error_code(UnPackErrorType::eOutRange);
+                    lua_settop(L, stack_top);
+                    return;
+                }
+                lua_rawset(L, -3);
             }
         }
         else
         {
-            // 未知类型
+            // 未知/保留类型
             ec = make_error_code(UnPackErrorType::eOutRange);
         }
     }
@@ -944,6 +1039,9 @@ std::tuple<Args...> unpack(const std::vector<uint8_t> &data, std::error_code &ec
     return unpack<Args...>(data.data(), data.size(), ec);
 }
 
+// Lua 解包：把每个完整的顶层值压入 state 的 Lua 栈，返回只覆盖这些新值的 variadic_args。
+// 失败时 ec 置为 eOutRange 且失败值不留下部分结果；此前已完整解出的值仍在返回值中。
+// 调用方用完需自行把栈恢复到调用前深度；2 参数重载不暴露 ec。
 sol::variadic_args unpack(sol::state_view &state, const uint8_t *dataStart, const std::size_t size, std::error_code &ec);
 sol::variadic_args unpack(sol::state_view &state, const uint8_t *dataStart, const std::size_t size);
 sol::variadic_args unpack(sol::state_view &state, const std::vector<uint8_t> &data, std::error_code &ec);

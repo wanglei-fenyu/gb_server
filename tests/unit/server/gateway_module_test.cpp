@@ -735,3 +735,265 @@ TEST_CASE("gateway CopyRelayPayload 拒绝长度不符、超限与空缓冲区",
     REQUIRE_FALSE(CopyRelayPayload(nullptr, 0, out));
     REQUIRE(out.empty());
 }
+
+// ---------------------------------------------------------------------------
+// 首包路由绑定：过时回调 / 关闭竞态 / 新 epoch 顶号
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway SessionTable BindRoute 过期 epoch 不覆盖、关闭会话不绑定", "[unit][gateway]")
+{
+    SessionTable t;
+    std::string err;
+    auto s_old = FakeSession();
+    auto s_new = FakeSession();
+
+    ClientSession first = MakeSession(1001, 1, 1, 1000);
+    first.epoch = 5;
+    first.session = s_old;
+    RouteBindOutcome out = t.BindRoute(first, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    CHECK_FALSE(out.replaced.has_value());
+    REQUIRE(t.Find(1001) != nullptr);
+    CHECK(t.Find(1001)->session == s_old);
+
+    // 同一连接重绑：不返回 replaced（调用方不应把它当旧连接踢掉）
+    ClientSession same = MakeSession(1001, 1, 1, 1500);
+    same.epoch = 5;
+    same.session = s_old;
+    out = t.BindRoute(same, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(t.Find(1001)->session == s_old);
+
+    // 旧 epoch 的迟到回调：忽略，不覆盖当前绑定、不踢当前连接
+    ClientSession stale = MakeSession(1001, 1, 2, 2000);
+    stale.epoch = 4;
+    stale.session = s_new;
+    out = t.BindRoute(stale, err);
+    CHECK(out.status == RouteBindStatus::StaleEpoch);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(t.Find(1001)->session == s_old);
+    CHECK(t.Find(1001)->epoch == 5);
+    CHECK(t.Size() == 1);
+
+    // 新 epoch（重登顶号）：新连接胜出，返回旧绑定供调用方清等待项并踢线
+    ClientSession newer = MakeSession(1001, 1, 2, 2500);
+    newer.epoch = 9;
+    newer.session = s_new;
+    out = t.BindRoute(newer, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    REQUIRE(out.replaced.has_value());
+    CHECK(out.replaced->session == s_old);
+    CHECK(out.replaced->epoch == 5);
+    CHECK(t.Find(1001)->session == s_new);
+    CHECK(t.Find(1001)->epoch == 9);
+    CHECK(t.Size() == 1);
+
+    // 校验/绑定期间连接已关闭：不产生新绑定、不覆盖当前绑定、不返回踢线对象
+    auto s_closed = FakeSession();
+    s_closed->ShutDown();
+    ClientSession closed = MakeSession(1001, 1, 3, 3000);
+    closed.epoch = 12;
+    closed.session = s_closed;
+    out = t.BindRoute(closed, err);
+    CHECK(out.status == RouteBindStatus::SessionClosed);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(t.Find(1001)->session == s_new);
+    CHECK(t.Find(1001)->epoch == 9);
+    CHECK(t.Size() == 1);
+
+    // 非法入参仍按 Invalid 拒绝
+    ClientSession bad = MakeSession(0);
+    CHECK(t.BindRoute(bad, err).status == RouteBindStatus::Invalid);
+}
+
+TEST_CASE("gateway SessionTable RollbackRouteBind 只撤当前会话并恢复存活旧绑定", "[unit][gateway]")
+{
+    SessionTable t;
+    std::string err;
+    auto s_old = FakeSession();
+    auto s_new = FakeSession();
+
+    ClientSession old_cs = MakeSession(1002, 1, 1, 1000);
+    old_cs.epoch = 3;
+    old_cs.session = s_old;
+    REQUIRE(t.BindRoute(old_cs, err).status == RouteBindStatus::Bound);
+
+    // 新连接顶号成功，随后在提交完成前关闭（模拟 Bind 后才发现关闭）
+    ClientSession new_cs = MakeSession(1002, 1, 2, 2000);
+    new_cs.epoch = 4;
+    new_cs.session = s_new;
+    RouteBindOutcome out = t.BindRoute(new_cs, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    REQUIRE(out.replaced.has_value());
+    s_new->ShutDown();
+
+    ClientSession restored;
+    REQUIRE(t.RollbackRouteBind(1002, s_new.get(), &*out.replaced, restored));
+    CHECK(restored.session == s_old);
+    CHECK(restored.epoch == 3);
+    CHECK(t.Find(1002)->session == s_old);
+    CHECK(t.Find(1002)->epoch == 3);
+
+    // 当前绑定已不是 expected_session 时不得误回滚（例如更新的连接已接管）
+    CHECK_FALSE(t.RollbackRouteBind(1002, s_new.get(), &*out.replaced, restored));
+    CHECK(t.Find(1002)->session == s_old);
+
+    // 旧绑定也已关闭时不恢复死绑定，直接移除
+    auto s_old2 = FakeSession();
+    auto s_new2 = FakeSession();
+    ClientSession old2 = MakeSession(1003, 1, 1, 1000);
+    old2.epoch = 1;
+    old2.session = s_old2;
+    REQUIRE(t.BindRoute(old2, err).status == RouteBindStatus::Bound);
+    ClientSession new2 = MakeSession(1003, 1, 2, 2000);
+    new2.epoch = 2;
+    new2.session = s_new2;
+    out = t.BindRoute(new2, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    REQUIRE(out.replaced.has_value());
+    s_old2->ShutDown();
+    s_new2->ShutDown();
+    CHECK_FALSE(t.RollbackRouteBind(1003, s_new2.get(), &*out.replaced, restored));
+    CHECK(t.Find(1003) == nullptr);
+}
+
+TEST_CASE("gateway CommitRouteBind 同步会话表与目录并拒绝过期/关闭提交", "[unit][gateway]")
+{
+    SessionTable sessions;
+    SessionDirectory directory;
+    std::string err;
+    auto s1 = FakeSession();
+    auto s2 = FakeSession();
+
+    ClientSession first = MakeSession(2001, 1, 1, 1000);
+    first.epoch = 5;
+    first.session = s1;
+    RouteBindOutcome out = CommitRouteBind(first, sessions, &directory, 2, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(directory.Size() == 1);
+    REQUIRE(sessions.Find(2001) != nullptr);
+    CHECK(sessions.Find(2001)->session == s1);
+
+    // 过时回调：不改会话表，也不改目录映射
+    ClientSession stale = MakeSession(2001, 1, 1, 2000);
+    stale.epoch = 4;
+    stale.session = s2;
+    out = CommitRouteBind(stale, sessions, &directory, 2, err);
+    CHECK(out.status == RouteBindStatus::StaleEpoch);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(sessions.Find(2001)->session == s1);
+    CHECK(directory.Size() == 1);
+
+    // 新 epoch 顶号：会话表与目录都切到新连接，并返回旧连接供清理/踢线
+    ClientSession newer = MakeSession(2001, 1, 2, 3000);
+    newer.epoch = 9;
+    newer.session = s2;
+    out = CommitRouteBind(newer, sessions, &directory, 2, err);
+    REQUIRE(out.status == RouteBindStatus::Bound);
+    REQUIRE(out.replaced.has_value());
+    CHECK(out.replaced->session == s1);
+    CHECK(sessions.Find(2001)->session == s2);
+    CHECK(sessions.Find(2001)->epoch == 9);
+
+    // 已关闭连接：不提交、不覆盖当前绑定与目录
+    auto s3 = FakeSession();
+    s3->ShutDown();
+    ClientSession closed = MakeSession(2001, 1, 1, 4000);
+    closed.epoch = 10;
+    closed.session = s3;
+    out = CommitRouteBind(closed, sessions, &directory, 2, err);
+    CHECK(out.status == RouteBindStatus::SessionClosed);
+    CHECK_FALSE(out.replaced.has_value());
+    CHECK(sessions.Find(2001)->session == s2);
+    CHECK(directory.Size() == 1);
+
+    // 目录映射当前仍是存活的 s2
+    uint64_t pid = 0;
+    size_t wi = 0;
+    CHECK_FALSE(directory.TakeBySession(s1.get(), pid, wi));
+    CHECK_FALSE(directory.TakeBySession(s3.get(), pid, wi));
+    REQUIRE(directory.TakeBySession(s2.get(), pid, wi));
+    CHECK(pid == 2001);
+    CHECK(wi == 2);
+}
+
+// ---------------------------------------------------------------------------
+// 回包来源校验：来源 game 不匹配时不消费等待项
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway PendingReplyTable TakeFromGame 来源不匹配保留等待项", "[unit][gateway]")
+{
+    PendingReplyTable t;
+    auto client = FakeSession();
+    auto other = FakeSession();
+    PendingReply out;
+
+    REQUIRE(t.Add(1001, 7, client, 7, 2, 1000));
+    // 来自错误 game 实例：不消费，返回期望实例，等待项仍保留
+    for (int wrong : {1, 3})
+    {
+        const PendingTakeResult res = t.TakeFromGame(1001, 7, wrong, out);
+        CHECK(res.status == PendingTakeStatus::GameMismatch);
+        CHECK(res.expected_game_instance == 2);
+        CHECK(t.Size() == 1);
+    }
+    // 正确来源仍能取到原等待项
+    const PendingTakeResult ok = t.TakeFromGame(1001, 7, 2, out);
+    CHECK(ok.status == PendingTakeStatus::Taken);
+    CHECK(ok.expected_game_instance == 0);
+    CHECK(out.player_id == 1001);
+    CHECK(out.client == client);
+    CHECK(out.game_instance == 2);
+    CHECK(t.Size() == 0);
+
+    // 已消费后再来：NotFound
+    const PendingTakeResult missing = t.TakeFromGame(1001, 7, 2, out);
+    CHECK(missing.status == PendingTakeStatus::NotFound);
+    CHECK(missing.expected_game_instance == 0);
+
+    // 不同玩家同 sequence 互不干扰
+    REQUIRE(t.Add(1002, 7, other, 7, 3, 1000));
+    CHECK(t.TakeFromGame(1001, 7, 2, out).status == PendingTakeStatus::NotFound);
+    CHECK(t.Size() == 1);
+    CHECK(t.TakeFromGame(1002, 7, 3, out).status == PendingTakeStatus::Taken);
+}
+
+// ---------------------------------------------------------------------------
+// route.del 定向 db owner 与空目录回退
+// ---------------------------------------------------------------------------
+TEST_CASE("gateway SelectDbRouteDelTarget 按 owner 定向并空目录回退 db.req", "[unit][gateway]")
+{
+    const std::vector<int> dbs{1, 2, 3};
+    for (uint64_t pid : {uint64_t{1}, uint64_t{42}, uint64_t{0x123456789ULL}})
+    {
+        const int owner = gb::contracts::SelectDbOwner(pid, dbs);
+        REQUIRE(owner > 0);
+        const DbRouteDelTarget target = SelectDbRouteDelTarget(pid, dbs);
+        CHECK(target.owner_instance == owner);
+        CHECK(target.subject == gb::nats::Instance("db", "req", owner));
+        CHECK(target.subject == ("db.req." + std::to_string(owner)));
+    }
+    // 目标随 player_id 分散到多个 db 实例（不是固定 instance 1）
+    std::set<int> owners;
+    for (uint64_t pid = 1; pid <= 200; ++pid)
+        owners.insert(SelectDbRouteDelTarget(pid, dbs).owner_instance);
+    CHECK(owners.size() > 1);
+
+    // 非法实例号被过滤，仍能选出合法 owner
+    const DbRouteDelTarget cleaned = SelectDbRouteDelTarget(42, {0, -1, 2});
+    CHECK(cleaned.owner_instance == 2);
+    CHECK(cleaned.subject == "db.req.2");
+
+    // 空目录 / 全非法 / 目录未就绪：回退任意层 db.req
+    for (const std::vector<int>& empty : {std::vector<int>{}, std::vector<int>{0, -5}})
+    {
+        const DbRouteDelTarget target = SelectDbRouteDelTarget(42, empty);
+        CHECK(target.owner_instance == 0);
+        CHECK(target.subject == gb::nats::Any("db", "req"));
+        CHECK(target.subject == "db.req");
+    }
+    // owner 超出定向 subject 合法实例号：同样回退，不生成非法 subject
+    const DbRouteDelTarget overflow = SelectDbRouteDelTarget(42, {101});
+    CHECK(overflow.owner_instance == 0);
+    CHECK(overflow.subject == "db.req");
+}

@@ -237,6 +237,9 @@ void DefaultServerAssembly::OnStopEndpoints(ServerApp& /*app*/)
 {
     // 阶段 1：先取消中间件在共享 IO 池上的异步连接/定时器等常驻工作，
     // 否则这些在途操作会阻止 IO 线程排干（直到超时强制停止，可能留下持锁线程）
+    // RedisRuntime::Close() 只静默（断开连接、取消重连）并保留池/连接对象，
+    // 等 Worker 与 NATS 排空后在 OnRelease 里 Release()；业务组件持有的原始
+    // RedisConnectionPool*/RedisConnection* 在阶段 1~3 期间仍然有效。
     gb::RedisRuntime::Instance().Close();
     ::CloseRedisPool();
     ::ClosePgConnection();
@@ -248,6 +251,8 @@ void DefaultServerAssembly::OnRelease(ServerApp& /*app*/)
     registry_.Stop();
     // 释放 NATS 订阅/处理器引用（此时各 Worker 已退出、Lua 状态仍存活）
     gb::NatsManager::Instance()->Disconnect();
+    // 阶段 4：Worker/NATS 已排空、IO 线程已停止，释放阶段 1 保留的 Redis 池与连接对象。
+    gb::RedisRuntime::Instance().Release();
 }
 
 } // namespace gb::assembly

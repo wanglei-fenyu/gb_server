@@ -48,6 +48,10 @@ int GameWorkerLogic::OnStartup()
         std::string err;
         if (deps_.scenes && *deps_.scenes && !(*deps_.scenes)->Start(err))
             gb::log::Warn(std::source_location::current(), "GameWorkerLogic: scene discovery not started: {}", err);
+        // 在线 db 实例目录：route.set 据此把请求定向给玩家所属 db owner。
+        err.clear();
+        if (deps_.db_directory && *deps_.db_directory && !(*deps_.db_directory)->Start(err))
+            gb::log::Warn(std::source_location::current(), "GameWorkerLogic: db discovery not started: {}", err);
     }
     gb::log::Info(std::source_location::current(), "GameWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);

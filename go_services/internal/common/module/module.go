@@ -30,5 +30,11 @@ type Module interface {
 	Init(deps Deps) error
 }
 
+// Shutdowner 是可选的生命周期钩子：模块持有后台 goroutine / watch 等资源时实现它。
+// lifecycle 在 HTTP 停服后、NATS 排空与 etcd 关闭之前调用；实现必须幂等且尽快返回。
+type Shutdowner interface {
+	Shutdown()
+}
+
 // Factory 创建模块实例，由各 cmd/<service>/main.go 传入 lifecycle.Run。
 type Factory func() Module

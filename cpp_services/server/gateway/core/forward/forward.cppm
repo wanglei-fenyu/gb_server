@@ -6,6 +6,7 @@ module;
 #include <map>
 #include <string>
 #include <memory>
+#include <vector>
 
 export module gb.server.gateway.core : forward;
 import gb.contracts;
@@ -76,6 +77,20 @@ private:
     std::shared_ptr<gb::net::MessageCatalog> catalog_;
     std::map<std::string, int>               app_type_by_name_;
 };
+
+/// route.del 的 db 发布目标：网关只对玩家离线路由删除做定向，按 player_id 选 owner。
+struct DbRouteDelTarget
+{
+    /// 逻辑 NATS subject（不含 cluster 前缀，NatsManager::Publish 统一加 <cluster>.）：
+    /// 有在线 db 时为 db.req.<owner>，否则回退任意层 db.req。
+    std::string subject;
+    /// 选中的 owner 实例号；0 表示没有可用 db 目录，已回退 db.req。
+    int owner_instance{0};
+};
+
+/// 选择 route.del 的发布目标：db_instance_ids 为在线 db 实例号快照（可含重复/非法值，
+/// 非法值由 gb::contracts::RankDbOwners 过滤）；空列表表示目录未就绪或没有在线 db。
+DbRouteDelTarget SelectDbRouteDelTarget(uint64_t player_id, const std::vector<int>& db_instance_ids);
 
 } // namespace gb::gateway
 } // export

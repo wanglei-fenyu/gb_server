@@ -48,6 +48,7 @@ std::shared_ptr<gb::IWorkerLogic> GatewayApp::CreateWorkerLogic(size_t shard_ind
     deps.shard_index = shard_index;
     deps.heartbeat   = Heartbeat();
     deps.discovery   = &discovery_;
+    deps.db_discovery = &db_discovery_;
     return std::make_shared<GatewayWorkerLogic>(std::move(deps));
 }
 
@@ -62,6 +63,7 @@ int GatewayApp::OnServerInit()
     links_     = std::make_shared<gb::gateway::GameLinkManager>(group);
     links_->Start();
     discovery_ = std::make_shared<gb::gateway::GameDiscovery>(group, links_);
+    db_discovery_ = std::make_shared<gb::gateway::DbDiscovery>();
 
     directory_ = std::make_shared<gb::gateway::SessionDirectory>();
 
@@ -82,14 +84,16 @@ int GatewayApp::OnServerInit()
         hd.gate_instance = instance;
         hd.shard_index   = shard;
         hd.directory     = directory_;
+        hd.db_discovery  = db_discovery_;
         state->handlers  = std::make_shared<gb::gateway::GatewayHandlers>(std::move(hd));
         return state;
     });
 
     const auto heartbeat = Heartbeat();
-    gb::log::Info(std::source_location::current(), "GatewayApp: group={} instance={} shards={} game_discovery={} heartbeat={}s/{}miss/{}s",
-             group, instance, shard_count, discovery_->Prefix(), heartbeat.interval_sec,
-             heartbeat.miss, heartbeat.idle_timeout_sec);
+    gb::log::Info(std::source_location::current(),
+             "GatewayApp: group={} instance={} shards={} game_discovery={} db_discovery={} heartbeat={}s/{}miss/{}s",
+             group, instance, shard_count, discovery_->Prefix(), db_discovery_->Prefix(),
+             heartbeat.interval_sec, heartbeat.miss, heartbeat.idle_timeout_sec);
     return 0;
 }
 
@@ -98,6 +102,8 @@ int GatewayApp::OnCleanup()
     // 所有 Worker 线程已退出后再取消发现 watch、停专线，避免与分片线程并发。
     if (discovery_)
         discovery_->Stop();
+    if (db_discovery_)
+        db_discovery_->Stop();
     if (links_)
         links_->Stop();
     return ServerApp::OnCleanup();

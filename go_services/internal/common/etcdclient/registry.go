@@ -21,6 +21,12 @@ func ServiceKeyPrefix(cluster string) string {
 	return "/" + cluster + "/services/"
 }
 
+// ServicePrefix 返回按服务发现全部实例（不限组）的 watch 前缀：
+// /<cluster>/services/<service>/（与 C++ gb::ServicePrefix 一致）。
+func ServicePrefix(cluster, service string) string {
+	return ServiceKeyPrefix(cluster) + service + "/"
+}
+
 // GroupKeyPrefix 返回集群内分组键前缀：/<cluster>/groups/。
 func GroupKeyPrefix(cluster string) string {
 	return "/" + cluster + "/groups/"

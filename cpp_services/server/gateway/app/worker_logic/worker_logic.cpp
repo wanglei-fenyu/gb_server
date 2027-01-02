@@ -50,6 +50,7 @@ int GatewayWorkerLogic::OnStartup()
     // Worker 线程早于 ServerApp::BootstrapServices 启动，etcd 可能还未连接，
     // 此时先记下并交给 OnUpdate 在连接就绪后重试。
     EnsureDiscoveryStarted();
+    EnsureDbDiscoveryStarted();
     gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: shard {}/{} started", deps_.shard_index,
              deps_.shards ? deps_.shards->Size() : 1);
     return 0;
@@ -80,9 +81,36 @@ bool GatewayWorkerLogic::EnsureDiscoveryStarted()
     return true;
 }
 
+bool GatewayWorkerLogic::EnsureDbDiscoveryStarted()
+{
+    if (db_discovery_started_)
+        return true;
+    if (deps_.shard_index != 0 || !deps_.db_discovery || !*deps_.db_discovery)
+        return false;
+
+    std::string err;
+    if (!(*deps_.db_discovery)->Start(err))
+    {
+        ++db_discovery_retry_attempts_;
+        if (!db_discovery_wait_logged_ || db_discovery_retry_attempts_ % 60 == 0)
+        {
+            gb::log::Warn(std::source_location::current(),
+                          "GatewayWorkerLogic: db discovery not ready (attempt {}), route.del will fall back to db.req: {}",
+                          db_discovery_retry_attempts_, err);
+            db_discovery_wait_logged_ = true;
+        }
+        return false;
+    }
+    db_discovery_started_ = true;
+    gb::log::Info(std::source_location::current(), "GatewayWorkerLogic: db discovery started ({})",
+                  (*deps_.db_discovery)->Prefix());
+    return true;
+}
+
 int GatewayWorkerLogic::OnUpdate(float /*elapsed*/)
 {
     EnsureDiscoveryStarted();
+    EnsureDbDiscoveryStarted();
     return 0;
 }
 

@@ -10,8 +10,6 @@ module;
 
 #include <vector>
 #include <memory>
-#include <array>
-#include <unordered_map>
 #include <cstdint>
 #include <cstddef>
 #include <asio.hpp>
@@ -20,7 +18,6 @@ module gb.server.scene.app;
 import gb.base.config;
 import gb.base.log;
 import gb.base.metrics;
-import gb.base.security;
 import gb.contracts;
 import gb.middleware.nats;
 import gb.net.io;
@@ -46,144 +43,6 @@ void IncDropped(const gb::metrics::SceneMetrics& metrics, const char* reason)
 {
     metrics.OnDropped(reason);
 }
-
-/// 直连会话认证缓存（进程级、多 Worker 共享，按 KCP 会话对象索引）：
-///   - 首包携带登录 token 向 db 校验（格式 + Redis 会话 + 顶号/登出/过期 + 归属玩家）；
-///   - 校验通过后记录 session -> (player_id, token)，后续消息只比对缓存与 token，不再每包查库；
-///   - 会话关闭/校验失败即删除；条目记录 weak_ptr，防止会话对象地址复用后误认。
-class SceneAuthCache
-{
-public:
-    static SceneAuthCache& Instance()
-    {
-        static SceneAuthCache inst;
-        return inst;
-    }
-
-    /// 已认证且 token 一致（check_token=true）或仅校验会话归属（心跳等无 token 消息）。
-    bool IsAuthed(const gb::SessionPtr& session, uint64_t player_id,
-                  const std::string& token, bool check_token)
-    {
-        if (!session)
-            return false;
-        auto& shard = ShardFor(session.get());
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        auto& entries = shard.entries;
-        auto  it      = entries.find(session.get());
-        if (it == entries.end())
-            return false;
-        auto locked = it->second.session.lock();
-        if (!locked || locked != session)
-        {
-            entries.erase(it);
-            return false;
-        }
-        if (it->second.pending || it->second.player_id != player_id)
-            return false;
-        if (check_token && !gb::security::ConstantTimeEquals(it->second.token, token))
-            return false;
-        it->second.touched_ms = NowMs();
-        return true;
-    }
-
-    /// 标记该会话正在校验（防同一连接并发首包重复请求 db）；已有在途校验返回 false。
-    bool BeginVerify(const gb::SessionPtr& session, uint64_t player_id)
-    {
-        if (!session)
-            return false;
-        auto& shard = ShardFor(session.get());
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        const int64_t now = NowMs();
-        auto& e = shard.entries[session.get()];
-        if (e.pending && now - e.pending_ms < kPendingTimeoutMs)
-            return false;
-        e.session    = session;
-        e.player_id  = player_id;
-        e.pending    = true;
-        e.pending_ms = now;
-        return true;
-    }
-
-    void Commit(const gb::SessionPtr& session, uint64_t player_id, const std::string& token)
-    {
-        if (!session)
-            return;
-        auto& shard = ShardFor(session.get());
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        auto& e         = shard.entries[session.get()];
-        e.session        = session;
-        e.player_id      = player_id;
-        e.token          = token;
-        e.pending        = false;
-        e.pending_ms     = 0;
-        e.verified_ms    = NowMs();
-        e.touched_ms     = e.verified_ms;
-    }
-
-    void Fail(const gb::SessionPtr& session)
-    {
-        if (!session)
-            return;
-        auto& shard = ShardFor(session.get());
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        shard.entries.erase(session.get());
-    }
-
-    void Erase(const gb::Session* session)
-    {
-        if (!session)
-            return;
-        auto& shard = ShardFor(session);
-        std::lock_guard<std::mutex> lock(shard.mutex);
-        shard.entries.erase(session);
-    }
-
-    void Prune(int64_t now_ms)
-    {
-        for (auto& shard : shards_)
-        {
-            std::lock_guard<std::mutex> lock(shard.mutex);
-            for (auto it = shard.entries.begin(); it != shard.entries.end();)
-            {
-                const auto& e = it->second;
-                if (e.session.expired() || (e.verified_ms > 0 && now_ms - e.touched_ms > kEntryTtlMs))
-                    it = shard.entries.erase(it);
-                else
-                    ++it;
-            }
-        }
-    }
-
-private:
-    static constexpr size_t  kShardCount        = 64;
-    static constexpr int64_t kPendingTimeoutMs  = 5000;
-    static constexpr int64_t kEntryTtlMs        = 3600 * 1000;
-
-    struct Entry
-    {
-        std::weak_ptr<gb::Session> session;
-        uint64_t                   player_id{0};
-        std::string                token;
-        bool                       pending{false};
-        int64_t                    pending_ms{0};
-        int64_t                    verified_ms{0};
-        int64_t                    touched_ms{0};
-    };
-
-    struct Shard
-    {
-        std::mutex                                   mutex;
-        std::unordered_map<const gb::Session*, Entry> entries;
-    };
-
-    Shard& ShardFor(const gb::Session* session)
-    {
-        const uintptr_t raw = reinterpret_cast<uintptr_t>(session);
-        return shards_[(raw >> 4) & (kShardCount - 1)];
-    }
-
-    std::array<Shard, kShardCount> shards_;
-};
 
 void SendSceneReply(const gb::SessionPtr& session,
                     int32_t code,
@@ -272,48 +131,130 @@ void PublishScenePresence(uint32_t msg_type, uint64_t player_id, uint64_t slice_
     nats->Publish(gb::nats::Any("db", "req"), meta, req);
 }
 
+/// 新 Owner 接管后清理旧分片可能残留的过期副本：只按进入代次清本地成员，
+/// 不发布场景位置删除、不解绑实体路由、不关闭会话（新 Owner 正在使用该玩家）。
+/// new_session 非空且与被清理副本的旧会话不是同一条时，关闭旧会话（如重新登录换了新连接），
+/// 避免旧 KCP 会话无人回收；同一条会话（同登录内切图）不会关闭。
+void EvictPreviousOwnerCopy(const gb::ShardSet<SceneShard>* shards,
+                            const SceneEnterTable::Ticket& ticket,
+                            uint32_t new_owner,
+                            const gb::SessionPtr& new_session)
+{
+    if (!shards || ticket.previous_worker == 0 || ticket.previous_worker == new_owner)
+        return;
+    auto prev_shard  = shards->AtWorkerIndex(ticket.previous_worker);
+    auto prev_worker = gb::WorkerManager::Instance()->GetWorker(ticket.previous_worker);
+    if (!prev_shard || !prev_worker)
+        return;
+    const bool posted = prev_worker->Post(
+        [prev_shard, player_id = ticket.player_id, generation = ticket.generation, new_session]() {
+            uint64_t left_scene = 0;
+            gb::SessionPtr removed_session;
+            if (!prev_shard->EvictStaleCopy(player_id, generation, &left_scene, &removed_session))
+                return;
+            if (left_scene != 0)
+                prev_shard->DestroySceneIfEmpty(left_scene);
+            if (new_session && removed_session && removed_session != new_session)
+                CloseSessionAsync(removed_session);
+            gb::log::Info(std::source_location::current(),
+                          "SceneHandlers: stale scene copy evicted player={} left_slice={} shard={} generation={}",
+                          player_id, left_scene, prev_shard->ShardIndex(), generation);
+        });
+    if (!posted)
+        gb::log::Warn(std::source_location::current(),
+                      "SceneHandlers: stale copy evict post failed worker={} player={}",
+                      ticket.previous_worker, ticket.player_id);
+}
+
 /// 在场景片 Owner Worker 上执行：加入片（搬家）→ 注册玩家实体路由 → 生效后回 ack。
 /// 片的 Owner Worker 一律查 SliceWorkerTable 全局映射表，不再按 scene_id 隐式取模。
+/// 只有 ticket 仍是该玩家最新进入代次时才会写入分片并提交绑定（见 SceneEnterTable）。
 void PerformEnter(const gb::metrics::SceneMetrics& metrics,
                   const std::shared_ptr<SceneShard>& shard,
+                  const gb::ShardSet<SceneShard>* shards,
                   uint64_t player_id,
                   uint64_t scene_id,
                   const gb::SessionPtr& session,
                   uint64_t sequence,
                   int scene_instance,
-                  const std::string& kcp_addr)
+                  const std::string& kcp_addr,
+                  const SceneEnterTable::Ticket& ticket)
 {
     if (!shard)
         return;
     const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
-    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
+    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker) || owner_worker != ticket.owner_worker)
     {
         gb::log::Error(std::source_location::current(), "SceneHandlers: shard {} does not own slice {} (player={} owner_worker={})",
                   shard->ShardIndex(), scene_id, player_id, owner_worker);
         IncDropped(metrics, "wrong_owner");
         return;
     }
+    // 防御：本片已托管更高登录代次的玩家时，旧登录的迟到 enter 不覆盖它。
+    if (shard->HasPlayer(player_id))
+    {
+        const uint64_t current_epoch = shard->EpochOf(player_id);
+        if (current_epoch != 0 && ticket.epoch != 0 && ticket.epoch < current_epoch)
+        {
+            IncDropped(metrics, "stale_enter_epoch");
+            gb::log::Warn(std::source_location::current(),
+                          "SceneHandlers: stale enter epoch dropped player={} slice={} epoch={} current_epoch={} shard={}",
+                          player_id, scene_id, ticket.epoch, current_epoch, shard->ShardIndex());
+            return;
+        }
+    }
 
-    const uint64_t old_scene = shard->Enter(player_id, scene_id, session, NowMs());
-    if (old_scene != 0 && old_scene != scene_id)
-        shard->DestroySceneIfEmpty(old_scene);
+    uint64_t old_scene = 0;
+    gb::SessionPtr previous_session;
+    const bool applied = SceneEnterTable::Instance().RunIfCurrent(ticket, [&]() {
+        if (shard->HasPlayer(player_id))
+            previous_session = shard->SessionOf(player_id);
+        old_scene = shard->Enter(player_id, scene_id, session, NowMs(), ticket.epoch, ticket.generation);
+        if (old_scene != 0 && old_scene != scene_id)
+            shard->DestroySceneIfEmpty(old_scene);
 
-    // 搬完家注册到对应的实体路由表（player_id -> worker）；绑定在快照发布后生效，
-    // 之后再回 ack，避免后续消息在绑定生效前被 Router 按「未绑定」丢弃。
-    gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
-        player_id, owner_worker,
-        [owner_worker, player_id, scene_id, session, sequence, scene_instance,
-         kcp_addr = kcp_addr]() {
-            // 进入成功：覆盖写玩家场景位置（<cluster>:player_scene:<player_id>）
-            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
-                                 player_id, scene_id, scene_instance, kcp_addr);
-            PostReplyToWorker(owner_worker, session, 0, "entered", player_id, scene_id,
-                              kSceneOpEnter, "", sequence);
-        });
+        // 搬完家注册到对应的实体路由表（player_id -> worker）；绑定在快照发布后生效，
+        // 之后再回 ack，避免后续消息在绑定生效前被 Router 按「未绑定」丢弃。
+        // 回调时再查实体路由：同一批绑定若已被更新的 enter 覆盖到别的 Worker，本次 ack/位置写入已过期。
+        gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
+            player_id, owner_worker,
+            [owner_worker, player_id, scene_id, session, sequence, scene_instance,
+             kcp_addr = kcp_addr]() {
+                auto& router = gb::NetworkManager::Instance()->GetRouter();
+                if (router.LookupEntityWorker(player_id) != owner_worker)
+                {
+                    gb::log::Warn(std::source_location::current(),
+                                  "SceneHandlers: stale enter bind callback skipped player={} slice={} worker={}",
+                                  player_id, scene_id, owner_worker);
+                    return;
+                }
+                // 进入成功：覆盖写玩家场景位置（<cluster>:player_scene:<player_id>）
+                PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
+                                     player_id, scene_id, scene_instance, kcp_addr);
+                PostReplyToWorker(owner_worker, session, 0, "entered", player_id, scene_id,
+                                  kSceneOpEnter, "", sequence);
+            });
+    });
+    if (!applied)
+    {
+        IncDropped(metrics, "stale_enter");
+        gb::log::Info(std::source_location::current(),
+                      "SceneHandlers: stale enter dropped player={} slice={} generation={} shard={}",
+                      player_id, scene_id, ticket.generation, shard->ShardIndex());
+        // 本票据虽已不是最新代次，仍要清掉它登记时记录的旧 Owner 上的过期副本；
+        // 阈值用本票据代次，更新的副本（更高代次）不会被误删。这里不传新会话：
+        // 最新代次可能仍复用同一条连接，无法判断旧会话是否已被最新票据接管，留给新 Owner 的清理处理。
+        EvictPreviousOwnerCopy(shards, ticket, owner_worker, gb::SessionPtr{});
+        return;
+    }
+    // 同片旧副本若持有别的直连会话（例如重新登录换了新连接），关闭旧会话；同一条会话不关。
+    if (previous_session && previous_session != session)
+        CloseSessionAsync(previous_session);
+    EvictPreviousOwnerCopy(shards, ticket, owner_worker, session);
     metrics.OnEnter();
     gb::log::Info(std::source_location::current(), "SceneHandlers: player={} enter slice={} owner_worker={} prev_slice={} shard={} "
-             "entity_route=registered",
-             player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
+             "epoch={} generation={} entity_route=registered",
+             player_id, scene_id, owner_worker, old_scene, shard->ShardIndex(), ticket.epoch, ticket.generation);
 }
 
 /// 在场景 Owner Worker 上执行：移出场景 → 提交解绑 → 生效后回 ack。
@@ -325,7 +266,8 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
                   const gb::SessionPtr& session,
                   uint64_t sequence,
                   int scene_instance,
-                  const std::string& kcp_addr)
+                  const std::string& kcp_addr,
+                  uint64_t epoch)
 {
     if (!shard)
         return;
@@ -343,16 +285,26 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
         IncDropped(metrics, "leave_scene_mismatch");
         return;
     }
+    // 旧登录会话的 leave 不能移出新 epoch 的玩家；switch-enter 尚未认证时这里补上 epoch。
+    if (!shard->MatchesOrAdoptEpoch(player_id, epoch))
+    {
+        IncDropped(metrics, "leave_stale_epoch");
+        SendSceneReply(session, 2, "session_mismatch", player_id, scene_id, kSceneOpLeave,
+                       "", sequence);
+        return;
+    }
 
+    const uint64_t generation = shard->EnterGenerationOf(player_id);
     uint64_t left_scene = 0;
     gb::SessionPtr leaving_session;
     shard->Leave(player_id, &left_scene, &leaving_session);
     if (left_scene != 0)
         shard->DestroySceneIfEmpty(left_scene);
+    SceneEnterTable::Instance().EndIfCurrent(player_id, generation);
 
     const uint32_t owner_worker = static_cast<uint32_t>(shard->ShardIndex() + 1);
-    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
-        player_id,
+    gb::NetworkManager::Instance()->GetRouter().SubmitUnbindIf(
+        player_id, owner_worker,
         [owner_worker, player_id, left_scene, session, leaving_session, sequence, scene_instance,
          kcp_addr = kcp_addr]() {
             // 条件删除玩家场景位置：仅当记录的 scene_instance + slice_id 与本次一致才删
@@ -361,6 +313,14 @@ void PerformLeave(const gb::metrics::SceneMetrics& metrics,
             // 退出场景片同时销毁该玩家的直连会话（回包发出后再关，见 PostReplyToWorker）。
             PostReplyToWorker(owner_worker, session, 0, "left", player_id, left_scene,
                               kSceneOpLeave, "", sequence, leaving_session);
+        },
+        [owner_worker, player_id, left_scene, session, sequence]() {
+            // 实体路由已归别的 Worker：不删新 Owner 的场景位置、不关可能被新 Owner 使用的会话，只回 leave ack。
+            gb::log::Info(std::source_location::current(),
+                          "SceneHandlers: leave unbind skipped (route moved) player={} slice={} worker={}",
+                          player_id, left_scene, owner_worker);
+            PostReplyToWorker(owner_worker, session, 0, "left", player_id, left_scene,
+                              kSceneOpLeave, "", sequence);
         });
     metrics.OnLeave();
     gb::log::Info(std::source_location::current(), "SceneHandlers: player={} leave scene={} shard={}", player_id, left_scene,
@@ -375,7 +335,8 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
                    uint64_t scene_id,
                    const std::string& payload,
                    const gb::SessionPtr& session,
-                   uint64_t sequence)
+                   uint64_t sequence,
+                   uint64_t epoch)
 {
     if (!shard)
         return;
@@ -383,6 +344,14 @@ void PerformAction(const gb::metrics::SceneMetrics& metrics,
     {
         IncDropped(metrics, "scene_mismatch");
         SendSceneReply(session, 2, "not_in_scene", player_id, scene_id, kSceneOpAction,
+                       "", sequence);
+        return;
+    }
+    // 旧登录会话不能操作新 epoch 的玩家；switch-enter 尚未认证时这里补上权威 epoch。
+    if (!shard->MatchesOrAdoptEpoch(player_id, epoch))
+    {
+        IncDropped(metrics, "action_stale_epoch");
+        SendSceneReply(session, 2, "session_mismatch", player_id, scene_id, kSceneOpAction,
                        "", sequence);
         return;
     }
@@ -418,6 +387,7 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
 {
     if (!shard)
         return;
+    const uint64_t generation = shard->EnterGenerationOf(player_id);
     uint64_t left_scene = 0;
     gb::SessionPtr offline_session;
     if (!shard->EvictPlayer(player_id, &left_scene, &offline_session))
@@ -427,15 +397,23 @@ void EvictOfflineLocal(const gb::metrics::SceneMetrics& metrics,
                   player_id, shard->ShardIndex());
         return;
     }
+    SceneEnterTable::Instance().EndIfCurrent(player_id, generation);
     // 玩家离线：删除实体路由表项（player_id -> worker）。片归属是长期业务状态，
     // 保留在 SliceWorkerTable 里，避免后续玩家进同一片时片在 Worker 间漂移。
-    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
-        player_id,
+    const uint32_t owner_worker = static_cast<uint32_t>(shard->ShardIndex() + 1);
+    gb::NetworkManager::Instance()->GetRouter().SubmitUnbindIf(
+        player_id, owner_worker,
         [player_id, left_scene, scene_instance, kcp_addr, offline_session]() {
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
                                  player_id, left_scene, scene_instance, kcp_addr);
             // 离线/断线同步销毁该玩家的场景直连会话，否则 KCP 无连接关闭语义会永久占着连接数。
             CloseSessionAsync(offline_session);
+        },
+        [player_id, left_scene, owner_worker]() {
+            // 实体路由已归别的 Worker：只清掉了本片的过期副本，不能删新 Owner 的位置/关它的会话。
+            gb::log::Info(std::source_location::current(),
+                          "SceneHandlers: offline unbind skipped (route moved) player={} slice={} worker={}",
+                          player_id, left_scene, owner_worker);
         });
     metrics.OnOfflineRemoved();
     gb::log::Info(std::source_location::current(), "SceneHandlers: player={} offline removed slice={} shard={} reason={} "
@@ -487,15 +465,17 @@ void ReplyScene(const std::string& reply_to, const gb::Meta& req, int32_t code,
 /// 在目标片 Owner Worker 上执行：移出本地旧片 → 加入目标片 → 绑定实体路由 → 生效后回 ack。
 void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
                         const std::shared_ptr<SceneShard>& shard,
+                        const gb::ShardSet<SceneShard>* shards,
                         uint64_t player_id, uint64_t scene_id,
                         const gb::Meta& req, const std::string& reply_to,
                         uint64_t sequence, int scene_instance,
-                        const std::string& kcp_addr)
+                        const std::string& kcp_addr,
+                        const SceneEnterTable::Ticket& ticket)
 {
     if (!shard)
         return;
     const uint32_t owner_worker = gb::SliceWorkerTable::Instance().Resolve(scene_id);
-    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker))
+    if (owner_worker == 0 || !shard->OwnsWorker(owner_worker) || owner_worker != ticket.owner_worker)
     {
         gb::log::Error(std::source_location::current(), "SceneHandlers: switch shard {} does not own slice {} (player={} owner={})",
                   shard->ShardIndex(), scene_id, player_id, owner_worker);
@@ -503,26 +483,61 @@ void PerformSwitchEnter(const gb::metrics::SceneMetrics& metrics,
         ReplyScene(reply_to, req, 3, "wrong_owner", player_id, scene_id, kSceneOpEnter, sequence);
         return;
     }
+    if (shard->HasPlayer(player_id))
+    {
+        const uint64_t current_epoch = shard->EpochOf(player_id);
+        if (current_epoch != 0 && ticket.epoch != 0 && ticket.epoch < current_epoch)
+        {
+            metrics.OnDropped("switch_stale_enter_epoch");
+            ReplyScene(reply_to, req, 2, "stale_enter", player_id, scene_id, kSceneOpEnter, sequence);
+            return;
+        }
+    }
 
     // 定向请求没有客户端会话：玩家随后按 game 下发的 kcp_addr 直连本实例，
     // 直连首包会由 SceneShard::SetSession 把下行连接补上。
-    const uint64_t old_scene = shard->Enter(player_id, scene_id, gb::SessionPtr{}, NowMs());
-    if (old_scene != 0 && old_scene != scene_id)
-        shard->DestroySceneIfEmpty(old_scene);
+    uint64_t old_scene = 0;
+    const bool applied = SceneEnterTable::Instance().RunIfCurrent(ticket, [&]() {
+        old_scene = shard->Enter(player_id, scene_id, gb::SessionPtr{}, NowMs(),
+                                 ticket.epoch, ticket.generation);
+        if (old_scene != 0 && old_scene != scene_id)
+            shard->DestroySceneIfEmpty(old_scene);
 
-    gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
-        player_id, owner_worker,
-        [req, reply_to, player_id, scene_id, sequence, scene_instance,
-         kcp_addr = kcp_addr]() {
-            PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
-                                 player_id, scene_id, scene_instance, kcp_addr);
-            ReplyScene(reply_to, req, 0, "switched", player_id, scene_id,
-                       kSceneOpEnter, sequence);
-        });
+        gb::NetworkManager::Instance()->GetRouter().SubmitBindSingle(
+            player_id, owner_worker,
+            [req, reply_to, player_id, scene_id, sequence, scene_instance,
+             kcp_addr = kcp_addr, owner_worker]() {
+                auto& router = gb::NetworkManager::Instance()->GetRouter();
+                if (router.LookupEntityWorker(player_id) != owner_worker)
+                {
+                    gb::log::Warn(std::source_location::current(),
+                                  "SceneHandlers: stale switch-enter bind callback skipped player={} slice={} worker={}",
+                                  player_id, scene_id, owner_worker);
+                    ReplyScene(reply_to, req, 2, "stale_enter", player_id, scene_id,
+                               kSceneOpEnter, sequence);
+                    return;
+                }
+                PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Bind),
+                                     player_id, scene_id, scene_instance, kcp_addr);
+                ReplyScene(reply_to, req, 0, "switched", player_id, scene_id,
+                           kSceneOpEnter, sequence);
+            });
+    });
+    if (!applied)
+    {
+        metrics.OnDropped("switch_stale_enter");
+        gb::log::Info(std::source_location::current(),
+                      "SceneHandlers: stale switch-enter dropped player={} slice={} generation={} shard={}",
+                      player_id, scene_id, ticket.generation, shard->ShardIndex());
+        EvictPreviousOwnerCopy(shards, ticket, owner_worker, gb::SessionPtr{});
+        ReplyScene(reply_to, req, 2, "stale_enter", player_id, scene_id, kSceneOpEnter, sequence);
+        return;
+    }
+    EvictPreviousOwnerCopy(shards, ticket, owner_worker, gb::SessionPtr{});
     metrics.OnEnter();
     gb::log::Info(std::source_location::current(), "SceneHandlers: switch-enter player={} slice={} owner_worker={} prev_slice={} "
-             "shard={} entity_route=registered",
-             player_id, scene_id, owner_worker, old_scene, shard->ShardIndex());
+             "shard={} epoch={} generation={} entity_route=registered",
+             player_id, scene_id, owner_worker, old_scene, shard->ShardIndex(), ticket.epoch, ticket.generation);
 }
 
 /// 在当前片 Owner Worker 上执行：移出场景 → 解绑实体路由 → 生效后回 ack。
@@ -552,12 +567,15 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
 
     uint64_t left_scene = 0;
     gb::SessionPtr leaving_session;
+    const uint64_t generation = shard->EnterGenerationOf(player_id);
     shard->Leave(player_id, &left_scene, &leaving_session);
     if (left_scene != 0)
         shard->DestroySceneIfEmpty(left_scene);
+    SceneEnterTable::Instance().EndIfCurrent(player_id, generation);
 
-    gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
-        player_id,
+    const uint32_t owner_worker = static_cast<uint32_t>(shard->ShardIndex() + 1);
+    gb::NetworkManager::Instance()->GetRouter().SubmitUnbindIf(
+        player_id, owner_worker,
         [req, reply_to, player_id, left_scene, leaving_session, sequence, scene_instance,
          kcp_addr = kcp_addr]() {
             PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
@@ -566,6 +584,15 @@ void PerformSwitchLeave(const gb::metrics::SceneMetrics& metrics,
                        kSceneOpLeave, sequence);
             // 跨实例切图离开旧实例：旧实例的直连会话随迁出一起销毁。
             CloseSessionAsync(leaving_session);
+        },
+        [req, reply_to, player_id, left_scene, sequence, owner_worker]() {
+            // 本地成员已移出，但实体路由归别的 Worker：不删新 Owner 的位置、不关它的会话；
+            // 回 left 让发布方结束等待（本次 leave 已被更新的 enter 接管）。
+            gb::log::Info(std::source_location::current(),
+                          "SceneHandlers: switch-leave unbind skipped (route moved) player={} slice={} worker={}",
+                          player_id, left_scene, owner_worker);
+            ReplyScene(reply_to, req, 0, "left", player_id, left_scene,
+                       kSceneOpLeave, sequence);
         });
     metrics.OnLeave();
     gb::log::Info(std::source_location::current(), "SceneHandlers: switch-leave player={} left_slice={} shard={} "
@@ -671,7 +698,10 @@ void SceneHandlers::OnPing(const gb::Meta& meta, const gb::SessionPtr& session,
         return;
     }
     // 只有已通过 token 认证且会话匹配当前玩家连接时才续命；未认证/不在场景仍回 pong。
-    if (shard_ && SceneAuthCache::Instance().IsAuthed(session, player_id, {}, false))
+    // switch-enter（epoch 未知）在首包认证后这里补上权威 epoch，之后严格按 epoch 匹配。
+    uint64_t epoch = 0;
+    if (shard_ && SceneAuthCache::Instance().IsAuthed(session, player_id, {}, false, &epoch) &&
+        shard_->MatchesOrAdoptEpoch(player_id, epoch))
         shard_->TouchPlayer(player_id, session, NowMs());
 
     Pong pong;
@@ -695,14 +725,22 @@ void SceneHandlers::Maintain(int64_t now_ms, const SceneHeartbeatPolicy& policy)
             const uint64_t player_id = entry.player_id;
             const uint64_t scene_id  = entry.scene_id;
             gb::SessionPtr session   = entry.session;
-            gb::NetworkManager::Instance()->GetRouter().SubmitUnbind(
-                player_id,
+            SceneEnterTable::Instance().EndIfCurrent(player_id, entry.enter_generation);
+            const uint32_t owner_worker = static_cast<uint32_t>(shard_index_ + 1);
+            gb::NetworkManager::Instance()->GetRouter().SubmitUnbindIf(
+                player_id, owner_worker,
                 [player_id, scene_id, session, scene_instance = scene_instance_,
                  kcp_addr = kcp_addr_]() {
                     PublishScenePresence(static_cast<uint32_t>(gb::MT_Scene_Presence_Unbind),
                                          player_id, scene_id, scene_instance, kcp_addr);
                     // 踢线后同步销毁直连会话，避免半开 KCP 连接一直占着连接数。
                     CloseSessionAsync(session);
+                },
+                [player_id, scene_id, owner_worker]() {
+                    // 实体路由已归别的 Worker：本片只是过期副本，不能解绑新 Owner 的路由/位置/会话。
+                    gb::log::Info(std::source_location::current(),
+                                  "SceneHandlers: timeout unbind skipped (route moved) player={} slice={} worker={}",
+                                  player_id, scene_id, owner_worker);
                 });
             metrics_.OnHeartbeatTimeout(reason);
             gb::log::Warn(std::source_location::current(),
@@ -741,6 +779,18 @@ void SceneHandlers::OnPlayerOffline(const gb::Meta& meta, const std::vector<uint
     // 未绑定实体的玩家消息在入口就被丢弃，这里不再做二次转发。
     if (shard_->HasPlayer(player_id))
     {
+        // 只认与当前 ScenePlayer 完全一致且非 0 的登录代次：旧 gateway 的迟到离线通知
+        // （旧 epoch 或 epoch==0）不能驱逐新登录/新代次的玩家；epoch==0 的 switch-enter
+        // 玩家在首包认证补上权威 epoch 前由心跳/idle 超时回收。
+        if (!shard_->MatchesOfflineEpoch(player_id, notify.epoch()))
+        {
+            IncDropped(metrics_, "offline_epoch_mismatch");
+            metrics_.OnOfflineIgnored();
+            gb::log::Info(std::source_location::current(),
+                          "SceneHandlers: offline ignored player={} notify_epoch={} player_epoch={} shard={}",
+                          player_id, notify.epoch(), shard_->EpochOf(player_id), shard_index_);
+            return;
+        }
         EvictOfflineLocal(metrics_, shard_, player_id, notify.reason(), scene_instance_,
                           kcp_addr_);
         return;
@@ -799,37 +849,59 @@ void SceneHandlers::OnSceneSwitch(const gb::Meta& meta, const std::vector<uint8_
             target_worker = owner;
     }
 
+    std::shared_ptr<SceneShard> target_shard;
+    gb::WorkerPtr               target_worker_ptr;
     if (target_worker == current_worker)
     {
-        if (op == kSceneOpEnter)
-            PerformSwitchEnter(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence,
-                               scene_instance_, kcp_addr_);
-        else
-            PerformSwitchLeave(metrics_, shard_, player_id, scene_id, meta, reply_to, sequence,
-                               scene_instance_, kcp_addr_);
-        return;
+        target_shard = shard_;
+    }
+    else
+    {
+        target_shard = shards_ ? shards_->AtWorkerIndex(target_worker) : nullptr;
+        target_worker_ptr = gb::WorkerManager::Instance()->GetWorker(target_worker);
+        if (!target_shard || !target_worker_ptr)
+        {
+            IncDropped(metrics_, "switch_owner_unavailable");
+            ReplyScene(reply_to, meta, 6, "owner_unavailable", player_id, scene_id, op, sequence);
+            return;
+        }
     }
 
-    auto target_shard = shards_ ? shards_->AtWorkerIndex(target_worker) : nullptr;
-    auto target_worker_ptr = gb::WorkerManager::Instance()->GetWorker(target_worker);
-    if (!target_shard || !target_worker_ptr)
+    SceneEnterTable::Ticket ticket;
+    if (op == kSceneOpEnter)
     {
-        IncDropped(metrics_, "switch_owner_unavailable");
-        ReplyScene(reply_to, meta, 6, "owner_unavailable", player_id, scene_id, op, sequence);
-        return;
+        // 跨实例切图请求没有客户端 token：epoch 传 0（未知），已在 SceneEnterTable 有记录时沿用。
+        ticket = SceneEnterTable::Instance().Begin(player_id, static_cast<uint32_t>(target_worker), 0);
+        if (ticket.generation == 0)
+        {
+            IncDropped(metrics_, "switch_stale_enter");
+            ReplyScene(reply_to, meta, 2, "stale_enter", player_id, scene_id, op, sequence);
+            return;
+        }
     }
-    const bool posted = target_worker_ptr->Post(
-        [metrics = metrics_, target_shard, player_id, scene_id, op, req = meta,
-         reply_to, sequence, scene_instance = scene_instance_, kcp_addr = kcp_addr_]() {
+
+    auto dispatch = [metrics = metrics_, target_shard, shards = shards_, player_id, scene_id, op,
+                     req = meta, reply_to, sequence, scene_instance = scene_instance_,
+                     kcp_addr = kcp_addr_, ticket]() {
             if (op == kSceneOpEnter)
-                PerformSwitchEnter(metrics, target_shard, player_id, scene_id, req, reply_to,
-                                   sequence, scene_instance, kcp_addr);
+                PerformSwitchEnter(metrics, target_shard, shards, player_id, scene_id, req, reply_to,
+                                   sequence, scene_instance, kcp_addr, ticket);
             else
                 PerformSwitchLeave(metrics, target_shard, player_id, scene_id, req, reply_to,
                                    sequence, scene_instance, kcp_addr);
-        });
+        };
+    if (target_worker == current_worker)
+    {
+        dispatch();
+        return;
+    }
+    const bool posted = target_worker_ptr->Post(std::move(dispatch));
     if (!posted)
+    {
         IncDropped(metrics_, "switch_post_failed");
+        if (op == kSceneOpEnter)
+            SceneEnterTable::Instance().EndIfCurrent(player_id, ticket.generation);
+    }
     metrics_.OnEnterForward();
 }
 
@@ -867,9 +939,10 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
 
     auto& auth = SceneAuthCache::Instance();
     // 已认证会话：token 必须与首包认证的一致，否则视为盗用/顶号后的旧凭据。
-    if (auth.IsAuthed(session, player_id, msg.token(), true))
+    uint64_t epoch = 0;
+    if (auth.IsAuthed(session, player_id, msg.token(), true, &epoch))
     {
-        DispatchClientMessage(meta, session, msg);
+        DispatchClientMessage(meta, session, msg, epoch);
         return;
     }
     if (msg.token().empty())
@@ -878,7 +951,8 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
         return;
     }
     // 未认证：向 db 校验 token 归属与有效性，通过后才允许进入/操作场景。
-    if (!auth.BeginVerify(session, player_id))
+    const uint64_t generation = auth.BeginVerify(session, player_id);
+    if (generation == 0)
     {
         IncDropped(metrics_, "auth_pending");
         return;
@@ -889,7 +963,7 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
     std::string body;
     if (!vreq.SerializeToString(&body))
     {
-        auth.Fail(session);
+        auth.Fail(session, generation);
         IncDropped(metrics_, "verify_serialize_failed");
         return;
     }
@@ -900,7 +974,8 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
     vmeta.type           = static_cast<uint32_t>(gb::MT_Session_Verify);
     vmeta.sequence       = msg.sequence();
     NatsManager::Instance()->AsyncRequest(gb::nats::Any("db", "req"), vmeta, data,
-        [this, session, player_id, token = msg.token(), meta_copy = meta, msg_copy = msg](
+        [this, session, player_id, token = msg.token(), meta_copy = meta, msg_copy = msg,
+         generation](
             int err, std::vector<uint8_t> reply) {
             SessionVerifyResp vr;
             if (err != NatsError::OK ||
@@ -910,29 +985,47 @@ void SceneHandlers::OnClientMessage(const gb::Meta& meta, const gb::SessionPtr& 
                 gb::log::Warn(std::source_location::current(),
                               "SceneHandlers: session verify failed player={} code={} err={}",
                               player_id, vr.code(), err);
-                SceneAuthCache::Instance().Fail(session);
-                IncDropped(metrics_, "auth_failed");
-                CloseSessionAsync(session);
+                // 过期回调（会话已关闭/条目已被新重试替换）不得删除当前条目或关闭会话。
+                if (SceneAuthCache::Instance().Fail(session, generation))
+                {
+                    IncDropped(metrics_, "auth_failed");
+                    CloseSessionAsync(session);
+                }
                 return;
             }
-            SceneAuthCache::Instance().Commit(session, player_id, token);
-            DispatchClientMessage(meta_copy, session, msg_copy);
+            // epoch 来自 db 当前登录路由，scene 以它为准；Commit 失败说明回调已过期或会话已关闭。
+            const uint64_t epoch = vr.epoch();
+            if (!SceneAuthCache::Instance().Commit(session, player_id, token, epoch, generation))
+            {
+                gb::log::Debug(std::source_location::current(),
+                               "SceneHandlers: stale verify callback ignored player={} generation={}",
+                               player_id, generation);
+                return;
+            }
+            if (session->is_closed())
+            {
+                SceneAuthCache::Instance().Erase(session.get());
+                return;
+            }
+            DispatchClientMessage(meta_copy, session, msg_copy, epoch);
         });
 }
 
 void SceneHandlers::DispatchClientMessage(const gb::Meta& meta, const gb::SessionPtr& session,
-                                          const SceneClientMessage& msg)
+                                          const SceneClientMessage& msg, uint64_t epoch)
 {
+    if (!session || session->is_closed())
+        return;
     switch (msg.op())
     {
         case kSceneOpEnter:
-            OnEnter(meta, session, msg);
+            OnEnter(meta, session, msg, epoch);
             break;
         case kSceneOpLeave:
-            OnLeave(meta, session, msg);
+            OnLeave(meta, session, msg, epoch);
             break;
         case kSceneOpAction:
-            OnAction(meta, session, msg);
+            OnAction(meta, session, msg, epoch);
             break;
         default:
             IncDropped(metrics_, "unknown_op");
@@ -943,7 +1036,7 @@ void SceneHandlers::DispatchClientMessage(const gb::Meta& meta, const gb::Sessio
 }
 
 void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& session,
-                            const SceneClientMessage& msg)
+                            const SceneClientMessage& msg, uint64_t epoch)
 {
     const uint64_t player_id = msg.player_id();
     const uint64_t scene_id  = msg.scene_id();
@@ -961,21 +1054,22 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 
     if (current_worker == owner_worker)
     {
-        PerformEnter(metrics_, shard_, player_id, scene_id, session, msg.sequence(),
-                     scene_instance_, kcp_addr_);
+        const auto ticket = SceneEnterTable::Instance().Begin(player_id, owner_worker, epoch);
+        if (ticket.generation == 0)
+        {
+            IncDropped(metrics_, "stale_enter_epoch");
+            gb::log::Warn(std::source_location::current(),
+                          "SceneHandlers: stale enter epoch dropped player={} slice={} epoch={}",
+                          player_id, scene_id, epoch);
+            return;
+        }
+        PerformEnter(metrics_, shard_, shards_, player_id, scene_id, session, msg.sequence(),
+                     scene_instance_, kcp_addr_, ticket);
         return;
     }
 
-    // 不是目标场景 Owner：若当前片正好托管着玩家旧场景（切场景），先摘掉本地旧成员；
-    // 过渡期仍按旧绑定落到本片的场景消息会因不在场景而被丢弃，避免串图。
-    uint64_t old_scene = 0;
-    if (shard_->HasPlayer(player_id))
-    {
-        shard_->Leave(player_id, &old_scene);
-        if (old_scene != 0)
-            shard_->DestroySceneIfEmpty(old_scene);
-    }
-
+    // 不是目标场景 Owner：先确认目标 Worker/分片可用，再登记进入代次并清理本片旧副本，
+    // 最后把本次票据投到目标 Owner 执行；目标 Worker 会再校验票据是否仍是最新代次。
     const size_t owner_shard = static_cast<size_t>(owner_worker - 1);
     auto target_shard = shards_ ? shards_->At(owner_shard) : nullptr;
     auto target_worker = gb::WorkerManager::Instance()->GetWorker(owner_worker);
@@ -987,20 +1081,60 @@ void SceneHandlers::OnEnter(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
         return;
     }
 
+    // 防御：本片若托管着更高登录代次的玩家，旧登录的迟到 enter 不能覆盖/摘掉它。
+    if (shard_->HasPlayer(player_id))
+    {
+        const uint64_t current_epoch = shard_->EpochOf(player_id);
+        if (current_epoch != 0 && epoch != 0 && epoch < current_epoch)
+        {
+            IncDropped(metrics_, "stale_enter_epoch");
+            gb::log::Warn(std::source_location::current(),
+                          "SceneHandlers: stale enter epoch dropped player={} slice={} epoch={} current_epoch={}",
+                          player_id, scene_id, epoch, current_epoch);
+            return;
+        }
+    }
+
+    const auto ticket = SceneEnterTable::Instance().Begin(player_id, owner_worker, epoch);
+    if (ticket.generation == 0)
+    {
+        IncDropped(metrics_, "stale_enter_epoch");
+        gb::log::Warn(std::source_location::current(),
+                      "SceneHandlers: stale enter epoch dropped player={} slice={} epoch={}",
+                      player_id, scene_id, epoch);
+        return;
+    }
+
+    // 本片若还托管着该玩家的旧副本（切场景/并发 enter），只按进入代次清理：更新代次的副本不动。
+    // 过渡期仍按旧绑定落到本片的场景消息会因不在场景而被丢弃，避免串图。
+    uint64_t old_scene = 0;
+    gb::SessionPtr old_session;
+    if (shard_->EvictStaleCopy(player_id, ticket.generation, &old_scene, &old_session))
+    {
+        if (old_scene != 0)
+            shard_->DestroySceneIfEmpty(old_scene);
+        // 旧副本的直连会话若与本次 enter 的会话不同（重新登录换了新连接），关闭旧会话。
+        if (old_session && old_session != session)
+            CloseSessionAsync(old_session);
+    }
+
     const bool posted = target_worker->Post(
-        [metrics = metrics_, target_shard, player_id, scene_id, session,
+        [metrics = metrics_, target_shard, shards = shards_, player_id, scene_id, session,
          sequence = msg.sequence(), scene_instance = scene_instance_,
-         kcp_addr = kcp_addr_]() {
-            PerformEnter(metrics, target_shard, player_id, scene_id, session, sequence,
-                         scene_instance, kcp_addr);
+         kcp_addr = kcp_addr_, ticket]() {
+            PerformEnter(metrics, target_shard, shards, player_id, scene_id, session, sequence,
+                         scene_instance, kcp_addr, ticket);
         });
     if (!posted)
+    {
         IncDropped(metrics_, "post_failed");
+        SceneEnterTable::Instance().EndIfCurrent(player_id, ticket.generation);
+    }
     metrics_.OnEnterForward();
 }
 
 void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& session,
-                            const SceneClientMessage& msg)
+                            const SceneClientMessage& msg, uint64_t epoch)
 {
     const uint64_t player_id      = msg.player_id();
     const uint64_t scene_id       = msg.scene_id();
@@ -1009,12 +1143,12 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
     if (shard_->HasPlayer(player_id))
     {
         PerformLeave(metrics_, shard_, shard_count_, player_id, scene_id, session,
-                     msg.sequence(), scene_instance_, kcp_addr_);
+                     msg.sequence(), scene_instance_, kcp_addr_, epoch);
         return;
     }
 
     // 不在本片：若实体路由仍绑在别的 Worker（例如转发/切换窗口），转到绑定 Worker 处理
-    const uint32_t bound = gb::NetworkManager::Instance()->GetRouter().GetEntityRouteTable().Lookup(player_id);
+    const uint32_t bound = gb::NetworkManager::Instance()->GetRouter().LookupEntityWorker(player_id);
     if (bound != gb::LockFreeRouteTable::kInvalidWorker &&
         bound != 0 && bound != current_worker)
     {
@@ -1025,9 +1159,9 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
             const bool posted = target_worker->Post(
                 [metrics = metrics_, target_shard, count = shard_count_, player_id, scene_id, session,
                  sequence = msg.sequence(), scene_instance = scene_instance_,
-                 kcp_addr = kcp_addr_]() {
+                 kcp_addr = kcp_addr_, epoch]() {
                     PerformLeave(metrics, target_shard, count, player_id, scene_id, session,
-                                 sequence, scene_instance, kcp_addr);
+                                 sequence, scene_instance, kcp_addr, epoch);
                 });
             if (posted)
                 return;
@@ -1038,7 +1172,7 @@ void SceneHandlers::OnLeave(const gb::Meta& /*meta*/, const gb::SessionPtr& sess
 }
 
 void SceneHandlers::OnAction(const gb::Meta& /*meta*/, const gb::SessionPtr& session,
-                             const SceneClientMessage& msg)
+                             const SceneClientMessage& msg, uint64_t epoch)
 {
     const uint64_t player_id      = msg.player_id();
     const uint64_t scene_id       = msg.scene_id();
@@ -1046,12 +1180,13 @@ void SceneHandlers::OnAction(const gb::Meta& /*meta*/, const gb::SessionPtr& ses
 
     if (shard_->InScene(player_id, scene_id))
     {
-        PerformAction(metrics_, shard_, player_id, scene_id, msg.payload(), session, msg.sequence());
+        PerformAction(metrics_, shard_, player_id, scene_id, msg.payload(), session, msg.sequence(),
+                      epoch);
         return;
     }
 
     // 兜底/路由切换窗口：按实体表找当前绑定的 Worker 转发
-    const uint32_t bound = gb::NetworkManager::Instance()->GetRouter().GetEntityRouteTable().Lookup(player_id);
+    const uint32_t bound = gb::NetworkManager::Instance()->GetRouter().LookupEntityWorker(player_id);
     if (bound != gb::LockFreeRouteTable::kInvalidWorker &&
         bound != 0 && bound != current_worker)
     {
@@ -1061,8 +1196,9 @@ void SceneHandlers::OnAction(const gb::Meta& /*meta*/, const gb::SessionPtr& ses
         {
             const bool posted = target_worker->Post(
                 [metrics = metrics_, target_shard, player_id, scene_id, payload = msg.payload(), session,
-                 sequence = msg.sequence()]() {
-                    PerformAction(metrics, target_shard, player_id, scene_id, payload, session, sequence);
+                 sequence = msg.sequence(), epoch]() {
+                    PerformAction(metrics, target_shard, player_id, scene_id, payload, session,
+                                  sequence, epoch);
                 });
             if (posted)
                 return;

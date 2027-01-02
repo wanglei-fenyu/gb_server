@@ -119,6 +119,11 @@ void RedisConnectionPool::CloseAll()
 {
     ConnectionSnapshot old = connections_.exchange(
         std::make_shared<const ConnectionList>(), std::memory_order_acq_rel);
+    std::vector<ConnectionSnapshot> retired;
+    {
+        std::lock_guard<std::mutex> lock(retired_mutex_);
+        retired.swap(retired_);
+    }
     if (old)
     {
         for (const auto& conn : *old)
@@ -127,7 +132,54 @@ void RedisConnectionPool::CloseAll()
                 conn->Disconnect();
         }
     }
+    // retired 中的连接已由 Quiesce() 断开（manual_close 已置位、重连已取消），
+    // 这里只释放持有引用；连接析构函数负责最终回收（必要时与 IO 线程做屏障）。
+    // old / retired 在函数返回时析构。
     gb::log::Info(std::source_location::current(), "RedisConnectionPool closed all connections");
+}
+
+void RedisConnectionPool::Quiesce()
+{
+    ConnectionSnapshot old = connections_.exchange(
+        std::make_shared<const ConnectionList>(), std::memory_order_acq_rel);
+    if (!old || old->empty())
+        return;
+    {
+        // 先登记再断开：断开时同步触发的命令回调仍可能查询连接池（此时 GetConnection 已返回空）。
+        std::lock_guard<std::mutex> lock(retired_mutex_);
+        retired_.push_back(old);
+    }
+    for (const auto& conn : *old)
+    {
+        if (conn)
+            conn->Disconnect();
+    }
+    gb::log::Info(std::source_location::current(), "RedisConnectionPool quiesced {} connection(s)", old->size());
+}
+
+void RedisConnectionPool::ReleaseOnStoppedIo()
+{
+    ConnectionSnapshot active = connections_.exchange(
+        std::make_shared<const ConnectionList>(), std::memory_order_acq_rel);
+    std::vector<ConnectionSnapshot> retired;
+    {
+        std::lock_guard<std::mutex> lock(retired_mutex_);
+        retired.swap(retired_);
+    }
+    auto mark = [](const ConnectionSnapshot& snapshot) {
+        if (!snapshot)
+            return;
+        for (const auto& conn : *snapshot)
+        {
+            if (conn)
+                conn->ReleaseOnStoppedIo();
+        }
+    };
+    mark(active);
+    for (const auto& snapshot : retired)
+        mark(snapshot);
+    // active / retired 在函数返回时析构，连接析构直接清理 hiredis 上下文与 socket。
+    gb::log::Info(std::source_location::current(), "RedisConnectionPool released connections on stopped IO");
 }
 
 RedisConnection* RedisConnectionPool::GetConnection()

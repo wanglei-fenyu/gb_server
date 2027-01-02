@@ -74,7 +74,9 @@ RedisConnectionPool& GetRedisPool()
 void CloseRedisPool()
 {
     if (g_redis_pool_ptr)
-        g_redis_pool_ptr->CloseAll();
+        // 只静默不销毁连接：池对象本身按设计永不析构（避免静态析构顺序问题），
+        // 保留连接对象可避免节点关闭期间仍持有原始 RedisConnection* 的 Lua 异步任务悬垂。
+        g_redis_pool_ptr->Quiesce();
     // 回退模式（非服务器进程）自建的 IO 线程：停止事件循环并允许后续重建
     if (g_redis_thread_started)
     {

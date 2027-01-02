@@ -130,29 +130,30 @@ public:
         {
             if (entity_id >= it->begin && entity_id < it->end)
             {
-                if (it->begin == entity_id && it->end == entity_id + 1)
-                {
-                    vec.erase(it);
-                }
-                else if (it->begin == entity_id)
-                {
-                    it->begin = entity_id + 1;
-                }
-                else if (it->end == entity_id + 1)
-                {
-                    it->end = entity_id;
-                }
-                else
-                {
-                    // 在中间：拆分成两段
-                    uint64_t right_begin = entity_id + 1;
-                    uint64_t right_end   = it->end;
-                    it->end = entity_id;
-                    vec.insert(it + 1, Entry{right_begin, right_end, it->worker_index});
-                }
+                EraseEntry(vec, it, entity_id);
                 break;
             }
         }
+    }
+
+    /// 条件解除单例绑定：仅当 entity_id 在待发布表里仍绑定到 expected_worker 时移除。
+    /// 必须在主线程调用（与 Bind/Unbind 同一写端）；返回是否实际解除。
+    /// 用于运行期清理：旧 Worker 的离开/超时不能解绑已归新 Worker 的实体。
+    bool UnbindIf(uint64_t entity_id, uint32_t expected_worker)
+    {
+        assert(std::this_thread::get_id() == main_thread_id_);
+        auto& vec = *pending_;
+        for (auto it = vec.begin(); it != vec.end(); ++it)
+        {
+            if (entity_id >= it->begin && entity_id < it->end)
+            {
+                if (it->worker_index != expected_worker)
+                    return false;
+                EraseEntry(vec, it, entity_id);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// 冻结：排序 pending_ → 创建只读快照 → 原子 swap → 回收旧快照
@@ -212,6 +213,31 @@ public:
     }
 
 private:
+    /// 从待发布表移除 entity_id（必要时拆分区间）。
+    static void EraseEntry(Table& vec, Table::iterator it, uint64_t entity_id)
+    {
+        if (it->begin == entity_id && it->end == entity_id + 1)
+        {
+            vec.erase(it);
+        }
+        else if (it->begin == entity_id)
+        {
+            it->begin = entity_id + 1;
+        }
+        else if (it->end == entity_id + 1)
+        {
+            it->end = entity_id;
+        }
+        else
+        {
+            // 在中间：拆分成两段
+            uint64_t right_begin = entity_id + 1;
+            uint64_t right_end   = it->end;
+            it->end = entity_id;
+            vec.insert(it + 1, Entry{right_begin, right_end, it->worker_index});
+        }
+    }
+
     std::unique_ptr<Table>                 pending_;        // 写缓冲区（主线程独占）
     std::atomic<std::shared_ptr<Table>>    current_{nullptr}; // 只读快照（任意线程安全读取）
     std::thread::id                        main_thread_id_; // 主线程 ID（断言用）

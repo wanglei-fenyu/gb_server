@@ -55,10 +55,17 @@ conn->AsyncGet(key, [](RedisError err, std::string value) {
 ## 生命周期
 
 - 启动：`DefaultServerAssembly::OnServicesReady`（NATS 之后、etcd 之前）调用 `InitFromConfig`。
-- 停止：`OnStopEndpoints` 里 `RedisRuntime::Instance().Close()`，早于 IO 线程停止。
+- 停用（阶段 1）：`OnStopEndpoints` 里 `RedisRuntime::Instance().Close()`：断开连接、取消自动重连/定时器
+  并清空对外连接视图（`GetConnection()` 返回 `nullptr`），但把池与连接对象移入 retired 存储，
+  仍持有 `Pool()` / `GetConnection()` 原始指针的组件（如 db 的 AuthService/RouteStore/SceneStore）
+  在 Worker 停止前不会访问到已释放对象。
+- 释放（阶段 4）：`OnRelease` 里 `RedisRuntime::Instance().Release()`，此时 Worker/NATS 已排空、
+  IO 线程已停止，才真正销毁 retired 池与连接对象。`Release()` 必须在 IO 线程 join 之后、
+  IO 池对象销毁之前调用（连接析构走“IO 已停止”路径，不再等待析构屏障）。
 
 ## 验证
 
-- 单测：`tests/unit/runtime/redis_runtime_test.cpp`（无 Redis 环境也能跑：初始化/关闭/幂等/不可用返回空）。
+- 单测：`tests/unit/runtime/redis_runtime_test.cpp`（无 Redis 环境也能跑：初始化/关闭/幂等/不可用返回空、
+  Close 后原始池指针仍可安全访问到 Release）。
 - 186 实机：各服务启动日志出现 `RedisRuntime: async pool init started` + `Redis pool connection [x/y] connected`，
   Redis `connected_clients` 数量与 7 个 C++ 进程 × `pool_size` 对应；`relogintest`/robot/`quick_start.py check` 通过。

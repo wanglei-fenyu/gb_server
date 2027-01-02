@@ -2,10 +2,13 @@
 //
 // 本模块不接触数据库，也不自己决定玩家落在哪台 game：
 //   - 注册 / 校验密码：NATS 请求 C++ db_server 的 db.req（type 区分 auth.register / auth.login）
-//   - 首次登录选址：NATS 请求 db 的 db.req（route.pick：一致性 hash + 组内最闲）
+//   - 首次登录选址：NATS 请求 db 的 route.pick（一致性 hash + 组内最闲）；
+//     按 player_id 的 rendezvous owner 定向到 db.req.<instance>，etcd 无 db 目录时回退 db.req 队列组
 //   - 玩家登录：NATS 请求目标 game 的 game.<group>.<instance>.player.login，
 //     game 负责加载玩家数据、写花名册、选同组 gate，并把 gate 地址返回
 //
+// 登录 handler 内每次下游调用有独立超时，整体预算按阶段数放大；回滚路由使用
+// 脱离请求取消信号的独立有界 ctx，保证请求超时后仍能清理本次登录写入的路由。
 // 编排逻辑（doRegister / doLogin）只依赖 Caller 接口，可脱离 NATS/HTTP 单测。
 package login
 
@@ -17,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"gbserver/go_services/internal/common/httpapi"
@@ -36,6 +40,15 @@ const (
 	maxUsernameLen = 32
 	minPasswordLen = 8
 	maxPasswordLen = 128
+
+	defaultRequestTimeout = 2 * time.Second
+	// 一次登录最多覆盖 6 个下游调用窗口：验密、首次选址、game 登录、
+	// 重选、第二次 game 登录、会话激活。每次调用独立限时，整体预算按窗口数放大，
+	// 避免某一次超时直接耗尽后续阶段（仍受 HTTP 写超时 / 客户端取消约束）。
+	loginBudgetCalls = 6
+	// 回滚清理脱离请求 ctx，独立预算允许 2 个调用窗口（一个候选失败后还能切换下一个），
+	// 同时保证 detached cleanup 不会无限挂起。
+	rollbackBudgetCalls = 2
 )
 
 // Caller 是 login 需要的唯一外部能力：一次带 Meta 的 NATS 请求。
@@ -49,6 +62,10 @@ type Module struct {
 	log     *slog.Logger
 	calls   Caller
 	timeout time.Duration
+
+	// dbDir 是 etcd 中在线 db 实例的本地目录；nil 或为空时 route.* 回退 db.req 队列组。
+	dbDir          *dbDirectory
+	warnLegacyOnce sync.Once
 
 	loginIPLimiter    *fixedWindowLimiter
 	loginUserLimiter  *fixedWindowLimiter
@@ -70,7 +87,17 @@ func (m *Module) Init(deps module.Deps) error {
 	m.calls = deps.Nats
 	m.timeout = deps.Config.RequestTimeout
 	if m.timeout <= 0 {
-		m.timeout = 2 * time.Second
+		m.timeout = defaultRequestTimeout
+	}
+	if deps.Etcd != nil && deps.Config.Cluster != "" {
+		dir := newDBDirectory(m.log, deps.Config.Cluster, deps.Etcd)
+		listCtx, cancel := context.WithTimeout(context.Background(), m.callTimeout())
+		err := dir.start(listCtx)
+		cancel()
+		if err != nil {
+			m.log.Warn("db 目录初始化未完成，route.pick/route.del 暂回退 db.req", "err", err)
+		}
+		m.dbDir = dir
 	}
 	m.rateLimits = rateLimitsFromConfig(deps.Config.LoginRateLimit)
 	mux := deps.HTTP.Mux()
@@ -78,6 +105,33 @@ func (m *Module) Init(deps module.Deps) error {
 	mux.HandleFunc("POST /api/login", m.handleLogin)
 	m.ensureLimiters()
 	return nil
+}
+
+// Shutdown 释放 db 目录的 etcd watch（由 lifecycle 退出时调用）。
+func (m *Module) Shutdown() {
+	if m.dbDir != nil {
+		m.dbDir.stop()
+	}
+}
+
+var _ module.Shutdowner = (*Module)(nil)
+
+// callTimeout 是单次下游 NATS 调用的超时；默认与旧契约一致为 2s。
+func (m *Module) callTimeout() time.Duration {
+	if m.timeout <= 0 {
+		return defaultRequestTimeout
+	}
+	return m.timeout
+}
+
+// loginBudget 是登录 handler 的整体预算：覆盖全部阶段各自独立的调用窗口。
+func (m *Module) loginBudget() time.Duration {
+	return time.Duration(loginBudgetCalls) * m.callTimeout()
+}
+
+// rollbackBudget 是回滚清理的总预算（独立于请求 ctx，有界）。
+func (m *Module) rollbackBudget() time.Duration {
+	return time.Duration(rollbackBudgetCalls) * m.callTimeout()
 }
 
 // ensureLimiters 懒初始化限流器：测试可直接构造 &Module{} 而不走 Init。
@@ -204,13 +258,17 @@ func (m *Module) allowRate(w http.ResponseWriter, r *http.Request, action string
 }
 
 // call 把 proto 请求序列化后发出，并把响应反序列化进 out。
+// 每次调用都从 ctx 派生独立的单次调用超时，某次超时不会耗尽整个登录 handler 的预算；
+// 上游 ctx 被取消 / 到期时，派生 ctx 会随之结束，下游调用立即返回。
 func (m *Module) call(ctx context.Context, subject string, msgType uint32,
 	req proto.Message, out proto.Message) error {
 	body, err := proto.Marshal(req)
 	if err != nil {
 		return fmt.Errorf("序列化 %s 请求失败: %w", subject, err)
 	}
-	_, resp, err := m.calls.Call(ctx, subject, msgType, body)
+	callCtx, cancel := context.WithTimeout(ctx, m.callTimeout())
+	defer cancel()
+	_, resp, err := m.calls.Call(callCtx, subject, msgType, body)
 	if err != nil {
 		return fmt.Errorf("调用 %s 失败: %w", subject, err)
 	}
@@ -239,19 +297,66 @@ func routeRetryable(err error) bool {
 	return errors.Is(err, natsclient.ErrNoResponders) || errors.Is(err, natsclient.ErrTimeout)
 }
 
-// pickRoute 向 db 请求玩家选址；exclude>0 时排除刚失败的游戏实例。
+// routeSubjects 返回一次 route.pick / route.del 的候选 subject 顺序：
+// db 目录可用时按 owner hash 生成 db.req.<instance> 定向 subject（首个为 owner，
+// 后续为失败时的备选）；目录不可用 / 为空时回退 db.req 队列组，并只告警一次。
+func (m *Module) routeSubjects(playerID uint64) []string {
+	var instances []int
+	if m.dbDir != nil {
+		instances = m.dbDir.instances()
+	}
+	if len(instances) == 0 {
+		m.warnLegacyOnce.Do(func() {
+			reason := "etcd 未注入"
+			if m.dbDir != nil {
+				reason = m.dbDir.fallbackReason()
+			}
+			if m.log != nil {
+				m.log.Warn("db 定向目录不可用，route.pick/route.del 回退到 db.req 队列组",
+					"reason", reason)
+			}
+		})
+		return []string{msgids.SubjectDbReq}
+	}
+	ranked := rankDbOwners(playerID, instances)
+	subjects := make([]string, 0, len(ranked))
+	for _, id := range ranked {
+		if subject := msgids.InstanceSubject("db", "req", id); subject != "" {
+			subjects = append(subjects, subject)
+		}
+	}
+	if len(subjects) == 0 {
+		return []string{msgids.SubjectDbReq}
+	}
+	return subjects
+}
+
+// pickRoute 向玩家所属 db 请求选址；exclude>0 时排除刚失败的游戏实例。
+// 目录可用时按 owner 顺序尝试 db.req.<instance>：传输失败/超时换下一个候选，
+// 已有可用响应（即使业务 code != 0）立即返回；目录为空时回退 db.req 队列组。
 func (m *Module) pickRoute(ctx context.Context, playerID uint64, username string,
 	exclude int) (*msgpb.RouteReply, error) {
-	var pick msgpb.RouteReply
-	if err := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRoutePick,
-		&msgpb.RouteRequest{
-			PlayerId:            playerID,
-			Username:            username,
-			ExcludeGameInstance: int32(exclude),
-		}, &pick); err != nil {
-		return nil, err
+	req := &msgpb.RouteRequest{
+		PlayerId:            playerID,
+		Username:            username,
+		ExcludeGameInstance: int32(exclude),
 	}
-	return &pick, nil
+	var lastErr error
+	for i, subject := range m.routeSubjects(playerID) {
+		if i > 0 && ctx.Err() != nil {
+			break
+		}
+		var pick msgpb.RouteReply
+		if err := m.call(ctx, subject, msgids.TypeRoutePick, req, &pick); err != nil {
+			lastErr = err
+			continue
+		}
+		return &pick, nil
+	}
+	if lastErr == nil {
+		lastErr = ctx.Err()
+	}
+	return nil, lastErr
 }
 
 // loginPlayer 通知选中的 game 实例完成玩家登录（记录玩家 / 加载数据 / 选 gate / 写花名册）。
@@ -295,12 +400,28 @@ func (m *Module) activateSession(ctx context.Context, playerID uint64, username,
 }
 
 // rollbackRoute 尽力删除本次登录尝试对应的路由；按 epoch 条件删除，不误删并发新登录写入的路由。
+// 使用脱离请求取消信号、但有独立总预算的 ctx：请求超时或客户端断开后仍会执行清理，
+// 同时不会让 detached cleanup 无限挂起。候选顺序与 route.pick 一致（owner 优先）。
 func (m *Module) rollbackRoute(ctx context.Context, playerID, epoch uint64) {
-	var delResp msgpb.RouteReply
-	if derr := m.call(ctx, msgids.SubjectDbReq, msgids.TypeRouteDel,
-		&msgpb.RouteRequest{PlayerId: playerID, Epoch: epoch}, &delResp); derr != nil {
+	cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.rollbackBudget())
+	defer cancel()
+	req := &msgpb.RouteRequest{PlayerId: playerID, Epoch: epoch}
+	var lastErr error
+	for i, subject := range m.routeSubjects(playerID) {
+		if i > 0 && cleanCtx.Err() != nil {
+			break
+		}
+		var delResp msgpb.RouteReply
+		if derr := m.call(cleanCtx, subject, msgids.TypeRouteDel, req, &delResp); derr != nil {
+			lastErr = derr
+			continue
+		}
+		lastErr = nil
+		break
+	}
+	if lastErr != nil && m.log != nil {
 		m.log.Warn("回滚路由失败（忽略，由 TTL / 下次登录覆盖兜底）",
-			"player_id", playerID, "epoch", epoch, "err", derr)
+			"player_id", playerID, "epoch", epoch, "err", lastErr)
 	}
 }
 
@@ -419,7 +540,7 @@ func (m *Module) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !m.allowRate(w, r, "login", cred.Username) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	ctx, cancel := context.WithTimeout(r.Context(), m.loginBudget())
 	defer cancel()
 	result, err := m.doLogin(ctx, cred.Username, cred.Password)
 	if err != nil {

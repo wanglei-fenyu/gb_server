@@ -22,6 +22,7 @@ message SessionVerifyResp {
     string message   = 2;
     uint64 player_id = 3;
     string username  = 4;
+    uint64 epoch     = 5; // 当前登录路由代次（scene 用于校验离线通知/会话新旧）
 }
 
 message SessionActivateReq {

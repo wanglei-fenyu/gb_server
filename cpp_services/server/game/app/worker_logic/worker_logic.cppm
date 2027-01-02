@@ -55,6 +55,8 @@ public:
         const std::shared_ptr<gb::ServiceDirectory>*      discovery{nullptr};
         /// 在线 scene 实例目录（shard 0 启动 watch，跨分片只读快照）与片归属解析器
         const std::shared_ptr<gb::ServiceDirectory>*      scenes{nullptr};
+        /// 在线 db 实例目录（route.set 按玩家 owner 定向；shard 0 启动 watch，跨分片只读快照）
+        const std::shared_ptr<gb::ServiceDirectory>*      db_directory{nullptr};
         const std::shared_ptr<gb::game::ISliceResolver>*  resolver{nullptr};
         int                                                report_interval_sec{5};
     };

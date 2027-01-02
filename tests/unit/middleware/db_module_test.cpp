@@ -83,6 +83,17 @@ using gb::db::AuthCode;
 using gb::db::PlayerRoute;
 using gb::db::RouteTable;
 
+namespace
+{
+uint64_t NowUnixMs()
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+}
+} // namespace
+
 TEST_CASE("auth_logic 输入校验与现有 security 规则一致", "[unit]")
 {
     std::string err;
@@ -133,7 +144,7 @@ TEST_CASE("route_store 花名册 JSON 往返", "[unit]")
 
 TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
 {
-    RouteTable table;
+    RouteTable table(1);
     PlayerRoute r;
     r.player_id = 1001; r.group = 1; r.game_instance = 1; r.epoch = 1;
     std::string err;
@@ -144,7 +155,8 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
     CHECK(table.Get(1001)->epoch == 1);
     CHECK_FALSE(table.Get(9999).has_value());
     const uint64_t e1 = table.NextEpoch(1001);
-    CHECK(e1 > 1); // 毫秒时间戳起步（不再从 1 重新数）
+    CHECK(e1 > 1); // (毫秒时间戳 << 8 | 实例号) 起步（不再从 1 重新数）
+    CHECK((e1 & gb::db::kEpochInstanceMask) == 1);
     CHECK(table.NextEpoch(1001) > e1);
     CHECK(table.NextEpoch(9999) > 0);
 
@@ -197,6 +209,119 @@ TEST_CASE("route_store RouteTable 增删改查与 epoch", "[unit]")
         CHECK(table.Size() == 0);
         CHECK(table.NextEpoch(1001) > before);
     }
+}
+
+TEST_CASE("route_store NextEpoch 编码 db 实例号并跨实例唯一", "[unit]")
+{
+    using gb::db::kEpochInstanceBits;
+    using gb::db::kEpochInstanceMask;
+
+    const uint64_t now_before = NowUnixMs();
+    RouteTable     db1(1);
+    RouteTable     db2(2);
+    CHECK(db1.InstanceId() == 1);
+    CHECK(db2.InstanceId() == 2);
+
+    // 同一时间量级下，不同 db 实例签发的 epoch 低 8 位不同 => 不会相同
+    const uint64_t e1 = db1.NextEpoch(1001);
+    const uint64_t e2 = db2.NextEpoch(1001);
+    CHECK((e1 & kEpochInstanceMask) == 1);
+    CHECK((e2 & kEpochInstanceMask) == 2);
+    CHECK(e2 > e1);
+    CHECK(e1 != e2);
+    CHECK((e1 >> kEpochInstanceBits) >= now_before);
+    CHECK((e2 >> kEpochInstanceBits) >= now_before);
+
+    // 同进程内严格递增（共享递增计数），且低 8 位始终是本实例号
+    const uint64_t e3 = db2.NextEpoch(2002);
+    const uint64_t e4 = db1.NextEpoch(2002);
+    CHECK(e3 > e2);
+    CHECK(e4 > e3);
+    CHECK((e3 & kEpochInstanceMask) == 2);
+    CHECK((e4 & kEpochInstanceMask) == 1);
+
+    RouteTable db100(100);
+    CHECK(db100.InstanceId() == 100);
+    const uint64_t e100 = db100.NextEpoch(3003);
+    CHECK((e100 & kEpochInstanceMask) == 100);
+    CHECK(e100 > e4);
+}
+
+TEST_CASE("route_store NextEpoch 不低于现存路由与 min_epoch", "[unit]")
+{
+    using gb::db::kEpochInstanceBits;
+    using gb::db::kEpochInstanceMask;
+
+    RouteTable  table(3);
+    std::string err;
+    const uint64_t now = NowUnixMs();
+
+    SECTION("本地现存路由 epoch 高于当前时间：仍严格大于它")
+    {
+        PlayerRoute r;
+        r.player_id = 3001; r.group = 1; r.game_instance = 1;
+        r.epoch = ((now + 60000) << kEpochInstanceBits) | 99;
+        REQUIRE(table.Set(r, err));
+        const uint64_t next = table.NextEpoch(r.player_id);
+        CHECK(next > r.epoch);
+        CHECK((next & kEpochInstanceMask) == 3);
+        // 只抬高毫秒基数，低 8 位仍为本实例号
+        CHECK((next >> kEpochInstanceBits) > (r.epoch >> kEpochInstanceBits));
+    }
+    SECTION("本地表为空时用 min_epoch 兜底（跨 owner/重启，Redis 现存路由）")
+    {
+        const uint64_t redis_epoch = ((now + 120000) << kEpochInstanceBits) | 88;
+        const uint64_t next = table.NextEpoch(4001, redis_epoch);
+        CHECK(next > redis_epoch);
+        CHECK((next & kEpochInstanceMask) == 3);
+        CHECK((next >> kEpochInstanceBits) > (redis_epoch >> kEpochInstanceBits));
+    }
+    SECTION("min_epoch 低于当前时间时不压低候选值")
+    {
+        const uint64_t old_epoch = ((now - 60000) << kEpochInstanceBits) | 50;
+        const uint64_t next = table.NextEpoch(5001, old_epoch);
+        CHECK(next > old_epoch);
+        CHECK((next >> kEpochInstanceBits) >= now);
+    }
+}
+
+TEST_CASE("route_store 会话校验需当前路由正 epoch", "[unit]")
+{
+    uint64_t    epoch = 0;
+    PlayerRoute route;
+    route.player_id = 1001;
+    route.group = 1;
+    route.game_instance = 1;
+    route.epoch     = (1700000000000ULL << gb::db::kEpochInstanceBits) | 7;
+
+    // 校验通过 + 路由存在且有正 epoch => 0 并带出权威 epoch
+    CHECK(gb::db::ResolveSessionEpoch(0, route, 1001, epoch) == 0);
+    CHECK(epoch == route.epoch);
+
+    // 新布局 epoch 经 Redis JSON 往返保持精确（供 Lua/cjson 数值比较）
+    std::string json;
+    REQUIRE(gb::db::EncodeRoute(route, json));
+    PlayerRoute decoded;
+    REQUIRE(gb::db::DecodeRoute(json, decoded));
+    CHECK(decoded.epoch == route.epoch);
+
+    // 路由缺失（AsyncGet 未找到）=> 1，不能返回 epoch=0 放行
+    epoch = 42;
+    CHECK(gb::db::ResolveSessionEpoch(-3, PlayerRoute{}, 1001, epoch) == 1);
+    CHECK(epoch == 0);
+
+    // 路由读取失败（Redis/解码错误）=> 2
+    CHECK(gb::db::ResolveSessionEpoch(-2, route, 1001, epoch) == 2);
+    CHECK(epoch == 0);
+    CHECK(gb::db::ResolveSessionEpoch(-4, route, 1001, epoch) == 2);
+
+    // 路由 epoch 为 0 或归属不一致 => 1
+    PlayerRoute no_epoch = route;
+    no_epoch.epoch = 0;
+    CHECK(gb::db::ResolveSessionEpoch(0, no_epoch, 1001, epoch) == 1);
+    CHECK(epoch == 0);
+    CHECK(gb::db::ResolveSessionEpoch(0, route, 2002, epoch) == 1);
+    CHECK(epoch == 0);
 }
 
 TEST_CASE("route_store 键构造与选项", "[unit]")

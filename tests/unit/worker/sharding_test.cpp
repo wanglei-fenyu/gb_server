@@ -347,3 +347,55 @@ TEST_CASE("router: Stateful 未绑定仅允许兜底类型按 hash 落片", "[un
     CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 1);
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == gb::Router::kInvalidWorkerIndex);
 }
+
+TEST_CASE("router: SubmitUnbindIf 仅解绑仍归预期 Worker 的实体", "[unit][router][sharding]")
+{
+    gb::Router router;
+    router.SetPolicy(gb::Router::Policy::Stateful);
+    auto w1 = MakeTestWorker(1);
+    auto w2 = MakeTestWorker(2);
+    router.RegisterWorker(gb::SWT_Normal, w1);
+    router.RegisterWorker(gb::SWT_Normal, w2);
+    router.Freeze();
+
+    router.SubmitBindSingle(51, 2);
+    router.SubmitBindSingle(52, 1);
+    router.FreezeEntityRoutes();
+    CHECK(router.LookupEntityWorker(51) == 2);
+    CHECK(router.LookupEntityWorker(52) == 1);
+    CHECK(router.LookupEntityWorker(99) == gb::LockFreeRouteTable::kInvalidWorker);
+
+    int applied = 0;
+    int skipped = 0;
+    // 期望的 Worker 不匹配：不解绑，只走 on_skipped
+    router.SubmitUnbindIf(51, 1, [&]() { ++applied; }, [&]() { ++skipped; });
+    router.FreezeEntityRoutes();
+    CHECK(applied == 0);
+    CHECK(skipped == 1);
+    CHECK(router.LookupEntityWorker(51) == 2);
+
+    // 匹配时解绑，只走 on_applied（回调时快照已发布）
+    router.SubmitUnbindIf(51, 2, [&]() {
+        ++applied;
+        CHECK(router.LookupEntityWorker(51) == gb::LockFreeRouteTable::kInvalidWorker);
+    }, [&]() { ++skipped; });
+    router.FreezeEntityRoutes();
+    CHECK(applied == 1);
+    CHECK(skipped == 1);
+    CHECK(router.LookupEntityWorker(51) == gb::LockFreeRouteTable::kInvalidWorker);
+
+    // 不在路由表：不解绑，走 on_skipped
+    router.SubmitUnbindIf(77, 1, [&]() { ++applied; }, [&]() { ++skipped; });
+    router.FreezeEntityRoutes();
+    CHECK(applied == 1);
+    CHECK(skipped == 2);
+
+    // 同一批：Bind 52 到新 Worker 2 后，针对旧 Worker 1 的 UnbindIf 被跳过，针对新 Worker 2 的才解绑
+    router.SubmitBindSingle(52, 2);
+    router.SubmitUnbindIf(52, 1, [&]() { ++applied; }, [&]() { ++skipped; });
+    router.SubmitUnbindIf(52, 2, [&]() { ++applied; }, [&]() { ++skipped; });
+    router.FreezeEntityRoutes();
+    CHECK(applied == 2);
+    CHECK(skipped == 3);
+    CHECK(router.LookupEntityWorker(52) == gb::LockFreeRouteTable::kInvalidWorker);
+}

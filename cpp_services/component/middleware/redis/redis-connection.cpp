@@ -52,6 +52,14 @@ RedisConnection::~RedisConnection()
     SetConnectedState(false);
     manual_close_.store(true);
 
+    // 停服阶段 4 的显式释放：调用方保证所属 IO 线程已停止（已 join），
+    // 此时不需要也不能依赖 io_context 执行析构屏障，直接在析构线程清理。
+    if (io_stopped_for_release_.load(std::memory_order_acquire))
+    {
+        DisconnectInternal();
+        return;
+    }
+
     // 关键：Disconnect() 与 IO 线程上已投递的任务都可能仍持有 this。
     // 析构前必须等待 IO 线程把已入队的任务跑完（io_context 为单线程驱动，
     // 一个 barrier 即可保证此前的 handler 全部结束），否则会与析构并发访问
@@ -232,6 +240,11 @@ void RedisConnection::Disconnect()
     }
     if (was_connected)
         gb::log::Info(std::source_location::current(), "Redis disconnected: {}:{}", config_.host, config_.port);
+}
+
+void RedisConnection::ReleaseOnStoppedIo()
+{
+    io_stopped_for_release_.store(true, std::memory_order_release);
 }
 
 // ════════════════════════════════════════════════════════════════════════

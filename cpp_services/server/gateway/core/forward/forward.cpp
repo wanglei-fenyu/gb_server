@@ -61,6 +61,25 @@ bool CopyRelayPayload(const gb::ReadBufferPtr& buffer, int64_t data_size, std::s
     return true;
 }
 
+DbRouteDelTarget SelectDbRouteDelTarget(uint64_t player_id, const std::vector<int>& db_instance_ids)
+{
+    DbRouteDelTarget target;
+    const int owner = gb::contracts::SelectDbOwner(player_id, db_instance_ids);
+    if (owner > 0)
+    {
+        target.subject = gb::nats::Instance("db", "req", owner);
+        if (!target.subject.empty())
+        {
+            target.owner_instance = owner;
+            return target;
+        }
+    }
+    // 目录未就绪 / 无在线 db / owner 超出定向 subject 合法范围：回退 legacy db.req。
+    target.subject = gb::nats::Any("db", "req");
+    target.owner_instance = 0;
+    return target;
+}
+
 ForwardRouter::ForwardRouter(std::shared_ptr<gb::net::MessageCatalog> catalog,
                              std::map<std::string, int> app_type_by_name)
     : catalog_(std::move(catalog)), app_type_by_name_(std::move(app_type_by_name))

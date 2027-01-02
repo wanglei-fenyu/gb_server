@@ -224,6 +224,7 @@ class SessionVerifyResp final : public ::google::protobuf::Message
     kMessageFieldNumber = 2,
     kUsernameFieldNumber = 4,
     kPlayerIdFieldNumber = 3,
+    kEpochFieldNumber = 5,
     kCodeFieldNumber = 1,
   };
   // string message = 2;
@@ -266,6 +267,16 @@ class SessionVerifyResp final : public ::google::protobuf::Message
   void _internal_set_player_id(::uint64_t value);
 
   public:
+  // uint64 epoch = 5;
+  void clear_epoch() ;
+  ::uint64_t epoch() const;
+  void set_epoch(::uint64_t value);
+
+  private:
+  ::uint64_t _internal_epoch() const;
+  void _internal_set_epoch(::uint64_t value);
+
+  public:
   // int32 code = 1;
   void clear_code() ;
   ::int32_t code() const;
@@ -280,7 +291,7 @@ class SessionVerifyResp final : public ::google::protobuf::Message
  private:
   class _Internal;
   friend class ::google::protobuf::internal::TcParser;
-  static const ::google::protobuf::internal::TcParseTable<2, 4,
+  static const ::google::protobuf::internal::TcParseTable<3, 5,
                                    0, 41,
                                    2>
       _table_;
@@ -305,6 +316,7 @@ class SessionVerifyResp final : public ::google::protobuf::Message
     ::google::protobuf::internal::ArenaStringPtr message_;
     ::google::protobuf::internal::ArenaStringPtr username_;
     ::uint64_t player_id_;
+    ::uint64_t epoch_;
     ::int32_t code_;
     PROTOBUF_TSAN_DECLARE_MEMBER
   };
@@ -1096,7 +1108,7 @@ inline void SessionVerifyResp::clear_code() {
   ::google::protobuf::internal::TSanWrite(&_impl_);
   _impl_.code_ = 0;
   ClearHasBit(_impl_._has_bits_[0],
-                  0x00000008U);
+                  0x00000010U);
 }
 inline ::int32_t SessionVerifyResp::code() const {
   // @@protoc_insertion_point(field_get:SessionVerifyResp.code)
@@ -1104,7 +1116,7 @@ inline ::int32_t SessionVerifyResp::code() const {
 }
 inline void SessionVerifyResp::set_code(::int32_t value) {
   _internal_set_code(value);
-  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  SetHasBit(_impl_._has_bits_[0], 0x00000010U);
   // @@protoc_insertion_point(field_set:SessionVerifyResp.code)
 }
 inline ::int32_t SessionVerifyResp::_internal_code() const {
@@ -1269,6 +1281,31 @@ inline void SessionVerifyResp::set_allocated_username(::std::string* PROTOBUF_NU
     _impl_.username_.Set("", GetArena());
   }
   // @@protoc_insertion_point(field_set_allocated:SessionVerifyResp.username)
+}
+
+// uint64 epoch = 5;
+inline void SessionVerifyResp::clear_epoch() {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.epoch_ = ::uint64_t{0u};
+  ClearHasBit(_impl_._has_bits_[0],
+                  0x00000008U);
+}
+inline ::uint64_t SessionVerifyResp::epoch() const {
+  // @@protoc_insertion_point(field_get:SessionVerifyResp.epoch)
+  return _internal_epoch();
+}
+inline void SessionVerifyResp::set_epoch(::uint64_t value) {
+  _internal_set_epoch(value);
+  SetHasBit(_impl_._has_bits_[0], 0x00000008U);
+  // @@protoc_insertion_point(field_set:SessionVerifyResp.epoch)
+}
+inline ::uint64_t SessionVerifyResp::_internal_epoch() const {
+  ::google::protobuf::internal::TSanRead(&_impl_);
+  return _impl_.epoch_;
+}
+inline void SessionVerifyResp::_internal_set_epoch(::uint64_t value) {
+  ::google::protobuf::internal::TSanWrite(&_impl_);
+  _impl_.epoch_ = value;
 }
 
 // -------------------------------------------------------------------

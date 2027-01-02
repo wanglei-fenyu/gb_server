@@ -43,6 +43,8 @@ export {
 //      -> ForwardRouter（黑名单 → 按编号查清单 → 会话绑定）
 //      -> GameLinkManager（同组 game 的 TCP 专线，跨片共享；链路表由 GameDiscovery
 //         从 etcd /<cluster>/groups/<group>/game/ 发现并 watch 维护，不再读静态端口表）
+//      -> NotifyOffline 的 route_del 按 DbDiscovery（/<cluster>/services/db/ 快照）选 owner，
+//         定向发 db.req.<instance>；目录为空/未就绪回退 db.req
 //   game --EchoMessage--> 按玩家 hash 回到所属分片的 PendingReplyTable
 //      -> 校验回包来源 game 专线与绑定实例一致 -> 原客户端会话
 //   mail/chat 段位 -> NatsManager 旁路
@@ -73,6 +75,8 @@ private:
     std::shared_ptr<gb::gateway::GameLinkManager> links_;
     /// 同组 game 的 etcd 发现器（shard 0 Worker 启动，OnCleanup 取消 watch）
     std::shared_ptr<gb::gateway::GameDiscovery>   discovery_;
+    /// 在线 db 的 etcd 发现器（shard 0 Worker 启动，OnCleanup 取消 watch；供 route.del 定向）
+    std::shared_ptr<gb::gateway::DbDiscovery>     db_discovery_;
     /// 会话 -> 逻辑 Worker 索引（跨 IO 线程与分片 Worker 线程，内部加锁）
     std::shared_ptr<gb::gateway::SessionDirectory> directory_;
     // 每个逻辑 Worker 一片的会话/等待表/处理器

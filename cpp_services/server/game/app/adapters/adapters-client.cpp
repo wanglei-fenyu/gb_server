@@ -3,6 +3,7 @@ module;
 #include "auth/auth.pb.h"
 #include "route/route.pb.h"
 #include "scene/scene.pb.h"
+#include <chrono>
 #include <utility>
 #include <vector>
 
@@ -94,11 +95,41 @@ void NatsPlayerLoader::Load(uint64_t player_id, const std::string& username, Don
         });
 }
 
+void NatsRouteSetSender::Send(const std::string& subject, uint64_t player_id,
+                              const std::vector<uint8_t>& payload,
+                              std::chrono::milliseconds timeout, Done done)
+{
+    if (!done)
+        return;
+    if (payload.empty())
+    {
+        done(NatsError::RequestFailed, 0, "serialize failed");
+        return;
+    }
+    NatsManager::Instance()->AsyncRequest(
+        subject, MakeRequestMeta(player_id, gb::MT_Route_Set), payload,
+        [done = std::move(done)](int err, std::vector<uint8_t> body) {
+            if (err != NatsError::OK)
+            {
+                done(err, 0, {});
+                return;
+            }
+            RouteReply resp;
+            if (!resp.ParseFromArray(body.data(), static_cast<int>(body.size())))
+            {
+                done(NatsError::RequestFailed, 0, "bad response");
+                return;
+            }
+            done(0, resp.code(), resp.message());
+        },
+        timeout);
+}
+
 void NatsRouteReporter::Report(const GamePlayer& player, Done done)
 {
     if (!done)
         return;
-
+    // 同一条 route.set 载荷在候选重试间保持不变，只更换目标 subject 与超时预算。
     RouteRequest req = BuildRouteRequest(player, game_subject_);
     auto data = Serialize(req);
     if (data.empty())
@@ -107,23 +138,25 @@ void NatsRouteReporter::Report(const GamePlayer& player, Done done)
         return;
     }
 
-    NatsManager::Instance()->AsyncRequest(
-        nats::Any("db", "req"),
-        MakeRequestMeta(player.player_id, gb::MT_Route_Set), data,
-        [done = std::move(done)](int err, std::vector<uint8_t> body) {
-            if (err != NatsError::OK)
-            {
-                done(err);
-                return;
-            }
-            RouteReply resp;
-            if (!resp.ParseFromArray(body.data(), static_cast<int>(body.size())))
-            {
-                done(NatsError::RequestFailed);
-                return;
-            }
-            done(resp.code());
-        });
+    std::vector<int> db_instances;
+    if (db_directory_)
+    {
+        const auto dbs = db_directory_->Instances("db");
+        db_instances.reserve(dbs.size());
+        for (const auto& inst : dbs)
+        {
+            if (inst.instance > 0)
+                db_instances.push_back(inst.instance);
+        }
+    }
+    RouteTargets targets = BuildRouteSetTargets(player.player_id, db_instances);
+    if (targets.fallback)
+    {
+        gb::log::Warn(std::source_location::current(),
+                 "NatsRouteReporter: db directory empty/unavailable, fallback to {} for player={}",
+                 nats::Any("db", "req"), player.player_id);
+    }
+    SendRouteSet(sender_, player.player_id, std::move(data), std::move(targets), std::move(done));
 }
 
 void NatsSliceResolver::Resolve(uint64_t slice_id, const SceneCandidate& target,

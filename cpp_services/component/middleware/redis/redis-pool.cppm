@@ -8,6 +8,7 @@ module;
 #include <memory>
 #include <atomic>
 #include <cstddef>
+#include <mutex>
 
 export module gb.middleware.redis : pool;
 import gb.base.define;
@@ -48,8 +49,20 @@ public:
     /// 异步初始化连接池：立即返回，每条连接后台建连，失败自动重试（GetConnection 仅在已连接时返回）。
     void InitAsync(const RedisConfig& cfg);
 
-    /// 关闭所有连接并清空池。
+    /// 静默：断开所有连接并取消自动重连/定时器，但保留连接对象（不确定析构）。
+    /// 用于停服阶段 1：对外不再提供连接（GetConnection 返回 nullptr），
+    /// 仍持有原始 RedisConnection*/RedisConnectionPool* 的组件在 Worker 排空前不会悬垂。
+    /// 连接对象在 CloseAll() 或池析构时释放。
+    void Quiesce();
+
+    /// 关闭所有连接并清空池（同时释放 Quiesce() 保留的连接对象）。
+    /// 必须在所有使用原始连接指针的 Worker/IO 线程停止后调用（停服阶段 4）。
     void CloseAll();
+
+    /// 停服阶段 4 专用：IO 线程已停止时释放全部连接（含 Quiesce() 保留的快照）。
+    /// 与 CloseAll 的区别：连接析构跳过 IO 线程屏障并直接清理，不等待已退出的 IO 线程。
+    /// 调用方必须保证这些连接所属的 io_context 已无运行线程。
+    void ReleaseOnStoppedIo();
 
     /// 获取一条连接（round-robin）。
     /// @return 有效连接指针，或 nullptr（池为空 / 所有连接断开）。
@@ -77,5 +90,8 @@ private:
     std::atomic<ConnectionSnapshot>          connections_{std::make_shared<const ConnectionList>()};
     std::atomic<size_t>                      next_index_{0};
     RedisConfig                              config_;
+    /// Quiesce() 摘下的连接快照（保持连接对象存活到 CloseAll/析构）。
+    std::mutex                               retired_mutex_;
+    std::vector<ConnectionSnapshot>          retired_;
 };
 } // export

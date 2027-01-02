@@ -61,6 +61,7 @@ import gb.base.define;
 import gb.base.metrics;
 import gb.middleware.redis;
 import gb.net.base;
+import gb.runtime.redis;
 import gb.test.common;
 
 // ============================================================================
@@ -394,6 +395,108 @@ TEST_CASE("redis sync: 未连接与 IO 线程调用直接返回错误", "[unit][
     });
     io.run();
     CHECK(io_err.find("io thread") != std::string::npos);
+}
+
+TEST_CASE("redis runtime: Close 后连接对象保留到 Release，停服期原始指针仍安全", "[unit][redis][redis_runtime]")
+{
+    FakeRedisServer srv;
+
+    auto& runtime = gb::RedisRuntime::Instance();
+    runtime.Release();
+
+    Asio::io_context io;
+    auto             guard = Asio::make_work_guard(io);
+    std::thread      io_thread([&io]() { io.run(); });
+
+    RedisConfig cfg;
+    cfg.host       = "127.0.0.1";
+    cfg.port       = srv.Port();
+    cfg.pool_size  = 1;
+    cfg.timeout_ms = 2000;
+    std::string err;
+    REQUIRE(runtime.Init(cfg, io, err));
+
+    // 等待异步建连完成，取得原始连接/池指针（模拟 AuthService/RouteStore 等长期持有）。
+    RedisConnection* conn = nullptr;
+    const auto       deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        conn = runtime.GetConnection();
+        if (conn)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    REQUIRE(conn != nullptr);
+    RedisConnectionPool* pool = runtime.Pool();
+    REQUIRE(pool != nullptr);
+
+    // 关闭时仍有在途命令：回调必须被完成（"connection closed" 或服务端回复），不能悬空。
+    std::atomic<bool> cb_done{false};
+    conn->AsyncGet("k", [&cb_done](RedisError, std::string) { cb_done.store(true); });
+
+    runtime.Close();
+    {
+        const auto wait_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!cb_done.load() && std::chrono::steady_clock::now() < wait_deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(cb_done.load());
+
+    // 停服阶段 1~3：Runtime 对外已不可用，但之前取得的 pool/conn 原始指针仍指向存活对象。
+    CHECK_FALSE(runtime.IsInitialized());
+    CHECK(runtime.Pool() == nullptr);
+    CHECK(runtime.GetConnection() == nullptr);
+    CHECK(pool->GetConnection() == nullptr);
+    CHECK(pool->Size() == 0);
+    CHECK_FALSE(pool->IsHealthy());
+    CHECK_FALSE(conn->IsConnected());
+
+    // 断连后延迟提交的命令在仍存活的连接对象上快速失败，而不是解引用已释放连接。
+    std::atomic<bool> late_done{false};
+    std::atomic<bool> late_err{false};
+    conn->AsyncPing([&late_done, &late_err](RedisError e, bool) {
+        late_err.store(static_cast<bool>(e));
+        late_done.store(true);
+    });
+    {
+        const auto wait_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!late_done.load() && std::chrono::steady_clock::now() < wait_deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(late_done.load());
+    CHECK(late_err.load());
+
+    // 停服阶段 4：先停止 IO 线程，再 Release（跳过连接析构的 IO 屏障，直接清理）。
+    guard.reset();
+    io.stop();
+    io_thread.join();
+    runtime.Release();
+    runtime.Release(); // 幂等
+
+    // Release 后可重新初始化（重建连接池）；放行假服务端首连接以接受第二个连接。
+    srv.AllowFirstClose();
+    Asio::io_context io2;
+    auto             guard2 = Asio::make_work_guard(io2);
+    std::thread      io_thread2([&io2]() { io2.run(); });
+    REQUIRE(runtime.Init(cfg, io2, err));
+    bool reconnected = false;
+    const auto reinit_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < reinit_deadline)
+    {
+        if (runtime.GetConnection() != nullptr)
+        {
+            reconnected = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(reconnected);
+    runtime.Close();
+    guard2.reset();
+    io2.stop();
+    io_thread2.join();
+    runtime.Release();
+    srv.Close();
 }
 
 TEST_CASE("redis sync: 实连读写（设置 GB_TEST_REDIS_HOST 时运行）", "[unit][redis]")

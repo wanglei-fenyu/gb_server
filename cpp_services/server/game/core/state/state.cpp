@@ -44,6 +44,16 @@ bool PlayerTable::Remove(uint64_t player_id)
     return false;
 }
 
+bool PlayerTable::RemoveIfEpoch(uint64_t player_id, uint64_t epoch)
+{
+    const auto it = players_.find(player_id);
+    if (it == players_.end() || it->second.epoch != epoch)
+        return false;
+    players_.erase(it);
+    size_.fetch_sub(1, std::memory_order_relaxed);
+    return true;
+}
+
 void PlayerTable::Clear()
 {
     players_.clear();

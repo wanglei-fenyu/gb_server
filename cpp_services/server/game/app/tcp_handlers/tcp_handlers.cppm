@@ -8,7 +8,6 @@ module;
 #include <functional>
 #include <string>
 #include <utility>
-#include <unordered_map>
 class PlayerLoginResp;
 class ClientMessage;
 class PlayerOfflineNotify;
@@ -63,7 +62,7 @@ public:
         int                                     instance{0};
     };
 
-    explicit GameTcpHandlers(Deps deps) : deps_(std::move(deps)) {}
+    explicit GameTcpHandlers(Deps deps);
 
     /// 在逻辑 Worker 的 OnStartup 中调用（早于 NetworkManager::Freeze）。
     void Register();
@@ -82,22 +81,13 @@ private:
     void OnPlayerDataSet(const gb::Meta& meta, const gb::SessionPtr& session,
                          const PlayerDataSetReq& msg);
 
-    /// 玩家业务数据的内存态（按 player_id 固定在该玩家所属 Worker 上访问，无锁）。
-    /// epoch 记录加载时的会话代次：顶号/换 game 后 epoch 变化会自动重新从存档加载。
-    struct PlayerDataEntry
-    {
-        PlayerDataState state;
-        uint64_t        epoch{0};
-        bool            exists{false}; // 存档文档是否存在（决定首次写入是否强制插入）
-    };
-    using PlayerDataReady = std::function<void(PlayerDataEntry* entry, int code, const std::string& message)>;
-    /// 取/加载玩家数据内存态（必须在所属 Worker 线程调用；回调也在该线程同步触发）。
-    void WithPlayerDataEntry(uint64_t player_id, uint64_t epoch, PlayerDataReady ready);
-    void EvictPlayerData(uint64_t player_id);
+    /// 只淘汰属于该 epoch 的玩家数据缓存（旧 epoch 的离线通知不得清掉新会话的缓存）。
+    void EvictPlayerData(uint64_t player_id, uint64_t epoch);
 
     Deps deps_;
     gb::metrics::GameMetrics metrics_;
-    std::unordered_map<uint64_t, PlayerDataEntry> data_entries_;
+    /// 每分片一份的玩家数据缓存/写队列；存储回调投回本 Worker 线程后执行。
+    std::shared_ptr<PlayerDataSessions> data_;
 };
 
 } // namespace gb::game

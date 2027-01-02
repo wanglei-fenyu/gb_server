@@ -965,14 +965,18 @@ void HttpServer::Stop();
 
 面向客户端的登录入口在 Go 侧（`go_services/internal/modules/login/login.go`，`APP_LOGIN=5`，
 `go_http` 18500）：`/api/register` 与 `/api/login` 先做 JSON 参数校验，随后全部走 NATS：
-注册 → db `auth.register`；登录 → db `auth.login`（校验凭据）→ db `player.route.pick`
-（一致性 hash 选址）→ 目标 game `game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
+注册 → db `auth.register`（`db.req` 队列组）；登录 → db `auth.login`（队列组）→ db
+`player.route.pick` → 目标 game `game.<g>.<i>.player.login`（记录玩家、加载数据、选同组 gate、
 写 Redis 花名册），最后把该 game 同组的 gate 地址返回客户端。
-`player.route.get/set/del` 由 gateway 首包绑会话、game 写花名册与 gateway 下线清理共用：
-玩家断开时 gateway 向 `db.req` 发 `MT_Route_Del`（带该会话 epoch），db 只在内存 `RouteTable`
-与 Redis（Lua 比较路由 JSON 的 `epoch`）仍是同一次会话写入时才删，旧连接延迟到达的下线通知不会
-误删重登后的新路由；epoch 由 db 以毫秒时间戳起步严格递增签发，不因删路由/重启回落；
-`<cluster>:player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
+`player.route.pick/set/del` 已按玩家归属定向到单个 db 实例（`db.req.<instance>`，由 db
+etcd 目录 + player_id rendezvous hash 选择；目录为空时兼容回退 `db.req` 队列组）；`route.get`、
+auth、player load、session activate 等仍在 `db.req` 队列组。这样同一玩家的路由读写串行，不再需要
+Redis CAS：`route.pick` 从 Redis 读当前路由作为 epoch 下限，db 的 `NextEpoch` 以
+`(unix_ms << 8) | db_instance_id` 签发（低 8 位为实例号，跨 db 进程不重复、进程内严格递增，
+不因删路由/重启回落），`route.set` 仍拒绝低于本地现存路由的旧 epoch。玩家断开时 gateway 向
+该玩家的 db owner 发 `MT_Route_Del`（带该会话 epoch），db 只在内存 `RouteTable` 与 Redis
+（Lua 比较路由 JSON 的 `epoch`）仍是同一次会话写入时才删，旧连接延迟到达的下线通知不会误删
+重登后的新路由；`<cluster>:player_route:<id>` 的 TTL（默认 7 天）只作删除丢失时的兜底。
 旧的 `GB_LOGIN_DB_HTTP_ADDR` 仅作配置兼容保留，login 已不再 HTTP 转发 db。
 
 **连接鉴权（token 全链路）：** login 返回的会话 token 是客户端唯一的身份凭据，`player_id`
@@ -980,7 +984,11 @@ void HttpServer::Stop();
 `EnterSceneReq`、`PlayerDataGetReq`、`PlayerDataSetReq`，均带 `token` 字段），先经 NATS
 向 db 发 `MT_Session_Verify`（`db.req`，`SessionVerifyReq{token, player_id}`）：
 db 校验 token 格式、Redis `session:<sha256(token)>` 与 `session_user:<username>` 归属，
-再按玩家表核对 `player_id`，失败返回 `InvalidSession`；gateway 校验失败会关闭该连接。
+再按玩家表核对 `player_id`，失败返回 `InvalidSession`；token 有效时还读取该玩家当前
+`player_route` 并把权威 `epoch` 写入 `SessionVerifyResp.epoch`（路由缺失/读取失败则验证失败），
+gateway 校验失败会关闭该连接。scene 使用该服务端权威 epoch 识别旧连接迟到的 offline 通知和
+过期认证回调；切场景/离线超时使用条件解绑（`SubmitUnbindIf`），旧 shard 不能解绑已归新
+owner 的实体路由。
 通过后 gateway 才查花名册并绑定 `ClientSession`（同时保存 token），后续每条消息用
 常量时间比较校验 session 与 token；同账号重新登录签发新 token 并在新连接绑定成功时
 踢掉旧连接（`reason=relogin`）。game 对每个 `ClientMessage` / 进场景 / 玩家数据请求
@@ -1275,7 +1283,7 @@ local err       = etcd.Await("LeaseRevoke", lease_id)
 
 - **gateway → game**：`GameDiscovery`（`cpp_services/server/gateway/app/discovery/discovery.cppm`）订阅 `/<cluster>/groups/<group>/game/`，`DiffGameLinks` 同步 `GameLinkManager`：新 game 自动 `Connect`，`tcp_addr` 变化断开重连，删除后断开并移除。
 - **game → gateway**：`ServiceDirectory`（`cpp_services/component/middleware/etcd/`）订阅 `/<cluster>/groups/<group>/gateway/`，登录时经 `IGatewayDirectory` 实时读取同组在线 gate 地址（gate 扩缩容 / 下线上线无需重启 game）。
-- **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/<cluster>/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。
+- **db → game / gateway**：db 的 `ServiceDirectory` 订阅 `/<cluster>/services/`（全量服务主键，JSON 内带 `group` / `weight`），`DynamicGroupRing` 用在线 game 的 `weight` 聚合每组权重并重建 `PlayerPicker` 选组环（`route.pick` 前先 `Sync`），`route.pick` 再按组权重把玩家分到某组、从该组在线 game 候选里按有效容量（`capacity * weight`，更闲者优先）选实例：实例出现即健康，`load / capacity` 随 game 的 `EtcdLoadReporter` 写入实时更新，实例下线自动消失；HTTP `/api/login` 与 `/api/session/verify` 通过 `EtcdGatewayDirectory` 读同一快照，先用同一条选组环定玩家所在组，再在该组在线 gateway 里选地址，Redis 里缓存的旧 gate 地址离线时会自动重选。db 不再保存任何静态 gateway 地址，也不读 `config.yml` 的分组配置。Go login 与 C++ game / gateway 另外维护 `/<cluster>/services/db` 的在线实例目录，用 `player_id` 的 rendezvous hash（`cpp_services/contracts/contracts-db_owner.cppm` 与 Go `db_owner.go` 同算法）选 db owner，把 `route.pick` / 回滚 `route.del` / `route.set` / gateway 的 `route.del` 定向到 `db.req.<instance>`；目录为空（etcd 未就绪/单 db 兼容）时回退到 `db.req` 队列组。
 
 `ServiceDirectory` 与另外两处不同：消费方分布在多个逻辑 Worker，因此快照读写加锁（`Instances()` 返回拷贝），任意 Worker 线程可并发读取。
 

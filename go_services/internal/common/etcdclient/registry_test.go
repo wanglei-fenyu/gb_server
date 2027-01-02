@@ -19,6 +19,9 @@ func TestRegistryKeys(t *testing.T) {
 	if got := ServiceKey("win_dev", "mail", 2); got != "/win_dev/services/mail/2" {
 		t.Errorf("ServiceKey = %q", got)
 	}
+	if got := ServicePrefix("win_dev", "db"); got != "/win_dev/services/db/" {
+		t.Errorf("ServicePrefix = %q", got)
+	}
 	if got := GroupKey("win_dev", 1, "game", 2); got != "/win_dev/groups/1/game/2" {
 		t.Errorf("GroupKey = %q", got)
 	}

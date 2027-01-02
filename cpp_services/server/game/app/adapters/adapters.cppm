@@ -2,6 +2,7 @@
 // gb.server.game.app : adapters — Etcd/Nats 适配器（网关目录、加载、路由上报、切片解析）
 // ============================================================================
 module;
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -62,16 +63,34 @@ public:
     void Load(uint64_t player_id, const std::string& username, Done done) override;
 };
 
-/// 向 db 的 db.req（MT_Route_Set） 写共享花名册。
+/// 通过 NATS 发送一次 route.set（subject/超时/重试由 SendRouteSet 决定）。
+class NatsRouteSetSender : public IRouteSetSender
+{
+public:
+    void Send(const std::string&           subject,
+              uint64_t                     player_id,
+              const std::vector<uint8_t>&  payload,
+              std::chrono::milliseconds    timeout,
+              Done                         done) override;
+};
+
+/// 向 db 写共享花名册（MT_Route_Set）：按 db 目录与 RankDbOwners 定向到 owner，
+/// 目录为空时回退任意实例 db.req；传输失败在剩余候选间重试。
 class NatsRouteReporter : public IRouteReporter
 {
 public:
-    explicit NatsRouteReporter(std::string game_subject)
-        : game_subject_(std::move(game_subject)) {}
+    NatsRouteReporter(std::string game_subject,
+                      std::shared_ptr<gb::ServiceDirectory> db_directory)
+        : game_subject_(std::move(game_subject)),
+          sender_(std::make_shared<NatsRouteSetSender>()),
+          db_directory_(std::move(db_directory)) {}
     void Report(const GamePlayer& player, Done done) override;
 
 private:
-    std::string game_subject_;
+    std::string                           game_subject_;
+    std::shared_ptr<IRouteSetSender>      sender_;
+    /// 在线 db 实例目录：与 App 共享同一对象（App 负责启动/停止），Report 时读快照。
+    std::shared_ptr<gb::ServiceDirectory> db_directory_;
 };
 
 /// 经 db.req / MT_Slice_Resolve 让 db 解析（必要时首次登记）片归属。

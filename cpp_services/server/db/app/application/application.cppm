@@ -4,6 +4,9 @@
 module;
 #include <asio.hpp>
 #include <asio/error.hpp>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 #include <cstdint>
 #include <memory>
@@ -82,7 +85,7 @@ public:
     using HttpServer = gb::http::Server<gb::http::HTTP>;
 
     DbServer(int argc, char* argv[]);
-    ~DbServer() override = default;
+    ~DbServer() override;
 
 protected:
     int OnServerInit() override;
@@ -93,8 +96,63 @@ protected:
                                                        size_t shard_count) override;
 
 private:
-    // HTTP 处理器入口。异步流程：PG/Redis 回调在 io_context 线程执行，
-    // 与 HTTP 连接处理同一线程，可安全调用 res->send()。
+    /// 已序列化、等待在 HTTP 固定 io_context 上写回的 JSON 响应。
+    /// Redis/PG 回调线程只负责序列化与投递；真正 write+send 由 HTTP 线程或停服 flush 执行。
+    struct PendingJsonResponse
+    {
+        std::shared_ptr<HttpServer::Response> res;
+        gb::http::StatusCode                 status{gb::http::StatusCode::success_ok};
+        std::string                          body;
+    };
+
+    /// 统一 JSON 应答：序列化后把 write+send 投递到 HTTP 所在的固定 io_context。
+    /// HTTP 线程自己调用时就地写回；Redis/PG 回调可能位于共享 IO 池的任意线程，
+    /// 直接 res->write()/send() 会跨线程改 HTTP 连接的 streambuf/socket/timer。
+    /// 异步投递的响应登记在 pending_json_，停服时由 FlushPendingJson() 兜底写回。
+    template <typename Body>
+    void SendJson(const std::shared_ptr<HttpServer::Response>& res,
+                  gb::http::StatusCode status,
+                  const Body& body)
+    {
+        if (!res)
+            return;
+        const std::string json = gb::http::ToJson(body);
+        gb::IoService*    io   = http_io_;
+        if (io == nullptr || io->get_executor().running_in_this_thread())
+        {
+            res->write(status, json, {{"Content-Type", "application/json"}});
+            res->send();
+            return;
+        }
+        auto pending    = std::make_shared<PendingJsonResponse>();
+        pending->res    = res;
+        pending->status = status;
+        pending->body   = json;
+        const uint64_t id = next_json_send_id_.fetch_add(1, std::memory_order_relaxed) + 1;
+        {
+            std::lock_guard<std::mutex> lock(pending_json_mutex_);
+            pending_json_.emplace(id, pending);
+        }
+        // 捕获 pending（内含 shared_ptr<Response>/状态/已序列化 body）；lambda 只在 HTTP
+        // io_context 线程执行，或停服后随 io_context 析构销毁（不再触摸 DbServer 状态）。
+        Asio::post(*io, [this, id, pending]() {
+            {
+                std::lock_guard<std::mutex> lock(pending_json_mutex_);
+                if (pending_json_.erase(id) == 0)
+                    return; // 停服 flush 已就地写回
+            }
+            pending->res->write(pending->status, pending->body,
+                                {{"Content-Type", "application/json"}});
+            pending->res->send();
+        });
+    }
+
+    /// 停服兜底：IO 线程已 join 后，把尚未在 HTTP io_context 上执行的响应就地写回，
+    /// 保证 Response 在 http_server_ 销毁前完成发送（sent_ 置位），不会残留未发送对象。
+    void FlushPendingJson();
+
+    // HTTP 处理器入口。异步流程：PG/Redis 回调可能在共享 IO 池的任意线程执行，
+    // 对 HTTP 连接的写回统一经 SendJson 投递到 HTTP 固定 io_context。
     void HandleLogin(const std::shared_ptr<HttpServer::Response>& res,
                      std::string username, std::string password);
     void HandleRegister(const std::shared_ptr<HttpServer::Response>& res,
@@ -106,11 +164,19 @@ private:
 
 private:
     HttpServer http_server_;
+    /// HTTP 固定 io_context（OnServerInit 设置；由 ServerApp::server_ 的 IO 池持有，
+    /// 生命周期覆盖 DB 服务整个运行期与停服清理阶段）。
+    gb::IoService* http_io_{nullptr};
+    /// 已投递、尚未写回的 JSON 响应（回调线程写入，HTTP 线程/停服 flush 移除并发送）。
+    std::mutex                                                          pending_json_mutex_;
+    std::unordered_map<uint64_t, std::shared_ptr<PendingJsonResponse>> pending_json_;
+    std::atomic<uint64_t>                                               next_json_send_id_{0};
     /// 一个 PG 实例上的多 database 集群（user/game/order ...），
     /// 启动时按 resource/sql/ 目录建库并执行 migration；AuthService 持有其中 user 库的连接。
     std::shared_ptr<gb::db::PgCluster> pg_cluster_;
-    /// Redis 网关地址/会话池（unique_ptr：构造需要 io_context 引用，OnServerInit 创建）。
-    RedisConnectionPool* redis_pool_{nullptr}; // 进程级池归 gb::RedisRuntime 所有（assembly 初始化/关闭）
+    /// 进程级 RedisRuntime 池的原始指针（assembly 初始化；停服阶段 1 仅静默、阶段 4 才释放，
+    /// 因此本指针在整个运行期与 Worker 排空阶段都有效）。
+    RedisConnectionPool* redis_pool_{nullptr};
     /// 会话 token 有效期（秒），来自 <session><ttl_sec>，默认 86400。
     int64_t session_ttl_sec_{86400};
     /// 登录/注册限流器（仅在 HTTP 所在 io_context 线程访问）。
