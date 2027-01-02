@@ -978,6 +978,14 @@ exec "$DIR/login-server" -t 5 -i 1 -e "$DIR/.env" -r "/abs/path/deploy_prod/reso
   这是 Snowflake ID 低 10 位为 0 时直接取模导致的，已在 `42ec0d1` 修复。
 - **worker 分片修复后**：200 VU / 45s 共 10,380 次全部成功、0 失败；gateway1/2 与 game1/2 的
   worker 1..4 每秒都分到任务（各 worker 约占四分之一），不再只有 worker 1 工作。
+- **10,000 在线实测（`42ec0d1`）**：临时拓扑 `5 组 × (game×2 weight=2 + gateway×3) + db×4 + scene×3 + login×1`
+  （35 进程，Release，`nofile=1048576`，login 限流临时关闭），300s 缓爬坡、总 420s，
+  `@online_echo` 满 2 条业务消息/s/VU + 5s 心跳。10,000 个连接连续保持 118.4s，
+  共 3,278,798 次执行 0 失败；echo 2,704,001 次全部成功（p50 1.00ms / p95 2.47ms / p99 6.94ms），
+  稳态 echo 约 2.0 万条/s、心跳约 2,000/s。稳态 gateway 合计约 4.66 核、game 2.06 核、
+  主机 CPU 均值 50%（峰值 63%，16 逻辑核）、内存约 5.2GB；单个 gateway 峰值 921 连接。
+  这说明单台 16 线程主机在该 5 组布局下可稳定承载 1 万在线；1 万以上未测，
+  生产仍应按多机/多组做故障域隔离。
 - **fd 才是单机连接上限**：1 号 gateway 在 `nofile=1024` 时约 985 个连接就超时；把 C++ 服务
   `nofile` 提到 65535 后 2000 在线稳定。必须持久化，例如 systemd `LimitNOFILE=65535`，
   或在 `quick_start` 前 `ulimit -n 65535`（`ulimit -Sn` 只改当前 shell 软限制）。
