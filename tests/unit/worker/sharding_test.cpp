@@ -99,7 +99,7 @@ struct ShardItem
 
 } // namespace
 
-TEST_CASE("sharding: key 按取模稳定落片且 Worker 下标从 1 开始", "[unit][sharding]")
+TEST_CASE("sharding: key 经混合哈希稳定落片且 Worker 下标从 1 开始", "[unit][sharding]")
 {
     CHECK(ShardIndexOf(0, 0) == 0);
     CHECK(ShardWorkerIndex(0, 0) == 0);
@@ -107,7 +107,7 @@ TEST_CASE("sharding: key 按取模稳定落片且 Worker 下标从 1 开始", "[
     CHECK(ShardIndexOf(123, 4) == 3);
     CHECK(ShardIndexOf(123, 1) == 0);
     CHECK(ShardWorkerIndex(7, 4) == 4);
-    CHECK(ShardWorkerIndex(8, 4) == 1);
+    CHECK(ShardWorkerIndex(8, 4) == 3);
 
     // 同一 key 多次计算结果一致；所有 key 都落在 [0, count) / [1, count] 范围内
     for (uint64_t key = 0; key < 1024; ++key)
@@ -118,6 +118,28 @@ TEST_CASE("sharding: key 按取模稳定落片且 Worker 下标从 1 开始", "[
         CHECK(ShardWorkerIndex(key, 4) == shard + 1);
         CHECK(ShardWorkerIndex(key, 4) >= 1);
         CHECK(ShardWorkerIndex(key, 4) <= 4);
+    }
+}
+
+TEST_CASE("sharding: 低 10 位为 0 的 Snowflake ID 仍均匀落片", "[unit][sharding]")
+{
+    // 注册间隔通常大于 1ms，Snowflake 序列位恒为 0：player_id 是 1024 的倍数。
+    // 直接取模会把所有玩家压到 worker 1；混合哈希后各 Worker 都应分到流量。
+    constexpr uint64_t kBasePlayerId = 132651755036083200ULL;
+    for (size_t count : {size_t{2}, size_t{3}, size_t{4}, size_t{8}})
+    {
+        std::vector<size_t> histogram(count, 0);
+        for (uint64_t i = 0; i < 2048; ++i)
+        {
+            const uint64_t playerId = kBasePlayerId + i * 1024ULL;
+            ++histogram[ShardIndexOf(playerId, count)];
+        }
+        for (size_t shard = 0; shard < count; ++shard)
+        {
+            CHECK(histogram[shard] > 0);
+            // 2048 个 key 均分到 2..8 个桶，单桶不应超过 3/4（不退化到单桶）。
+            CHECK(histogram[shard] < 2048 * 3 / 4);
+        }
     }
 }
 
@@ -203,13 +225,13 @@ TEST_CASE("router: ResolveWorkerIndex Stateless 与 hash 选 Worker 一致", "[u
     router.Freeze();
 
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 0) == 0);
-    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == 2); // 7 % 3 = 1 → workers[1] 下标 2
-    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 8) == 3);
-    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 9) == 1);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == 1);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 8) == 2);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Login, 9) == 2);
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 10) == 2);
     // 同一 key 重复解析结果稳定
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == router.ResolveWorkerIndex(gb::MT_Login, 7));
-    // 与 ShardWorkerIndex 同一取模规则
+    // 与 ShardWorkerIndex 同一混合哈希规则
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 123456) ==
           ShardWorkerIndex(123456, 3));
 }
@@ -305,8 +327,8 @@ TEST_CASE("router: Stateful 未绑定仅允许兜底类型按 hash 落片", "[un
     router.RegisterWorker(gb::SWT_Normal, w3);
     router.Freeze();
 
-    // 未绑定的场景消息按 uid hash 兜底（7 % 3 = 1 → Worker 下标 2）
-    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 2);
+    // 未绑定的场景消息按 uid hash 兜底
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 1);
     // 未绑定的普通消息仍丢弃
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == gb::Router::kInvalidWorkerIndex);
     // 兜底解析与 ShardWorkerIndex 一致
@@ -322,6 +344,6 @@ TEST_CASE("router: Stateful 未绑定仅允许兜底类型按 hash 落片", "[un
     // 解绑后回到兜底规则
     router.SubmitUnbind(7);
     router.FreezeEntityRoutes();
-    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 2);
+    CHECK(router.ResolveWorkerIndex(gb::MT_Scene_ClientMsg, 7) == 1);
     CHECK(router.ResolveWorkerIndex(gb::MT_Login, 7) == gb::Router::kInvalidWorkerIndex);
 }

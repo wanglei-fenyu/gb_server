@@ -107,7 +107,7 @@ namespace gb
             uint64_t route_key = frozen->route_key_selector
                 ? frozen->route_key_selector(message_type, route_id)
                 : route_id;
-            return workers[route_key % workers.size()];
+            return workers[gb::ShardIndexOf(route_key, workers.size())];
         }
 
         std::function<size_t(const std::vector<WorkerWeakPtr>&, uint32_t, uint64_t)> worker_index_selector;
@@ -129,7 +129,7 @@ namespace gb
         uint64_t route_key = route_id;
         if (route_key_selector)
             route_key = route_key_selector(message_type, route_id);
-        size_t index = route_key % workers.size();
+        size_t index = gb::ShardIndexOf(route_key, workers.size());
         return workers[index];
     }
 

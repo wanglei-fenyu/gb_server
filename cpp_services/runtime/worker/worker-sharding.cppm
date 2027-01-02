@@ -19,8 +19,10 @@ export {
 //     （默认 1，范围 1..64），Worker 下标 1..N；主线程 Worker 下标 0 只处理
 //     user_unique_id == 0 的系统消息与框架任务。
 //   - 分片编号（shard）从 0 开始，对应 Worker 下标 shard + 1。
-//   - 同一个 key（玩家 ID / 实体 ID）经 ShardIndexOf 始终落到同一片，
-//     业务状态按片独立持有，热路径无需加锁。
+//   - 同一个 key（玩家 ID / 实体 ID）经 ShardIndexOf 始终落到同一片；
+//     先做 64 位雪崩混合再取模，避免 Snowflake 等低 10 位恒为 0 的 ID
+//     在 % N 下全部退化到同一个 Worker。
+//   - 业务状态按片独立持有，热路径无需加锁。
 // ============================================================================
 
 namespace gb
@@ -31,10 +33,19 @@ inline constexpr size_t kMaxShardWorkers = 64;
 /// 槽位数：0 = 主线程槽位，1..64 = Normal Worker 槽位（用于处理器表/订阅槽位）。
 inline constexpr size_t kMaxWorkerSlots = kMaxShardWorkers + 1;
 
+/// 64 位雪崩混合（SplitMix64 finalizer）：把高位差异扩散到低位后再取模。
+inline uint64_t MixShardKey(uint64_t key)
+{
+    key += 0x9e3779b97f4a7c15ULL;
+    key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    key = (key ^ (key >> 27)) * 0x94d049bb133111ebULL;
+    return key ^ (key >> 31);
+}
+
 /// 按 key 计算分片编号（0..count-1）；count == 0 时返回 0。
 inline size_t ShardIndexOf(uint64_t key, size_t count)
 {
-    return count == 0 ? 0 : static_cast<size_t>(key % count);
+    return count == 0 ? 0 : static_cast<size_t>(MixShardKey(key) % count);
 }
 
 /// 按 key 计算归属的 Worker 下标（1..count，与 Worker::GetIndex() 一致）。

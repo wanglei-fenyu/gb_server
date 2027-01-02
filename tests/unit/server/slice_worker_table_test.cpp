@@ -105,7 +105,14 @@ TEST_CASE("slice worker table: 首次登记确定性且之后查表不漂移", "
     REQUIRE(t.Size() == 1);
 
     // 多个片可落到同一个 Worker（一个 worker 托管多片）
-    REQUIRE(t.Resolve(100 + 4) == w);
+    uint64_t sameWorkerSlice = 0;
+    for (uint64_t id = 101; id < 10000 && sameWorkerSlice == 0; ++id)
+    {
+        if (gb::ShardWorkerIndex(id, 4) == w)
+            sameWorkerSlice = id;
+    }
+    REQUIRE(sameWorkerSlice != 0);
+    REQUIRE(t.Resolve(sameWorkerSlice) == w);
     REQUIRE(t.Size() == 2);
 
     // 无效片 ID 不登记

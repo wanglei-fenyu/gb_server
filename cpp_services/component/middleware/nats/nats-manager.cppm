@@ -87,7 +87,7 @@ public:
     // 主题负责订阅形态，Router 负责选线程，meta.type 负责查回调：
     //   1. 同一 (subject, queue) 只建立一条 NATS 订阅；
     //   2. 消息到达后由 Router::ResolveWorkerIndex(type, player_id) 选目标
-    //      Worker（Stateless 取模 / Stateful 实体表 / uid==0 主线程），
+    //      Worker（Stateless 混合哈希分片 / Stateful 实体表 / uid==0 主线程），
     //      判定丢弃时直接丢，不回退主线程；
     //   3. 投递到目标 Worker 线程后，按 meta.type 在该线程槽位的处理器表里
     //      二次分发，与 TCP 的 NetworkManager::FindListenFunction 同构。

@@ -38,7 +38,7 @@ export {
 // 只负责「组装」：读配置 → 构造各分片模块与进程级负载上报 → 注入逻辑 Worker。
 // 不含业务规则，规则在 game_login_service / game_state / game_*_handlers。
 //
-// 一次登录的模块链路（按 player_id % N 落到同一分片）：
+// 一次登录的模块链路（按 player_id 经 ShardIndexOf 混合哈希落到同一分片）：
 //   login(Go) --NATS game.<g>.<i>.player.login--> 分片 GameNatsHandlers
 //      -> GameLoginService
 //         -> NatsPlayerLoader   (db.req / MT_Player_Load)

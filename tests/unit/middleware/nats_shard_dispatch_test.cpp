@@ -79,7 +79,7 @@ import gb.test.common;
 // 纯逻辑分支（不依赖真实 NATS / 外部服务）：
 //   1. NatsShardHandlerTable：一个主题多个编号、精确编号优先、默认处理器、
 //      槽位 0 全局兜底、重复登记覆盖、越界/空回调、Clear、指标；
-//   2. ResolveShardWorkerIndex：无 Normal Worker、Stateless 取模、uid==0 主线程、
+//   2. ResolveShardWorkerIndex：无 Normal Worker、Stateless 混合哈希分片、uid==0 主线程、
 //      未 Frozen、Stateful 实体表、Stateful 未绑定丢弃 / AllowUnboundTypes 兜底；
 //   3. CompleteShardPlayerId：老消息身份补全与异常；
 //   4. 组合链路：同玩家同线程 + 多编号各进各的回调 + Stateful 一次投准；
@@ -347,7 +347,7 @@ TEST_CASE("nats shard: 无 Normal Worker 时固定主线程槽位 0",
     REQUIRE(ResolveShard(stateful, kTypeChat, 999, 0) == 0);
 }
 
-TEST_CASE("nats shard: Stateless 选线程与取模一致，uid==0 落主线程，未 Freeze 丢弃",
+TEST_CASE("nats shard: Stateless 选线程与 ShardWorkerIndex 一致，uid==0 落主线程，未 Freeze 丢弃",
           "[unit][nats][sharding][router]")
 {
     gb::Router router;
@@ -396,7 +396,7 @@ TEST_CASE("nats shard: Stateful 按实体表一次投准，未绑定直接丢弃
     REQUIRE(ResolveShard(router, gb::MT_Scene_ClientMsg, 7, 3) ==
           gb::ShardWorkerIndex(7, 3));
 
-    // 绑定到 3 号 Worker（与 7 % 3 的 hash 结果 2 不同）：Router 必须一次投准
+    // 绑定到 3 号 Worker（与 stateless hash 结果不同）：Router 必须一次投准
     router.BindSingleEntity(7, 3);
     router.FreezeEntityRoutes();
     REQUIRE(ResolveShard(router, gb::MT_Scene_PlayerOffline, 7, 3) == 3);

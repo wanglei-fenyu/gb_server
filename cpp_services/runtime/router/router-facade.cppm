@@ -50,7 +50,7 @@ namespace gb
 		///   user_unique_id != 0：
 		///     - Policy::Stateful：查 entity_route_table_（user_unique_id 精确路由）；
 		///       未命中时仅 AllowUnboundTypes 登记的入口消息按 hash 兜底，其余丢弃
-		///     - Policy::Stateless：纯 hash 路由
+		///     - Policy::Stateless：64 位混合哈希后取模路由
 		///   路由失败 → 返回空 executor，消息丢弃
 		WorkerExecutor GetExecutor(uint32_t message_type, uint64_t user_unique_id) const;
 

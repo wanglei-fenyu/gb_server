@@ -31,7 +31,7 @@ export {
 // server/gateway/app/shard/shard.cppm — gate 单个逻辑 Worker 的分片状态
 //
 // 每个逻辑 Worker 独占一片：会话表、等待回包表与消息处理器只由所属分片
-// 线程访问（同玩家按 user_unique_id % N 固定落到同一片）。
+// 线程访问（同玩家按 user_unique_id 走混合哈希固定落到同一片）。
 // 跨片共享的是只读路由配置（ForwardRouter）与同组 game 的 TCP 专线
 // （GameLinkManager，连接由 IO 线程收发，Send 线程安全）。
 // ============================================================================

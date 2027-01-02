@@ -71,7 +71,7 @@ public:
     void   Clear();
 
 private:
-    /// 全进程唯一的片选址入口（当前为确定性取模，与 ShardWorkerIndex 一致）。
+    /// 全进程唯一的片选址入口（与 ShardWorkerIndex 一致：64 位混合后取模）。
     /// 替换选址策略（如按负载选最闲 Worker）只改这里；SceneShard 不含选址公式，
     /// 运行期一律以本表查出的 worker_index 为准，避免两处口径分叉。
     static uint32_t Pick(uint64_t slice_id, size_t worker_count);

@@ -37,9 +37,9 @@ IO 线程收到消息
 
 每个 C++ 服务进程按 `resource/config/config.yml` 的 `worker.<service>` 起 N 个 Normal Worker（1..64，缺省 1），主线程 Worker 下标 0 只处理 `user_unique_id == 0` 的系统消息。`worker` 配置只在进程启动时读，改了要重启服务。
 
-- 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = key % N + 1`）。
+- 编号：分片编号 0..N-1 对应 Normal Worker 下标 1..N（`ShardWorkerIndex(key, N) = ShardIndexOf(key, N) + 1`）。`ShardIndexOf` 先做 64 位 SplitMix64 混合再取模，避免 Snowflake 玩家 ID 低 10 位恒为 0 时全部挤到 worker 1。
 - 状态：用 `ShardSet<T>` 持有每片一份的业务对象，构造方法 `Build(N, factory)` 的 factory 拿到 `(shard, count)`；`At(shard)` 按分片取，`AtWorkerIndex(wi)` 按 Worker 下标取（0 或越界返回空）。同一片只由所属 Worker 线程访问，热路径不用加锁。
-- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/component/middleware/nats/nats-dispatch.cppm`。
+- 路由：`WorkerManager::NormalWorkerCount()` / `ShardWorkerIndex(key)` 给业务代码用；**TCP 与 NATS 入站共用同一个决策者** `Router::ResolveWorkerIndex(type, uid)`（Stateless 混合哈希后取模 / Stateful 实体表 / uid==0 主线程 / 未绑定丢弃），进目标 Worker 后再按 `meta.type` 查该槽位的回调表。详见 `cpp_services/component/middleware/nats/nats-dispatch.cppm`。
 - 服务接入：`ServerApp` 调用虚函数 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；在 `OnStartup()` 里取 `shards->At(shard_index)` 注册处理器或分片订阅。细节见 [NATS 路由规范·多逻辑 Worker 分片](../../../docs/NATS_ROUTING.md#5-多-worker-怎么分片)。
 
 ## 抢占式线程池（可选）
@@ -95,6 +95,6 @@ Worker 的清理必须在**所属线程**执行且幂等；`App` 的第 3 阶段
 ## 相关测试
 
 `tests/unit/worker/thread_pool_test.cpp`（初始化/并发投递/停止后丢弃任务、`size=0` 不启动、投递/执行/耗时/积压指标）、
-`tests/unit/worker/sharding_test.cpp`（取模分片、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
+`tests/unit/worker/sharding_test.cpp`（混合哈希分片、低 10 位恒 0 的 Snowflake ID 分布、`ShardSet`、按分片/Worker 下标访问、Router 选片与处理器槽位回退）、
 `tests/unit/observability/metrics_instrumentation_test.cpp`（Worker 队列与背压指标）。
 测试体系见 [测试手册](../../../tests/README.md)。

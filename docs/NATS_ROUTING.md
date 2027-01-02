@@ -140,7 +140,7 @@ go run ./cmd/scene_switch -instance 2 -player 1001 -slice 9002 -op enter
 | 请求 | `Request<Proto>(...)` / `AsyncRequest` | `nats.AsyncRequest(...)` / `nats.Await` | `Call(...)` |
 
 不管哪种订阅形态，**选线程只由 `Router::ResolveWorkerIndex(type, player_id)` 决定**：
-Stateless 走 `key % N`、Stateful 查实体路由表、`player_id == 0` 落主线程、Stateful 未绑定直接丢。
+Stateless 走 `ShardIndexOf(key, N)`（先 64 位混合再取模）、Stateful 查实体路由表、`player_id == 0` 落主线程、Stateful 未绑定直接丢。
 进到目标 Worker 线程后再按 `meta.type` 查该槽位的回调表，和 TCP 的 `FindListenFunction` 同一套查法。
 
 带类型的 `Subscribe<Proto>` / `QueueSubscribe<Proto>` 只是多了一步自动解码，规则一样。
@@ -165,7 +165,7 @@ subject 构造器在：
 - **状态按片拆**：`gb::ShardSet<T>` 每片一个独立对象，只有所属 Worker 线程访问，正常路径不用加锁；
   确实要跨线程只读的汇总（如 game 汇总各片玩家数）用原子变量。
 - **TCP 和 NATS 用同一个决策者**：都是 `Router::ResolveWorkerIndex(type, player_id)`，
-  Stateless 下等价于 `ShardIndexOf(key, N) = key % N`（Worker 下标 `shard + 1`），
+  Stateless 下等价于 `ShardIndexOf(key, N)`（64 位 SplitMix64 混合后取模，Worker 下标 `shard + 1`），
   Stateful 下查实体路由表。同一个玩家无论从 TCP 来还是 NATS 来，都落在同一个 Worker 上。
 - **处理器表按槽位分**：`NetworkManager` 每个槽位一份 Listen/RPC 表；NATS 分片订阅
   （`NatsShardHandlerTable`）同样是每个槽位一份「编号 → 回调」表，加一个默认回调位。
@@ -214,7 +214,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
   一个 Worker 可托管多张片，同片所有玩家都在同一线程里，片内交互不用加锁。
   替换选址策略只改 `SliceWorkerTable::Pick`，`SceneShard` 不含选址公式。
 - 进场景时玩家还没绑定：入口消息 `scene_client_msg` 通过 `AllowUnboundTypes({MT_Scene_ClientMsg})`
-  先按 `uid % N` 兜底落到某个 Worker；处理器查 `SliceWorkerTable` 得到片 Owner，
+  先按 `uid` 的混合哈希（`ShardIndexOf`）兜底落到某个 Worker；处理器查 `SliceWorkerTable` 得到片 Owner，
   不是自己就 `Post` 过去（跨 Worker 转发由 `gb_scene_enter_forward_total` 计数）。
   Owner 加入场景后在 `FreezeEntityRoutes()` 发布快照**之后**才回调 ack，避免绑定还没生效后续消息被丢。
 - 绑定生效后，该玩家的场景动作/离开消息直接打到 Owner Worker；离开时 `SubmitUnbind` 生效后才回 ack；
@@ -238,7 +238,7 @@ NATS 订阅不是每个 Worker 各建一条。各 Worker 在启动时调 `Regist
     + 关闭 KCP 会话（`gb_scene_ping_total`、`gb_scene_heartbeat_timeout_total{reason}`）。
     这样 gateway 仍在线但 scene UDP 通道静默中断时，scene 也能在超时后回收连接。
   - scene 现在可以放心从 NATS 收玩家消息：选线程统一走 Router 的实体表，
-    不再受「按 key 取模」限制，也不需要另加转发回调。
+    不再受「按 key 哈希分片」限制，也不需要另加转发回调。
 
 **给新 C++ 服务接多 Worker 的顺序**：`OnServerInit()` 里按 `WorkerShardCount()` 建 `ShardSet<T>`
 → 覆写 `CreateWorkerLogic(shard_index, shard_count)` → `OnStartup()` 里注册 TCP 处理器（自动落到当前槽位），

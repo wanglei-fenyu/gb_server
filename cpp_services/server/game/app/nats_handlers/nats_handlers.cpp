@@ -30,7 +30,7 @@ void GameNatsHandlers::Register()
     const std::string subject      = Subject();
     const size_t      worker_index = WorkerManager::Instance()->CurrentWorkerIndex();
     // 进程级分片订阅：同实例只建立一条 NATS 订阅，消息按登录请求里的 player_id
-    // 投递到对应分片 Worker（与 TCP 消息的 meta.user_unique_id % N 保持同一分片）。
+    // 投递到对应分片 Worker（与 TCP 消息的 meta.user_unique_id 走同一混合哈希规则）。
     NatsManager::Instance()->RegisterShardSlot(
         subject, {}, worker_index,
         [](const Meta& meta, const std::vector<uint8_t>& data) -> uint64_t {

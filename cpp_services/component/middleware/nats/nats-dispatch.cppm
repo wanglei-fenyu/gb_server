@@ -29,7 +29,7 @@ export {
 // 三层职责严格分开，TCP 与 NATS 共用后两层：
 //   1. 主题（NATS）：负责「从哪来、走队列组还是广播、发给哪个实例」；
 //   2. 选线程：唯一决策者是 Router::ResolveWorkerIndex(type, uid)，
-//      天然支持 Stateless 取模 / Stateful 实体表 / 系统消息主线程 / 未绑定丢弃；
+//      天然支持 Stateless 混合哈希分片 / Stateful 实体表 / 系统消息主线程 / 未绑定丢弃；
 //   3. 查回调：进入目标 Worker 线程后，按 meta.type 在该线程槽位的
 //      「编号 → 回调」表里二次分发，与 NetworkManager::FindListenFunction 同构。
 //

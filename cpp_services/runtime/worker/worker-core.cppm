@@ -281,7 +281,7 @@ namespace gb
         /// 已创建的 Normal Worker 数量（不含 main worker）。
         size_t                    NormalWorkerCount() const;
         /// 按 key 的默认分片哈希计算归属的 Normal Worker 下标（1..N）。
-        /// 与 Router::Stateless 默认 hash 规则一致（key % N）；没有 Normal Worker 返回 0。
+        /// 与 Router::Stateless 默认 hash 规则一致（ShardIndexOf：64 位混合后取模）；没有 Normal Worker 返回 0。
         size_t                    ShardWorkerIndex(uint64_t key) const;
 
         /// 停止所有普通 worker 并等待线程退出（worker 线程内排干队列并执行 OnCleanup）。

@@ -274,7 +274,7 @@ worker:
   gateway: 4
 ```
 
-- 编号与取模：分片 = `key % N`，对应 Worker 下标 = 分片 + 1（`ShardIndexOf` / `ShardWorkerIndex`，在 `cpp_services/runtime/worker/sharding.h`）。Router 的 Stateless 选 Worker 规则和 NATS 分片订阅用的是同一个取模，同一个玩家从 TCP 或 NATS 进来都会落到同一个 Worker。
+- 编号与分片：`ShardIndexOf(key, N)` 先做 64 位 SplitMix64 混合再取模（避免 Snowflake 玩家 ID 低 10 位恒为 0 时全部挤到一个 Worker），对应 Worker 下标 = 分片 + 1（`ShardIndexOf` / `ShardWorkerIndex`，在 `cpp_services/runtime/worker/worker-sharding.cppm`）。Router 的 Stateless 选 Worker 规则和 NATS 分片订阅用的是同一个规则，同一个玩家从 TCP 或 NATS 进来都会落到同一个 Worker。
 - 状态按片放：`ShardSet<T>` 每片建一个独立对象（比如 gateway 的 `SessionTable`、game 的 `PlayerTable`、db 的 `RouteTable`），只有所属 Worker 线程访问，热路径不用加锁。跨片只读汇总（如 game 总玩家数）用原子计数。
 - 接入方式：`ServerApp` 调 `CreateWorkerLogic(shard_index, shard_count)` 拿每片逻辑；子类在 `OnServerInit()` 里 `shards_.Build(WorkerShardCount(), ...)`，在 `OnStartup()` 里取 `shards_->At(shard_index)` 注册处理器或 NATS 分片槽位。
 - 处理器与订阅：`NetworkManager` 的 Listen/RPC 表按 Worker 槽位分开，注册时按当前线程归位，查找时目标槽位没有再回退槽位 0；NATS 用 `NatsManager::RegisterShardSlot(...)`（一个主题一个回调）或 `RegisterShardTypeHandler(...)`（一个主题多个编号，Lua 用 `nats.SubscribeSharded(...)`）每个 `(queue, subject)` 进程内只建一条订阅。选线程统一走 `Router::ResolveWorkerIndex(type, uid)`，投到目标 Worker 后再按 `meta.type` 查该槽位回调表；Go 侧用 `natsclient.Dispatcher` 做同类二次分发。详细规则见 [NATS 路由规范](NATS_ROUTING.md#5-多-worker-怎么分片)。
@@ -643,7 +643,7 @@ enum class Policy { Stateful, Stateless };
 ```
 
 - **Stateful（有状态）：** `user_unique_id > 0` 时走 **实体路由表**（`BindEntity` 绑定实体 → Worker），路由未命中**丢弃**消息（实体可能已迁移/销毁，不该散落到别的线程）。例外：`AllowUnboundTypes` 登记过的入口消息（如 scene 的 `scene_client_msg`）未绑定时按 Stateless hash 兜底，由处理器按消息体路由。`user_unique_id == 0` 的**系统消息固定走主线程 Worker**。
-- **Stateless（无状态）：** 纯 hash 取模，任何 Worker 都能处理。
+- **Stateless（无状态）：** 64 位混合哈希后取模，任何 Worker 都能处理。
 
 ```
 GetExecutor(message_type, user_unique_id)
@@ -684,7 +684,7 @@ enum class ServiceWorkerType {
 
 ### Worker 选择（PickWorker）
 
-默认：`route_key % workers.size()`；有 `SetWorkerIndexSelector` 时按其返回下标。
+默认：`workers[ShardIndexOf(route_key, workers.size())]`；有 `SetWorkerIndexSelector` 时按其返回下标。
 
 ## RPC 响应路由
 
